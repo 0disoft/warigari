@@ -108,13 +108,14 @@ PowerShell upgrade.
 | macOS Intel | Pass | Pass | Pass |
 | macOS Apple Silicon | Pass | Pass | Pass |
 
-The [Windows follow-up](https://github.com/0disoft/warigari/actions/runs/44266060620)
-passed the x64 package and JavaScript suites. The Go suite exposed scan fixture,
-line ending, and clone failures. The follow-up changes make the fixtures
-deterministic on Windows and enable long paths for Warigari's Git subprocesses.
-Both Windows targets build from those changes. Native verification of the final
-Go regression fixes is pending because GitHub declined to start the
-[follow-up jobs](https://github.com/0disoft/warigari/actions/runs/44268270604).
+The Windows follow-up exposed Go regressions in scan fixtures, line endings,
+and clone staging. The fixes make fixtures deterministic, enable long paths for
+Git subprocesses, and shorten staging paths to fit the Git for Windows limit on
+the absolute Git directory. Recovery still recognizes the earlier staging layout.
+The [native Go rerun](https://github.com/0disoft/warigari/actions/runs/44299146152)
+passed `go test -count=1 ./...` on both Windows x64 and Windows ARM64 at commit
+`57d2e17` on November 18, 2026. The suite verified interrupted clone recovery
+and selective retries after a partial clone failure.
 
 The public registry returned 404 for `warigari` and all six
 `@warigari/cli-<os>-<cpu>` packages on 2026-11-18. The checks establish the
