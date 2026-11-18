@@ -108,6 +108,14 @@ PowerShell upgrade.
 | macOS Intel | Pass | Pass | Pass |
 | macOS Apple Silicon | Pass | Pass | Pass |
 
+The [Windows follow-up](https://github.com/0disoft/warigari/actions/runs/44266060620)
+passed the x64 package and JavaScript suites. The Go suite exposed scan fixture,
+line ending, and clone failures. The follow-up changes make the fixtures
+deterministic on Windows and enable long paths for Warigari's Git subprocesses.
+Both Windows targets build from those changes. Native verification of the final
+Go regression fixes is pending because GitHub declined to start the
+[follow-up jobs](https://github.com/0disoft/warigari/actions/runs/44268270604).
+
 The public registry returned 404 for `warigari` and all six
 `@warigari/cli-<os>-<cpu>` packages on 2026-11-18. The checks establish the
 observed HTTP responses. The publisher still needs to secure the names and
