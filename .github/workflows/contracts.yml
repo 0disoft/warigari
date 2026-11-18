@@ -52,7 +52,11 @@ jobs:
       - run: bun run build
       - name: Go regression tests
         if: inputs.go_only
-        run: go test -count=1 ./...
+        run: |
+          go test -count=1 -run TestInterruptedClonePublicationReconcilesWithoutAnotherClone ./internal/adapters/storage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -count=1 ./...
+        shell: pwsh
       - run: bun run pack:local --host-only
         if: inputs.go_only != true
       - run: bun run test:packages

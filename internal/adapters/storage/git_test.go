@@ -309,6 +309,16 @@ func TestInterruptedClonePublicationReconcilesWithoutAnotherClone(t *testing.T) 
 			}
 		}
 		raw, e := gitclient.Execute(ctx, tool, dir, args...)
+		if cloning && e != nil && runtime.GOOS == "windows" {
+			probe := filepath.Join(filepath.Dir(dir), domain.ID("repo"))
+			if mkdirErr := os.Mkdir(probe, 0700); mkdirErr == nil {
+				cmd := exec.CommandContext(ctx, "git", args...)
+				cmd.Dir = probe
+				cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+				output, probeErr := cmd.CombinedOutput()
+				t.Logf("disposable Git clone probe (root length %d): %v\n%s", len(probe), probeErr, output)
+			}
+		}
 		if cloning && e == nil {
 			calls.Add(1)
 			gitFixture(t, dir, "remote", "set-url", "origin", "https://github.com/developer/fixture.git")
