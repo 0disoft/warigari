@@ -10,6 +10,10 @@ on:
         type: choice
         default: all
         options: [all, windows]
+      go_only:
+        description: Run native Go regression tests only
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,6 +40,7 @@ jobs:
           go-version: 1.27.4
           cache: true
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        if: inputs.go_only != true
         with:
           version: 12.21.0
           install: false
@@ -45,24 +50,34 @@ jobs:
         run: node -e "const arch = { X64:'x64', ARM64:'arm64' }[process.env.EXPECTED_ARCHITECTURE]; require('node:assert/strict').equal(process.arch, arch); console.log(process.platform, process.arch, process.version)"
       - run: bun install --frozen-lockfile
       - run: bun run build
+      - name: Go regression tests
+        if: inputs.go_only
+        run: go test -count=1 ./...
       - run: bun run pack:local --host-only
+        if: inputs.go_only != true
       - run: bun run test:packages
+        if: inputs.go_only != true
       - run: bun run check
+        if: inputs.go_only != true
       - run: bun run test
+        if: inputs.go_only != true
       - run: bun run build:all
+        if: inputs.go_only != true
       - run: bun run pack:local
+        if: inputs.go_only != true
       - run: go run ./scripts/release
+        if: inputs.go_only != true
       - name: Race detection
-        if: matrix.os == 'ubuntu-latest'
+        if: inputs.go_only != true && matrix.os == 'ubuntu-latest'
         run: go test -race ./...
       - name: Install browser
-        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest' || matrix.os == 'macos-latest'
+        if: inputs.go_only != true && (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest' || matrix.os == 'macos-latest')
         run: bunx playwright install --with-deps chromium
       - name: Browser integration
-        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest' || matrix.os == 'macos-latest'
+        if: inputs.go_only != true && (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest' || matrix.os == 'macos-latest')
         run: bun run test:e2e
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && inputs.go_only != true
         with:
           name: phase-10-evidence-${{ matrix.os }}
           path: |

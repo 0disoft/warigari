@@ -167,6 +167,7 @@ func TestTwoDevicesCatalogPlacementCloneMoveAndOrphanQuarantine(t *testing.T) {
 	}
 	batch, e := b.GitApply(ctx, p, domain.ID("req"), domain.Hash("clone"))
 	if e != nil || batch.State != "succeeded" {
+		reportCloneFailure(t, batch)
 		t.Fatal(batch.State, batch.Items, e)
 	}
 	if _, e = os.Stat(filepath.Join(broot, "Work", "project", "local.txt")); !os.IsNotExist(e) {
@@ -435,6 +436,7 @@ func TestDownloadedSelectiveClonesKeepPartialOutcomesAndRetrySelection(t *testin
 	}
 	cloned, e := a.GitApply(ctx, p, domain.ID("req"), domain.Hash("second-clone"))
 	if e != nil || cloned.State != "succeeded" {
+		reportCloneFailure(t, cloned)
 		t.Fatal(cloned, e)
 	}
 	other := p.Targets[0].Repository.ID

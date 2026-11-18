@@ -33,6 +33,17 @@ func gitFixture(t *testing.T, dir string, args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+func reportCloneFailure(t *testing.T, batch GitBatch) {
+	t.Helper()
+	for _, item := range batch.Items {
+		if item.Error != nil {
+			stage := filepath.Join(batch.Plan.Root, ".warigari", "clones", batch.ID, item.EntityID)
+			_, marker := os.Stat(filepath.Join(stage, ".git", "HEAD"))
+			t.Logf("clone item %s: %s: %s; staged Git HEAD: %v", item.EntityID, item.Error.Code, item.Error.Message, marker)
+		}
+	}
+}
 func gitWorkspace(t *testing.T) (*Store, string, string, string) {
 	t.Helper()
 	s, root, workspace := registeredFixture(t)
@@ -327,6 +338,7 @@ func TestInterruptedClonePublicationReconcilesWithoutAnotherClone(t *testing.T) 
 	}
 	history, e := s.GitOperations(ctx, b.ID, "show")
 	if e != nil || len(history) != 1 || !history[0].Items[0].Published || history[0].State != "succeeded" {
+		reportCloneFailure(t, b)
 		t.Fatal("reconciliation", history, e)
 	}
 	view, e := s.Load(ctx)
