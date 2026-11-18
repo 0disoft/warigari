@@ -450,21 +450,30 @@ func TestDownloadedSelectiveClonesKeepPartialOutcomesAndRetrySelection(t *testin
 	if _, e = b.Execute(ctx, change("category.place", ws, map[string]any{"categoryId": cat})); e != nil {
 		t.Fatal(e)
 	}
-	original := b.Git
-	b.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
-		isClone := false
-		for _, arg := range args {
-			isClone = isClone || arg == "clone"
-		}
-		if isClone && strings.HasSuffix(dir, other) {
-			return nil, domain.Fail("NETWORK_FAILED", "One disposable clone failed.")
-		}
-		return original.Run(ctx, tool, dir, args...)
-	}}
 	p, e = b.GitPrepare(ctx, change("repo.clone", ws, map[string]any{"repositoryIds": []string{repo, other}, "concurrency": 2}), true)
 	if e != nil {
 		t.Fatal(e)
 	}
+	original := b.Git
+	b.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		for _, arg := range args {
+			if arg != "clone" {
+				continue
+			}
+			batches, err := b.GitOperations(ctx, "", "list")
+			if err != nil {
+				return nil, err
+			}
+			for _, batch := range batches {
+				stage := filepath.Join(batch.Plan.Root, filepath.FromSlash(cloneStagePath(batch.ID, other)))
+				if batch.Plan.Plan.ID == p.Plan.ID && dir == stage {
+					return nil, domain.Fail("NETWORK_FAILED", "One disposable clone failed.")
+				}
+			}
+			break
+		}
+		return original.Run(ctx, tool, dir, args...)
+	}}
 	batch, e := b.GitApply(ctx, p, domain.ID("req"), domain.Hash("partial clones"))
 	if e != nil || batch.State != "partially-succeeded" {
 		t.Fatal(batch.State, batch.Items, e)

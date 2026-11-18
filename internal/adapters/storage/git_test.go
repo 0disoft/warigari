@@ -10,6 +10,7 @@ import (
 	syncatomic "sync/atomic"
 	"testing"
 	"time"
+	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
 )
@@ -38,7 +39,7 @@ func reportCloneFailure(t *testing.T, batch GitBatch) {
 	t.Helper()
 	for _, item := range batch.Items {
 		if item.Error != nil {
-			stage := filepath.Join(batch.Plan.Root, ".warigari", "clones", batch.ID, item.EntityID)
+			stage := filepath.Join(batch.Plan.Root, filepath.FromSlash(cloneStagePath(batch.ID, item.EntityID)))
 			_, marker := os.Stat(filepath.Join(stage, ".git", "HEAD"))
 			t.Logf("clone item %s: %s: %s; staged Git HEAD: %v", item.EntityID, item.Error.Code, item.Error.Message, marker)
 		}
@@ -309,16 +310,6 @@ func TestInterruptedClonePublicationReconcilesWithoutAnotherClone(t *testing.T) 
 			}
 		}
 		raw, e := gitclient.Execute(ctx, tool, dir, args...)
-		if cloning && e != nil && runtime.GOOS == "windows" {
-			probe := filepath.Join(filepath.Dir(dir), domain.ID("repo"))
-			if mkdirErr := os.Mkdir(probe, 0700); mkdirErr == nil {
-				cmd := exec.CommandContext(ctx, "git", args...)
-				cmd.Dir = probe
-				cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-				output, probeErr := cmd.CombinedOutput()
-				t.Logf("disposable Git clone probe (root length %d): %v\n%s", len(probe), probeErr, output)
-			}
-		}
 		if cloning && e == nil {
 			calls.Add(1)
 			gitFixture(t, dir, "remote", "set-url", "origin", "https://github.com/developer/fixture.git")
@@ -361,6 +352,44 @@ func TestInterruptedClonePublicationReconcilesWithoutAnotherClone(t *testing.T) 
 	}
 	if calls.Load() != 1 {
 		t.Fatal("recovery replayed clone")
+	}
+}
+
+func TestReconcilePreservesLegacyCloneStage(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const destination = "existing"
+	operationID, repoID := domain.ID("op"), domain.ID("repo")
+	legacyStage := cloneStages + "/" + operationID + "/" + repoID
+	for _, dir := range []string{destination, legacyStage, cloneStagePath(operationID, repoID)} {
+		if err = root.MkdirAll(filepath.FromSlash(dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rootID, err := fileops.ID(root, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageID, err := fileops.ID(root, legacyStage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := GitBatch{
+		ID: operationID,
+		Plan: GitPlan{
+			Command: "repo.clone", Root: root.Name(), RootIdentity: rootID,
+			Targets: []GitTarget{{Repository: domain.Repository{ID: repoID}, Path: destination}},
+		},
+		Items: []GitItem{{EntityID: repoID, StageIdentity: stageID}},
+	}
+	if err = (&Store{}).reconcileClone(nil, &batch); err != nil {
+		t.Fatal(err)
+	}
+	if batch.Items[0].Published {
+		t.Fatal("legacy staged clone was treated as published")
 	}
 }
 func TestGitBatchBoundsParallelWork(t *testing.T) {

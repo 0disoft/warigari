@@ -755,6 +755,15 @@ func (s *Store) runGitItem(ctx context.Context, b GitBatch, i int) GitItem {
 	}
 	return item
 }
+
+const cloneStages = ".warigari/clones"
+
+func cloneStagePath(operationID, repositoryID string) string {
+	// Git for Windows limits the length of the absolute Git directory even with core.longpaths.
+	digest := strings.TrimPrefix(domain.Digest([]byte(operationID+"/"+repositoryID)), "sha256:")
+	return cloneStages + "/" + digest[:32]
+}
+
 func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, index int) GitItem {
 	t := b.Plan.Targets[index]
 	item := GitItem{EntityID: t.Repository.ID, State: "failed"}
@@ -765,11 +774,10 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 		}
 		return item
 	}
-	parent := ".warigari/clones/" + b.ID
-	if e := s.internalDirectory(root, parent); e != nil {
+	if e := s.internalDirectory(root, cloneStages); e != nil {
 		return fail(e)
 	}
-	stage := parent + "/" + t.Repository.ID
+	stage := cloneStagePath(b.ID, t.Repository.ID)
 	if e := root.Mkdir(filepath.FromSlash(stage), 0700); e != nil {
 		return fail(e)
 	}
@@ -1105,7 +1113,11 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) error {
 		if e != nil {
 			continue
 		}
-		stageID, stageErr := fileops.ID(root, ".warigari/clones/"+b.ID+"/"+t.Repository.ID)
+		stageID, stageErr := fileops.ID(root, cloneStagePath(b.ID, t.Repository.ID))
+		if stageErr != nil || stageID != item.StageIdentity {
+			// Older operations staged each repository under its full operation ID.
+			stageID, stageErr = fileops.ID(root, cloneStages+"/"+b.ID+"/"+t.Repository.ID)
+		}
 		if stageErr == nil && stageID == item.StageIdentity {
 			continue
 		}

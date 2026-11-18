@@ -72,6 +72,9 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 	}
 	if err != nil {
 		message := strings.ToLower(string(diagnostic.data) + "\n" + string(out.data))
+		if tool == "git" && runtime.GOOS == "windows" && strings.Contains(message, "'$git_dir' too big") {
+			return nil, domain.Fail("PATH_INVALID", "Git for Windows could not open a repository at this depth. Choose a shorter workspace path.")
+		}
 		code := "GIT_FAILED"
 		if strings.Contains(message, "authentication") || strings.Contains(message, "publickey") || strings.Contains(message, "could not read username") || strings.Contains(message, "gh auth login") || strings.Contains(message, "bad credentials") {
 			code = "AUTH_REQUIRED"
@@ -89,7 +92,7 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 func (c *Client) Git(ctx context.Context, directory string, args ...string) ([]byte, error) {
 	prefix := []string{"-c", "pull.rebase=false", "-c", "pull.ff=only", "-c", "pull.autostash=false", "-c", "merge.autostash=false", "-c", "rebase.autostash=false", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no"}
 	if runtime.GOOS == "windows" {
-		// The reserved clone staging directory can exceed Git for Windows' default path limit.
+		// Allow long paths in repositories and their checked-out files.
 		prefix = append(prefix, "-c", "core.longpaths=true")
 	}
 	return c.Run(ctx, "git", directory, append(prefix, args...)...)

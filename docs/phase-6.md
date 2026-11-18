@@ -89,8 +89,11 @@ local-only catalog repository cannot be cloned. An occupied destination or an
 existing binding is never adopted or replaced. Destination categories must be
 registered, verified, and already at their intended placement.
 
-Clone downloads into a uniquely owned `.warigari/clones/<operation>/<entity>`
-directory. Its native identity is saved before transport. After GitHub identity
+Clone downloads into an exclusively created directory under `.warigari/clones`.
+The directory name uses 32 hexadecimal characters derived from the operation
+and repository IDs to keep Git for Windows staging paths short. Recovery also
+recognizes the earlier nested staging layout. The directory's native identity
+is saved before transport. After GitHub identity
 verification, placement uses the phase-5 native no-replace rename, followed by
 catalog/binding publication. An empty existing destination is still occupied.
 Failed stages remain preserved for inspection; there is no automatic deletion,
