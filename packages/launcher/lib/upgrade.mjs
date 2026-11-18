@@ -14,7 +14,11 @@ const canonical = (file) => {
   try {
     return realpathSync.native(file);
   } catch {
-    return null;
+    try {
+      return realpathSync(file);
+    } catch {
+      return null;
+    }
   }
 };
 const eq = (a, b) =>

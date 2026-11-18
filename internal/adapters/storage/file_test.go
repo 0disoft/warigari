@@ -79,7 +79,11 @@ func TestRootReconciliationRequiresTheOriginalDirectories(t *testing.T) {
 	if err := os.Rename(root, newRoot); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.Execute(ctx, change("workspace.set-root", workspace, map[string]any{"root": newRoot}))
+	canonicalRoot, err := filepath.EvalSymlinks(newRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Execute(ctx, change("workspace.set-root", workspace, map[string]any{"root": newRoot}))
 	requireCode(t, err, "USER_SELECTION_REQUIRED")
 	if _, err = s.Execute(ctx, change("workspace.set-root", workspace, map[string]any{"root": newRoot, "reconcileBindings": true})); err != nil {
 		t.Fatal(err)
@@ -89,7 +93,7 @@ func TestRootReconciliationRequiresTheOriginalDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, local := view.Snapshot.Find(workspace)
-	if local.Root != newRoot || binding(local, id).ActualPath != "Projects" {
+	if local.Root != canonicalRoot || binding(local, id).ActualPath != "Projects" {
 		t.Fatal("root reconciliation lost the original binding")
 	}
 	if raw, err := os.ReadFile(filepath.Join(newRoot, "Projects", "local")); err != nil || string(raw) != "preserved" {
@@ -103,7 +107,7 @@ func TestRootReconciliationRequiresTheOriginalDirectories(t *testing.T) {
 	requireCode(t, err, "BINDING_AMBIGUOUS")
 	view, _ = s.Load(ctx)
 	_, local = view.Snapshot.Find(workspace)
-	if local.Root != newRoot {
+	if local.Root != canonicalRoot {
 		t.Fatal("unrelated directories replaced verified bindings")
 	}
 }

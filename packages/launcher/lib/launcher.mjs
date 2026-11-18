@@ -83,7 +83,7 @@ export function run(args) {
     report(error, args);
     return;
   }
-  const launcher = realpathSync.native(fileURLToPath(new URL('..', import.meta.url)));
+  const launcher = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
   const env = { ...process.env, WARIGARI_PACKAGE_LAUNCH: launcher };
   if (isUpgrade(args)) {
     void upgrade(binary, args, launcher, env).catch(() => {
