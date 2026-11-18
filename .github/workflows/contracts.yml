@@ -46,11 +46,13 @@ jobs:
           EXPECTED_ARCHITECTURE: ${{ runner.arch }}
         run: node -e "const arch = { X64:'x64', ARM64:'arm64' }[process.env.EXPECTED_ARCHITECTURE]; require('node:assert/strict').equal(process.arch, arch); console.log(process.platform, process.arch, process.version)"
       - run: bun install --frozen-lockfile
-      - run: bun run build:all
-      - run: bun run pack:local
+      - run: bun run build
+      - run: bun run pack:local --host-only
       - run: bun run test:packages
       - run: bun run check
       - run: bun run test
+      - run: bun run build:all
+      - run: bun run pack:local
       - run: go run ./scripts/release
       - name: Race detection
         if: matrix.os == 'ubuntu-latest'

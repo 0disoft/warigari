@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync, mkdtempSync, mkdirSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync, mkdtempSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ export const binary = path.join(
 );
 
 export async function startRuntime(options = {}) {
-  const directory = mkdtempSync(path.join(tmpdir(), 'warigari-runtime-'));
+  const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'warigari-runtime-')));
   const dataDirectory = path.join(directory, 'data');
   const workspaceRoot = path.join(directory, 'projects');
   mkdirSync(workspaceRoot);

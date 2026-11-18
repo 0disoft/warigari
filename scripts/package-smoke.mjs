@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -139,6 +139,8 @@ async function aliasVersion(directory, alias, version, structured = false) {
   assert.equal(code, 0);
   assert.equal(data.ok, true);
   assert.equal(data.data.version, version);
+  assert.equal(data.data.platform, process.platform === 'win32' ? 'windows' : process.platform);
+  assert.equal(data.data.architecture, process.arch === 'x64' ? 'amd64' : process.arch);
   if (structured) assert.equal(data.requestId, requestId);
   return data.data.version;
 }
@@ -191,32 +193,17 @@ try {
     } else if (manager === 'pnpm') {
       env.PNPM_CONFIG_GLOBAL_DIR = path.join(directory, 'global');
       env.PNPM_CONFIG_GLOBAL_BIN_DIR = bin;
+      env.PNPM_CONFIG_STORE_DIR = path.join(directory, 'store');
+      env.PNPM_CONFIG_STATE_DIR = path.join(directory, 'state');
       await runCommand(
         'pnpm',
-        [
-          'add',
-          '--global',
-          '--store-dir',
-          path.join(directory, 'store'),
-          '--state-dir',
-          path.join(directory, 'state'),
-          '--registry',
-          registry,
-          '--ignore-scripts',
-          launcher
-        ],
-        {
-          cwd: directory,
-          env: {
-            ...env,
-            PNPM_CONFIG_GLOBAL_DIR: path.join(directory, 'global'),
-            PNPM_CONFIG_GLOBAL_BIN_DIR: bin
-          }
-        }
+        ['add', '--global', '--registry', registry, '--ignore-scripts', launcher],
+        { cwd: directory, env }
       );
     } else {
       env.BUN_INSTALL_GLOBAL_DIR = path.join(directory, 'global');
       env.BUN_INSTALL_BIN = bin;
+      env.BUN_INSTALL_CACHE_DIR = path.join(directory, 'cache');
       const bunfig = path.join(directory, 'bunfig.toml');
       writeFileSync(
         bunfig,
@@ -230,8 +217,6 @@ try {
           `--config=${bunfig}`,
           '--registry',
           registry,
-          '--cache-dir',
-          path.join(directory, 'cache'),
           '--ignore-scripts',
           '--no-env-file',
           launcher
@@ -319,6 +304,21 @@ try {
       'PLAN_STALE'
     );
     const updated = await run(['upgrade', '--yes', '--target', fixtureVersion]);
+    if (updated.code !== 0 && manager === 'pnpm') {
+      // Only the isolated install is visible to this diagnostic.
+      const listed = await runCommand(
+        'pnpm', ['list', 'warigari', '--global', '--json', '--depth=0'], { cwd: temporary, env }
+      );
+      const installed = JSON.parse(listed.stdout)[0]?.dependencies?.warigari?.path;
+      if (installed && existsSync(installed)) {
+        console.error('pnpm global listing path:', installed, realpathSync.native(installed));
+      } else console.error('pnpm global listing has no accessible Warigari path:', installed);
+      if (process.platform === 'win32' && existsSync(path.join(bin, 'wrgr.cmd'))) {
+        const targetLines = readFileSync(path.join(bin, 'wrgr.cmd'), 'utf8').split(/\r?\n/)
+          .filter((line) => line.includes('warigari.mjs'));
+        console.error('pnpm alias targets:', targetLines);
+      }
+    }
     assert.equal(updated.code, 0, JSON.stringify(updated.data));
     assert.equal(updated.data.data.state, 'upgraded', JSON.stringify(updated.data));
     assert.equal(updated.data.data.manager, manager);

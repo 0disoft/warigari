@@ -12,7 +12,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 const parse = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const canonical = (file) => {
   try {
-    return realpathSync(file);
+    return realpathSync.native(file);
   } catch {
     return null;
   }
