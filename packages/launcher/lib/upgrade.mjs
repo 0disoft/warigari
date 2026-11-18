@@ -1,7 +1,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -21,21 +21,21 @@ function ordinaryPath(file) {
   return /^[A-Za-z]:\\/.test(target) ? target : file;
 }
 
-const canonical = (file) => {
+function samePath(a, b) {
   try {
-    return ordinaryPath(realpathSync.native(file));
-  } catch {
-    try {
-      return ordinaryPath(realpathSync(file));
-    } catch {
-      return null;
+    if (process.platform !== 'win32') return realpathSync(a) === realpathSync(b);
+    const left = statSync(a, { bigint: true });
+    const right = statSync(b, { bigint: true });
+    // Windows junctions can leave several different canonical path spellings.
+    // A nonzero file index on the same volume identifies the installed entry.
+    if (left.ino !== 0n && right.ino !== 0n) {
+      return left.ino === right.ino && left.dev === right.dev;
     }
+    return ordinaryPath(realpathSync(a)).toLowerCase() === ordinaryPath(realpathSync(b)).toLowerCase();
+  } catch {
+    return false;
   }
-};
-const eq = (a, b) =>
-  a !== null &&
-  b !== null &&
-  (process.platform === 'win32' ? ordinaryPath(a).toLowerCase() === ordinaryPath(b).toLowerCase() : a === b);
+}
 const ambiguous = () =>
   fail(
     'INSTALLATION_AMBIGUOUS',
@@ -87,14 +87,14 @@ async function pnpmLocation(command, cwd, env) {
 
 function bunShimMatches(bin, launcher, alias) {
   const executable = path.join(bin, alias + (process.platform === 'win32' ? '.exe' : ''));
-  const entry = canonical(path.join(launcher, 'bin/warigari.mjs'));
-  if (eq(canonical(executable), entry)) return true;
+  const entry = path.join(launcher, 'bin/warigari.mjs');
+  if (samePath(executable, entry)) return true;
   if (process.platform !== 'win32' || !existsSync(executable)) return false;
   // Bun's Windows shim stores its UTF-16 target first, relative to the bin
   // directory's parent unless the target is an absolute path.
   const sidecar = readFileSync(path.join(bin, alias + '.bunx'), 'utf16le');
   const end = sidecar.indexOf('"\0');
-  return end > 0 && eq(canonical(path.resolve(bin, '..', sidecar.slice(0, end))), entry);
+  return end > 0 && samePath(path.resolve(bin, '..', sidecar.slice(0, end)), entry);
 }
 
 async function installation(launcher, cwd, env) {
@@ -113,12 +113,12 @@ async function installation(launcher, cwd, env) {
   const npmMatch = windows
     ? existsSync(npmShim) &&
       readFileSync(npmShim, 'utf8').includes('node_modules\\warigari\\bin\\warigari.mjs')
-    : eq(canonical(npmShim), canonical(path.join(launcher, 'bin/warigari.mjs')));
-  if (npmMatch && eq(canonical(npmModules), canonical(modules))) {
+    : samePath(npmShim, path.join(launcher, 'bin/warigari.mjs'));
+  if (npmMatch && samePath(npmModules, modules)) {
     try {
       const command = tool('npm');
       const actual = await runTool(command, ['root', '--global', '--prefix', prefix], cwd, env);
-      if (path.isAbsolute(actual) && eq(canonical(path.join(actual, 'warigari')), launcher)) {
+      if (path.isAbsolute(actual) && samePath(path.join(actual, 'warigari'), launcher)) {
         candidates.push({
           name: 'npm',
           command,
@@ -143,7 +143,7 @@ async function installation(launcher, cwd, env) {
   try {
     const command = tool('pnpm');
     const actual = await pnpmLocation(command, cwd, env);
-    if (actual && eq(canonical(actual), launcher)) {
+    if (actual && samePath(actual, launcher)) {
       candidates.push({
         name: 'pnpm',
         command,
@@ -169,7 +169,7 @@ async function installation(launcher, cwd, env) {
       const declaredDir = env.BUN_INSTALL_GLOBAL_DIR;
       if (
         path.isAbsolute(bin) &&
-        (!declaredDir || eq(canonical(declaredDir), canonical(globalDir))) &&
+        (!declaredDir || samePath(declaredDir, globalDir)) &&
         path.basename(modules) === 'node_modules' &&
         ['warigari', 'wrgr'].every((alias) => bunShimMatches(bin, launcher, alias))
       )
@@ -309,7 +309,7 @@ export async function upgrade(binary, args, launcher, env) {
     const current = await selected.locate();
     if (
       !current ||
-      !eq(canonical(current), launcher) ||
+      !samePath(current, launcher) ||
       parse(path.join(current, 'package.json')).version !== result.data.installedVersion
     ) {
       throw fail('INSTALLATION_AMBIGUOUS', 'The original installation changed before execution.');
