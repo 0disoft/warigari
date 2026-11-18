@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:operation-view:1",
+  "title": "Warigari operation-view v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "$ref": "urn:warigari:schema:operation:1"
+        },
+        "command": {
+          "type": "string"
+        },
+        "completedSteps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalSteps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "projectFilesChanged": {
+          "type": "boolean"
+        },
+        "quarantine": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:warigari:schema:quarantine-receipt:1"
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "command",
+        "completedSteps",
+        "totalSteps",
+        "projectFilesChanged",
+        "quarantine"
+      ]
+    },
+    {
+      "$ref": "urn:warigari:schema:git-batch:1"
+    },
+    {
+      "$ref": "urn:warigari:schema:sync-operation:1"
+    }
+  ]
+}

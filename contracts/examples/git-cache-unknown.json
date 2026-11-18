@@ -1,0 +1,19 @@
+{
+  "format": "warigari.git-cache",
+  "schemaVersion": 1,
+  "identity": "1:3",
+  "status": {
+    "apiVersion": 1,
+    "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+    "branch": "main",
+    "upstream": null,
+    "state": "unavailable",
+    "incoming": null,
+    "outgoing": null,
+    "fetchedAt": null,
+    "error": {
+      "code": "GIT_UPSTREAM_MISSING",
+      "message": "No upstream is configured."
+    }
+  }
+}

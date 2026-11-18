@@ -1,0 +1,1226 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/gofrs/flock"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"warigari/internal/adapters/discovery"
+	"warigari/internal/adapters/fileops"
+	"warigari/internal/adapters/gitclient"
+	"warigari/internal/domain"
+)
+
+type GitTarget struct {
+	Repository     domain.Repository  `json:"repository"`
+	Path           string             `json:"path"`
+	Identity       string             `json:"identity"`
+	Evidence       string             `json:"evidence"`
+	ParentIdentity string             `json:"parentIdentity"`
+	Status         gitclient.Status   `json:"status"`
+	Error          *domain.Diagnostic `json:"error"`
+}
+type GitPlan struct {
+	Format       string          `json:"format"`
+	Version      int             `json:"schemaVersion"`
+	Plan         Plan            `json:"plan"`
+	Command      string          `json:"command"`
+	Arguments    map[string]any  `json:"arguments"`
+	RequestID    string          `json:"requestId"`
+	Digest       string          `json:"requestDigest"`
+	Root         string          `json:"root"`
+	RootIdentity string          `json:"rootIdentity"`
+	Targets      []GitTarget     `json:"targets"`
+	Draft        domain.Snapshot `json:"draft"`
+}
+type GitItem struct {
+	EntityID      string             `json:"entityId"`
+	State         string             `json:"status"`
+	Error         *domain.Diagnostic `json:"error"`
+	Status        *gitclient.Status  `json:"gitStatus"`
+	StageIdentity string             `json:"stageIdentity"`
+	Published     bool               `json:"published"`
+}
+type GitBatch struct {
+	Format    string    `json:"format"`
+	Version   int       `json:"schemaVersion"`
+	ID        string    `json:"id"`
+	DeviceID  string    `json:"deviceId"`
+	Plan      GitPlan   `json:"plan"`
+	RequestID string    `json:"requestId"`
+	Digest    string    `json:"requestDigest"`
+	State     string    `json:"state"`
+	Started   string    `json:"startedAt"`
+	Finished  *string   `json:"finishedAt"`
+	Cancel    bool      `json:"cancelRequested"`
+	Items     []GitItem `json:"items"`
+}
+
+func gitProblem(e error) *domain.Diagnostic {
+	if e == nil {
+		return nil
+	}
+	var f *domain.Fault
+	if errors.As(e, &f) {
+		return &domain.Diagnostic{Code: f.Code, Message: f.Message}
+	}
+	return &domain.Diagnostic{Code: "IO_FAILED", Message: "Local operation evidence or files could not be accessed safely."}
+}
+func (s *Store) gitClient() *gitclient.Client {
+	if s.Git != nil {
+		return s.Git
+	}
+	return gitclient.New()
+}
+func gitVerb(command string) bool {
+	return command == "repo.clone" || command == "repo.fetch" || command == "repo.pull" || command == "repo.push"
+}
+func (s *Store) gitPlans(root *os.Root) ([]GitPlan, error) {
+	result := []GitPlan{}
+	if root == nil {
+		return result, nil
+	}
+	entries, e := list(root, "git-plans")
+	if errors.Is(e, os.ErrNotExist) {
+		return result, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	for _, entry := range entries {
+		if !planFile.MatchString(entry.Name()) {
+			continue
+		}
+		raw, e := read(root, "git-plans/"+entry.Name())
+		if e != nil {
+			return nil, e
+		}
+		if e = s.checkDocument("git-plan", raw); e != nil {
+			return nil, e
+		}
+		var p GitPlan
+		_ = json.Unmarshal(raw, &p)
+		if p.Plan.ID+".json" != entry.Name() {
+			return nil, domain.Fail("SCHEMA_INVALID", "Git plan identity does not match its file.")
+		}
+		if e = s.validateGitPlan(p); e != nil {
+			return nil, e
+		}
+		result = append(result, p)
+	}
+	return result, nil
+}
+func (s *Store) validateGitPlan(p GitPlan) error {
+	if !gitVerb(p.Command) || p.Plan.WorkspaceID == "" || p.Root == "" || !filepath.IsAbs(p.Root) {
+		return domain.Fail("SCHEMA_INVALID", "Invalid Git plan boundary.")
+	}
+	if e := s.Validator.CheckTyped("plan", p.Plan, nil); e != nil {
+		return e
+	}
+	if e := s.Validator.CheckTyped("request", map[string]any{"apiVersion": 1, "requestId": p.RequestID, "command": p.Command, "workspaceId": p.Plan.WorkspaceID, "mode": "plan", "arguments": p.Arguments}, nil); e != nil {
+		return e
+	}
+	raw, _ := domain.Encode(p.Draft)
+	if _, e := s.snapshot(raw); e != nil {
+		return e
+	}
+	w, local := p.Draft.Find(p.Plan.WorkspaceID)
+	if w == nil || local == nil || local.Root != p.Root || p.Draft.Local.DeviceID != p.Plan.DeviceID || p.Plan.TargetCatalogRevision != p.Draft.CatalogRevision() || p.Plan.TargetLocalRevision != p.Draft.Local.Revision || len(p.Targets) != len(p.Plan.Actions) {
+		return domain.Fail("SCHEMA_INVALID", "Git plan metadata associations do not match its draft.")
+	}
+	desired := domain.WorkspacePaths(*w)
+	seen := map[string]bool{}
+	for i, t := range p.Targets {
+		if e := fileops.Relative(t.Path, false); e != nil {
+			return e
+		}
+		r := editRepo(w, t.Repository.ID)
+		if r == nil || domain.Hash(r) != domain.Hash(t.Repository) || t.Status.RepositoryID != t.Repository.ID || seen[t.Repository.ID] || p.Plan.Actions[i]["entityId"] != t.Repository.ID {
+			return domain.Fail("SCHEMA_INVALID", "Git plan target identities differ from their catalog selection.")
+		}
+		seen[t.Repository.ID] = true
+		if p.Command == "repo.clone" {
+			if t.Path != desired[t.Repository.ID] || p.Plan.Actions[i]["to"] != t.Path {
+				return domain.Fail("SCHEMA_INVALID", "Clone placement differs from its planned action.")
+			}
+		} else if t.Error == nil {
+			binding := binding(local, t.Repository.ID)
+			if binding == nil || binding.DirectoryIdentity == nil || binding.ActualPath != t.Path || *binding.DirectoryIdentity != domain.Digest([]byte(t.Identity)) {
+				return domain.Fail("SCHEMA_INVALID", "Git plan source does not match its native binding.")
+			}
+		}
+	}
+	return nil
+}
+func (s *Store) gitBatches(root *os.Root) ([]GitBatch, error) {
+	result := []GitBatch{}
+	if root == nil {
+		return result, nil
+	}
+	entries, e := list(root, "git-operations")
+	if errors.Is(e, os.ErrNotExist) {
+		return result, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	for _, entry := range entries {
+		if !operationFile.MatchString(entry.Name()) {
+			continue
+		}
+		raw, e := read(root, "git-operations/"+entry.Name())
+		if e != nil {
+			return nil, e
+		}
+		if e = s.checkDocument("git-batch", raw); e != nil {
+			return nil, e
+		}
+		var b GitBatch
+		_ = json.Unmarshal(raw, &b)
+		if b.ID+".json" != entry.Name() || b.DeviceID != b.Plan.Plan.DeviceID || len(b.Items) != len(b.Plan.Targets) {
+			return nil, domain.Fail("SCHEMA_INVALID", "Invalid Git operation associations.")
+		}
+		if e = s.validateGitPlan(b.Plan); e != nil {
+			return nil, e
+		}
+		for i, item := range b.Items {
+			if item.EntityID != b.Plan.Targets[i].Repository.ID {
+				return nil, domain.Fail("SCHEMA_INVALID", "Git selection identity changed.")
+			}
+		}
+		result = append(result, b)
+	}
+	return result, nil
+}
+func (s *Store) saveGit(root *os.Root, b GitBatch) error {
+	raw, _ := domain.Encode(b)
+	if e := s.checkDocument("git-batch", raw); e != nil {
+		return e
+	}
+	if e := directory(root, "git-operations"); e != nil {
+		return e
+	}
+	return atomic(root, "git-operations/"+b.ID+".json", raw)
+}
+func (s *Store) guardGit(root *os.Root) error {
+	batches, e := s.gitBatches(root)
+	if e != nil {
+		return e
+	}
+	for _, b := range batches {
+		if b.Plan.Command == "repo.clone" {
+			for i, item := range b.Items {
+				if item.StageIdentity != "" && !item.Published {
+					workspace, e := os.OpenRoot(b.Plan.Root)
+					if e != nil {
+						return e
+					}
+					actual, err := fileops.ID(workspace, b.Plan.Targets[i].Path)
+					_ = workspace.Close()
+					if err == nil && actual == item.StageIdentity {
+						return &OperationError{Fault: &domain.Fault{Code: "STATE_LOCKED", Message: "An interrupted clone placement must be reconciled through operation inspection before changing files."}, OperationID: b.ID}
+					}
+				}
+			}
+		}
+		if b.State == "running" || b.State == "interrupted" {
+			return &OperationError{Fault: &domain.Fault{Code: "STATE_LOCKED", Message: "Git work is running or interrupted. Inspect and stop its operation before changing folders or settings."}, OperationID: b.ID}
+		}
+	}
+	return nil
+}
+func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (gitclient.Status, error) {
+	if e := fileops.Relative(target.Path, false); e != nil {
+		return gitclient.Status{}, e
+	}
+	id, e := fileops.ID(root, target.Path)
+	if e != nil || id != target.Identity {
+		return gitclient.Status{}, domain.Fail("BINDING_AMBIGUOUS", "The repository directory no longer matches its native binding.")
+	}
+	observed, e := discovery.Observe(ctx, root, target.Path)
+	if e != nil {
+		return gitclient.Status{}, e
+	}
+	if observed.Kind != "repository" || !observed.Registerable || !(observed.Structure == "github" || observed.Structure == "local-only" || observed.Structure == "unsupported-remote") || domain.Hash(observed.GitHub) != domain.Hash(target.Repository.GitHub) {
+		return gitclient.Status{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Only a verified ordinary repository matching its catalog identity is supported.")
+	}
+	if target.Evidence != "" && observed.Evidence != target.Evidence {
+		return gitclient.Status{}, domain.Fail("PLAN_STALE", "Repository configuration or HEAD evidence changed.")
+	}
+	for _, marker := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "worktrees", "modules", "commondir", "objects/info/alternates"} {
+		if _, e := root.Lstat(filepath.FromSlash(path.Join(target.Path, ".git", marker))); e == nil {
+			return gitclient.Status{}, domain.Fail("GIT_IN_PROGRESS", "Git locks, in-progress work, or special administration block this operation.")
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return gitclient.Status{}, e
+		}
+	}
+	for _, area := range []string{"objects", "refs", "logs"} {
+		p := path.Join(target.Path, ".git", area)
+		if _, e := root.Lstat(filepath.FromSlash(p)); errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e := discovery.NoLinks(root, p, true); e != nil {
+			return gitclient.Status{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Linked Git administration is unsupported.")
+		}
+	}
+	return s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(target.Path)), target.Repository.ID, nil)
+}
+func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed *GitPlan) (GitPlan, error) {
+	p := GitPlan{Format: "warigari.git-plan", Version: 1, Command: change.Command, Arguments: change.Arguments, RequestID: change.RequestID, Digest: change.RequestDigest, Targets: []GitTarget{}, Draft: domain.Clone(view.Snapshot)}
+	w, local := p.Draft.Find(change.WorkspaceID)
+	if w == nil || local == nil {
+		return p, domain.Fail("RESOURCE_NOT_FOUND", "Select an explicitly configured workspace.")
+	}
+	p.Root = local.Root
+	root, e := os.OpenRoot(local.Root)
+	if e != nil {
+		return p, e
+	}
+	defer root.Close()
+	p.RootIdentity, e = fileops.ID(root, ".")
+	if e != nil {
+		return p, e
+	}
+	p.Plan = Plan{Format: "warigari.plan", Version: 1, ID: domain.ID("plan"), DeviceID: view.Snapshot.Local.DeviceID, WorkspaceID: w.ID, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), State: "ready", CatalogRevision: view.Snapshot.CatalogRevision(), LocalRevision: view.Snapshot.Local.Revision, Actions: []map[string]any{}, Preconditions: []any{}, Conflicts: []any{}}
+	if seed != nil {
+		p.Plan.ID = seed.Plan.ID
+		p.Plan.CreatedAt = seed.Plan.CreatedAt
+	}
+	ids := []string{}
+	raw, _ := json.Marshal(change.Arguments["repositoryIds"])
+	_ = json.Unmarshal(raw, &ids)
+	all, _ := change.Arguments["all"].(bool)
+	if source, ok := change.Arguments["github"].(string); ok {
+		parts := strings.Split(source, "/")
+		if change.Command != "repo.clone" || len(parts) != 2 || !gitclient.LoginName.MatchString(parts[0]) || !gitclient.RepoName.MatchString(parts[1]) || parts[1] == "." || parts[1] == ".." {
+			return p, domain.Fail("INVALID_ARGUMENT", "Use a canonical GitHub owner/repository identity.")
+		}
+		id := domain.ID("repo")
+		if seed != nil && len(seed.Targets) == 1 {
+			id = seed.Targets[0].Repository.ID
+		}
+		name := argString(change.Arguments, "directoryName")
+		if name == "" {
+			name = parts[1]
+		}
+		parent := argParent(change.Arguments, "categoryId")
+		repository := domain.Repository{ID: id, CategoryID: parent, DirectoryName: name, GitHub: &domain.GitHub{Host: "github.com", Owner: parts[0], Name: parts[1]}}
+		w.Repositories = append(w.Repositories, repository)
+		ids = []string{id}
+		p.Draft.Refresh()
+		if e = s.Validator.CheckTyped("catalog", p.Draft.Catalog, nil); e != nil {
+			return p, e
+		}
+	}
+	if all {
+		for _, r := range w.Repositories {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 || len(ids) > 128 {
+		return p, domain.Fail("INVALID_ARGUMENT", "Explicitly select 1–128 repositories or all within that limit.")
+	}
+	seen := map[string]bool{}
+	desired := domain.WorkspacePaths(*w)
+	for _, id := range ids {
+		if seen[id] {
+			return p, domain.Fail("INVALID_ARGUMENT", "Duplicate repository selection.")
+		}
+		seen[id] = true
+		r := editRepo(w, id)
+		if r == nil {
+			return p, domain.Fail("RESOURCE_NOT_FOUND", "A selected repository is outside this workspace.")
+		}
+		t := GitTarget{Repository: *r, Path: desired[id], Status: gitclient.Unknown(id, domain.Fail("GIT_UPSTREAM_MISSING", "Status is not available yet."))}
+		b := binding(local, id)
+		if change.Command == "repo.clone" {
+			if r.GitHub == nil {
+				t.Error = gitProblem(domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Local-only repositories cannot be cloned."))
+			} else if b != nil {
+				t.Error = gitProblem(domain.Fail("PATH_CONFLICT", "An existing binding must be inspected or explicitly removed before cloning."))
+			} else if _, e := root.Lstat(filepath.FromSlash(t.Path)); !errors.Is(e, os.ErrNotExist) {
+				t.Error = gitProblem(domain.Fail("PATH_CONFLICT", "The clone destination is occupied or inaccessible."))
+			}
+			parent := path.Dir(t.Path)
+			t.ParentIdentity, e = fileops.ID(root, parent)
+			if e != nil {
+				t.Error = gitProblem(e)
+			}
+			if parent != "." {
+				valid := false
+				for _, c := range w.Categories {
+					if desired[c.ID] == parent {
+						b := binding(local, c.ID)
+						valid = b != nil && b.DirectoryIdentity != nil && *b.DirectoryIdentity == domain.Digest([]byte(t.ParentIdentity)) && b.ActualPath == parent
+					}
+				}
+				if !valid {
+					t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "Clone parent must be a verified category at its intended placement."))
+				}
+			}
+		} else if b == nil || b.DirectoryIdentity == nil || b.Orphaned {
+			t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "Explicitly verify this repository binding first."))
+		} else {
+			t.Path = b.ActualPath
+			t.Identity, e = fileops.ID(root, t.Path)
+			if e != nil || *b.DirectoryIdentity != domain.Digest([]byte(t.Identity)) {
+				t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "This directory no longer matches the recorded native identity."))
+			} else {
+				observed, inspectErr := discovery.Observe(ctx, root, t.Path)
+				t.Evidence = observed.Evidence
+				if inspectErr != nil {
+					t.Error = gitProblem(inspectErr)
+				} else {
+					t.Status, e = s.gitSafe(ctx, root, t)
+					t.Error = gitProblem(e)
+				}
+			}
+		}
+		kind := "git-" + strings.TrimPrefix(change.Command, "repo.")
+		action := map[string]any{"id": fmt.Sprintf("act_%d", len(p.Plan.Actions)+1), "kind": kind, "dependsOn": []string{}, "entityId": id}
+		if change.Command == "repo.clone" {
+			action["kind"] = "clone"
+			action["to"] = t.Path
+			p.Plan.Preconditions = append(p.Plan.Preconditions, map[string]any{"actionId": action["id"], "kind": "destination-absent", "evidence": domain.Hash([]string{t.Path, t.ParentIdentity})})
+		} else if change.Command == "repo.pull" || change.Command == "repo.push" {
+			p.Plan.Preconditions = append(p.Plan.Preconditions, map[string]any{"actionId": action["id"], "kind": "git-head", "evidence": domain.Hash(t.Status.Head)})
+		}
+		if seed != nil && len(seed.Plan.Actions) > len(p.Plan.Actions) {
+			action["id"] = seed.Plan.Actions[len(p.Plan.Actions)]["id"]
+			if len(p.Plan.Preconditions) > 0 {
+				p.Plan.Preconditions[len(p.Plan.Preconditions)-1].(map[string]any)["actionId"] = action["id"]
+			}
+		}
+		p.Plan.Actions = append(p.Plan.Actions, action)
+		p.Targets = append(p.Targets, t)
+	}
+	p.Draft.Refresh()
+	p.Plan.TargetCatalogRevision = p.Draft.CatalogRevision()
+	p.Plan.TargetLocalRevision = p.Draft.Local.Revision
+	return p, s.validateGitPlan(p)
+}
+func argParent(args map[string]any, key string) *string {
+	if value, ok := args[key].(string); ok && value != "" {
+		return &value
+	}
+	return nil
+}
+func (s *Store) GitPrepare(ctx context.Context, c Change, persist bool) (GitPlan, error) {
+	var result GitPlan
+	e := s.locked(ctx, persist, func(root *os.Root) error {
+		view, e := s.load(root, true)
+		if e != nil {
+			return e
+		}
+		if e = s.guardSync(root); e != nil {
+			return e
+		}
+		if e = s.guardFileOperations(root); e != nil {
+			return e
+		}
+		plans, e := s.gitPlans(root)
+		if e != nil {
+			return e
+		}
+		for _, p := range plans {
+			if p.RequestID == c.RequestID {
+				if p.Digest != c.RequestDigest {
+					return domain.Fail("REQUEST_ID_REUSED", "This Git request ID has another body.")
+				}
+				result = p
+				return nil
+			}
+		}
+		result, e = s.makeGitPlan(ctx, view, c, nil)
+		if e != nil {
+			return e
+		}
+		if persist {
+			if e = directory(root, "git-plans"); e != nil {
+				return e
+			}
+			raw, _ := domain.Encode(result)
+			return atomic(root, "git-plans/"+result.Plan.ID+".json", raw)
+		}
+		return nil
+	})
+	return result, e
+}
+func (s *Store) GitPlans(ctx context.Context) ([]GitPlan, error) {
+	var result []GitPlan
+	e := s.locked(ctx, false, func(root *os.Root) error {
+		var e error
+		result, e = s.gitPlans(root)
+		if e != nil {
+			return e
+		}
+		batches, e := s.gitBatches(root)
+		if e != nil {
+			return e
+		}
+		for i := range result {
+			for _, b := range batches {
+				if b.Plan.Plan.ID != result[i].Plan.ID {
+					continue
+				}
+				state := map[string]string{"succeeded": "applied", "partially-succeeded": "partially-applied", "failed": "failed", "cancelled": "cancelled", "interrupted": "interrupted"}[b.State]
+				if state != "" {
+					result[i].Plan.State = state
+				}
+			}
+		}
+		return nil
+	})
+	return result, e
+}
+func (s *Store) GitPlan(ctx context.Context, id string) (*GitPlan, error) {
+	plans, e := s.GitPlans(ctx)
+	if e != nil {
+		return nil, e
+	}
+	for _, p := range plans {
+		if p.Plan.ID == id {
+			return &p, nil
+		}
+	}
+	return nil, nil
+}
+func gitFingerprint(p GitPlan) string {
+	p = domain.Clone(p)
+	p.Plan.CreatedAt = ""
+	for i := range p.Targets {
+		p.Targets[i].Status.ObservedAt = ""
+		p.Targets[i].Status.FetchedAt = nil
+		p.Targets[i].Status.State = "unavailable"
+	}
+	return domain.Hash(p)
+}
+func (s *Store) GitApply(ctx context.Context, p GitPlan, requestID, digest string) (GitBatch, error) {
+	var batch GitBatch
+	e := s.locked(ctx, true, func(root *os.Root) error {
+		view, e := s.load(root, true)
+		if e != nil {
+			return e
+		}
+		if e = s.guardSync(root); e != nil {
+			return e
+		}
+		if e = s.guardFileOperations(root); e != nil {
+			return e
+		}
+		batches, e := s.gitBatches(root)
+		if e != nil {
+			return e
+		}
+		for _, b := range batches {
+			if b.RequestID == requestID {
+				if b.Digest != digest {
+					return domain.Fail("REQUEST_ID_REUSED", "This execution ID has another body.")
+				}
+				batch = b
+				return nil
+			}
+			if b.Plan.Plan.ID == p.Plan.ID {
+				batch = b
+				return nil
+			}
+		}
+		if p.Plan.DeviceID != view.Snapshot.Local.DeviceID {
+			return domain.Fail("PLAN_DEVICE_MISMATCH", "This plan belongs to another device.")
+		}
+		if p.Plan.State != "ready" {
+			return domain.Fail("PLAN_BLOCKED", "This Git plan cannot execute.")
+		}
+		if p.Plan.CatalogRevision != view.Snapshot.CatalogRevision() || p.Plan.LocalRevision != view.Snapshot.Local.Revision {
+			return domain.Fail("PLAN_STALE", "Workspace settings changed after Git planning.")
+		}
+		fresh, e := s.makeGitPlan(ctx, view, Change{Command: p.Command, WorkspaceID: p.Plan.WorkspaceID, Arguments: p.Arguments, RequestID: p.RequestID, RequestDigest: p.Digest}, &p)
+		if e != nil {
+			return e
+		}
+		if gitFingerprint(fresh) != gitFingerprint(p) {
+			return domain.Fail("PLAN_STALE", "Git observations or the saved plan changed. Review a fresh plan.")
+		}
+		for _, b := range batches {
+			if b.State != "running" && b.State != "interrupted" {
+				continue
+			}
+			for _, a := range b.Plan.Targets {
+				for _, t := range p.Targets {
+					if a.Repository.ID == t.Repository.ID || (b.Plan.Root == p.Root && a.Path == t.Path) {
+						return domain.Fail("STATE_LOCKED", "A selected repository already has running or interrupted Git work.")
+					}
+				}
+			}
+		}
+		batch = GitBatch{Format: "warigari.git-batch", Version: 1, ID: domain.ID("op"), DeviceID: p.Plan.DeviceID, Plan: p, RequestID: requestID, Digest: digest, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano), Items: []GitItem{}}
+		for _, t := range p.Targets {
+			batch.Items = append(batch.Items, GitItem{EntityID: t.Repository.ID, State: "pending"})
+		}
+		return s.saveGit(root, batch)
+	})
+	if e != nil || batch.ID == "" || batch.State != "running" {
+		return batch, e
+	}
+	return s.runGitBatch(ctx, batch)
+}
+
+var gitOperationPattern = regexp.MustCompile(`^op_[0-9a-f-]{36}$`)
+
+func (s *Store) batchLock(id string) *flock.Flock {
+	return flock.New(filepath.Join(s.Directory, "git-operations", id+".lock"), flock.SetPermissions(0600))
+}
+func (s *Store) readGitBatch(root *os.Root, id string) (GitBatch, error) {
+	batches, e := s.gitBatches(root)
+	if e != nil {
+		return GitBatch{}, e
+	}
+	for _, b := range batches {
+		if b.ID == id {
+			return b, nil
+		}
+	}
+	return GitBatch{}, domain.Fail("RESOURCE_NOT_FOUND", "The Git operation was not found.")
+}
+func (s *Store) updateGit(ctx context.Context, id string, f func(*GitBatch) error) (GitBatch, error) {
+	var b GitBatch
+	e := s.locked(ctx, true, func(root *os.Root) error {
+		var e error
+		b, e = s.readGitBatch(root, id)
+		if e != nil {
+			return e
+		}
+		if e = f(&b); e != nil {
+			return e
+		}
+		return s.saveGit(root, b)
+	})
+	return b, e
+}
+func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
+	lock := s.batchLock(b.ID)
+	ok, e := lock.TryLock()
+	if e != nil || !ok {
+		return b, domain.Fail("STATE_LOCKED", "This Git operation is already being executed.")
+	}
+	defer lock.Close()
+	// Running evidence after a lost process is never automatically replayed.
+	for _, item := range b.Items {
+		if item.State == "running" {
+			return b, domain.Fail("INTERRUPTED", "Inspect this interrupted Git operation; retry selected items explicitly.")
+		}
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	finished := make(chan struct{})
+	defer close(finished)
+	go func() {
+		timer := time.NewTicker(100 * time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-finished:
+				return
+			case <-workCtx.Done():
+				return
+			case <-timer.C:
+				var stop bool
+				e := s.locked(workCtx, false, func(root *os.Root) error { fresh, e := s.readGitBatch(root, b.ID); stop = fresh.Cancel; return e })
+				if e != nil || stop {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	concurrency := 4
+	if v, ok := b.Plan.Arguments["concurrency"].(float64); ok {
+		concurrency = int(v)
+	}
+	if v, ok := b.Plan.Arguments["concurrency"].(int); ok {
+		concurrency = v
+	}
+	if concurrency < 1 || concurrency > 16 {
+		concurrency = 4
+	}
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for worker := 0; worker < concurrency; worker++ {
+		workers.Go(func() {
+			for i := range jobs {
+				if workCtx.Err() != nil {
+					_, _ = s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
+						v.Items[i].State = "cancelled"
+						v.Items[i].Error = gitProblem(domain.Fail("CANCELLED", "This selected item did not run."))
+						return nil
+					})
+					continue
+				}
+				_, e := s.updateGit(workCtx, b.ID, func(v *GitBatch) error { v.Items[i].State = "running"; return nil })
+				if e != nil {
+					cancel()
+					continue
+				}
+				item := s.runGitItem(workCtx, b, i)
+				_, e = s.updateGit(context.Background(), b.ID, func(v *GitBatch) error { v.Items[i] = item; return nil })
+				if e != nil {
+					cancel()
+				}
+			}
+		})
+	}
+	for i, item := range b.Items {
+		if item.State == "pending" {
+			jobs <- i
+		}
+	}
+	close(jobs)
+	workers.Wait()
+	return s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
+		success, failed, cancelled := 0, 0, 0
+		for _, item := range v.Items {
+			switch item.State {
+			case "succeeded":
+				success++
+			case "cancelled":
+				cancelled++
+			default:
+				failed++
+			}
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		v.Finished = &now
+		v.State = "succeeded"
+		if cancelled > 0 {
+			v.State = "cancelled"
+		}
+		if failed > 0 {
+			v.State = "failed"
+		}
+		if success > 0 && success < len(v.Items) {
+			v.State = "partially-succeeded"
+		}
+		return nil
+	})
+}
+func (s *Store) runGitItem(ctx context.Context, b GitBatch, i int) GitItem {
+	t := b.Plan.Targets[i]
+	item := GitItem{EntityID: t.Repository.ID, State: "failed"}
+	fail := func(e error) GitItem {
+		item.Error = gitProblem(e)
+		if item.Error.Code == "CANCELLED" {
+			item.State = "cancelled"
+		}
+		return item
+	}
+	if t.Error != nil {
+		item.Error = t.Error
+		return item
+	}
+	root, e := os.OpenRoot(b.Plan.Root)
+	if e != nil {
+		return fail(e)
+	}
+	defer root.Close()
+	id, e := fileops.ID(root, ".")
+	if e != nil || id != b.Plan.RootIdentity {
+		return fail(domain.Fail("PLAN_STALE", "The workspace root identity changed."))
+	}
+	if b.Plan.Command == "repo.clone" {
+		return s.cloneGitItem(ctx, root, b, i)
+	}
+	before, e := s.gitSafe(ctx, root, t)
+	if e != nil {
+		return fail(e)
+	}
+	if before.Head != t.Status.Head || domain.Hash(before.Branch) != domain.Hash(t.Status.Branch) || domain.Hash(before.Upstream) != domain.Hash(t.Status.Upstream) {
+		return fail(domain.Fail("PLAN_STALE", "HEAD or upstream changed before this selected item ran."))
+	}
+	st, e := s.gitClient().Work(ctx, filepath.Join(root.Name(), filepath.FromSlash(t.Path)), strings.TrimPrefix(b.Plan.Command, "repo."), before)
+	item.Status = &st
+	if e != nil {
+		return fail(e)
+	}
+	item.State = "succeeded"
+	if e = s.saveGitStatus(context.Background(), st, t.Identity); e != nil {
+		return fail(e)
+	}
+	return item
+}
+func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, index int) GitItem {
+	t := b.Plan.Targets[index]
+	item := GitItem{EntityID: t.Repository.ID, State: "failed"}
+	fail := func(e error) GitItem {
+		item.Error = gitProblem(e)
+		if item.Error.Code == "CANCELLED" {
+			item.State = "cancelled"
+		}
+		return item
+	}
+	parent := ".warigari/clones/" + b.ID
+	if e := s.internalDirectory(root, parent); e != nil {
+		return fail(e)
+	}
+	stage := parent + "/" + t.Repository.ID
+	if e := root.Mkdir(filepath.FromSlash(stage), 0700); e != nil {
+		return fail(e)
+	}
+	identity, e := fileops.ID(root, stage)
+	if e != nil {
+		return fail(e)
+	}
+	item.StageIdentity = identity
+	if _, e = s.updateGit(ctx, b.ID, func(v *GitBatch) error { v.Items[index].StageIdentity = identity; return nil }); e != nil {
+		return fail(e)
+	}
+	target := t.Repository.GitHub
+	url := "https://github.com/" + target.Owner + "/" + target.Name + ".git"
+	if argString(b.Plan.Arguments, "transport") == "ssh" {
+		url = "git@github.com:" + target.Owner + "/" + target.Name + ".git"
+	}
+	if _, e = s.gitClient().Git(ctx, filepath.Join(root.Name(), filepath.FromSlash(stage)), "clone", "--no-hardlinks", "--no-local", "--no-recurse-submodules", "--template=", "--", url, "."); e != nil {
+		return fail(e)
+	}
+	observed, e := discovery.Observe(ctx, root, stage)
+	if e != nil || observed.Kind != "repository" || domain.Hash(observed.GitHub) != domain.Hash(target) {
+		return fail(domain.Fail("BINDING_AMBIGUOUS", "The staged clone identity could not be verified; it was preserved in reserved storage."))
+	}
+	e = s.locked(ctx, true, func(data *os.Root) error {
+		view, e := s.load(data, true)
+		if e != nil {
+			return e
+		}
+		w, local := view.Snapshot.Find(b.Plan.Plan.WorkspaceID)
+		if w == nil || local == nil || local.Root != b.Plan.Root {
+			return domain.Fail("PLAN_STALE", "Workspace settings changed during clone.")
+		}
+		if view.Snapshot.CatalogRevision() != b.Plan.Plan.CatalogRevision && editRepo(w, t.Repository.ID) == nil { // Another item in this same batch may already have committed.
+			known := false
+			for _, r := range w.Repositories {
+				for _, expected := range b.Plan.Targets {
+					if r.ID == expected.Repository.ID {
+						known = true
+					}
+				}
+			}
+			if !known {
+				return domain.Fail("PLAN_STALE", "Catalog changed during clone.")
+			}
+		}
+		if binding(local, t.Repository.ID) != nil {
+			return domain.Fail("PATH_CONFLICT", "A binding appeared during cloning.")
+		}
+		if editRepo(w, t.Repository.ID) == nil {
+			w.Repositories = append(w.Repositories, t.Repository)
+		}
+		if e = s.Validator.CheckTyped("catalog", view.Snapshot.Catalog, nil); e != nil {
+			return e
+		}
+		parentID, e := fileops.ID(root, path.Dir(t.Path))
+		if e != nil || parentID != t.ParentIdentity {
+			return domain.Fail("PLAN_STALE", "The clone parent directory changed.")
+		}
+		sourceParent, e := fileops.ID(root, path.Dir(stage))
+		if e != nil {
+			return e
+		}
+		if e = fileops.Move(root, stage, t.Path, identity, map[string]string{path.Dir(stage): sourceParent, path.Dir(t.Path): parentID}); e != nil {
+			return e
+		}
+		// The durable staged identity also proves a rename whose metadata publication was interrupted.
+		return s.bindCloned(data, view, b, t, identity)
+	})
+	if e != nil {
+		return fail(e)
+	}
+	item.Published = true
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	st, _ := s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(t.Path)), t.Repository.ID, &now)
+	item.Status = &st
+	item.State = "succeeded"
+	if e = s.saveGitStatus(context.Background(), st, identity); e != nil {
+		return fail(e)
+	}
+	return item
+}
+func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, identity string) error {
+	target := domain.Clone(view.Snapshot)
+	w, local := target.Find(b.Plan.Plan.WorkspaceID)
+	if w == nil || local == nil || local.Root != b.Plan.Root {
+		return domain.Fail("PLAN_STALE", "Clone metadata root changed.")
+	}
+	if editRepo(w, t.Repository.ID) == nil {
+		w.Repositories = append(w.Repositories, t.Repository)
+	}
+	if old := binding(local, t.Repository.ID); old != nil {
+		if old.ActualPath == t.Path && old.DirectoryIdentity != nil && *old.DirectoryIdentity == domain.Digest([]byte(identity)) {
+			return nil
+		}
+		return domain.Fail("BINDING_AMBIGUOUS", "Another clone binding exists.")
+	}
+	revision := target.CatalogRevision()
+	oldRevision := local.TargetRevision
+	for i := range local.Bindings {
+		if local.Bindings[i].AppliedRevision != nil && oldRevision != nil && *local.Bindings[i].AppliedRevision == *oldRevision {
+			local.Bindings[i].AppliedRevision = &revision
+		}
+	}
+	hash := domain.Digest([]byte(identity))
+	local.Bindings = append(local.Bindings, domain.Binding{EntityID: t.Repository.ID, Kind: "repository", ActualPath: t.Path, DirectoryIdentity: &hash, AppliedRevision: &revision})
+	local.TargetRevision = &revision
+	target.Refresh()
+	return s.commit(data, view, target)
+}
+
+type gitCache struct {
+	Format   string           `json:"format"`
+	Version  int              `json:"schemaVersion"`
+	Identity string           `json:"identity"`
+	Status   gitclient.Status `json:"status"`
+}
+
+func (s *Store) saveGitStatus(ctx context.Context, status gitclient.Status, identities ...string) error {
+	identity := ""
+	if len(identities) > 0 {
+		identity = identities[0]
+	}
+	return s.locked(ctx, true, func(root *os.Root) error {
+		if e := directory(root, "git-status"); e != nil {
+			return e
+		}
+		raw, _ := domain.Encode(gitCache{"warigari.git-cache", 1, identity, status})
+		if e := s.checkDocument("git-cache", raw); e != nil {
+			return e
+		}
+		return atomic(root, "git-status/"+status.RepositoryID+".json", raw)
+	})
+}
+func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, all, cached bool) (map[string]any, error) {
+	view, e := s.Load(ctx)
+	if e != nil {
+		return nil, e
+	}
+	w, local := view.Snapshot.Find(workspace)
+	if w == nil || local == nil {
+		return nil, domain.Fail("RESOURCE_NOT_FOUND", "Select an explicit configured workspace.")
+	}
+	if all || len(ids) == 0 {
+		for _, r := range w.Repositories {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) > 128 {
+		return nil, domain.Fail("INVALID_ARGUMENT", "Select at most 128 repositories.")
+	}
+	rows := []gitclient.Status{}
+	root, e := os.OpenRoot(local.Root)
+	if e != nil {
+		return nil, e
+	}
+	defer root.Close()
+	incoming, outgoing, known := 0, 0, 0
+	for _, id := range ids {
+		repository := editRepo(w, id)
+		if repository == nil {
+			return nil, domain.Fail("RESOURCE_NOT_FOUND", "A selected repository is outside this workspace.")
+		}
+		b := binding(local, id)
+		st := gitclient.Unknown(id, domain.Fail("BINDING_AMBIGUOUS", "A verified local binding is required."))
+		if b != nil && b.DirectoryIdentity != nil && !b.Orphaned {
+			identity, err := fileops.ID(root, b.ActualPath)
+			if err == nil && *b.DirectoryIdentity == domain.Digest([]byte(identity)) {
+				var previous *gitclient.Status
+				err = s.locked(ctx, false, func(data *os.Root) error {
+					raw, e := read(data, "git-status/"+id+".json")
+					if errors.Is(e, os.ErrNotExist) {
+						return nil
+					}
+					if e != nil {
+						return e
+					}
+					if e = s.checkDocument("git-cache", raw); e != nil {
+						return e
+					}
+					var c gitCache
+					_ = json.Unmarshal(raw, &c)
+					if c.Status.RepositoryID != id {
+						return domain.Fail("SCHEMA_INVALID", "Cached repository ID mismatches its file.")
+					}
+					if c.Identity == identity {
+						previous = &c.Status
+					}
+					return nil
+				})
+				if err != nil {
+					return nil, err
+				}
+				if cached {
+					if previous != nil {
+						st = *previous
+						st.State = "stale"
+					}
+				} else {
+					t := GitTarget{Repository: *repository, Path: b.ActualPath, Identity: identity}
+					st, err = s.gitSafe(ctx, root, t)
+					if err != nil && st.RepositoryID == "" {
+						st = gitclient.Unknown(id, err)
+					}
+					if err == nil && previous != nil && previous.FetchedAt != nil {
+						st, err = s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(b.ActualPath)), id, previous.FetchedAt)
+					}
+					if err != nil && previous != nil && st.State == "unavailable" && st.Branch == nil {
+						st = *previous
+						st.State = "stale"
+						st.Error = gitProblem(err)
+					}
+					if e = s.saveGitStatus(ctx, st, identity); e != nil {
+						return nil, e
+					}
+				}
+			}
+		}
+		rows = append(rows, st)
+		if st.Incoming != nil && st.Outgoing != nil {
+			incoming += *st.Incoming
+			outgoing += *st.Outgoing
+			known++
+		}
+	}
+	return map[string]any{"workspaceId": workspace, "repositories": rows, "totals": map[string]any{"repositoryCount": len(rows), "knownCount": known, "unknownCount": len(rows) - known, "incomingKnown": incoming, "outgoingKnown": outgoing}}, nil
+}
+func (s *Store) GitOperations(ctx context.Context, id, action string) ([]GitBatch, error) {
+	result := []GitBatch{}
+	e := s.locked(ctx, action != "list" && action != "show", func(root *os.Root) error {
+		batches, e := s.gitBatches(root)
+		if e != nil {
+			return e
+		}
+		for _, b := range batches {
+			if id != "" && b.ID != id {
+				continue
+			}
+			if action == "list" || action == "show" {
+				lock := s.batchLock(b.ID)
+				ok, lockErr := lock.TryLock()
+				if lockErr != nil {
+					return lockErr
+				}
+				if ok {
+					if e = s.reconcileClone(root, &b); e != nil {
+						_ = lock.Close()
+						return e
+					}
+					allDone := true
+					for _, item := range b.Items {
+						allDone = allDone && item.State == "succeeded"
+					}
+					if allDone {
+						b.State = "succeeded"
+						if b.Finished == nil {
+							now := time.Now().UTC().Format(time.RFC3339Nano)
+							b.Finished = &now
+						}
+					}
+					if e = s.saveGit(root, b); e != nil {
+						_ = lock.Close()
+						return e
+					}
+					_ = lock.Close()
+				}
+			}
+			if action == "cancel" {
+				b.Cancel = true
+				lock := s.batchLock(b.ID)
+				ok, e := lock.TryLock()
+				if e != nil {
+					return e
+				}
+				if ok {
+					for i := range b.Items {
+						if b.Items[i].State == "running" || b.Items[i].State == "pending" {
+							b.Items[i].State = "interrupted"
+							b.Items[i].Error = gitProblem(domain.Fail("INTERRUPTED", "The process ended with an uncertain outcome. Inspect before retrying."))
+						}
+					}
+					b.State = "cancelled"
+					now := time.Now().UTC().Format(time.RFC3339Nano)
+					b.Finished = &now
+					_ = lock.Close()
+				}
+				if e = s.reconcileClone(root, &b); e != nil {
+					return e
+				}
+				if e = s.saveGit(root, b); e != nil {
+					return e
+				}
+			}
+			if b.State == "running" {
+				lock := s.batchLock(b.ID)
+				ok, _ := lock.TryLock()
+				if ok {
+					b.State = "interrupted"
+					_ = lock.Close()
+				}
+			}
+			result = append(result, b)
+		}
+		return nil
+	})
+	return result, e
+}
+func (s *Store) reconcileClone(data *os.Root, b *GitBatch) error {
+	if b.Plan.Command != "repo.clone" {
+		return nil
+	}
+	needsReconciliation := false
+	for _, item := range b.Items {
+		needsReconciliation = needsReconciliation || (item.StageIdentity != "" && !item.Published)
+	}
+	if !needsReconciliation {
+		return nil
+	}
+	root, e := os.OpenRoot(b.Plan.Root)
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	rootID, e := fileops.ID(root, ".")
+	if e != nil || rootID != b.Plan.RootIdentity {
+		return domain.Fail("PLAN_STALE", "The original clone workspace root is unavailable.")
+	}
+	for i, item := range b.Items {
+		if item.StageIdentity == "" || item.Published {
+			continue
+		}
+		t := b.Plan.Targets[i]
+		actual, e := fileops.ID(root, t.Path)
+		if e != nil {
+			continue
+		}
+		stageID, stageErr := fileops.ID(root, ".warigari/clones/"+b.ID+"/"+t.Repository.ID)
+		if stageErr == nil && stageID == item.StageIdentity {
+			continue
+		}
+		if actual != item.StageIdentity {
+			return domain.Fail("PATH_CONFLICT", "The clone destination is occupied by another directory; staged data was preserved.")
+		}
+		observed, e := discovery.Observe(context.Background(), root, t.Path)
+		if e != nil || domain.Hash(observed.GitHub) != domain.Hash(t.Repository.GitHub) {
+			return domain.Fail("BINDING_AMBIGUOUS", "The interrupted published clone cannot be verified.")
+		}
+		view, e := s.loadBase(data, true)
+		if e != nil {
+			return e
+		}
+		if e = s.bindCloned(data, view, *b, t, actual); e != nil {
+			return e
+		}
+		b.Items[i].Published = true
+		b.Items[i].State = "succeeded"
+		b.Items[i].Error = nil
+	}
+	return nil
+}
+func (s *Store) GitRetry(ctx context.Context, id string, ids []string, request, digest string, persist bool) (GitPlan, error) {
+	batches, e := s.GitOperations(ctx, id, "show")
+	if e != nil {
+		return GitPlan{}, e
+	}
+	if len(batches) != 1 {
+		return GitPlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The Git operation was not found.")
+	}
+	b := batches[0]
+	if b.State == "running" || b.State == "interrupted" {
+		return GitPlan{}, domain.Fail("STATE_LOCKED", "Stop the original operation before planning an explicit retry.")
+	}
+	if len(ids) == 0 {
+		return GitPlan{}, domain.Fail("INVALID_ARGUMENT", "Select failed, cancelled, or interrupted repository IDs explicitly.")
+	}
+	for _, id := range ids {
+		allowed := false
+		for _, item := range b.Items {
+			if item.EntityID == id && item.State != "succeeded" {
+				allowed = true
+			}
+		}
+		if !allowed {
+			return GitPlan{}, domain.Fail("INVALID_ARGUMENT", "Retry cannot include successful or unselected items.")
+		}
+	}
+	args := map[string]any{"repositoryIds": ids}
+	if len(b.Items) == 1 && b.Plan.Arguments["github"] != nil {
+		args = domain.Clone(b.Plan.Arguments)
+	}
+	if args["github"] != nil {
+		var result GitPlan
+		e := s.locked(ctx, persist, func(root *os.Root) error {
+			if e := s.guardOperations(root); e != nil {
+				return e
+			}
+			plans, e := s.gitPlans(root)
+			if e != nil {
+				return e
+			}
+			for _, p := range plans {
+				if p.RequestID == request {
+					if p.Digest != digest {
+						return domain.Fail("REQUEST_ID_REUSED", "This retry ID has another body.")
+					}
+					result = p
+					return nil
+				}
+			}
+			view, e := s.load(root, true)
+			if e != nil {
+				return e
+			}
+			seed := domain.Clone(b.Plan)
+			seed.Plan.ID = domain.ID("plan")
+			seed.Plan.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			result, e = s.makeGitPlan(ctx, view, Change{Command: b.Plan.Command, WorkspaceID: b.Plan.Plan.WorkspaceID, RequestID: request, RequestDigest: digest, Arguments: args}, &seed)
+			if e != nil {
+				return e
+			}
+			if persist {
+				raw, _ := domain.Encode(result)
+				return atomic(root, "git-plans/"+result.Plan.ID+".json", raw)
+			}
+			return nil
+		})
+		return result, e
+	}
+	return s.GitPrepare(ctx, Change{Command: b.Plan.Command, WorkspaceID: b.Plan.Plan.WorkspaceID, RequestID: request, RequestDigest: digest, Arguments: args}, persist)
+}
+func (s *Store) GitCancelPlan(ctx context.Context, id string) error {
+	return s.locked(ctx, true, func(root *os.Root) error {
+		plans, e := s.gitPlans(root)
+		if e != nil {
+			return e
+		}
+		batches, e := s.gitBatches(root)
+		if e != nil {
+			return e
+		}
+		for _, b := range batches {
+			if b.Plan.Plan.ID == id {
+				return domain.Fail("PLAN_BLOCKED", "This plan has execution evidence; stop the operation instead.")
+			}
+		}
+		for _, p := range plans {
+			if p.Plan.ID == id {
+				p.Plan.State = "cancelled"
+				raw, _ := domain.Encode(p)
+				return atomic(root, "git-plans/"+id+".json", raw)
+			}
+		}
+		return domain.Fail("RESOURCE_NOT_FOUND", "Git plan not found.")
+	})
+}

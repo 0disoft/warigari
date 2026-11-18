@@ -1,0 +1,74 @@
+name: Runtime and contracts
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          [
+            ubuntu-latest,
+            ubuntu-24.04-arm,
+            windows-latest,
+            windows-11-arm,
+            macos-15-intel,
+            macos-latest
+          ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: 1.27.4
+          cache: true
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          version: 12.21.0
+          install: false
+      - name: Verify runner architecture
+        env:
+          EXPECTED_ARCHITECTURE: ${{ runner.arch }}
+        run: node -e "const arch = { X64:'x64', ARM64:'arm64' }[process.env.EXPECTED_ARCHITECTURE]; require('node:assert/strict').equal(process.arch, arch); console.log(process.platform, process.arch, process.version)"
+      - run: bun install --frozen-lockfile
+      - run: bun run build:all
+      - run: bun run pack:local
+      - run: bun run test:packages
+      - run: bun run check
+      - run: bun run test
+      - run: go run ./scripts/release
+      - name: Race detection
+        if: matrix.os == 'ubuntu-latest'
+        run: go test -race ./...
+      - name: Install browser
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest' || matrix.os == 'macos-latest'
+        run: bunx playwright install --with-deps chromium
+      - name: Browser integration
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest' || matrix.os == 'macos-latest'
+        run: bun run test:e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: phase-10-evidence-${{ matrix.os }}
+          path: |
+            dist/package-smoke.json
+            dist/automation-smoke.json
+            dist/release/*/SHA256SUMS
+            dist/release/*/index.json
+            test-results/phase-*-*.png
+          if-no-files-found: ignore

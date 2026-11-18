@@ -1,0 +1,38 @@
+{
+  "format": "warigari.operation",
+  "schemaVersion": 1,
+  "id": "op_00000000-0000-4000-8000-000000000001",
+  "planId": "plan_00000000-0000-4000-8000-000000000001",
+  "deviceId": "device_00000000-0000-4000-8000-000000000002",
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "state": "interrupted",
+  "startedAt": "2026-11-17T00:00:00Z",
+  "finishedAt": "2026-11-17T00:00:03Z",
+  "selectedEntityIds": [
+    "repo_00000000-0000-4000-8000-000000000001"
+  ],
+  "entries": [
+    {
+      "sequence": 1,
+      "actionId": "act_1",
+      "state": "intent",
+      "observedAt": "2026-11-17T00:00:01Z"
+    },
+    {
+      "sequence": 1,
+      "actionId": "act_1",
+      "state": "interrupted",
+      "observedAt": "2026-11-17T00:00:03Z",
+      "error": {
+        "code": "INTERRUPTED",
+        "message": "Reconciliation is required before resuming."
+      }
+    }
+  ],
+  "errors": [
+    {
+      "code": "INTERRUPTED",
+      "message": "The operation was interrupted."
+    }
+  ]
+}

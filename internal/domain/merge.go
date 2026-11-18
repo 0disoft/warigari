@@ -1,0 +1,198 @@
+package domain
+
+import (
+	"encoding/json"
+	"sort"
+	"strings"
+)
+
+type MergeConflict struct {
+	ID       string   `json:"id"`
+	Code     string   `json:"code"`
+	EntityID string   `json:"entityId"`
+	Field    string   `json:"field"`
+	Base     any      `json:"base"`
+	Local    any      `json:"local"`
+	Remote   any      `json:"remote"`
+	Choices  []string `json:"choices"`
+}
+
+func StableID(prefix string, value any) string {
+	h := strings.TrimPrefix(Hash(value), "sha256:")[:32]
+	return prefix + "_" + h[:8] + "-" + h[8:12] + "-4" + h[13:16] + "-8" + h[17:20] + "-" + h[20:]
+}
+func EmptyCatalog() Catalog {
+	return Catalog{Format: "warigari.catalog", Version: 1, Workspaces: []Workspace{}}
+}
+func flatten(c Catalog) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, w := range c.Workspaces {
+		out[w.ID] = map[string]any{"kind": "workspace", "name": w.Name, "scan": w.Scan}
+		for _, v := range w.Categories {
+			out[v.ID] = map[string]any{"kind": "category", "workspaceId": w.ID, "name": v.Name, "parentId": v.ParentID}
+		}
+		for _, v := range w.Repositories {
+			out[v.ID] = map[string]any{"kind": "repository", "workspaceId": w.ID, "directoryName": v.DirectoryName, "categoryId": v.CategoryID, "github": v.GitHub}
+		}
+	}
+	raw, _ := json.Marshal(out)
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+func unflatten(entries map[string]map[string]any) Catalog {
+	c := EmptyCatalog()
+	ids := []string{}
+	for id := range entries {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		v := entries[id]
+		if v["kind"] != "workspace" {
+			continue
+		}
+		w := Workspace{ID: id, Name: v["name"].(string), Categories: []Category{}, Repositories: []Repository{}}
+		raw, _ := json.Marshal(v["scan"])
+		_ = json.Unmarshal(raw, &w.Scan)
+		c.Workspaces = append(c.Workspaces, w)
+	}
+	for _, id := range ids {
+		v := entries[id]
+		if v["kind"] == "workspace" {
+			continue
+		}
+		for i := range c.Workspaces {
+			w := &c.Workspaces[i]
+			if w.ID != v["workspaceId"] {
+				continue
+			}
+			raw, _ := json.Marshal(v)
+			if v["kind"] == "category" {
+				var e Category
+				_ = json.Unmarshal(raw, &e)
+				e.ID = id
+				w.Categories = append(w.Categories, e)
+			} else {
+				var e Repository
+				_ = json.Unmarshal(raw, &e)
+				e.ID = id
+				w.Repositories = append(w.Repositories, e)
+			}
+		}
+	}
+	return c.Canonical()
+}
+
+// MergeCatalog compares portable fields, never JSON text or filesystem paths.
+func MergeCatalog(base, local, remote Catalog, decisions map[string]string, v *Validator) (Catalog, []MergeConflict, error) {
+	b, l, r := flatten(base), flatten(local), flatten(remote)
+	keys := map[string]bool{}
+	for id := range b {
+		keys[id] = true
+	}
+	for id := range l {
+		keys[id] = true
+	}
+	for id := range r {
+		keys[id] = true
+	}
+	ids := []string{}
+	for id := range keys {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := map[string]map[string]any{}
+	conflicts := []MergeConflict{}
+	used := map[string]bool{}
+	choose := func(id, field, code string, bv, lv, rv any) any {
+		conflictID := StableID("conflict", []any{id, field, bv, lv, rv})
+		choice, ok := decisions[conflictID]
+		if ok {
+			used[conflictID] = true
+			if choice == "keep-local" {
+				return lv
+			}
+			if choice == "use-remote" {
+				return rv
+			}
+		}
+		conflicts = append(conflicts, MergeConflict{conflictID, code, id, field, bv, lv, rv, []string{"keep-local", "use-remote"}})
+		return lv
+	}
+	for _, id := range ids {
+		bv, bok := b[id]
+		lv, lok := l[id]
+		rv, rok := r[id]
+		var value any
+		if Hash(lv) == Hash(rv) {
+			value = lv
+		} else if bok && Hash(lv) == Hash(bv) {
+			value = rv
+		} else if bok && Hash(rv) == Hash(bv) {
+			value = lv
+		} else if !bok && !lok {
+			value = rv
+		} else if !bok && !rok {
+			value = lv
+		} else if !lok || !rok {
+			value = choose(id, "entity", "DELETE_MODIFY_CONFLICT", bv, lv, rv)
+		} else {
+			fields := map[string]bool{}
+			for k := range lv {
+				fields[k] = true
+			}
+			for k := range rv {
+				fields[k] = true
+			}
+			names := []string{}
+			for k := range fields {
+				names = append(names, k)
+			}
+			sort.Strings(names)
+			merged := map[string]any{}
+			for _, field := range names {
+				a, lb, rb := bv[field], lv[field], rv[field]
+				if Hash(lb) == Hash(rb) {
+					merged[field] = lb
+				} else if bok && Hash(lb) == Hash(a) {
+					merged[field] = rb
+				} else if bok && Hash(rb) == Hash(a) {
+					merged[field] = lb
+				} else {
+					merged[field] = choose(id, field, "CATALOG_CONFLICT", a, lb, rb)
+				}
+			}
+			value = merged
+		}
+		if m, ok := value.(map[string]any); ok && m != nil {
+			out[id] = m
+		}
+	}
+	// Retain invalid ownership edges as an explicit structural conflict, not a dropped entity.
+	orphan := false
+	for _, e := range out {
+		if e["kind"] != "workspace" {
+			id, _ := e["workspaceId"].(string)
+			if out[id] == nil || out[id]["kind"] != "workspace" {
+				orphan = true
+			}
+		}
+	}
+	target := unflatten(out)
+	if orphan || v.CheckTyped("catalog", target, nil) != nil {
+		value := choose("", "catalog", "CATALOG_CONFLICT", base, local, remote)
+		raw, _ := json.Marshal(value)
+		if json.Unmarshal(raw, &target) != nil {
+			return target, conflicts, Fail("CATALOG_INVALID", "A structural conflict did not produce a catalog.")
+		}
+		if err := v.CheckTyped("catalog", target, nil); err != nil {
+			return target, conflicts, err
+		}
+	}
+	for id, choice := range decisions {
+		if !used[id] || (choice != "keep-local" && choice != "use-remote") {
+			return target, conflicts, Fail("INVALID_ARGUMENT", "A conflict decision is stale or is not an allowed explicit choice.")
+		}
+	}
+	return target.Canonical(), conflicts, nil
+}

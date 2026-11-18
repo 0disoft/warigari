@@ -1,0 +1,11 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "repositories": [],
+  "totals": {
+    "repositoryCount": 0,
+    "knownCount": 0,
+    "unknownCount": 0,
+    "incomingKnown": 0,
+    "outgoingKnown": 0
+  }
+}

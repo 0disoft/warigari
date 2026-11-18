@@ -1,0 +1,6 @@
+{
+  "format": "warigari.recovery-intent",
+  "schemaVersion": 1,
+  "baseDigest": null,
+  "targetDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

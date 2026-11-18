@@ -1,0 +1,98 @@
+package cli
+
+import (
+	"github.com/spf13/cobra"
+	"warigari/internal/application"
+)
+
+func addWorkspaceCommands(root *cobra.Command, app *application.Service, write func(application.Result), workspace, requestID *string, yes *bool) {
+	run := func(cmd *cobra.Command, command, mode string, arguments map[string]any, confirm bool) {
+		id := *requestID
+		if id == "" {
+			id = application.ID("req")
+		}
+		if confirm && mode == "execute" && !*yes {
+			write(application.Failure(id, "USER_SELECTION_REQUIRED", "Review with --plan or --dry-run, or explicitly confirm this metadata change with --yes."))
+			return
+		}
+		write(app.Dispatch(cmd.Context(), application.Request{APIVersion: 1, RequestID: id, Command: command, WorkspaceID: *workspace, Mode: mode, Arguments: arguments}))
+	}
+	group := &cobra.Command{Use: "workspace", Short: "Configure workspaces and their device-local roots"}
+	group.AddCommand(&cobra.Command{Use: "list", Short: "List configured workspaces without initializing storage", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "workspace.list", "execute", map[string]any{}, false) }})
+	for _, name := range []string{"create", "select", "set-root"} {
+		var path, label string
+		var plan, dry, reconcile bool
+		cmd := &cobra.Command{Use: name, Short: map[string]string{"create": "Create a workspace; the first becomes the default", "select": "Select the explicit --workspace on this device", "set-root": "Reassociate the explicit --workspace without moving project files"}[name], Args: cobra.NoArgs}
+		cmd.Flags().BoolVar(&plan, "plan", false, "Save a reviewable metadata plan without applying it")
+		cmd.Flags().BoolVar(&dry, "dry-run", false, "Preview without writing plans or initializing storage")
+		cmd.MarkFlagsMutuallyExclusive("plan", "dry-run")
+		if name != "select" {
+			cmd.Flags().StringVar(&path, "root", "", "Existing absolute directory to use as the local root")
+			_ = cmd.MarkFlagRequired("root")
+		}
+		if name == "set-root" {
+			cmd.Flags().BoolVar(&reconcile, "reconcile-bindings", false, "Verify the same bound directories at the new root without moving files")
+		}
+		if name == "create" {
+			cmd.Flags().StringVar(&label, "name", "Default", "Workspace display name")
+		}
+		cmd.Run = func(cmd *cobra.Command, _ []string) {
+			mode := "execute"
+			if plan {
+				mode = "plan"
+			}
+			if dry {
+				mode = "dry-run"
+			}
+			args := map[string]any{}
+			if name != "select" {
+				args["root"] = path
+			}
+			if name == "create" {
+				args["name"] = label
+			}
+			if name == "set-root" && reconcile {
+				args["reconcileBindings"] = true
+			}
+			run(cmd, "workspace."+name, mode, args, true)
+		}
+		group.AddCommand(cmd)
+	}
+	root.AddCommand(group)
+	plans := &cobra.Command{Use: "plan", Short: "Review and apply saved workspace plans"}
+	plans.AddCommand(&cobra.Command{Use: "list", Short: "List saved plans and their states", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "plan.list", "execute", map[string]any{}, false) }})
+	for _, name := range []string{"show", "apply", "cancel"} {
+		plans.AddCommand(&cobra.Command{Use: name + " PLAN_ID", Short: map[string]string{"show": "Review a saved plan", "apply": "Explicitly apply a ready plan after checking revisions", "cancel": "Cancel an unapplied plan"}[name], Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
+			run(cmd, "plan."+name, "execute", map[string]any{"planId": args[0]}, false)
+		}})
+	}
+	root.AddCommand(plans)
+	store := &cobra.Command{Use: "storage", Short: "Inspect and explicitly recover private metadata"}
+	for _, name := range []string{"status", "backups"} {
+		store.AddCommand(&cobra.Command{Use: name, Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "storage."+name, "execute", map[string]any{}, false) }})
+	}
+	var backup, expected string
+	var missing, dry bool
+	restore := &cobra.Command{Use: "restore", Short: "Preview or confirm restoration of a private metadata backup", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{"backupId": backup}
+		if cmd.Flags().Changed("expect-digest") {
+			args["expectedCurrentDigest"] = expected
+		}
+		if missing {
+			args["expectedCurrentDigest"] = nil
+		}
+		mode := "execute"
+		if dry {
+			mode = "dry-run"
+		}
+		run(cmd, "storage.restore", mode, args, true)
+	}}
+	restore.Flags().StringVar(&backup, "backup", "", "Snapshot backup ID from storage backups")
+	_ = restore.MarkFlagRequired("backup")
+	restore.Flags().StringVar(&expected, "expect-digest", "", "Exact currentDigest from a recovery preview")
+	restore.Flags().BoolVar(&missing, "expect-missing", false, "Confirm that the current snapshot is absent")
+	restore.MarkFlagsMutuallyExclusive("expect-digest", "expect-missing")
+	restore.Flags().BoolVar(&dry, "dry-run", false, "Inspect backup and current byte digest without restoring")
+	store.AddCommand(restore)
+	root.AddCommand(store)
+}

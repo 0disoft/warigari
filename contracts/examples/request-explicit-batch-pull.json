@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "requestId": "req_00000000-0000-4000-8000-000000000002",
+  "command": "repo.pull",
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "mode": "execute",
+  "arguments": {
+    "all": true,
+    "concurrency": 4
+  }
+}

@@ -1,0 +1,389 @@
+# CLI contract, API version 1
+
+`wrgr` and `warigari` are equivalent. Implemented through phase 10: `version`,
+`doctor`, `schema`, `ui`, `completion`, `workspace list/create/select/set-root`,
+`plan list/show/apply/cancel`, `storage status/backups/restore`, `scan`, and
+`scan register`, category/repository list/add/rename/move/edit/remove, `repo bind`,
+`workspace remove`, `plan resolve`, `operation list/show/resume/cancel`, and
+`trash list/restore`, `repo status/clone/fetch/pull/push`, `operation retry`,
+`auth status/login/select`, `github list/create`, `sync connect/create/status/upload/download`,
+`workspace attach/reconcile`, `category place`, `repo place`, `orphan remove`, and
+`request --file FILE|-`, `update-status`, and `upgrade`. The broader
+surface below includes future specifications; use `implementedCommands` from
+`version` or `schema` for capability detection. The machine-readable catalog is
+[commands.json](../../contracts/commands.json). No command accepts arbitrary
+shell text or raw Git execution arguments.
+
+## Commands
+
+| Command                                                         | Purpose                                                                  |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `workspace list/create/select/set-root/remove/attach/reconcile` | Manage workspace metadata and device roots                               |
+| `scan`                                                          | Discover existing categories/repositories without changing project files |
+| `scan register`                                                 | Plan selected discoveries for catalog/local registration                 |
+| `category list/add/rename/move/edit/remove/place`               | Manage folder-backed classifications                                     |
+| `repo list/add/rename/move/edit/status/bind/remove/place`       | Inspect/register explicit repository identities                          |
+| `repo clone/fetch/pull/push`                                    | Perform one or selected batch Git operations                             |
+| `sync connect/create/status/upload/download`                    | Configure private catalog storage and transport                          |
+| `plan list/show/resolve/apply/cancel`                           | Review and execute guarded local plans                                   |
+| `storage status/backups/restore`                                | Inspect and explicitly recover private metadata                          |
+| `operation list/show/resume/cancel/retry`                       | Inspect durable execution and per-item results                           |
+| `trash list/restore`                                            | Inspect and plan restoration of quarantined paths                        |
+| `auth status/login/select`                                      | Diagnose or delegate GitHub authentication                               |
+| `doctor`                                                        | Explain environment, paths, authentication, and installation problems    |
+| `request --file PATH`                                           | Submit one strict application request; use `-` for stdin                 |
+| `schema`                                                        | Return the command catalog and referenced output schemas                 |
+| `ui`                                                            | Start the authenticated local UI; support `--no-open`                    |
+| `upgrade`                                                       | Explicit package-manager upgrade; `--check` only inspects availability   |
+| `version`, `completion`                                         | Version/contract versions and shell completion                           |
+
+Global options: `--workspace <id>`, `--json`, `--non-interactive`, `--yes`, and
+`--request-id req_<uuid>`.
+Phase 2 read-only commands accept no positional arguments except the shell for
+`completion`. `--version` is an alias for the version query. `ui --port 0`
+chooses an available loopback port; `--host` is deliberately not supported.
+`ui --non-interactive` requires `--no-open`.
+
+The foreground UI writes exactly one `status: accepted` JSON readiness envelope
+under `--json`, with a redacted `url`, a private `launchFile` path, and the build
+version. The file holds the intentional one-time browser launch link and is
+removed on normal shutdown. Open it manually for `--no-open`. Signals after
+readiness end the process with 130 without appending another JSON envelope.
+Unexpected later server failures go to stderr and use a nonzero exit code.
+
+Workspace/classification mutations, restoration, and selected scan registration support `--plan` (persist a plan without applying) and
+`--dry-run` (return a preview without storing it). Read-only commands reject
+irrelevant mutation flags. `--plan` and `--dry-run` are mutually exclusive.
+
+Phase 3 selects workspaces by ID in both interactive and automated use. Future
+interactive flows may accept names only when unambiguous. Automation uses IDs and
+an explicit workspace for workspace-scoped commands. An active workspace is a
+human convenience, never an implicit selection in non-interactive mutation.
+An explicit plan ID already binds its workspace/device, so `plan apply` does
+not require repeating `--workspace` and rejects a conflicting supplied value.
+
+Batch commands take repeated `--repo <id>` or explicit `--all` within the
+selected workspace; never silently select every repository. Category selection
+can expand into an explicit reviewed ID set. Default concurrency is 4, range
+1–16. Selection is captured and included in results; retrying never expands it
+to newly discovered repositories.
+
+Removal requires `--keep-files` or `--quarantine` in non-interactive mode.
+Interactive default is keep-files. Quarantine with risky/unknown Git state needs
+`--acknowledge-risk`. `--yes` confirms an already explicit choice; it cannot
+select a removal policy, bypass stale preconditions, or force a push.
+
+## Implemented workspace and recovery flow
+
+```sh
+wrgr workspace list --json
+wrgr workspace create --name Default --root /absolute/existing/projects --plan --json
+wrgr plan show plan_<uuid> --json
+wrgr plan apply plan_<uuid> --json --non-interactive
+wrgr workspace select --workspace ws_<uuid> --yes --json
+wrgr workspace set-root --workspace ws_<uuid> --root /absolute/existing/other --dry-run --json
+wrgr storage status --json
+wrgr storage backups --json
+wrgr storage restore --backup snapshot-<sha256hex>.json --dry-run --json
+wrgr storage restore --backup snapshot-<sha256hex>.json --expect-digest sha256:<hex> --yes --json
+```
+
+Use the actual IDs and digest returned by prior commands. Recovery preview exposes
+`currentDigest`; repeat it using `--expect-digest`. If null, use `--expect-missing`
+instead. A changed digest yields `PLAN_STALE`. Recovery uses `--dry-run`, not a
+saved ordinary plan, because corrupted state cannot provide domain revisions.
+
+`workspace create` defaults `--name` to `Default` and requires `--root`.
+`workspace select` and `set-root` require an explicit `--workspace`; they never
+silently use the active workspace. Roots must already exist. Direct workspace
+execution requires `--yes`; interactive prompting is not implemented. `plan
+apply PLAN_ID` explicitly confirms a stored plan without requiring `--yes`.
+Cancellation executes directly and is idempotent by plan ID. Read-only commands,
+plan application/cancellation, and recovery reject unrelated mutation flags.
+Root changes do not move project files, and existing bindings block implicit
+retargeting. `set-root --reconcile-bindings` explicitly verifies that the same
+native directories exist at the new root; it never copies or moves the old tree.
+Legacy bindings without native identity require explicit re-registration/binding.
+
+For an uncertain workspace execution or plan application, retry exactly the same
+input with its original `--request-id`. A durable receipt prevents duplicate
+execution; different input with that ID yields `REQUEST_ID_REUSED`. Preparing a
+plan and applying it are separate requests and should have distinct IDs. After
+explicit rollback, restored-away requests require new review and a new request
+ID. Cancellation/recovery use plan identity or byte-digest confirmation rather
+than a full operation/request replay API in this phase.
+
+## Implemented discovery flow
+
+```sh
+wrgr scan --workspace ws_<uuid> --json --non-interactive
+wrgr scan --workspace ws_<uuid> --exclude 'temporary/**' --include-default vendor --json
+wrgr scan register --workspace ws_<uuid> --scan scan_<uuid> \
+  --candidate candidate_<sha256hex> --plan --json
+wrgr plan apply plan_<uuid> --json
+```
+
+`scan` requires an explicit workspace and produces a saved private result. It
+never changes discovered folders. `complete: false` indicates errors or resource
+limits while retaining healthy candidates and diagnostics. Selection registration
+requires `--scan` and repeated `--candidate` IDs, at most 128; it includes required
+parents. Direct execution requires `--yes`, or review a stored plan first.
+Repeated `--exclude` patterns stay device-local. `--include-default` disables a
+configurable default exclusion; `--exclude-default` restores it. Mandatory `.git`
+and `.warigari` exclusions cannot be overridden. See [phase 4](../phase-4.md) for
+root-file policy, portability, special Git structures, and revalidation.
+
+## Automation examples
+
+These implemented commands use the same core as structured requests:
+
+```sh
+wrgr repo status --workspace ws_<uuid> --json --non-interactive
+wrgr category move cat_<uuid> --parent cat_<uuid> \
+  --workspace ws_<uuid> --plan --json --non-interactive
+```
+
+`<uuid>` is a documentation placeholder, not a valid identifier. Applying a
+reviewed explicit plan is authorization for its recorded choices, not for new
+choices discovered during execution. New conflicts return structured failure
+and require a new plan. `--json` alone does not authorize mutation or disable
+authentication requirements.
+
+## Output
+
+Exactly one UTF-8 JSON envelope is written to stdout under `--json`, followed by
+a newline, including on validation and execution failures. No colors, progress,
+prompts, logs, credentials, or update banners appear there. Diagnostics use
+stderr. Requests for help/version/schema remain valid without a GitHub account.
+Non-interactive commands never start a browser login or wait for input.
+
+```json
+{
+  "apiVersion": 1,
+  "requestId": "req_00000000-0000-4000-8000-000000000001",
+  "ok": false,
+  "status": "failed",
+  "data": {},
+  "errors": [{ "code": "PLAN_STALE", "message": "Review a fresh plan." }]
+}
+```
+
+`data` is command-specific. Use mode-appropriate `resultDataSchemas` or the
+execution `resultDataSchema` when advertised. Git batch items live in `data.items`;
+partial folder work exposes durable operation evidence. Legacy envelope-level
+item examples remain schema-compatible. Capability/account/recovery metadata
+without a payload schema remains an API-v1 object; it is not an arbitrary typed
+journal. See [phase 9](../phase-9.md) for the audited output boundaries.
+
+## Error/exit mapping
+
+[errors.json](../../contracts/errors.json) is the authoritative closed catalog.
+Result-schema enum coverage and catalog uniqueness are checked together.
+
+| Exit | Meaning                                                                          |
+| ---- | -------------------------------------------------------------------------------- |
+| 0    | Success, or a successful query/preview that explicitly reports blocked work      |
+| 1    | Unexpected internal failure                                                      |
+| 2    | Invalid arguments, schema, or unsupported data version                           |
+| 3    | Conflict, stale plan, unmet precondition, or required user selection             |
+| 4    | Authentication or authorization failure                                          |
+| 5    | Missing dependency, unsupported platform, I/O, network, or Git execution failure |
+| 6    | Partially succeeded batch/operation                                              |
+| 130  | Cancelled or interrupted operation                                               |
+
+Creating or showing a blocked plan is a successful query; `data.plan.state`
+is `blocked`. Attempting to apply it fails with `PLAN_BLOCKED`, exit 3. A schema
+command describes supported contracts; it never executes project operations.
+
+In a failure envelope, `status` determines batch/cancellation precedence. Other
+failed results use the first top-level error's documented exit code; order is
+stable. Individual batch errors retain their own codes but cannot mask exit 6.
+
+## Compatibility
+
+`apiVersion: 1` is independent from `schemaVersion: 1` and application SemVer.
+Do not change existing field meaning or exit-code meaning in place. New commands
+can arrive within API v1; incompatible envelope/command changes require a
+version decision and documented migration. No MCP bridge is required for the
+initial LLM integration; the CLI is the integration boundary.
+
+## Implemented phase-5 local management
+
+`category list` and `repo list` return the catalog view, including both collections,
+`desiredPath`, `actualPath`, `identityVerified`, `unapplied`, and orphan bindings.
+Use IDs from these responses; paths and display names are not entity IDs.
+
+```sh
+wrgr category add --workspace ws_<uuid> --name Personal --parent root --plan --json
+wrgr category rename cat_<uuid> --workspace ws_<uuid> --name Learning --plan --json
+wrgr category move cat_<uuid> --workspace ws_<uuid> --parent cat_<uuid> --plan --json
+wrgr category edit cat_<uuid> --workspace ws_<uuid> --name Learning --parent root --plan --json
+wrgr repo add --workspace ws_<uuid> --path existing/repository --category cat_<uuid> --plan --json
+wrgr repo edit repo_<uuid> --workspace ws_<uuid> --name project --category root --plan --json
+wrgr repo bind repo_<uuid> --workspace ws_<uuid> --path actual/repository --plan --json
+wrgr repo remove repo_<uuid> --workspace ws_<uuid> --keep-files --plan --json
+wrgr category remove cat_<uuid> --workspace ws_<uuid> --quarantine --acknowledge-risk --plan --json
+wrgr workspace remove --workspace ws_<uuid> --keep-files --plan --json
+wrgr plan resolve plan_<uuid> --conflict conflict_<uuid> --choice choose-placement --name Alternative --json
+wrgr plan apply plan_<uuid> --json --non-interactive
+wrgr operation list --json
+wrgr operation show op_<uuid> --json
+wrgr operation resume op_<uuid> --json
+wrgr operation cancel op_<uuid> --json
+wrgr trash list --workspace ws_<uuid> --json
+wrgr trash restore op_<uuid> cat_<uuid> --workspace ws_<uuid> --destination Personal/Recovered --plan --json
+```
+
+Replace every placeholder with an actual returned ID/path. `repo rename` takes
+`--name`, `repo move` takes `--category`; combined `edit` requires both flags
+(`--parent` for categories). `repo add` registers an existing ordinary repository;
+it does not clone or initialize one. `repo bind` explicitly verifies a matching
+repository's current location and native identity; it refuses to abandon another
+existing bound directory.
+
+The same preview flags apply throughout. Direct execution requires `--yes`, while
+explicit `plan apply` and `operation resume/cancel` execute directly. Operation
+inspection may reconcile an interrupted native rename and publish its observed
+binding; it does not execute another pending rename. `plan cancel` cannot cancel
+a plan with operation evidence; use `operation cancel` to stop recorded work.
+Cancellation keeps completed changes, and resuming rechecks remaining work.
+
+A blocked plan lists allowed choices. `plan resolve` stores a new plan without
+moving files, or previews it with `--dry-run`. Use `--choice skip` to leave the
+change unapplied, `choose-placement` with `--name`/`--parent` as applicable, or
+`bind-existing` only when offered for a new category. An optional `--workspace`
+must match the plan. A generic confirmation never chooses adoption or overwrite.
+
+Quarantine of any subtree containing a repository needs `--acknowledge-risk`:
+Quarantine conservatively treats repository risk as unknown even when a status
+cache exists. In non-interactive removal,
+`--keep-files` or `--quarantine` is required even with `--yes` or a preview flag.
+For an LLM, discover capabilities/schemas, list IDs, create/review a plan, resolve
+explicit conflicts, apply with a new request ID, and inspect the returned durable
+operation ID on interruption. Partial failure uses exit code 6; explicit
+cancellation uses 130. Do not blindly create a new plan after a lost reply.
+
+## Implemented phase-6 Git and GitHub interface
+
+See [phase 6](../phase-6.md#cli-and-local-ui) for executable command examples.
+Repository mutations use repeated `--repo ID` or `--all`, explicit workspace,
+`--concurrency 1..16` (default 4), and `--plan`/`--dry-run`/direct `--yes`.
+Maximum selection is 128. Status defaults to all registered repositories in the
+explicit workspace, can filter with the same IDs, and supports `--cached`.
+Status inspection is bounded sequential work; concurrency controls mutation batches.
+
+Clone alternatively accepts `--github owner/repository`, optional `--name`,
+`--category ID|root`, and `--transport https|ssh`. The preview lists every selected
+item, including preflight errors. Applying continues independent items and returns
+a typed `git-batch` in data, retaining partial and cancelled outcomes. Command
+`resultDataSchema` identifies the execution payload; preview data contains the
+public plan, captured targets, arguments, and persistence/change indicators.
+
+Git operation show/cancel returns a Git batch, while file show/cancel retains the
+file-operation view. The operation-view schema covers both; operation list adds
+`gitOperations` alongside file `operations`. Git resume requires explicit status
+inspection and `operation retry OP_ID --repo FAILED_ID`; retry creates a fresh
+plan and cannot select a successful/unrelated item. Stop an abandoned running
+operation first. Reusing a completed request/plan returns its durable outcome.
+
+`auth login` runs only in a visible interactive terminal; JSON/non-interactive
+invocation returns `AUTH_REQUIRED` with the terminal login instruction.
+`auth select --account LOGIN --yes` explicitly switches gh's account and records
+it locally. `github list [--owner LOGIN]` is bounded to 100 private repositories.
+`github create --owner LOGIN --name NAME --plan` previews an API creation request;
+execute separately with `--yes` and a new request ID. This creation preview is
+not a saved `plan apply` document. A pending creation request is never replayed
+blindly after an uncertain remote outcome. HTTP login returns terminal instructions.
+These commands do not connect the created repository to catalog synchronization.
+
+## Implemented phase-7 synchronization interface
+
+See [phase 7](../phase-7.md#cli-walkthrough) for an A/B walkthrough. Sync requests
+are global and reject a workspace selection. `sync connect --repository
+owner/name [--branch main --transport https|ssh]` accepts only canonical github.com
+identity; `sync create --owner LOGIN --name NAME` always creates privately.
+Both require explicit selected authentication. Connect/upload/download support
+saved `--plan`, unstored `--dry-run`, and direct confirmed `--yes`. Creation's
+preview is a typed creation request, not a stored applicable plan; its separate
+`--yes` execution creates and connects but does not upload.
+
+Sync previews contain `plan` (ID/state/conflicts/device and revisions), command,
+configuration, target workspaces, `persisted`, `projectFilesChanged: false`, and
+`physicalPlacementIsSeparate: true`. `plan resolve` accepts `keep-local` or
+`use-remote` with one conflict ID, returning a fresh plan. Repeat against the
+returned plan for further choices; HTTP can submit an explicit resolution array.
+Structural invalidity requires an explicit complete-local/remote catalog choice.
+`--yes` never supplies missing conflict decisions or bypasses stale evidence.
+
+`sync status` reads local configuration, rootless workspaces, pending native
+placements, orphan bindings, and `automaticSync: false`; it never fetches.
+`workspace attach --workspace ID --root ABS` assigns an existing root to an
+accepted rootless ID. `workspace reconcile --workspace ID` reports the existing
+strict catalog view; it does not execute file changes. `category place ID`
+creates/moves a category and `repo place ID` moves an existing bound repository,
+using normal workspace-scoped plans. Missing repositories use selected
+`repo clone --repo ID` or explicit `repo bind`. Place parent categories first.
+
+`orphan remove ID --workspace ID --keep-files|--quarantine` is device-local,
+requires an explicit non-interactive policy, and supports preview/direct
+confirmation. Quarantine of repository-containing subtrees additionally requires
+`--acknowledge-risk`. Unknown history/identity or occupied paths block the action.
+Restoration uses the existing `trash restore` plan and can re-add the original
+shared subtree, which is a local change for a future upload.
+
+Transfer execution returns a typed `warigari.sync-operation` in the normal
+result envelope. Inspect `status`, `ok`, errors, and `metadataAccepted`; accepted
+metadata does not prove physical placement. `operation list` adds a separate
+`syncOperations` array. `operation show` returns the typed transfer. Explicit
+`operation resume` reconciles a recorded commit/metadata receipt, never repeats
+push. `operation cancel` stops future work and preserves existing remote effects.
+A stopped transfer needs fresh comparison. Repeating an execution ID returns its
+recorded outcome; different input with that ID is rejected. Plan `ready` describes
+the prepared draft; operation evidence owns execution state.
+
+## Phase 8 integration
+
+The browser workbench uses the same commands and plan/revision checks. CLI
+changes appear after **Refresh workbench**, without implicit Git fetch or catalog
+transfer. Phase 8 added no automation commands. The phase 9 audit verified and
+extended this shared interface.
+
+## Phase 9 strict request bridge and policy
+
+`request --file FILE|-` consumes one bounded strict `request` document and calls
+the shared dispatcher. It supports `--json`, `--non-interactive`, and explicit
+`--yes` for direct mutations; wrapper `--workspace`/`--request-id` are forbidden.
+The document owns identity/scope. Transport commands cannot recursively be
+application commands. `schema.automation`, each command's `requestModes`,
+`executionConfirmation`, `replayPolicy`, and advertised mode-specific output
+schemas describe the automation surface. See the [guide](../automation-guide.md).
+
+JSON always enables non-interactive safety, even when its flag is omitted or
+explicitly false. Removal needs a policy, and login needs a real terminal outside
+JSON. Global commands reject workspace selection except established plan-match
+checks. Status rejects concurrency; bound catalog clone rejects source-name/parent
+overrides without `--github`. Duplicate conflict IDs and unused placement fields
+on local/remote/skip/adopt decisions are rejected. `choose-placement` requires
+an explicit placement field. A parsed valid flag ID or strictly parsed document
+ID is retained in failures; ambiguous/unreadable input gets a new ID.
+
+Cancelled/interrupted status exits 130; partial exits 6 regardless of individual
+diagnostics. Output-write failure exits 5 even when stdout cannot hold a complete
+envelope. Shell-internal completion is a raw protocol, rejected under JSON;
+`completion SHELL --json` exports both aliases' scripts.
+
+## Phase 10 updates
+
+Runtime metadata reports phase 10. `upgrade --check` and `update-status` return
+the typed update observation. The latter is also the `update.status` request
+command. Only the global package
+launcher can delegate installation with `upgrade --yes`. Add `--target VERSION`
+to require the latest version observed previously. The direct executable returns
+manual replacement instructions for upgrade execution. The installed UI can
+notify and check, and delegates installation to the terminal.
+
+Execution is guarded by the installation/profile leases and current store
+validation. A successful upgrade returns the verified installed version, prior
+version, selected manager, and backup ID. Invalid compatibility evidence, stale
+targets, busy state, missing dependencies, and manager failures use the normal
+error envelope and appropriate exit class. See the [install guide](../install.md).

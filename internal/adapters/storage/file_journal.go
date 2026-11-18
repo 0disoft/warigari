@@ -1,0 +1,836 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+	"warigari/internal/adapters/discovery"
+	"warigari/internal/adapters/fileops"
+	"warigari/internal/domain"
+)
+
+type OperationEntry struct {
+	Sequence   int                `json:"sequence"`
+	ActionID   string             `json:"actionId"`
+	State      string             `json:"state"`
+	Time       string             `json:"observedAt"`
+	ActualPath string             `json:"actualRelativePath,omitempty"`
+	Error      *domain.Diagnostic `json:"error,omitempty"`
+}
+type Operation struct {
+	Format      string              `json:"format"`
+	Version     int                 `json:"schemaVersion"`
+	ID          string              `json:"id"`
+	PlanID      string              `json:"planId"`
+	DeviceID    string              `json:"deviceId"`
+	WorkspaceID string              `json:"workspaceId"`
+	State       string              `json:"state"`
+	Started     string              `json:"startedAt"`
+	Finished    *string             `json:"finishedAt"`
+	Selected    []string            `json:"selectedEntityIds"`
+	Entries     []OperationEntry    `json:"entries"`
+	Errors      []domain.Diagnostic `json:"errors"`
+}
+type FileOperation struct {
+	Parents       map[string]string `json:"parents"`
+	Format        string            `json:"format"`
+	Version       int               `json:"schemaVersion"`
+	Operation     Operation         `json:"operation"`
+	Plan          WorkspacePlan     `json:"plan"`
+	Base          domain.Snapshot   `json:"base"`
+	RequestID     string            `json:"requestId"`
+	RequestDigest string            `json:"requestDigest"`
+	Steps         []FileStep        `json:"steps"`
+	Pending       int               `json:"pendingStep"`
+	Accepted      []string          `json:"acceptedSnapshotDigests"`
+	Published     bool              `json:"published"`
+}
+type OperationError struct {
+	Fault       *domain.Fault
+	OperationID string
+	Partial     bool
+}
+
+func (e *OperationError) Error() string { return e.Fault.Message }
+func (e *OperationError) Unwrap() error { return e.Fault }
+func operationError(op FileOperation, err error) error {
+	var fault *domain.Fault
+	if !errors.As(err, &fault) {
+		fault = &domain.Fault{Code: "IO_FAILED", Message: "The file operation stopped. Inspect its journal and resume or cancel explicitly."}
+	}
+	return &OperationError{Fault: fault, OperationID: op.Operation.ID, Partial: op.Published}
+}
+
+var operationFile = regexp.MustCompile(`^op_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$`)
+
+func (s *Store) operations(root *os.Root) ([]FileOperation, error) {
+	result := []FileOperation{}
+	if root == nil {
+		return result, nil
+	}
+	entries, err := list(root, "operations")
+	if errors.Is(err, os.ErrNotExist) {
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !operationFile.MatchString(entry.Name()) {
+			continue
+		}
+		raw, err := read(root, "operations/"+entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		if err = s.checkDocument("file-operation", raw); err != nil {
+			return nil, err
+		}
+		var op FileOperation
+		if json.Unmarshal(raw, &op) != nil {
+			return nil, domain.Fail("SCHEMA_INVALID", "Invalid file-operation journal.")
+		}
+		if op.Operation.ID+".json" != entry.Name() || op.Plan.File == nil || op.Operation.ID != op.Plan.File.OperationID || op.Operation.PlanID != op.Plan.Plan.ID || op.Operation.WorkspaceID != op.Plan.Plan.WorkspaceID {
+			return nil, domain.Fail("SCHEMA_INVALID", "The operation does not match its immutable plan.")
+		}
+		if !fileCommand(op.Plan.Command) {
+			return nil, domain.Fail("SCHEMA_INVALID", "A filesystem journal requires a supported file command.")
+		}
+		if _, err = s.snapshotBytes(op.Base); err != nil {
+			return nil, err
+		}
+		if _, err = s.snapshotBytes(op.Plan.Draft); err != nil {
+			return nil, err
+		}
+		if err = s.Validator.CheckTyped("plan", op.Plan.Plan, nil); err != nil {
+			return nil, err
+		}
+		if op.Operation.DeviceID != op.Base.Local.DeviceID || op.Operation.DeviceID != op.Plan.Plan.DeviceID || op.Plan.RootEvidence != domain.Hash(op.Plan.File) || len(op.Steps) != len(op.Plan.File.Steps) {
+			return nil, domain.Fail("SCHEMA_INVALID", "The file journal's identities, draft, or action count changed.")
+		}
+		pendingFound := false
+		for i, step := range op.Steps {
+			original := op.Plan.File.Steps[i]
+			if step.Kind != original.Kind || step.EntityID != original.EntityID || step.To != original.To {
+				return nil, domain.Fail("SCHEMA_INVALID", "The executable action differs from its saved plan.")
+			}
+			if err = fileops.Relative(step.From, true); err != nil {
+				return nil, err
+			}
+			if err = fileops.Relative(step.To, true); err != nil {
+				return nil, err
+			}
+			if step.Kind == "mkdir" {
+				if step.From != ".warigari/staging/"+op.Operation.ID+"/"+step.EntityID || step.Identity == "" {
+					return nil, domain.Fail("SCHEMA_INVALID", "Invalid owned creation staging path.")
+				}
+			} else if step.From != original.From || step.Identity != original.Identity || step.Evidence != original.Evidence {
+				return nil, domain.Fail("SCHEMA_INVALID", "The executable source evidence changed.")
+			}
+			if !step.Done {
+				pendingFound = true
+			} else if pendingFound {
+				return nil, domain.Fail("SCHEMA_INVALID", "Completed file actions must form a prefix.")
+			}
+			if op.Pending == i && step.Done {
+				return nil, domain.Fail("SCHEMA_INVALID", "A completed action cannot be pending.")
+			}
+		}
+		if op.Pending >= len(op.Steps) {
+			return nil, domain.Fail("SCHEMA_INVALID", "Invalid pending action index.")
+		}
+		if op.Operation.State == "succeeded" && pendingFound {
+			return nil, domain.Fail("SCHEMA_INVALID", "A successful operation cannot hide incomplete file work.")
+		}
+		if op.Operation.State == "succeeded" {
+			for _, action := range op.Plan.Plan.Actions {
+				if actionState(op, action["id"].(string)) != "succeeded" {
+					return nil, domain.Fail("SCHEMA_INVALID", "A successful journal must account for every planned action.")
+				}
+			}
+		}
+		result = append(result, op)
+	}
+	return result, nil
+}
+func (s *Store) saveOperation(root *os.Root, op FileOperation) error {
+	raw, _ := domain.Encode(op)
+	if err := s.checkDocument("file-operation", raw); err != nil {
+		return err
+	}
+	if err := directory(root, "operations"); err != nil {
+		return err
+	}
+	return atomic(root, "operations/"+op.Operation.ID+".json", raw)
+}
+func active(op FileOperation) bool {
+	return op.Operation.State == "running" || op.Operation.State == "interrupted" || op.Operation.State == "partially-succeeded"
+}
+func (s *Store) guardOperations(root *os.Root) error {
+	if err := s.guardFileOperations(root); err != nil {
+		return err
+	}
+	if err := s.guardGit(root); err != nil {
+		return err
+	}
+	return s.guardSync(root)
+}
+func (s *Store) guardFileOperations(root *os.Root) error {
+	ops, err := s.operations(root)
+	if err != nil {
+		return err
+	}
+	for _, op := range ops {
+		if active(op) {
+			return &OperationError{Fault: &domain.Fault{Code: "STATE_LOCKED", Message: "An interrupted file operation must be resumed or explicitly cancelled before another mutation."}, OperationID: op.Operation.ID}
+		}
+	}
+	return nil
+}
+func actionState(op FileOperation, id string) string {
+	state := ""
+	for _, entry := range op.Operation.Entries {
+		if entry.ActionID == id {
+			state = entry.State
+		}
+	}
+	return state
+}
+func (s *Store) actionEvent(op *FileOperation, id, state, actual string) {
+	op.Operation.Entries = append(op.Operation.Entries, OperationEntry{Sequence: len(op.Operation.Entries) + 1, ActionID: id, State: state, Time: time.Now().UTC().Format(time.RFC3339Nano), ActualPath: actual})
+}
+func (s *Store) event(op *FileOperation, index int, state, actual string) {
+	step := op.Steps[index]
+	kind := step.Kind
+	if kind == "stage" {
+		kind = "move"
+		if state == "succeeded" {
+			state = "started"
+		}
+	}
+	for _, action := range op.Plan.Plan.Actions {
+		if action["entityId"] == step.EntityID && action["kind"] == kind {
+			s.actionEvent(op, action["id"].(string), state, actual)
+			return
+		}
+	}
+}
+
+func (s *Store) workspaceForOperation(op FileOperation) (*os.Root, error) {
+	canonical, _, err := VerifyRoot(op.Plan.File.Root, s.Directory, nil)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(canonical)
+	if err != nil {
+		return nil, err
+	}
+	id, err := fileops.ID(root, ".")
+	if err != nil || id != op.Plan.File.RootIdentity {
+		root.Close()
+		return nil, domain.Fail("PLAN_STALE", "The operation's workspace root was replaced.")
+	}
+	return root, nil
+}
+func (s *Store) inferStep(root *os.Root, op *FileOperation) error {
+	if op.Pending < 0 {
+		return nil
+	}
+	if op.Pending >= len(op.Steps) {
+		return domain.Fail("SCHEMA_INVALID", "Invalid pending file action.")
+	}
+	step := &op.Steps[op.Pending]
+	source, se := fileops.ID(root, step.From)
+	target, te := fileops.ID(root, step.To)
+	if te == nil && target == step.Identity && errors.Is(se, os.ErrNotExist) {
+		step.Done = true
+		s.event(op, op.Pending, "succeeded", step.To)
+		op.Pending = -1
+		return nil
+	}
+	if se == nil && source == step.Identity {
+		op.Pending = -1
+		return nil
+	}
+
+	return domain.Fail("PRECONDITION_FAILED", "The interrupted source/destination evidence is ambiguous. Preserve both locations and inspect manually.")
+}
+
+func checkpoint(op FileOperation) domain.Snapshot {
+	target := domain.Clone(op.Plan.Draft)
+	target.Receipts = domain.Clone(op.Base.Receipts)
+	_, baseLocal := op.Base.Find(op.Operation.WorkspaceID)
+	w, local := target.Find(op.Operation.WorkspaceID)
+	if local == nil && baseLocal != nil {
+		retained := domain.Clone(*baseLocal)
+		retained.Bindings = []domain.Binding{}
+		retained.Diagnostics = []domain.Diagnostic{}
+		target.Local.Workspaces = append(target.Local.Workspaces, retained)
+		_, local = target.Find(op.Operation.WorkspaceID)
+	}
+	if local == nil {
+		return target
+	}
+	finalPaths := map[string]string{}
+	if w != nil {
+		finalPaths = domain.WorkspacePaths(*w)
+	}
+	for i := range local.Bindings {
+		b := &local.Bindings[i]
+		for _, step := range op.Steps {
+			if step.EntityID == b.EntityID && step.Identity != "" {
+				value := domain.Digest([]byte(step.Identity))
+				b.DirectoryIdentity = &value
+				break
+			}
+		}
+		var old *domain.Binding
+		if baseLocal != nil {
+			old = binding(baseLocal, b.EntityID)
+		}
+		if old != nil && !(op.Plan.Command == "repo.bind" && b.EntityID == op.Plan.File.SelectedID) {
+			b.ActualPath = old.ActualPath
+		} else {
+			for _, step := range op.Steps {
+				if step.Kind == "stage" {
+					continue
+				}
+				if under(b.ActualPath, step.To) {
+					b.ActualPath = step.From + strings.TrimPrefix(b.ActualPath, step.To)
+					break
+				}
+			}
+		}
+	}
+	if baseLocal != nil {
+		for _, old := range baseLocal.Bindings {
+			if !hasID(op.Plan.File.Removed, old.EntityID) {
+				continue
+			}
+			for _, step := range op.Steps {
+				if step.Kind == "quarantine" && under(old.ActualPath, step.From) {
+					copy := old
+					copy.Orphaned = true
+					copy.AppliedRevision = nil
+					local.Bindings = append(local.Bindings, copy)
+					break
+				}
+			}
+		}
+	}
+	for _, step := range op.Steps {
+		if !step.Done {
+			continue
+		}
+		if step.Kind == "quarantine" {
+			kept := []domain.Binding{}
+			for _, b := range local.Bindings {
+				if !under(b.ActualPath, step.From) {
+					kept = append(kept, b)
+				}
+			}
+			local.Bindings = kept
+		} else {
+			for i := range local.Bindings {
+				b := &local.Bindings[i]
+				if under(b.ActualPath, step.From) {
+					b.ActualPath = step.To + strings.TrimPrefix(b.ActualPath, step.From)
+				}
+			}
+		}
+	}
+	revision := target.CatalogRevision()
+	local.TargetRevision = &revision
+	local.Diagnostics = []domain.Diagnostic{}
+	for i := range local.Bindings {
+		b := &local.Bindings[i]
+		b.AppliedRevision = nil
+		if !b.Orphaned && finalPaths[b.EntityID] == b.ActualPath {
+			b.AppliedRevision = &revision
+		} else {
+			local.Diagnostics = append(local.Diagnostics, domain.Diagnostic{Code: "INTERRUPTED", Message: "A planned placement is not yet applied.", EntityID: b.EntityID})
+		}
+	}
+	if w == nil && len(local.Bindings) == 0 {
+		items := []domain.LocalWorkspace{}
+		for _, item := range target.Local.Workspaces {
+			if item.WorkspaceID != op.Operation.WorkspaceID {
+				items = append(items, item)
+			}
+		}
+		target.Local.Workspaces = items
+		if target.Local.ActiveID != nil && *target.Local.ActiveID == op.Operation.WorkspaceID {
+			target.Local.ActiveID = nil
+			if len(items) > 0 {
+				value := items[0].WorkspaceID
+				target.Local.ActiveID = &value
+			}
+		}
+	}
+	target.Refresh()
+	return target
+}
+func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (View, error) {
+	if view.Digest == nil || !hasID(op.Accepted, *view.Digest) {
+		return view, domain.Fail("STATE_LOCKED", "Metadata changed outside the journal's authorized checkpoints. No recovery overwrite was attempted.")
+	}
+	target := checkpoint(*op)
+	target.Refresh()
+	hash := domain.Hash(target)
+	if hash != *view.Digest {
+		if !hasID(op.Accepted, hash) {
+			op.Accepted = append(op.Accepted, hash)
+		}
+		op.Published = true
+		if err := s.saveOperation(root, *op); err != nil {
+			return view, err
+		}
+		if err := s.commit(root, view, target); err != nil {
+			return view, err
+		}
+		view = View{Initialized: true, Snapshot: target, Digest: &hash}
+	}
+	for _, action := range op.Plan.Plan.Actions {
+		if action["kind"] == "catalog-write" && view.Snapshot.CatalogRevision() == op.Plan.Plan.TargetCatalogRevision && actionState(*op, action["id"].(string)) != "succeeded" {
+			s.actionEvent(op, action["id"].(string), "succeeded", "")
+			if err := s.saveOperation(root, *op); err != nil {
+				return view, err
+			}
+		}
+	}
+	return view, nil
+}
+func (s *Store) reconcileFiles(root *os.Root, view View) (View, error) {
+	ops, err := s.operations(root)
+	if err != nil {
+		return view, err
+	}
+	for _, op := range ops {
+		if !active(op) {
+			continue
+		}
+		if op.Operation.DeviceID != view.Snapshot.Local.DeviceID {
+			return view, domain.Fail("PLAN_DEVICE_MISMATCH", "A pending journal belongs to another device.")
+		}
+		if r := receiptByPlan(view.Snapshot, op.Plan.Plan.ID); r != nil {
+			for _, action := range op.Plan.Plan.Actions {
+				if actionState(op, action["id"].(string)) != "succeeded" {
+					s.actionEvent(&op, action["id"].(string), "succeeded", "")
+				}
+			}
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			op.Operation.State = "succeeded"
+			op.Operation.Finished = &now
+			op.Operation.Errors = []domain.Diagnostic{}
+			if err = s.saveOperation(root, op); err != nil {
+				return view, err
+			}
+			continue
+		}
+		workspace, err := s.workspaceForOperation(op)
+		if err != nil {
+			return view, operationError(op, err)
+		}
+		err = s.inferStep(workspace, &op)
+		workspace.Close()
+		if err != nil {
+			return view, operationError(op, err)
+		}
+		done := false
+		for _, step := range op.Steps {
+			done = done || step.Done
+		}
+		if !op.Published && !done {
+			op.Operation.State = "interrupted"
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			op.Operation.Finished = &now
+			if err = s.saveOperation(root, op); err != nil {
+				return view, err
+			}
+			continue
+		}
+		view, err = s.publishCheckpoint(root, view, &op)
+		if err != nil {
+			return view, operationError(op, err)
+		}
+		op.Operation.State = "interrupted"
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		op.Operation.Finished = &now
+		if err = s.saveOperation(root, op); err != nil {
+			return view, err
+		}
+	}
+	return view, nil
+}
+func (s *Store) internalDirectory(root *os.Root, name string) error {
+	for _, part := range []string{".warigari", path.Dir(name), name} {
+		if part == "." {
+			continue
+		}
+		if err := discovery.NoLinks(root, part, true); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return domain.Fail("PATH_INVALID", "The reserved recovery area is linked or unreadable.")
+		}
+		if err := root.MkdirAll(part, 0700); err != nil {
+			return err
+		}
+		if err := discovery.NoLinks(root, part, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan WorkspacePlan, requestID, digest string) (domain.Receipt, error) {
+	if r, err := receiptByRequest(view.Snapshot, requestID, digest); err != nil {
+		return domain.Receipt{}, err
+	} else if r != nil {
+		return *r, nil
+	}
+	if r := receiptByPlan(view.Snapshot, plan.Plan.ID); r != nil {
+		if err := s.guardOperations(root); err != nil {
+			return domain.Receipt{}, err
+		}
+		if r.Reverted {
+			return domain.Receipt{}, domain.Fail("PLAN_BLOCKED", "Recovery superseded this plan.")
+		}
+		alias := *r
+		alias.RequestID = requestID
+		alias.RequestDigest = digest
+		target := domain.Clone(view.Snapshot)
+		target.Receipts = append(target.Receipts, alias)
+		if err := s.commit(root, view, target); err != nil {
+			return domain.Receipt{}, err
+		}
+		return alias, nil
+	}
+	ops, err := s.operations(root)
+	if err != nil {
+		return domain.Receipt{}, err
+	}
+	for _, op := range ops {
+		if op.Operation.PlanID == plan.Plan.ID || op.RequestID == requestID {
+			if op.RequestID == requestID && op.RequestDigest != digest {
+				return domain.Receipt{}, domain.Fail("REQUEST_ID_REUSED", "This request belongs to another file operation.")
+			}
+			return domain.Receipt{}, operationError(op, domain.Fail("INTERRUPTED", "Inspect the recorded operation and resume it explicitly."))
+		}
+	}
+	if err = s.guardOperations(root); err != nil {
+		return domain.Receipt{}, err
+	}
+	if plan.Plan.State != "ready" {
+		return domain.Receipt{}, domain.Fail("PLAN_BLOCKED", "Resolve the blocked plan before applying it.")
+	}
+	if plan.Plan.DeviceID != view.Snapshot.Local.DeviceID {
+		return domain.Receipt{}, domain.Fail("PLAN_DEVICE_MISMATCH", "This plan belongs to another device.")
+	}
+	if plan.Plan.CatalogRevision != view.Snapshot.CatalogRevision() || plan.Plan.LocalRevision != view.Snapshot.Local.Revision {
+		return domain.Receipt{}, domain.Fail("PLAN_STALE", "Settings changed. Create a fresh file plan.")
+	}
+	fresh, err := s.prepareFiles(ctx, root, view, Change{Command: plan.Command, WorkspaceID: plan.Plan.WorkspaceID, Arguments: plan.Arguments}, false, plan.File)
+	if err != nil {
+		return domain.Receipt{}, err
+	}
+	if fresh.Plan.State != "ready" || domain.Hash(fresh.File) != domain.Hash(plan.File) || domain.Hash(fresh.Plan.Actions) != domain.Hash(plan.Plan.Actions) || domain.Hash(fresh.Plan.Preconditions) != domain.Hash(plan.Plan.Preconditions) || fresh.Draft.CatalogRevision() != plan.Draft.CatalogRevision() || fresh.Draft.Local.Revision != plan.Draft.Local.Revision {
+		return domain.Receipt{}, domain.Fail("PLAN_STALE", "File observations, actions, or staged metadata changed. Create a fresh plan.")
+	}
+	op := FileOperation{Format: "warigari.file-operation", Version: 1, Operation: Operation{Format: "warigari.operation", Version: 1, ID: plan.File.OperationID, PlanID: plan.Plan.ID, DeviceID: plan.Plan.DeviceID, WorkspaceID: plan.Plan.WorkspaceID, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano), Selected: []string{}, Entries: []OperationEntry{}, Errors: []domain.Diagnostic{}}, Plan: plan, Base: domain.Clone(view.Snapshot), RequestID: requestID, RequestDigest: digest, Steps: domain.Clone(plan.File.Steps), Pending: -1, Accepted: []string{*view.Digest}, Parents: domain.Clone(plan.File.Parents)}
+	for _, step := range op.Steps {
+		if !hasID(op.Operation.Selected, step.EntityID) {
+			op.Operation.Selected = append(op.Operation.Selected, step.EntityID)
+		}
+	}
+	workspace, err := s.workspaceForOperation(op)
+	if err != nil {
+		return domain.Receipt{}, err
+	}
+	defer workspace.Close()
+	for i := range op.Steps {
+		step := &op.Steps[i]
+		if step.Kind == "mkdir" {
+			parent := ".warigari/staging/" + op.Operation.ID
+			if err = s.internalDirectory(workspace, parent); err != nil {
+				return domain.Receipt{}, err
+			}
+			step.From = parent + "/" + step.EntityID
+			if err = workspace.Mkdir(step.From, 0700); err != nil {
+				return domain.Receipt{}, err
+			}
+			observation, e := fileops.Inspect(ctx, workspace, step.From)
+			if e != nil {
+				return domain.Receipt{}, e
+			}
+			step.Identity = observation.Identity
+			step.Evidence = observation.Evidence
+		}
+		if strings.HasPrefix(step.To, ".warigari/") {
+			if err = s.internalDirectory(workspace, path.Dir(step.To)); err != nil {
+				return domain.Receipt{}, err
+			}
+		}
+	}
+	for _, step := range op.Steps {
+		for _, p := range []string{path.Dir(step.From), path.Dir(step.To)} {
+			actual, e := fileops.ID(workspace, p)
+			if e != nil {
+				return domain.Receipt{}, e
+			}
+			if expected, ok := op.Parents[p]; ok && actual != expected {
+				return domain.Receipt{}, domain.Fail("PLAN_STALE", "A file parent changed during execution setup.")
+			}
+			op.Parents[p] = actual
+		}
+	}
+
+	if err = s.saveOperation(root, op); err != nil {
+		return domain.Receipt{}, err
+	}
+	if s.Fault != nil {
+		if err = s.Fault("file-intent"); err != nil {
+			return domain.Receipt{}, operationError(op, err)
+		}
+	}
+	return s.runOperation(ctx, root, view, &op)
+}
+
+func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *FileOperation) (domain.Receipt, error) {
+	if op.Operation.DeviceID != view.Snapshot.Local.DeviceID {
+		return domain.Receipt{}, domain.Fail("PLAN_DEVICE_MISMATCH", "This operation belongs to another device.")
+	}
+	workspace, err := s.workspaceForOperation(*op)
+	if err != nil {
+		return domain.Receipt{}, operationError(*op, err)
+	}
+	defer workspace.Close()
+	stop := func(cause error) (domain.Receipt, error) {
+		op.Operation.State = "interrupted"
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		op.Operation.Finished = &now
+		var fault *domain.Fault
+		if !errors.As(cause, &fault) {
+			fault = &domain.Fault{Code: "IO_FAILED", Message: "File work stopped; inspect and resume the recorded operation."}
+		}
+		op.Operation.Errors = []domain.Diagnostic{{Code: fault.Code, Message: fault.Message}}
+		_ = s.saveOperation(root, *op)
+		return domain.Receipt{}, operationError(*op, cause)
+	}
+	if err = s.inferStep(workspace, op); err != nil {
+		return stop(err)
+	}
+	anyDone := false
+	for _, step := range op.Steps {
+		if step.Done {
+			anyDone = true
+		}
+	}
+	if !anyDone {
+		for _, check := range op.Plan.File.Checks {
+			observed, e := fileops.Inspect(ctx, workspace, check.Path)
+			if e != nil || observed.Identity != check.Identity || observed.Evidence != check.Evidence {
+				return stop(domain.Fail("PLAN_STALE", "A source changed before file work began."))
+			}
+		}
+	}
+	view, err = s.publishCheckpoint(root, view, op)
+	if err != nil {
+		return stop(err)
+	}
+	op.Operation.State = "running"
+	op.Operation.Finished = nil
+	for index := range op.Steps {
+		step := &op.Steps[index]
+		if step.Done {
+			continue
+		}
+		if ctx.Err() != nil {
+			return stop(domain.Fail("CANCELLED", "File work was cancelled; completed actions remain recorded."))
+		}
+		for p, identity := range op.Parents {
+			actual, e := fileops.ID(workspace, p)
+			if e != nil || actual != identity {
+				return stop(domain.Fail("PLAN_STALE", "A recorded parent directory changed or became linked."))
+			}
+		}
+		observation, e := fileops.Inspect(ctx, workspace, step.From)
+		if e != nil {
+			return stop(e)
+		}
+		if observation.Identity != step.Identity || observation.Evidence != step.Evidence {
+			return stop(domain.Fail("PLAN_STALE", "The source tree changed after planning."))
+		}
+		op.Pending = index
+		s.event(op, index, "intent", step.From)
+		if err = s.saveOperation(root, *op); err != nil {
+			return stop(err)
+		}
+		if s.Fault != nil {
+			if err = s.Fault("before-file-move"); err != nil {
+				return stop(err)
+			}
+		}
+		if err = fileops.Move(workspace, step.From, step.To, step.Identity, op.Parents); err != nil {
+			return stop(err)
+		}
+		if s.Fault != nil {
+			if err = s.Fault("after-file-move"); err != nil {
+				return stop(err)
+			}
+		}
+		step.Done = true
+		op.Pending = -1
+		s.event(op, index, "succeeded", step.To)
+		if err = s.saveOperation(root, *op); err != nil {
+			return stop(err)
+		}
+		view, err = s.publishCheckpoint(root, view, op)
+		if err != nil {
+			return stop(err)
+		}
+		if s.Fault != nil {
+			if err = s.Fault("after-file-checkpoint"); err != nil {
+				return stop(err)
+			}
+		}
+	}
+	// No filesystem step is repeated to repair a lost metadata-publication reply.
+	receipt := domain.Receipt{PlanID: op.Plan.Plan.ID, RequestID: op.RequestID, RequestDigest: op.RequestDigest, Command: op.Plan.Command, WorkspaceID: op.Plan.Plan.WorkspaceID, CatalogRevision: view.Snapshot.CatalogRevision(), LocalRevision: view.Snapshot.Local.Revision, OperationID: op.Operation.ID, ProjectFilesChanged: len(op.Steps) > 0}
+	target := domain.Clone(view.Snapshot)
+	target.Receipts = append(target.Receipts, receipt)
+	target.Refresh()
+	hash := domain.Hash(target)
+	if !hasID(op.Accepted, hash) {
+		op.Accepted = append(op.Accepted, hash)
+	}
+	for _, action := range op.Plan.Plan.Actions {
+		if actionState(*op, action["id"].(string)) != "succeeded" {
+			s.actionEvent(op, action["id"].(string), "intent", "")
+		}
+	}
+	if err = s.saveOperation(root, *op); err != nil {
+		return stop(err)
+	}
+	if err = s.commit(root, view, target); err != nil {
+		return stop(err)
+	}
+	for _, action := range op.Plan.Plan.Actions {
+		if actionState(*op, action["id"].(string)) != "succeeded" {
+			s.actionEvent(op, action["id"].(string), "succeeded", "")
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	op.Operation.State = "succeeded"
+	op.Operation.Finished = &now
+	op.Operation.Errors = []domain.Diagnostic{}
+	if err = s.saveOperation(root, *op); err != nil {
+		return domain.Receipt{}, operationError(*op, err)
+	}
+	return receipt, nil
+}
+
+func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any, error) {
+	result := map[string]any{}
+	err := s.locked(ctx, action != "show" && action != "list", func(root *os.Root) error {
+		view, err := s.loadBase(root, true)
+		if err != nil {
+			return err
+		}
+		if action == "list" || action == "show" {
+			if reconciled, e := s.reconcileFiles(root, view); e == nil {
+				view = reconciled
+			} else {
+				result["recoveryIssue"] = map[string]any{"message": e.Error()}
+			}
+		} else {
+			if action == "cancel" {
+				ops, e := s.operations(root)
+				if e != nil {
+					return e
+				}
+				for _, op := range ops {
+					if op.Operation.ID != id || op.Published || op.Pending >= 0 {
+						continue
+					}
+					done := false
+					for _, step := range op.Steps {
+						done = done || step.Done
+					}
+					if !done {
+						now := time.Now().UTC().Format(time.RFC3339Nano)
+						op.Operation.State = "cancelled"
+						op.Operation.Finished = &now
+						if e = s.saveOperation(root, op); e != nil {
+							return e
+						}
+						result = s.operationData(root, op)
+						return nil
+					}
+				}
+			}
+			view, err = s.reconcileFiles(root, view)
+			if err != nil {
+				return err
+			}
+		}
+		ops, err := s.operations(root)
+		if err != nil {
+			return err
+		}
+		if action == "list" {
+			rows := []any{}
+			for _, op := range ops {
+				rows = append(rows, s.operationData(root, op))
+			}
+			result["operations"] = rows
+			return nil
+		}
+		for _, op := range ops {
+			if op.Operation.ID != id {
+				continue
+			}
+			if action == "show" {
+				result = s.operationData(root, op)
+				return nil
+			}
+			if op.Operation.State == "succeeded" {
+				result = s.operationData(root, op)
+				return nil
+			}
+			if action == "cancel" {
+				now := time.Now().UTC().Format(time.RFC3339Nano)
+				op.Operation.State = "cancelled"
+				op.Operation.Finished = &now
+				if err = s.saveOperation(root, op); err != nil {
+					return err
+				}
+				result = s.operationData(root, op)
+				return nil
+			}
+			if action == "resume" {
+				_, err = s.runOperation(ctx, root, view, &op)
+				if err != nil {
+					return err
+				}
+				result = s.operationData(root, op)
+				return nil
+			}
+		}
+		return domain.Fail("RESOURCE_NOT_FOUND", "The operation was not found.")
+	})
+	return result, err
+}
+func (s *Store) operationData(root *os.Root, op FileOperation) map[string]any {
+	done := 0
+	for _, step := range op.Steps {
+		if step.Done {
+			done++
+		}
+	}
+	return map[string]any{"operation": op.Operation, "command": op.Plan.Command, "completedSteps": done, "totalSteps": len(op.Steps), "projectFilesChanged": done > 0, "quarantine": s.receipts(root, op)}
+}

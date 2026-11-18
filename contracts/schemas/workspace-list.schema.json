@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-list:1",
+  "title": "Warigari workspace listing v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "initialized": {
+      "type": "boolean"
+    },
+    "activeWorkspaceId": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "deviceId": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/deviceId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "catalogRevision": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "localRevision": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "workspaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "root": {
+            "type": "string"
+          },
+          "categoryCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "repositoryCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bindingCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasUnapplied": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "root",
+          "categoryCount",
+          "repositoryCount",
+          "bindingCount",
+          "hasUnapplied"
+        ]
+      }
+    }
+  },
+  "required": [
+    "initialized",
+    "activeWorkspaceId",
+    "deviceId",
+    "catalogRevision",
+    "localRevision",
+    "workspaces"
+  ]
+}

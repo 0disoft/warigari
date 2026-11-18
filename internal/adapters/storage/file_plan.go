@@ -1,0 +1,815 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"warigari/internal/adapters/discovery"
+	"warigari/internal/adapters/fileops"
+	"warigari/internal/domain"
+)
+
+type FileStep struct {
+	Kind     string `json:"kind"`
+	EntityID string `json:"entityId"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Identity string `json:"identity"`
+	Evidence string `json:"evidence"`
+	Done     bool   `json:"done"`
+}
+type FileCheck struct {
+	Path     string `json:"path"`
+	Identity string `json:"identity"`
+	Evidence string `json:"evidence"`
+}
+type FileDraft struct {
+	OrphanSource     *domain.Workspace `json:"orphanSource,omitempty"`
+	Root             string            `json:"root"`
+	RootIdentity     string            `json:"rootIdentity"`
+	OperationID      string            `json:"operationId"`
+	NewID            string            `json:"newEntityId"`
+	SelectedID       string            `json:"selectedEntityId"`
+	Skip             bool              `json:"skip"`
+	Adopt            bool              `json:"adopt"`
+	Steps            []FileStep        `json:"steps"`
+	Checks           []FileCheck       `json:"checks"`
+	Parents          map[string]string `json:"parents"`
+	Removed          []string          `json:"removedEntityIds"`
+	Risk             []string          `json:"riskReasons"`
+	RestoreOperation string            `json:"restoreOperationId"`
+	RestoreEntity    string            `json:"restoreEntityId"`
+}
+
+func fileCommand(command string) bool {
+	switch command {
+	case "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "workspace.remove", "trash.restore", "category.place", "repo.place", "orphan.remove":
+		return true
+	}
+	return false
+}
+func argString(args map[string]any, key string) string {
+	if pointer, ok := args[key].(*string); ok && pointer != nil {
+		return *pointer
+	}
+	value, _ := args[key].(string)
+	return value
+}
+func optionalID(args map[string]any, key string) *string {
+	value := argString(args, key)
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+func hasID(ids []string, id string) bool {
+	for _, value := range ids {
+		if value == id {
+			return true
+		}
+	}
+	return false
+}
+func binding(local *domain.LocalWorkspace, id string) *domain.Binding {
+	for i := range local.Bindings {
+		if local.Bindings[i].EntityID == id {
+			return &local.Bindings[i]
+		}
+	}
+	return nil
+}
+func under(value, parent string) bool { return value == parent || strings.HasPrefix(value, parent+"/") }
+func editCategory(w *domain.Workspace, id string) *domain.Category {
+	for i := range w.Categories {
+		if w.Categories[i].ID == id {
+			return &w.Categories[i]
+		}
+	}
+	return nil
+}
+func editRepo(w *domain.Workspace, id string) *domain.Repository {
+	for i := range w.Repositories {
+		if w.Repositories[i].ID == id {
+			return &w.Repositories[i]
+		}
+	}
+	return nil
+}
+
+func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, change Change, persist bool, seed *FileDraft) (WorkspacePlan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	originalChange := change
+	base := view.Snapshot
+	var orphanSource *domain.Workspace
+	if change.Command == "orphan.remove" {
+		_, local := base.Find(change.WorkspaceID)
+		if local == nil {
+			return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "This orphan workspace has no local settings.")
+		}
+		id := argString(change.Arguments, "entityId")
+		b := binding(local, id)
+		if b == nil || !b.Orphaned {
+			return WorkspacePlan{}, domain.Fail("INVALID_ARGUMENT", "Choose an explicitly retained orphan binding.")
+		}
+		var e error
+		orphanSource, e = s.orphanSource(root, *local, id)
+		if e != nil {
+			return WorkspacePlan{}, e
+		}
+		base = restoreOrphanCatalog(base, *orphanSource)
+		args := domain.Clone(change.Arguments)
+		delete(args, "entityId")
+		if b.Kind == "category" {
+			change.Command = "category.remove"
+			args["categoryId"] = id
+		} else {
+			change.Command = "repo.remove"
+			args["repositoryId"] = id
+		}
+		change.Arguments = args
+	}
+	w, local := base.Find(change.WorkspaceID)
+	draft := FileDraft{OperationID: domain.ID("op"), NewID: "", Steps: []FileStep{}, Checks: []FileCheck{}, Parents: map[string]string{}, Removed: []string{}, Risk: []string{}}
+	if seed != nil {
+		draft.OperationID = seed.OperationID
+		draft.NewID = seed.NewID
+		draft.Skip = seed.Skip
+		draft.Adopt = seed.Adopt
+	}
+	if draft.NewID == "" {
+		if change.Command == "category.add" {
+			draft.NewID = domain.ID("cat")
+		}
+		if change.Command == "repo.add" {
+			draft.NewID = domain.ID("repo")
+		}
+	}
+	if change.Command == "trash.restore" && w == nil {
+		var err error
+		base, err = s.restoreWorkspaceBase(root, base, change)
+		if err != nil {
+			return WorkspacePlan{}, err
+		}
+		w, local = base.Find(change.WorkspaceID)
+	}
+	if w == nil || local == nil {
+		return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The explicit workspace is not configured on this device.")
+	}
+	canonical, _, err := VerifyRoot(local.Root, s.Directory, nil)
+	if err != nil {
+		return WorkspacePlan{}, err
+	}
+	draft.OrphanSource = orphanSource
+	draft.Root = canonical
+	fsRoot, err := os.OpenRoot(canonical)
+	if err != nil {
+		return WorkspacePlan{}, err
+	}
+	defer fsRoot.Close()
+	rootObservation, err := discovery.Observe(ctx, fsRoot, ".")
+	if err != nil {
+		return WorkspacePlan{}, err
+	}
+	if rootObservation.Kind != "category" {
+		return WorkspacePlan{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "The workspace root is now a Git boundary; choose a different root before file operations.")
+	}
+	draft.RootIdentity, err = fileops.ID(fsRoot, ".")
+	if err != nil {
+		return WorkspacePlan{}, err
+	}
+	draft.Parents["."] = draft.RootIdentity
+	target := domain.Clone(base)
+	tw, tl := target.Find(change.WorkspaceID)
+	desired := domain.WorkspacePaths(*w)
+	selected := ""
+	if strings.HasPrefix(change.Command, "category.") {
+		selected = argString(change.Arguments, "categoryId")
+	}
+	if strings.HasPrefix(change.Command, "repo.") {
+		selected = argString(change.Arguments, "repositoryId")
+	}
+	if selected == "" {
+		selected = draft.NewID
+	}
+	draft.SelectedID = selected
+	var removal any
+	policy := argString(change.Arguments, "removalPolicy")
+	ack, _ := change.Arguments["acknowledgeRisk"].(bool)
+	if policy != "" {
+		removal = map[string]any{"policy": policy, "acknowledgeRisk": ack}
+	}
+	var conflict error
+	var actionKind, source, destination string
+	if !draft.Skip {
+		switch change.Command {
+		case "category.place":
+			if editCategory(tw, selected) == nil {
+				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The category was not found in the accepted catalog.")
+			}
+			actionKind = "move"
+			if binding(local, selected) == nil {
+				actionKind = "mkdir"
+			}
+		case "repo.place":
+			if editRepo(tw, selected) == nil {
+				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The repository was not found in the accepted catalog.")
+			}
+			actionKind = "move"
+		case "category.add":
+			tw.Categories = append(tw.Categories, domain.Category{ID: draft.NewID, ParentID: optionalID(change.Arguments, "parentId"), Name: argString(change.Arguments, "name")})
+			actionKind = "mkdir"
+		case "category.rename", "category.move", "category.edit":
+			category := editCategory(tw, selected)
+			if category == nil {
+				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The category was not found.")
+			}
+			if change.Command != "category.move" {
+				category.Name = argString(change.Arguments, "name")
+			}
+			if change.Command != "category.rename" {
+				category.ParentID = optionalID(change.Arguments, "parentId")
+			}
+			actionKind = "move"
+		case "repo.add":
+			source = argString(change.Arguments, "relativePath")
+			if err = fileops.Relative(source, false); err != nil {
+				return WorkspacePlan{}, err
+			}
+			observed, e := discovery.Observe(ctx, fsRoot, source)
+			if e != nil {
+				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The existing repository directory is unavailable.")
+			}
+			if !observed.Registerable || observed.Kind != "repository" {
+				return WorkspacePlan{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Only an ordinary existing repository can be added.")
+			}
+			name := argString(change.Arguments, "directoryName")
+			if name == "" {
+				name = path.Base(source)
+			}
+			tw.Repositories = append(tw.Repositories, domain.Repository{ID: draft.NewID, CategoryID: optionalID(change.Arguments, "categoryId"), DirectoryName: name, GitHub: observed.GitHub})
+			tl.Bindings = append(tl.Bindings, domain.Binding{EntityID: draft.NewID, Kind: "repository", ActualPath: source})
+			actionKind = "move"
+		case "repo.rename", "repo.move", "repo.edit":
+			repository := editRepo(tw, selected)
+			if repository == nil {
+				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The repository was not found.")
+			}
+			if change.Command != "repo.move" {
+				repository.DirectoryName = argString(change.Arguments, "directoryName")
+			}
+			if change.Command != "repo.rename" {
+				repository.CategoryID = optionalID(change.Arguments, "categoryId")
+			}
+			actionKind = "move"
+		case "repo.bind":
+			repository := editRepo(tw, selected)
+			if repository == nil {
+				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The repository was not found.")
+			}
+			source = argString(change.Arguments, "relativePath")
+			if err = fileops.Relative(source, false); err != nil {
+				return WorkspacePlan{}, err
+			}
+			observed, e := discovery.Observe(ctx, fsRoot, source)
+			if e != nil || observed.Kind != "repository" || !observed.Registerable || domain.Hash(observed.GitHub) != domain.Hash(repository.GitHub) {
+				conflict = domain.Fail("BINDING_AMBIGUOUS", "The selected folder does not match this repository identity.")
+				break
+			}
+			if old := binding(tl, selected); old != nil && old.ActualPath != source {
+				if _, e := fsRoot.Lstat(old.ActualPath); !errors.Is(e, os.ErrNotExist) {
+					conflict = domain.Fail("BINDING_AMBIGUOUS", "The old bound folder still exists or cannot be inspected; it will not be silently abandoned.")
+					break
+				}
+				old.ActualPath = source
+				old.Orphaned = false
+			} else if old == nil {
+				tl.Bindings = append(tl.Bindings, domain.Binding{EntityID: selected, Kind: "repository", ActualPath: source})
+			}
+			actionKind = "bind"
+		case "category.remove", "repo.remove", "workspace.remove":
+			if change.Command == "workspace.remove" {
+				for _, c := range tw.Categories {
+					draft.Removed = append(draft.Removed, c.ID)
+				}
+				for _, r := range tw.Repositories {
+					draft.Removed = append(draft.Removed, r.ID)
+				}
+				for _, b := range tl.Bindings {
+					if !hasID(draft.Removed, b.EntityID) {
+						draft.Removed = append(draft.Removed, b.EntityID)
+					}
+				}
+				selected = ""
+				draft.SelectedID = ""
+			} else {
+				original, exists := desired[selected]
+				if !exists {
+					return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The selected entity was not found.")
+				}
+				for id, p := range desired {
+					if under(p, original) {
+						draft.Removed = append(draft.Removed, id)
+					}
+				}
+			}
+			categories := []domain.Category{}
+			for _, c := range tw.Categories {
+				if !hasID(draft.Removed, c.ID) {
+					categories = append(categories, c)
+				}
+			}
+			tw.Categories = categories
+			repositories := []domain.Repository{}
+			for _, r := range tw.Repositories {
+				if !hasID(draft.Removed, r.ID) {
+					repositories = append(repositories, r)
+				}
+			}
+			tw.Repositories = repositories
+			if policy == "quarantine" {
+				tops := []domain.Binding{}
+				for _, b := range local.Bindings {
+					if !hasID(draft.Removed, b.EntityID) {
+						continue
+					}
+					covered := false
+					for _, parent := range local.Bindings {
+						if parent.EntityID != b.EntityID && hasID(draft.Removed, parent.EntityID) && under(b.ActualPath, parent.ActualPath) {
+							covered = true
+						}
+					}
+					if !covered {
+						tops = append(tops, b)
+					}
+				}
+				sort.Slice(tops, func(i, j int) bool { return tops[i].ActualPath < tops[j].ActualPath })
+				for _, b := range tops {
+					for _, other := range local.Bindings {
+						if under(other.ActualPath, b.ActualPath) && !hasID(draft.Removed, other.EntityID) {
+							conflict = domain.Fail("BINDING_AMBIGUOUS", "The selected subtree contains another entity's actual binding.")
+						}
+					}
+					if conflict == nil {
+						if e := s.verifyBoundTree(ctx, fsRoot, *w, *local, b.ActualPath); e != nil {
+							conflict = e
+							continue
+						}
+						step, e := s.observeMove(ctx, fsRoot, &draft, b.EntityID, b.ActualPath, ".warigari/trash/"+draft.OperationID+"/"+b.EntityID, "quarantine", ack)
+						if e != nil {
+							conflict = e
+						} else {
+							draft.Steps = append(draft.Steps, step)
+						}
+					}
+				}
+			}
+			kept := []domain.Binding{}
+			for _, b := range tl.Bindings {
+				if !hasID(draft.Removed, b.EntityID) {
+					kept = append(kept, b)
+				}
+			}
+			tl.Bindings = kept
+			if change.Command == "workspace.remove" {
+				ws := []domain.Workspace{}
+				ls := []domain.LocalWorkspace{}
+				for _, item := range target.Catalog.Workspaces {
+					if item.ID != change.WorkspaceID {
+						ws = append(ws, item)
+					}
+				}
+				for _, item := range target.Local.Workspaces {
+					if item.WorkspaceID != change.WorkspaceID {
+						ls = append(ls, item)
+					}
+				}
+				target.Catalog.Workspaces = ws
+				target.Local.Workspaces = ls
+				if target.Local.ActiveID != nil && *target.Local.ActiveID == change.WorkspaceID {
+					target.Local.ActiveID = nil
+					if len(ls) > 0 {
+						value := ls[0].WorkspaceID
+						target.Local.ActiveID = &value
+					}
+				}
+			}
+		case "trash.restore":
+			var e error
+			target, draft, source, destination, e = s.restoreTarget(ctx, root, fsRoot, target, change, draft)
+			if e != nil {
+				conflict = e
+			} else {
+				actionKind = "restore"
+			}
+			tw, tl = target.Find(change.WorkspaceID)
+			selected = draft.SelectedID
+		default:
+			return WorkspacePlan{}, domain.Fail("FEATURE_UNAVAILABLE", "This file command is unavailable.")
+		}
+		if orphanSource != nil {
+			_, actualLocal := view.Snapshot.Find(change.WorkspaceID)
+			for _, id := range draft.Removed {
+				for _, current := range view.Snapshot.Catalog.Workspaces {
+					if editCategory(&current, id) != nil || editRepo(&current, id) != nil {
+						conflict = domain.Fail("BINDING_AMBIGUOUS", "The orphan subtree contains an identity still present in the accepted catalog.")
+					}
+				}
+				if b := binding(actualLocal, id); b != nil && !b.Orphaned {
+					conflict = domain.Fail("BINDING_AMBIGUOUS", "A current binding cannot be removed with an orphan subtree.")
+				}
+			}
+			target.Catalog = domain.Clone(view.Snapshot.Catalog)
+		}
+		if conflict == nil {
+			if err = s.Validator.CheckTyped("catalog", target.Catalog, nil); err != nil {
+				var fault *domain.Fault
+				if errors.As(err, &fault) && fault.Code == "NAME_CONFLICT" {
+					conflict = err
+				} else {
+					return WorkspacePlan{}, err
+				}
+			}
+		}
+		if conflict == nil && actionKind != "" {
+			targetPaths := domain.WorkspacePaths(*tw)
+			if destination == "" {
+				destination = targetPaths[selected]
+			}
+			if actionKind != "bind" && path.Dir(destination) != "." {
+				parentPath := path.Dir(destination)
+				found := false
+				for _, category := range tw.Categories {
+					if targetPaths[category.ID] != parentPath {
+						continue
+					}
+					found = true
+					b := binding(local, category.ID)
+					actual, e := fileops.ID(fsRoot, parentPath)
+					observed, observeErr := discovery.Observe(ctx, fsRoot, parentPath)
+					if b == nil || b.Orphaned || b.ActualPath != parentPath || b.DirectoryIdentity == nil || e != nil || *b.DirectoryIdentity != domain.Digest([]byte(actual)) || observeErr != nil || observed.Kind != "category" {
+						conflict = domain.Fail("BINDING_AMBIGUOUS", "The destination parent needs its verified desired category binding.")
+					}
+				}
+				if !found {
+					conflict = domain.Fail("RESOURCE_NOT_FOUND", "The destination parent is not a registered category.")
+				}
+			}
+			if actionKind != "bind" && source == "" && actionKind != "mkdir" {
+				b := binding(tl, selected)
+				if b == nil {
+					conflict = domain.Fail("RESOURCE_NOT_FOUND", "The entity has no actual local binding. Bind it explicitly first.")
+				} else {
+					source = b.ActualPath
+				}
+			}
+			if conflict == nil {
+				if actionKind != "mkdir" && actionKind != "bind" && change.Command != "trash.restore" {
+					if e := s.verifyBoundTree(ctx, fsRoot, *w, *local, source); e != nil {
+						conflict = e
+					}
+				}
+				if conflict == nil && actionKind == "move" && strings.HasPrefix(source, ".warigari/") {
+					owner, e := s.ownedStage(root, *local, source)
+					if e != nil {
+						conflict = e
+					} else {
+						draft.RestoreOperation = owner
+						actionKind = "restore"
+					}
+				}
+			}
+			if conflict == nil {
+				if actionKind == "mkdir" {
+					if e := s.destination(fsRoot, &draft, destination, ""); e != nil {
+						conflict = e
+					} else if draft.Adopt {
+						observed, e := discovery.Observe(ctx, fsRoot, destination)
+						if e != nil || observed.Kind != "category" {
+							conflict = domain.Fail("BINDING_AMBIGUOUS", "Only an existing ordinary directory can be explicitly adopted as a category.")
+						} else {
+							observation, e := fileops.Inspect(ctx, fsRoot, destination)
+							if e != nil {
+								conflict = e
+							} else {
+								draft.Checks = append(draft.Checks, FileCheck{destination, observation.Identity, observation.Evidence})
+							}
+						}
+					} else {
+						draft.Steps = append(draft.Steps, FileStep{Kind: "mkdir", EntityID: selected, To: destination})
+					}
+					tl.Bindings = append(tl.Bindings, domain.Binding{EntityID: selected, Kind: "category", ActualPath: destination})
+				} else if actionKind == "bind" {
+					observation, e := fileops.Inspect(ctx, fsRoot, source)
+					if e != nil {
+						conflict = e
+					} else {
+						draft.Checks = append(draft.Checks, FileCheck{source, observation.Identity, observation.Evidence})
+						conflict = s.parentGuard(fsRoot, &draft, path.Dir(source))
+					}
+				} else {
+					step, e := s.observeMove(ctx, fsRoot, &draft, selected, source, destination, actionKind, true)
+					if e != nil {
+						conflict = e
+					} else if source != destination {
+						if domain.Fold(source) == domain.Fold(destination) {
+							stage := ".warigari/staging/" + draft.OperationID + "/" + selected
+							first := step
+							first.Kind = "stage"
+							first.To = stage
+							draft.Steps = append(draft.Steps, first)
+							step.From = stage
+						}
+						draft.Steps = append(draft.Steps, step)
+					}
+					for i := range tl.Bindings {
+						b := &tl.Bindings[i]
+						if under(b.ActualPath, source) {
+							b.ActualPath = destination + strings.TrimPrefix(b.ActualPath, source)
+						}
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(draft.Removed)
+	if conflict != nil {
+		target = domain.Clone(view.Snapshot)
+		draft.Steps = []FileStep{}
+		draft.Checks = []FileCheck{}
+	}
+	if draft.Skip {
+		target = domain.Clone(view.Snapshot)
+	}
+	target.Refresh()
+	revision := target.CatalogRevision()
+	_, tl = target.Find(change.WorkspaceID)
+	if tl != nil && conflict == nil && !draft.Skip {
+		paths := map[string]string{}
+		if tw, _ := target.Find(change.WorkspaceID); tw != nil {
+			paths = domain.WorkspacePaths(*tw)
+		}
+		tl.TargetRevision = &revision
+		for i := range tl.Bindings {
+			b := &tl.Bindings[i]
+			for _, check := range draft.Checks {
+				if b.ActualPath == check.Path {
+					value := domain.Digest([]byte(check.Identity))
+					b.DirectoryIdentity = &value
+				}
+			}
+			if !b.Orphaned && paths[b.EntityID] == b.ActualPath {
+				b.AppliedRevision = &revision
+			} else {
+				b.AppliedRevision = nil
+			}
+		}
+	}
+	target.Refresh()
+	target.Receipts = []domain.Receipt{}
+	if _, err = s.snapshotBytes(target); err != nil {
+		return WorkspacePlan{}, err
+	}
+	plan := WorkspacePlan{Format: "warigari.workspace-plan", Version: 1, Plan: Plan{Format: "warigari.plan", Version: 1, ID: domain.ID("plan"), DeviceID: view.Snapshot.Local.DeviceID, WorkspaceID: change.WorkspaceID, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), State: "ready", CatalogRevision: view.Snapshot.CatalogRevision(), LocalRevision: view.Snapshot.Local.Revision, TargetCatalogRevision: target.CatalogRevision(), TargetLocalRevision: target.Local.Revision, Removal: removal, Preconditions: []any{}, Conflicts: []any{}}, Command: originalChange.Command, Arguments: originalChange.Arguments, RequestID: change.RequestID, RequestDigest: change.RequestDigest, BaseInitialized: true, RootEvidence: domain.Hash(draft), Draft: target, File: &draft}
+	plan.Plan.Actions = metadataActions(view.Snapshot, target)
+	if conflict != nil {
+		plan.Plan.State = "blocked"
+		code := "PRECONDITION_FAILED"
+		message := conflict.Error()
+		var fault *domain.Fault
+		if errors.As(conflict, &fault) {
+			code = fault.Code
+		}
+		if !hasID([]string{"PATH_CONFLICT", "NAME_CONFLICT", "BINDING_AMBIGUOUS", "PATH_INVALID", "RESOURCE_NOT_FOUND", "GIT_STRUCTURE_UNSUPPORTED", "PRECONDITION_FAILED"}, code) {
+			code = "PRECONDITION_FAILED"
+		}
+		entity := draft.SelectedID
+		if entity == "" && len(draft.Removed) > 0 {
+			entity = draft.Removed[0]
+		}
+		if entity == "" {
+			return plan, conflict
+		}
+		choices := []string{"skip", "choose-placement"}
+		if change.Command == "category.add" {
+			choices = append(choices, "bind-existing")
+		}
+		plan.Plan.Conflicts = append(plan.Plan.Conflicts, map[string]any{"id": domain.ID("conflict"), "code": code, "entityIds": []string{entity}, "message": message, "choices": choices})
+	}
+	if conflict == nil {
+		plan.Plan.Actions, plan.Plan.Preconditions = fileActions(view.Snapshot, target, draft, change.Command)
+	}
+	if err = s.Validator.CheckTyped("plan", plan.Plan, nil); err != nil {
+		return plan, err
+	}
+	if persist {
+		if err = directory(root, "plans"); err != nil {
+			return plan, err
+		}
+		data, _ := domain.Encode(plan)
+		if err = atomic(root, "plans/"+plan.Plan.ID+".json", data); err != nil {
+			return plan, err
+		}
+	}
+	return plan, nil
+}
+
+func (s *Store) verifyBoundTree(ctx context.Context, root *os.Root, workspace domain.Workspace, local domain.LocalWorkspace, source string) error {
+	for _, b := range local.Bindings {
+		if !under(b.ActualPath, source) {
+			continue
+		}
+		actual, err := fileops.ID(root, b.ActualPath)
+		if err != nil || b.DirectoryIdentity == nil || *b.DirectoryIdentity != domain.Digest([]byte(actual)) {
+			return domain.Fail("BINDING_AMBIGUOUS", "A bound folder was replaced or lacks verified native identity. Explicitly re-scan/register or bind it before moving files.")
+		}
+		if b.Kind == "repository" {
+			repository := editRepo(&workspace, b.EntityID)
+			observed, e := discovery.Observe(ctx, root, b.ActualPath)
+			if repository == nil || e != nil || !observed.Registerable || domain.Hash(observed.GitHub) != domain.Hash(repository.GitHub) {
+				return domain.Fail("BINDING_AMBIGUOUS", "The bound repository no longer matches its recorded remote identity.")
+			}
+		}
+		if b.Kind == "category" {
+			observed, e := discovery.Observe(ctx, root, b.ActualPath)
+			if e != nil || observed.Kind != "category" {
+				return domain.Fail("BINDING_AMBIGUOUS", "A bound category became a repository or could not be verified.")
+			}
+		}
+
+	}
+	return nil
+}
+func (s *Store) ownedStage(root *os.Root, local domain.LocalWorkspace, source string) (string, error) {
+	ops, err := s.operations(root)
+	if err != nil {
+		return "", err
+	}
+	for _, op := range ops {
+		if op.Plan.File.Root != local.Root {
+			continue
+		}
+		for _, step := range op.Steps {
+			prefix := ""
+			if step.Kind == "stage" && step.Done {
+				prefix = step.To
+			}
+			if step.Kind == "mkdir" {
+				prefix = step.From
+			}
+			if prefix != "" && strings.HasPrefix(prefix, ".warigari/staging/"+op.Operation.ID+"/") && under(source, prefix) {
+				return op.Operation.ID, nil
+			}
+		}
+	}
+	return "", domain.Fail("PATH_INVALID", "Only a recorded owned staging location can be recovered by a project plan.")
+}
+
+func (s *Store) snapshotBytes(snapshot domain.Snapshot) (domain.Snapshot, error) {
+	raw, _ := domain.Encode(snapshot)
+	return s.snapshot(raw)
+}
+func (s *Store) parentGuard(root *os.Root, draft *FileDraft, p string) error {
+	identity, err := fileops.ID(root, p)
+	if err != nil {
+		return domain.Fail("RESOURCE_NOT_FOUND", "The destination parent must be an existing, unlinked directory.")
+	}
+	if fileops.Volume(identity) != fileops.Volume(draft.RootIdentity) {
+		return domain.Fail("PRECONDITION_FAILED", "Cross-volume folder operations are not supported.")
+	}
+	draft.Parents[p] = identity
+	return nil
+}
+func (s *Store) destination(root *os.Root, draft *FileDraft, to, source string) error {
+	if err := fileops.Relative(to, false); err != nil {
+		return err
+	}
+	if err := s.parentGuard(root, draft, path.Dir(to)); err != nil {
+		return err
+	}
+	info, err := root.Lstat(to)
+	if err == nil {
+		if draft.Adopt {
+			return nil
+		}
+		if source != "" && domain.Fold(source) == domain.Fold(to) {
+			old, e := root.Lstat(source)
+			if e == nil && os.SameFile(info, old) {
+				return nil
+			}
+		}
+		return domain.Fail("PATH_CONFLICT", "The destination already exists. Select another placement or skip.")
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return domain.Fail("IO_FAILED", "The destination cannot be inspected.")
+	}
+	if draft.Adopt {
+		return domain.Fail("RESOURCE_NOT_FOUND", "The explicitly selected existing directory is absent.")
+	}
+	return nil
+}
+func (s *Store) observeMove(ctx context.Context, root *os.Root, draft *FileDraft, id, from, to, kind string, ack bool) (FileStep, error) {
+	step := FileStep{Kind: kind, EntityID: id, From: from, To: to}
+	if err := fileops.Relative(from, kind == "restore"); err != nil {
+		return step, err
+	}
+	observation, err := fileops.Inspect(ctx, root, from)
+	if err != nil {
+		return step, err
+	}
+	if fileops.Volume(observation.Identity) != fileops.Volume(draft.RootIdentity) {
+		return step, domain.Fail("PRECONDITION_FAILED", "Cross-volume relocation is not supported.")
+	}
+	step.Identity = observation.Identity
+	step.Evidence = observation.Evidence
+	if err = s.parentGuard(root, draft, path.Dir(from)); err != nil {
+		return step, err
+	}
+	if kind == "quarantine" {
+		if observation.Repositories > 0 {
+			draft.Risk = []string{"status-unknown"}
+			if !ack {
+				return step, domain.Fail("PRECONDITION_FAILED", "Quarantine includes repositories with unknown Git status. Explicit risk acknowledgment is required.")
+			}
+		}
+	} else if from != to {
+		if err = s.destination(root, draft, to, from); err != nil {
+			return step, err
+		}
+	}
+	draft.Checks = append(draft.Checks, FileCheck{from, observation.Identity, observation.Evidence})
+	return step, nil
+}
+
+func fileActions(base, target domain.Snapshot, draft FileDraft, command string) ([]map[string]any, []any) {
+	actions := []map[string]any{}
+	guards := []any{}
+	physical := []FileStep{}
+	for i, step := range draft.Steps {
+		if step.Kind == "stage" {
+			continue
+		}
+		if i > 0 && draft.Steps[i-1].Kind == "stage" {
+			step.From = draft.Steps[i-1].From
+		}
+		physical = append(physical, step)
+	}
+	add := func(action map[string]any, needed []string) {
+		id := fmtAction(len(actions) + 1)
+		action["id"] = id
+		deps := []string{}
+		if len(actions) > 0 {
+			deps = append(deps, fmtAction(len(actions)))
+		}
+		action["dependsOn"] = deps
+		actions = append(actions, action)
+		for _, kind := range needed {
+			guards = append(guards, map[string]any{"actionId": id, "kind": kind, "evidence": domain.Hash(draft)})
+		}
+	}
+	for _, action := range metadataActions(base, target) {
+		if action["kind"] == "catalog-write" {
+			add(map[string]any{"kind": "catalog-write", "targetRevision": target.CatalogRevision()}, nil)
+		}
+	}
+	for _, step := range physical {
+		switch step.Kind {
+		case "mkdir":
+			add(map[string]any{"kind": "mkdir", "entityId": step.EntityID, "path": step.To}, []string{"destination-absent"})
+		case "quarantine":
+			add(map[string]any{"kind": "quarantine", "entityId": step.EntityID, "path": step.From}, []string{"source-identity"})
+		case "restore":
+			add(map[string]any{"kind": "restore", "entityId": step.EntityID, "receiptOperationId": draft.RestoreOperation, "to": step.To}, []string{"source-identity", "destination-absent"})
+		default:
+			add(map[string]any{"kind": "move", "entityId": step.EntityID, "from": step.From, "to": step.To}, []string{"source-identity", "destination-absent"})
+		}
+	}
+	if command == "repo.bind" || (command == "category.add" && draft.Adopt) {
+		for _, check := range draft.Checks {
+			add(map[string]any{"kind": "bind", "entityId": draft.SelectedID, "path": check.Path}, []string{"source-identity"})
+			break
+		}
+	}
+	for _, id := range draft.Removed {
+		add(map[string]any{"kind": "unbind", "entityId": id}, nil)
+	}
+	for _, action := range metadataActions(base, target) {
+		if action["kind"] == "catalog-write" {
+			continue
+		}
+		copy := map[string]any{}
+		for k, v := range action {
+			if k != "id" && k != "dependsOn" {
+				copy[k] = v
+			}
+		}
+		add(copy, nil)
+	}
+	return actions, guards
+}
+func fmtAction(value int) string { return "act_" + strconv.Itoa(value) }

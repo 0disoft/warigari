@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+  "branch": "main",
+  "upstream": "origin/main",
+  "state": "fresh",
+  "incoming": 2,
+  "outgoing": 0,
+  "fetchedAt": null,
+  "error": null
+}

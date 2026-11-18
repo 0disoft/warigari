@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:scan:1",
+  "title": "Warigari discovery snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.scan"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/scanId"
+    },
+    "deviceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/deviceId"
+    },
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "catalogRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "localStateRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "rootEvidence": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "createdAt": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "visitedEntries": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "omittedDiagnostics": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "candidates": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "diagnostics": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "entries",
+        "candidates",
+        "diagnostics",
+        "depth",
+        "seconds"
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaultExclusionsDisabled": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "node_modules",
+              "vendor",
+              ".venv",
+              "venv",
+              "__pycache__",
+              ".cache",
+              ".svelte-kit",
+              ".next",
+              ".nuxt",
+              "dist",
+              "build",
+              "target"
+            ]
+          }
+        },
+        "ignorePatterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ignoreDigest": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+        }
+      },
+      "required": [
+        "defaultExclusionsDisabled",
+        "ignorePatterns",
+        "exclude",
+        "ignoreDigest"
+      ]
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/candidateId"
+          },
+          "relativePath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parentPath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "category",
+              "repository"
+            ]
+          },
+          "structure": {
+            "enum": [
+              "ordinary",
+              "invalid-git",
+              "github",
+              "local-only",
+              "unsupported-remote",
+              "ambiguous-remotes",
+              "linked-worktree",
+              "submodule",
+              "separate-git-dir",
+              "bare",
+              "special-config"
+            ]
+          },
+          "github": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          },
+          "existingEntityId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "registerable": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "code",
+                "message"
+              ]
+            }
+          },
+          "directoryIdentity": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          }
+        },
+        "required": [
+          "id",
+          "relativePath",
+          "parentPath",
+          "kind",
+          "structure",
+          "github",
+          "entityId",
+          "existingEntityId",
+          "registerable",
+          "evidence",
+          "diagnostics"
+        ]
+      },
+      "maxItems": 1000
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code",
+          "message"
+        ]
+      },
+      "maxItems": 1000
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "id",
+    "deviceId",
+    "workspaceId",
+    "catalogRevision",
+    "localStateRevision",
+    "rootEvidence",
+    "createdAt",
+    "complete",
+    "visitedEntries",
+    "omittedDiagnostics",
+    "limits",
+    "policy",
+    "candidates",
+    "diagnostics"
+  ]
+}

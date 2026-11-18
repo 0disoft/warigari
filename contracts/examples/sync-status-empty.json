@@ -1,0 +1,9 @@
+{
+  "connected": false,
+  "configuration": null,
+  "catalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pendingPlacements": [],
+  "unconfiguredWorkspaces": [],
+  "orphanBindings": [],
+  "automaticSync": false
+}

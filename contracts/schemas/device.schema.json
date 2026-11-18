@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:device:1",
+  "title": "Warigari device v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.device"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "deviceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/deviceId"
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "deviceId"
+  ]
+}

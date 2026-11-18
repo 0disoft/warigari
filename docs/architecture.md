@@ -1,0 +1,244 @@
+# Architecture
+
+## Selected stack
+
+| Layer        | Selection                                                                             |
+| ------------ | ------------------------------------------------------------------------------------- |
+| Runtime core | Go 1.27, current supported patch pinned during phase 2                                |
+| CLI          | Cobra; equivalent `wrgr` and `warigari` entrypoints                                   |
+| UI           | Svelte 5, TypeScript, Vite, static assets embedded with Go `embed`                    |
+| UI transport | Go `net/http`, JSON requests/results; streamed events planned                         |
+| Git          | System Git through argument arrays and bounded subprocesses                           |
+| GitHub       | `gh` for authenticated API operations; existing Git/SSH credentials for Git transport |
+| Persistence  | Versioned JSON, atomic writes, backups, cross-process locks, operation journal        |
+| Distribution | npm launcher and exact-version platform packages containing prebuilt Go binaries      |
+| Development  | Bun with frozen lockfile, Go Modules, platform-native CI                              |
+| Tests        | Go unit/integration tests, frontend tests, Playwright, shared contract corpus         |
+
+Wails v3 server mode is technically compatible with a browser application. It
+is not selected for the initial implementation because native windows are not
+part of the accepted scope. A future Wails adapter can reuse application
+services without moving domain logic into bindings.
+
+## Ownership
+
+```text
+CLI adapter ─────────┐
+                     ├── application services ─── domain rules
+Local HTTP adapter ──┘             │
+       │                          adapters
+Svelte UI                 filesystem / Git / gh / local storage
+```
+
+Domain rules own IDs, graph validity, portable placement, change comparisons,
+and valid state transitions. Application services own plans, locks, batch
+coordination, and recovery. Adapters own I/O only. Svelte does not move files,
+merge catalogs, resolve credentials, or decide whether a Git result succeeded.
+The Node launcher selects and forwards to the Go binary; it owns no domain logic.
+
+Runtime layout:
+
+```text
+cmd/warigari/          Cobra entrypoint
+internal/domain/      catalog, placement, conflicts, and validation
+internal/application/ planning, execution, synchronization, and recovery
+internal/adapters/    Git, gh, filesystem, persistence, and HTTP
+frontend/             Svelte/TypeScript UI
+packages/             npm launcher and platform distribution metadata
+contracts/            schemas, command catalog, error catalog, and examples
+```
+
+These directories describe phase-2+ ownership; empty runtime scaffolds are not
+needed to declare phase 1 complete.
+
+## Three kinds of state
+
+1. **Shared desired catalog:** portable classifications and repository identities.
+2. **Device-local state:** workspace roots, actual bound paths, Git caches,
+   selected account, last synchronization baseline, and local application state.
+3. **Operation evidence:** plans, conflicts, preconditions, completed actions,
+   quarantine receipts, and interrupted work.
+
+A newer desired catalog does not prove the filesystem was updated. Local
+bindings continue to describe the real path until a move succeeds. A downloaded
+deletion leaves a local orphan binding until the user chooses keep/unlink or
+quarantine on that device. See [data contracts](contracts/data.md).
+
+## Storage boundaries
+
+Use platform-appropriate configuration, data, and cache locations.
+`doctor --json` exposes resolved directories; tests override data with isolated
+temporary roots. Never assume that Unix dot-directories are correct on Windows
+or macOS. A user's workspace is not initialized as a Git repository by Warigari.
+
+The private sync transport uses an owned bare Git object cache in application
+data, outside project scan roots; remote files are never checked out. Drafts,
+bindings, and accepted baseline content are separate local metadata. Only the
+`catalog.json` tree entry changes in a catalog commit; unrelated remote paths
+and modes are preserved.
+
+Maintain durable baselines and journals. Acquire cross-process locks in a fixed
+order (catalog, workspace IDs in sorted order, then repository IDs in sorted
+order). Do not hold a global writer lock throughout unrelated network work;
+prepare from a revision, acquire locks, recheck, then publish atomically. A
+failed read or lock never enables writing a default empty state.
+
+## Runtime and packaging
+
+Development uses Go and Bun. End users do not compile Go or run Vite. The npm
+launcher requires Node.js LTS (initial floor: Node.js 24); installing it using
+Bun does not remove that launcher requirement. System Git is required for Git
+operations, and `gh` is required for the first release's GitHub setup/API flows.
+Direct release binaries provide an alternative without the Node launcher.
+
+Publish amd64/arm64 packages for Windows, Linux, and macOS at exactly the root
+package version. Resolve binaries from installed platform dependencies, never
+through an unpinned first-run download. Missing optional platform packages yield
+an actionable error. Keep signal forwarding, argument boundaries, stdout/stderr,
+and exit status intact. Platform artifacts require native smoke tests; cross
+compilation alone does not establish support.
+
+## Local UI boundary
+
+`wrgr ui` serves the embedded assets and application API on an available
+`127.0.0.1` port, opens the default browser, and prints the address and stop
+instructions. It remains a foreground process; closing a browser tab does not
+implicitly kill active work. `--no-open` supports terminals without a browser.
+
+Use a one-time browser bootstrap secret followed by an HttpOnly SameSite session
+cookie and explicit CSRF protection. Validate Host and Origin, reject wildcard
+CORS, keep tokens out of logged URLs, and authenticate event streams. The API
+accepts entity IDs and validated operations, not an unrestricted filesystem or
+shell endpoint. Detailed requests are in [HTTP contracts](contracts/http-api.md).
+
+## Sources behind the stack decision
+
+- [Go embed](https://pkg.go.dev/embed)
+- [Go net/http](https://pkg.go.dev/net/http)
+- [Svelte overview](https://svelte.dev/docs/svelte/overview)
+- [Wails server mode](https://wails.io/guides/server-build/)
+- [npm package metadata](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/)
+
+## Phase-3 storage implementation
+
+`internal/domain` provides typed catalog/local data, strict parsing, canonical
+bytes, and JSON Schema plus semantic validation. `internal/application` dispatches
+validated requests from both adapters. `internal/adapters/storage` owns native
+root evidence, an interprocess lock, immutable backups, atomic snapshot writes,
+and publication/recovery intents. Its workspace transaction code accepts only
+validated metadata actions; no project mutation or Git transport is present.
+The single data-store lock covers these short local transactions; fine-grained
+workspace/repository locks are added when file/network operations require them.
+See the [phase record](phase-3.md) for evidence and platform limits.
+
+## Phase-4 discovery implementation
+
+`internal/adapters/discovery` provides bounded rooted reads, native directory
+identity shared with root validation, Git-style matching, and read-only Git config
+classification. It executes no Git transport. `storage.Scan` scans outside the
+metadata lock and checks revisions before persisting local evidence. Registration
+uses the existing metadata planner/executor and revalidates selected physical
+identities and ancestors under the lock. CLI, HTTP, and Svelte selection flows
+all use this core. See the [phase record](phase-4.md) for guarantees and limits.
+
+## Phase-5 file execution
+
+`fileops` owns rooted inspection, native directory identity, anchored parent
+handles, and exclusive rename primitives. The shared storage executor derives
+classification plans and persists immutable intent plus actual-path checkpoints
+under the existing cross-process store lock. The CLI and Svelte management and
+history panels call the same dispatcher; neither implements move policy.
+
+Linux uses `renameat2(RENAME_NOREPLACE)`, macOS uses
+`renameatx_np(RENAME_EXCL)`, and Windows uses a directory-handle-relative native
+rename with replacement disabled. Cross-volume copying is not implemented.
+Case-only moves stage beneath `.warigari/staging/<operation>/<entity>`;
+quarantine lives beneath `.warigari/trash/<operation>/<entity>` in that workspace.
+These reserved directories are excluded from discovery and future synchronization.
+
+Desired catalog publication and actual file placement are separate checkpoints.
+A read reconciles a pending step's physical outcome but does not execute new
+moves. Explicit resume revalidates remaining work; cancellation preserves partial
+application. Legacy bindings require explicit identity verification. The
+[phase record](phase-5.md) documents execution order, fault tests, limits, and
+native platform evidence still required before a release.
+
+## Phase-6 Git and GitHub execution
+
+`gitclient` owns bounded argument-array subprocesses, local status, conservative
+pull/push policy, GitHub metadata whitelisting, and process cancellation. The
+shared storage executor owns saved Git plans, durable per-item batches, native
+binding checks, clone staging/publication, status caches, explicit retry, and
+selected API-account metadata. CLI and Svelte adapters call the common dispatcher.
+
+Git journals reserve overlapping identities/paths under the store lock, while a
+per-operation process lock spans network work outside the global lock. Active or
+interrupted work blocks folder/settings mutation; independent Git work can still
+run concurrently. Clone publication uses the native phase-5 no-replace primitive
+and reconciles a lost metadata checkpoint from its recorded directory identity.
+Git work is never replayed automatically after process loss. See
+[phase 6](phase-6.md) for evidence, resource bounds, and external-process limits.
+
+## Phase-7 synchronization implementation
+
+The shared domain layer owns field-level three-way merge by stable IDs and
+validation of the resulting complete graph. Structural invalidity becomes an
+explicit whole-catalog conflict. Storage captures a validated baseline and
+remote evidence in typed `sync-plans/` and intent-before-effect journals in
+`sync-operations/`. A private cache OS lock serializes transport; the metadata
+writer lock is held only for local preparation, revalidation, and publication.
+Active/interrupted sync evidence blocks conflicting file/settings/Git writes.
+
+Bare Git plumbing reads ordinary validated catalog blobs and commits one tree
+entry, without remote checkout or automatic line merge. Ordinary push uses the
+captured parent; its SHA is journaled before push. Explicit recovery verifies
+remote ancestry rather than replaying upload. Baseline contents, merged catalog,
+local settings, and acceptance receipt share the existing snapshot WAL. Download
+baselines the observed remote while retaining unpublished local deltas.
+
+Downloaded workspace IDs may lack roots until `workspace.attach`. Acceptance
+keeps actual bindings and turns removed ones into local orphans. Physical
+application uses reviewed `category.place`/`repo.place` plans and selected phase-6
+clones. `workspace.reconcile` reports intent versus actual placement, rather
+than executing a hidden bulk move. Orphan actions use owned original metadata
+and native identity; quarantine/restore reuse the existing file executor.
+See [phase 7](phase-7.md) for protocol details, resource limits, recovery, and
+local evidence versus live/native checks still pending.
+
+## Phase-8 browser workbench
+
+Svelte presents shared Go views as a searchable category hierarchy, guided
+onboarding/restoration, reviewed edits, Git selection/results, manual sync,
+recovery, and diagnostics. A UI-only invalidation signal rereads panels after
+executed mutation attempts; one explicit refresh observes CLI changes. It stores
+no domain catalog, infers no file identity, and starts no background Git/sync work.
+Quiet refresh preserves current forms and avoids disabling controls during clicks.
+Rootless shared workspaces require attachment before local management mounts.
+
+Authenticated validated command responses clear the HTTP shell's short write
+deadline to accommodate core-bounded Git operations; other request/session/time
+limits and cancellation remain. The full browser journey uses actual embedded
+assets/HTTP/core plus a build-tagged external-adapter fixture, never a production
+remote override. See [phase 8](phase-8.md) and the [UI guide](ui-guide.md).
+
+## Phase-9 process automation
+
+A bounded CLI request adapter decodes the existing strict application request
+and dispatches to the same Go services as HTTP. Wrapper confirmation is explicit
+transport authorization, never a source of removal/merge/selection domain choices.
+Native terminal detection prevents delegated login on piped input. Advertised
+command policies/modes and output-schema references drive external clients.
+The checked-in Node client only transports explicit requests and inspects outcomes;
+it owns no domain state and performs no automatic retry. Process tests exercise
+production CLI behavior and reuse the build-tagged external-adapter fixture for
+private transport, without an HTTP/browser client. See [phase 9](phase-9.md).
+
+## Phase-10 release path
+
+Go checks bounded registry metadata and serves update status to CLI and local
+HTTP. The launcher identifies and delegates to the current global package
+manager. A temporary native helper holds OS leases and the state lock,
+verifies readable schema, and stores a snapshot backup before replacement.
+The manager installs an exact version with scripts disabled. The launcher checks
+the new binary and its embedded UI before reporting success. Direct executable
+ZIPs are generated locally with a checksum manifest. See [phase 10](phase-10.md).

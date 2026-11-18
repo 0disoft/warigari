@@ -1,0 +1,12 @@
+{
+  "receipt": {
+    "planId": "plan_00000000-0000-4000-8000-000000000001",
+    "requestId": "req_00000000-0000-4000-8000-000000000001",
+    "requestDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "command": "workspace.set-root",
+    "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+    "catalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "localRevision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "projectFilesChanged": false
+}

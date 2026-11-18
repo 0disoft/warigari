@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:git-batch:1",
+  "title": "Warigari git-batch v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.git-batch"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+    },
+    "deviceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/deviceId"
+    },
+    "plan": {
+      "$ref": "urn:warigari:schema:git-plan:1"
+    },
+    "requestId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+    },
+    "requestDigest": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "state": {
+      "enum": [
+        "running",
+        "succeeded",
+        "partially-succeeded",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finishedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cancelRequested": {
+      "type": "boolean"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/error"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gitStatus": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:git-status:1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stageIdentity": {
+            "type": "string"
+          },
+          "published": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entityId",
+          "status",
+          "error",
+          "gitStatus",
+          "stageIdentity",
+          "published"
+        ]
+      }
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "id",
+    "deviceId",
+    "plan",
+    "requestId",
+    "requestDigest",
+    "state",
+    "startedAt",
+    "finishedAt",
+    "cancelRequested",
+    "items"
+  ]
+}

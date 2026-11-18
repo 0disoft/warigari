@@ -1,0 +1,2598 @@
+{
+  "format": "warigari.commands",
+  "apiVersion": 1,
+  "commands": [
+    {
+      "id": "workspace.list",
+      "words": "workspace list",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:workspace-list:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:workspace-list:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "workspace.create",
+      "words": "workspace create",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "root": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+          }
+        },
+        "required": [
+          "name",
+          "root"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "workspace.select",
+      "words": "workspace select",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "workspace.set-root",
+      "words": "workspace set-root",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "root": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+          },
+          "reconcileBindings": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "root"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "workspace.remove",
+      "words": "workspace remove",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "removalPolicy": {
+            "enum": [
+              "keep-files",
+              "quarantine"
+            ]
+          },
+          "acknowledgeRisk": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removalPolicy"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "scan",
+      "words": "scan",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "exclude": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "includeDefaults": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "node_modules",
+                "vendor",
+                ".venv",
+                "venv",
+                "__pycache__",
+                ".cache",
+                ".svelte-kit",
+                ".next",
+                ".nuxt",
+                "dist",
+                "build",
+                "target"
+              ]
+            }
+          },
+          "excludeDefaults": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "node_modules",
+                "vendor",
+                ".venv",
+                "venv",
+                "__pycache__",
+                ".cache",
+                ".svelte-kit",
+                ".next",
+                ".nuxt",
+                "dist",
+                "build",
+                "target"
+              ]
+            }
+          }
+        },
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:scan:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:scan:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-scan"
+    },
+    {
+      "id": "scan.register",
+      "words": "scan register",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scanId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/scanId"
+          },
+          "candidateIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/candidateId"
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "maxItems": 128
+          }
+        },
+        "required": [
+          "scanId",
+          "candidateIds"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "category.list",
+      "words": "category list",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:catalog-view:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:catalog-view:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "category.add",
+      "words": "category add",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "parentId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "category.rename",
+      "words": "category rename",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "categoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+          },
+          "name": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+          }
+        },
+        "required": [
+          "categoryId",
+          "name"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "category.move",
+      "words": "category move",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "categoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "categoryId",
+          "parentId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "category.remove",
+      "words": "category remove",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "categoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+          },
+          "removalPolicy": {
+            "enum": [
+              "keep-files",
+              "quarantine"
+            ]
+          },
+          "acknowledgeRisk": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "categoryId",
+          "removalPolicy"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.list",
+      "words": "repo list",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:catalog-view:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:catalog-view:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "repo.status",
+      "words": "repo status",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "cached": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:git-status-list:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:git-status-list:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "repo.bind",
+      "words": "repo bind",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "relativePath": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          }
+        },
+        "required": [
+          "repositoryId",
+          "relativePath"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.remove",
+      "words": "repo remove",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "removalPolicy": {
+            "enum": [
+              "keep-files",
+              "quarantine"
+            ]
+          },
+          "acknowledgeRisk": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "repositoryId",
+          "removalPolicy"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.clone",
+      "words": "repo clone",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "github": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$"
+          },
+          "directoryName": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transport": {
+            "enum": [
+              "https",
+              "ssh"
+            ]
+          }
+        },
+        "required": [],
+        "oneOf": [
+          {
+            "required": [
+              "repositoryIds"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "all"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "all": {}
+                  }
+                },
+                {
+                  "required": [
+                    "github"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "github": {}
+                  }
+                }
+              ]
+            },
+            "type": "object",
+            "properties": {
+              "repositoryIds": {}
+            }
+          },
+          {
+            "required": [
+              "all"
+            ],
+            "properties": {
+              "all": {
+                "const": true
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "repositoryIds"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "repositoryIds": {}
+                  }
+                },
+                {
+                  "required": [
+                    "github"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "github": {}
+                  }
+                }
+              ]
+            },
+            "type": "object"
+          },
+          {
+            "required": [
+              "github"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "repositoryIds"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "repositoryIds": {}
+                  }
+                },
+                {
+                  "required": [
+                    "all"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "all": {}
+                  }
+                }
+              ]
+            },
+            "type": "object",
+            "properties": {
+              "github": {}
+            }
+          }
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:git-batch:1",
+      "executionConfirmation": "required",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:git-batch:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.fetch",
+      "words": "repo fetch",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "required": [],
+        "oneOf": [
+          {
+            "required": [
+              "repositoryIds"
+            ],
+            "not": {
+              "required": [
+                "all"
+              ],
+              "type": "object",
+              "properties": {
+                "all": {}
+              }
+            },
+            "type": "object",
+            "properties": {
+              "repositoryIds": {}
+            }
+          },
+          {
+            "required": [
+              "all"
+            ],
+            "properties": {
+              "all": {
+                "const": true
+              }
+            },
+            "not": {
+              "required": [
+                "repositoryIds"
+              ],
+              "type": "object",
+              "properties": {
+                "repositoryIds": {}
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:git-batch:1",
+      "executionConfirmation": "required",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:git-batch:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.pull",
+      "words": "repo pull",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "required": [],
+        "oneOf": [
+          {
+            "required": [
+              "repositoryIds"
+            ],
+            "not": {
+              "required": [
+                "all"
+              ],
+              "type": "object",
+              "properties": {
+                "all": {}
+              }
+            },
+            "type": "object",
+            "properties": {
+              "repositoryIds": {}
+            }
+          },
+          {
+            "required": [
+              "all"
+            ],
+            "properties": {
+              "all": {
+                "const": true
+              }
+            },
+            "not": {
+              "required": [
+                "repositoryIds"
+              ],
+              "type": "object",
+              "properties": {
+                "repositoryIds": {}
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:git-batch:1",
+      "executionConfirmation": "required",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:git-batch:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.push",
+      "words": "repo push",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "required": [],
+        "oneOf": [
+          {
+            "required": [
+              "repositoryIds"
+            ],
+            "not": {
+              "required": [
+                "all"
+              ],
+              "type": "object",
+              "properties": {
+                "all": {}
+              }
+            },
+            "type": "object",
+            "properties": {
+              "repositoryIds": {}
+            }
+          },
+          {
+            "required": [
+              "all"
+            ],
+            "properties": {
+              "all": {
+                "const": true
+              }
+            },
+            "not": {
+              "required": [
+                "repositoryIds"
+              ],
+              "type": "object",
+              "properties": {
+                "repositoryIds": {}
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:git-batch:1",
+      "executionConfirmation": "required",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:git-batch:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "sync.connect",
+      "words": "sync connect",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repository": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "transport": {
+            "enum": [
+              "https",
+              "ssh"
+            ]
+          }
+        },
+        "required": [
+          "repository"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:sync-operation:1",
+      "executionConfirmation": "required",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:sync-operation:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "sync.create",
+      "words": "sync create",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "transport": {
+            "enum": [
+              "https",
+              "ssh"
+            ]
+          }
+        },
+        "required": [
+          "owner",
+          "name"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:sync-operation:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:sync-operation:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "sync.status",
+      "words": "sync status",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:sync-status:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:sync-status:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "sync.upload",
+      "words": "sync upload",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:sync-operation:1",
+      "executionConfirmation": "required",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:sync-operation:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "sync.download",
+      "words": "sync download",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:sync-operation:1",
+      "executionConfirmation": "required",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:sync-operation:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "plan.list",
+      "words": "plan list",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:plan-preview:1#/$defs/list",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:plan-preview:1#/$defs/list"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "plan.show",
+      "words": "plan show",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          }
+        },
+        "required": [
+          "planId"
+        ]
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:plan-preview:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "plan.resolve",
+      "words": "plan resolve",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "conflictId": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/conflictId"
+                },
+                "choice": {
+                  "enum": [
+                    "skip",
+                    "keep-local",
+                    "use-remote",
+                    "bind-existing",
+                    "choose-placement"
+                  ]
+                },
+                "relativePath": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+                },
+                "parentId": {
+                  "anyOf": [
+                    {
+                      "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                }
+              },
+              "required": [
+                "conflictId",
+                "choice"
+              ],
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "required": [
+                      "choice"
+                    ],
+                    "properties": {
+                      "choice": {
+                        "const": "choose-placement"
+                      }
+                    }
+                  },
+                  "then": {
+                    "type": "object",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "name"
+                        ],
+                        "properties": {
+                          "name": {}
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "parentId"
+                        ],
+                        "properties": {
+                          "parentId": {}
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "relativePath"
+                        ],
+                        "properties": {
+                          "relativePath": {}
+                        }
+                      }
+                    ]
+                  },
+                  "else": {
+                    "type": "object",
+                    "not": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "name"
+                          ],
+                          "properties": {
+                            "name": {}
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "parentId"
+                          ],
+                          "properties": {
+                            "parentId": {}
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "relativePath"
+                          ],
+                          "properties": {
+                            "relativePath": {}
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "planId",
+          "resolutions"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchema": "urn:warigari:schema:plan-preview:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:plan-preview:1",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "new-review-plan"
+    },
+    {
+      "id": "plan.apply",
+      "words": "plan apply",
+      "scope": "global",
+      "effect": "execution",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          }
+        },
+        "required": [
+          "planId"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "saved-identity"
+    },
+    {
+      "id": "plan.cancel",
+      "words": "plan cancel",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          }
+        },
+        "required": [
+          "planId"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/cancel",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/cancel"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "saved-identity"
+    },
+    {
+      "id": "operation.list",
+      "words": "operation list",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:operation-list:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:operation-list:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "operation.show",
+      "words": "operation show",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          }
+        },
+        "required": [
+          "operationId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:operation-view:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:operation-view:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "operation.cancel",
+      "words": "operation cancel",
+      "scope": "global",
+      "effect": "execution",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          }
+        },
+        "required": [
+          "operationId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:operation-view:1",
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:operation-view:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "saved-identity"
+    },
+    {
+      "id": "trash.list",
+      "words": "trash list",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:trash-list:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:trash-list:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "trash.restore",
+      "words": "trash restore",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          },
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          },
+          "destination": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          }
+        },
+        "required": [
+          "operationId",
+          "entityId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "auth.status",
+      "words": "auth status",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "auth.login",
+      "words": "auth login",
+      "scope": "global",
+      "effect": "interactive",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "doctor",
+      "words": "doctor",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:doctor:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:doctor:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "schema",
+      "words": "schema",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "ui",
+      "words": "ui",
+      "scope": "global",
+      "effect": "interactive",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "noOpen": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:ui-ready:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:ui-ready:1"
+      },
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "upgrade",
+      "words": "upgrade",
+      "scope": "global",
+      "effect": "interactive",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry",
+      "resultDataSchema": "urn:warigari:schema:update-status:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:update-status:1"
+      }
+    },
+    {
+      "id": "version",
+      "words": "version",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:version:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:version:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "completion",
+      "words": "completion",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "shell": {
+            "enum": [
+              "bash",
+              "zsh",
+              "fish",
+              "powershell"
+            ]
+          }
+        },
+        "required": [
+          "shell"
+        ]
+      },
+      "executionConfirmation": "none",
+      "requestModes": [],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "storage.status",
+      "words": "storage status",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "storage.backups",
+      "words": "storage backups",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "storage.restore",
+      "words": "storage restore",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "backupId": {
+            "type": "string",
+            "pattern": "^snapshot-[0-9a-f]{64}\\.json$"
+          },
+          "expectedCurrentDigest": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "backupId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "requestModes": [
+        "execute",
+        "dry-run"
+      ],
+      "replayPolicy": "digest-guarded"
+    },
+    {
+      "id": "category.edit",
+      "words": "category edit",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "categoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+          },
+          "name": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "categoryId",
+          "name",
+          "parentId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.add",
+      "words": "repo add",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "relativePath": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          },
+          "directoryName": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "relativePath",
+          "categoryId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.rename",
+      "words": "repo rename",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "directoryName": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+          }
+        },
+        "required": [
+          "repositoryId",
+          "directoryName"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.move",
+      "words": "repo move",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "repositoryId",
+          "categoryId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.edit",
+      "words": "repo edit",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "directoryName": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "repositoryId",
+          "directoryName",
+          "categoryId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "operation.resume",
+      "words": "operation resume",
+      "scope": "global",
+      "effect": "execution",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          }
+        },
+        "required": [
+          "operationId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:operation-view:1",
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:operation-view:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "saved-identity"
+    },
+    {
+      "id": "auth.select",
+      "words": "auth select",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+          }
+        },
+        "required": [
+          "account"
+        ]
+      },
+      "executionConfirmation": "required",
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "idempotent-setting"
+    },
+    {
+      "id": "github.list",
+      "words": "github list",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "github.create",
+      "words": "github create",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{1,100}$"
+          }
+        },
+        "required": [
+          "owner",
+          "name"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchemas": {
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "operation.retry",
+      "words": "operation retry",
+      "scope": "global",
+      "effect": "execution",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          },
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "operationId",
+          "repositoryIds"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchema": "urn:warigari:schema:plan-preview:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "new-review-plan"
+    },
+    {
+      "id": "workspace.attach",
+      "words": "workspace attach",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "root": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+          }
+        },
+        "required": [
+          "root"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "workspace.reconcile",
+      "words": "workspace reconcile",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:catalog-view:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:catalog-view:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "category.place",
+      "words": "category place",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "categoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+          }
+        },
+        "required": [
+          "categoryId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "repo.place",
+      "words": "repo place",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          }
+        },
+        "required": [
+          "repositoryId"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "orphan.remove",
+      "words": "orphan remove",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          },
+          "removalPolicy": {
+            "enum": [
+              "keep-files",
+              "quarantine"
+            ]
+          },
+          "acknowledgeRisk": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entityId",
+          "removalPolicy"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1#/$defs/local",
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "request",
+      "words": "request",
+      "scope": "global",
+      "effect": "execution",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "executionConfirmation": "embedded-command",
+      "requestModes": [],
+      "replayPolicy": "embedded-command"
+    },
+    {
+      "id": "update.status",
+      "words": "update-status",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:update-status:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:update-status:1"
+      },
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    }
+  ]
+}

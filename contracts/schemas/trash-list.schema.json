@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:trash-list:1",
+  "title": "Warigari trash-list v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "receipts": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:quarantine-receipt:1"
+      }
+    }
+  },
+  "required": [
+    "receipts"
+  ]
+}

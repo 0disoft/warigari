@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { binary, startRuntime } from './support/runtime.mjs';
+import { validateContract } from '../scripts/contract-validator.mjs';
+
+function cli(runtime, args) {
+  const output = spawnSync(binary, [...args, '--json', '--non-interactive'], {
+    encoding: 'utf8',
+    env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  });
+  assert.equal(output.error, undefined);
+  const result = JSON.parse(output.stdout);
+  assert.deepEqual(validateContract('result', result), []);
+  return { ...result, exit: output.status };
+}
+
+test('CLI and HTTP perform reviewed edits, resolve collisions, keep files, and restore quarantine', async () => {
+  const runtime = await startRuntime();
+  try {
+    const created = cli(runtime, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes']);
+    assert.equal(created.ok, true);
+    const workspaceId = created.data.receipt.workspaceId;
+    const run = (args) => cli(runtime, [...args, '--workspace', workspaceId]);
+    assert.equal(run(['category', 'add', '--name', 'Company', '--yes']).ok, true);
+    let catalog = run(['category', 'list']);
+    assert.deepEqual(validateContract('catalog-view', catalog.data), []);
+    const company = catalog.data.categories.find((item) => item.name === 'Company').id;
+    assert.equal(
+      run(['category', 'add', '--name', 'Personal', '--parent', company, '--yes']).ok,
+      true
+    );
+    catalog = run(['category', 'list']);
+    const personal = catalog.data.categories.find((item) => item.name === 'Personal').id;
+    const repo = path.join(runtime.workspaceRoot, 'Company', 'Personal', 'project');
+    mkdirSync(repo);
+    const gitEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_'))
+    );
+    assert.equal(
+      spawnSync('git', ['init', '--template=', '--initial-branch=main', repo], { env: gitEnv })
+        .status,
+      0
+    );
+    writeFileSync(path.join(repo, 'local-work.txt'), 'uncommitted work');
+    const added = run([
+      'repo',
+      'add',
+      '--path',
+      'Company/Personal/project',
+      '--category',
+      personal,
+      '--yes'
+    ]);
+    assert.equal(added.ok, true, JSON.stringify(added));
+    const repository = run(['repo', 'list']).data.repositories[0].id;
+    const planned = run(['repo', 'rename', repository, '--name', 'renamed', '--plan']);
+    assert.equal(planned.data.willChangeProjectFiles, true);
+    assert.equal(existsSync(repo), true);
+    const url = runtime.result.data.url;
+    const token = new URLSearchParams(new URL(runtime.launchURL).hash.slice(1)).get('bootstrap');
+    const session = await fetch(`${url}/api/v1/session/bootstrap`, {
+      method: 'POST',
+      headers: { Origin: url, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token })
+    });
+    const csrf = (await session.json()).data.csrfToken;
+    const applied = await (
+      await fetch(`${url}/api/v1/commands`, {
+        method: 'POST',
+        headers: {
+          Origin: url,
+          'Content-Type': 'application/json',
+          Cookie: session.headers.get('set-cookie').split(';')[0],
+          'X-Warigari-CSRF': csrf
+        },
+        body: JSON.stringify({
+          apiVersion: 1,
+          requestId: `req_${randomUUID()}`,
+          command: 'plan.apply',
+          workspaceId,
+          mode: 'execute',
+          arguments: { planId: planned.data.plan.id }
+        })
+      })
+    ).json();
+    assert.equal(applied.ok, true, JSON.stringify(applied));
+    assert.equal(applied.data.projectFilesChanged, true);
+    assert.equal(
+      readFileSync(
+        path.join(runtime.workspaceRoot, 'Company/Personal/renamed/local-work.txt'),
+        'utf8'
+      ),
+      'uncommitted work'
+    );
+    mkdirSync(path.join(runtime.workspaceRoot, 'Company/Occupied'));
+    writeFileSync(path.join(runtime.workspaceRoot, 'Company/Occupied/preserve.txt'), 'occupied');
+    const blocked = run(['category', 'rename', personal, '--name', 'Occupied', '--plan']);
+    assert.equal(blocked.data.plan.state, 'blocked');
+    const refused = run(['plan', 'apply', blocked.data.plan.id]);
+    assert.equal(refused.exit, 3);
+    assert.equal(refused.errors[0].code, 'PLAN_BLOCKED');
+    const resolved = run([
+      'plan',
+      'resolve',
+      blocked.data.plan.id,
+      '--conflict',
+      blocked.data.plan.conflicts[0].id,
+      '--choice',
+      'choose-placement',
+      '--name',
+      'Portfolio'
+    ]);
+    assert.equal(resolved.ok, true, JSON.stringify(resolved));
+    const resolutionApplied = run(['plan', 'apply', resolved.data.plan.id]);
+    assert.equal(resolutionApplied.ok, true, JSON.stringify({ resolved, resolutionApplied }));
+    assert.equal(
+      readFileSync(
+        path.join(runtime.workspaceRoot, 'Company/Portfolio/renamed/local-work.txt'),
+        'utf8'
+      ),
+      'uncommitted work'
+    );
+    assert.equal(
+      readFileSync(path.join(runtime.workspaceRoot, 'Company/Occupied/preserve.txt'), 'utf8'),
+      'occupied'
+    );
+    const missingPolicy = run(['repo', 'remove', repository, '--yes']);
+    assert.equal(missingPolicy.exit, 3);
+    const kept = run(['repo', 'remove', repository, '--keep-files', '--yes']);
+    assert.equal(kept.ok, true);
+    assert.equal(kept.data.projectFilesChanged, false);
+    assert.equal(
+      existsSync(path.join(runtime.workspaceRoot, 'Company/Portfolio/renamed/local-work.txt')),
+      true
+    );
+    const quarantined = run([
+      'category',
+      'remove',
+      personal,
+      '--quarantine',
+      '--acknowledge-risk',
+      '--yes'
+    ]);
+    assert.equal(quarantined.ok, true, JSON.stringify(quarantined));
+    const trash = run(['trash', 'list']);
+    assert.deepEqual(validateContract('trash-list', trash.data), []);
+    assert.equal(trash.data.receipts.length, 1);
+    const receipt = trash.data.receipts[0];
+    assert.equal(receipt.state, 'quarantined');
+    const restored = run([
+      'trash',
+      'restore',
+      receipt.operationId,
+      receipt.entityId,
+      '--destination',
+      'Company/Recovered',
+      '--yes'
+    ]);
+    assert.equal(restored.ok, true, JSON.stringify(restored));
+    assert.equal(
+      readFileSync(
+        path.join(runtime.workspaceRoot, 'Company/Recovered/renamed/local-work.txt'),
+        'utf8'
+      ),
+      'uncommitted work'
+    );
+    const history = cli(runtime, ['operation', 'list']);
+    assert.deepEqual(validateContract('operation-list', history.data), []);
+    for (const row of history.data.operations) {
+      assert.equal(row.operation.state, 'succeeded');
+      assert.deepEqual(validateContract('operation-view', row), []);
+    }
+    assert.equal(run(['trash', 'list']).data.receipts[0].state, 'restored');
+  } finally {
+    await runtime.stop();
+  }
+});

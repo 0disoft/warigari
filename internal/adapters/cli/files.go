@@ -1,0 +1,227 @@
+package cli
+
+import (
+	"github.com/spf13/cobra"
+	"warigari/internal/application"
+)
+
+func addFileCommands(root *cobra.Command, app *application.Service, write func(application.Result), workspace, requestID *string, yes, nonInteractive *bool) {
+	run := func(cmd *cobra.Command, name, mode string, args map[string]any) {
+		id := *requestID
+		if id == "" {
+			id = application.ID("req")
+		}
+		write(app.Dispatch(cmd.Context(), application.Request{APIVersion: 1, RequestID: id, Command: name, WorkspaceID: *workspace, Mode: mode, Arguments: args}))
+	}
+	group := func(name string) *cobra.Command {
+		for _, cmd := range root.Commands() {
+			if cmd.Name() == name {
+				return cmd
+			}
+		}
+		cmd := &cobra.Command{Use: name}
+		root.AddCommand(cmd)
+		return cmd
+	}
+	parent := func(value string) any {
+		if value == "root" || value == "" {
+			return nil
+		}
+		return value
+	}
+	for _, kind := range []string{"category", "repo"} {
+		g := group(kind)
+		g.AddCommand(&cobra.Command{Use: "list", Short: "List desired and actual placements with stable IDs", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, kind+".list", "execute", map[string]any{}) }})
+		for _, verb := range []string{"add", "rename", "move", "edit", "remove", "bind"} {
+			if kind == "category" && verb == "bind" {
+				continue
+			}
+			var name, placement, relative string
+			var plan, dry, keep, quarantine, risk bool
+			use := verb
+			if verb != "add" {
+				use += " ENTITY_ID"
+			}
+			command := &cobra.Command{Use: use, Short: "Plan a guarded local classification change", Args: cobra.NoArgs}
+			if verb != "add" {
+				command.Args = cobra.ExactArgs(1)
+			}
+			command.Flags().BoolVar(&plan, "plan", false, "Save a plan without changing project folders")
+			command.Flags().BoolVar(&dry, "dry-run", false, "Preview without saving a plan")
+			command.MarkFlagsMutuallyExclusive("plan", "dry-run")
+			if verb == "add" || verb == "rename" || verb == "edit" {
+				command.Flags().StringVar(&name, "name", "", "Portable directory name")
+				if !(kind == "repo" && verb == "add") {
+					_ = command.MarkFlagRequired("name")
+				}
+			}
+			if verb == "add" || verb == "move" || verb == "edit" {
+				flag := "parent"
+				if kind == "repo" {
+					flag = "category"
+				}
+				command.Flags().StringVar(&placement, flag, "root", "Category ID or root")
+				if verb != "add" {
+					_ = command.MarkFlagRequired(flag)
+				}
+			}
+			if verb == "bind" || (kind == "repo" && verb == "add") {
+				command.Flags().StringVar(&relative, "path", "", "Existing repository path relative to the workspace root")
+				_ = command.MarkFlagRequired("path")
+			}
+			if verb == "remove" {
+				command.Flags().BoolVar(&keep, "keep-files", false, "Remove catalog entries while leaving folders in place")
+				command.Flags().BoolVar(&quarantine, "quarantine", false, "Move selected local folders into recoverable quarantine")
+				command.MarkFlagsMutuallyExclusive("keep-files", "quarantine")
+				command.Flags().BoolVar(&risk, "acknowledge-risk", false, "Explicitly acknowledge unknown/risky Git status for quarantine")
+			}
+			command.Run = func(cmd *cobra.Command, values []string) {
+				mode := "execute"
+				if plan {
+					mode = "plan"
+				}
+				if dry {
+					mode = "dry-run"
+				}
+				args := map[string]any{}
+				if verb != "add" {
+					key := "categoryId"
+					if kind == "repo" {
+						key = "repositoryId"
+					}
+					args[key] = values[0]
+				}
+				if verb == "add" || verb == "rename" || verb == "edit" {
+					if name != "" {
+						key := "name"
+						if kind == "repo" {
+							key = "directoryName"
+						}
+						args[key] = name
+					}
+				}
+				if verb == "add" || verb == "move" || verb == "edit" {
+					key := "parentId"
+					if kind == "repo" {
+						key = "categoryId"
+					}
+					args[key] = parent(placement)
+				}
+				if verb == "bind" || (kind == "repo" && verb == "add") {
+					args["relativePath"] = relative
+				}
+				if verb == "remove" {
+					if *nonInteractive && !keep && !quarantine {
+						write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Choose --keep-files or --quarantine explicitly for removal."))
+						return
+					}
+					policy := "keep-files"
+					if quarantine {
+						policy = "quarantine"
+					}
+					args["removalPolicy"] = policy
+					args["acknowledgeRisk"] = risk
+				}
+				if mode == "execute" && !*yes {
+					write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review with --plan, or explicitly confirm this change with --yes."))
+					return
+				}
+				run(cmd, kind+"."+verb, mode, args)
+			}
+			g.AddCommand(command)
+		}
+	}
+	operations := group("operation")
+	operations.AddCommand(&cobra.Command{Use: "list", Short: "Inspect durable file work and recovery receipts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "operation.list", "execute", map[string]any{}) }})
+	for _, verb := range []string{"show", "resume", "cancel"} {
+		operations.AddCommand(&cobra.Command{Use: verb + " OPERATION_ID", Short: "Inspect, resume, or stop recorded file work without rollback", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, values []string) {
+			run(cmd, "operation."+verb, "execute", map[string]any{"operationId": values[0]})
+		}})
+	}
+	trash := group("trash")
+	trash.AddCommand(&cobra.Command{Use: "list", Short: "List this workspace's local quarantine receipts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "trash.list", "execute", map[string]any{}) }})
+	var destination string
+	var restorePlan, restoreDry bool
+	restore := &cobra.Command{Use: "restore OPERATION_ID ENTITY_ID", Short: "Plan restoration of a quarantined subtree to an absent destination", Args: cobra.ExactArgs(2), Run: func(cmd *cobra.Command, values []string) {
+		mode := "execute"
+		if restorePlan {
+			mode = "plan"
+		}
+		if restoreDry {
+			mode = "dry-run"
+		}
+		if mode == "execute" && !*yes {
+			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review restoration with --plan or confirm with --yes."))
+			return
+		}
+		args := map[string]any{"operationId": values[0], "entityId": values[1]}
+		if destination != "" {
+			args["destination"] = destination
+		}
+		run(cmd, "trash.restore", mode, args)
+	}}
+	restore.Flags().StringVar(&destination, "destination", "", "Restore beneath a registered category or root at this relative path")
+	restore.Flags().BoolVar(&restorePlan, "plan", false, "Save a restore plan")
+	restore.Flags().BoolVar(&restoreDry, "dry-run", false, "Preview without saving")
+	restore.MarkFlagsMutuallyExclusive("plan", "dry-run")
+	trash.AddCommand(restore)
+	var conflictID, choice, newName, newParent, newPath string
+	var resolveDry bool
+	resolve := &cobra.Command{Use: "resolve PLAN_ID", Short: "Create a fresh plan from one explicit local conflict decision", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, values []string) {
+		resolution := map[string]any{"conflictId": conflictID, "choice": choice}
+		if cmd.Flags().Changed("name") {
+			resolution["name"] = newName
+		}
+		if cmd.Flags().Changed("parent") {
+			resolution["parentId"] = parent(newParent)
+		}
+		if cmd.Flags().Changed("path") {
+			resolution["relativePath"] = newPath
+		}
+		mode := "execute"
+		if resolveDry {
+			mode = "dry-run"
+		}
+		run(cmd, "plan.resolve", mode, map[string]any{"planId": values[0], "resolutions": []any{resolution}})
+	}}
+	resolve.Flags().StringVar(&conflictID, "conflict", "", "Conflict ID from the blocked plan")
+	_ = resolve.MarkFlagRequired("conflict")
+	resolve.Flags().StringVar(&choice, "choice", "", "Allowed decision: skip, choose-placement, bind-existing, keep-local, or use-remote")
+	_ = resolve.MarkFlagRequired("choice")
+	resolve.Flags().StringVar(&newName, "name", "", "New portable directory name")
+	resolve.Flags().StringVar(&newParent, "parent", "", "New parent category ID or root")
+	resolve.Flags().StringVar(&newPath, "path", "", "Explicit existing relative path for a binding decision")
+	resolve.Flags().BoolVar(&resolveDry, "dry-run", false, "Do not save the resolved plan")
+	group("plan").AddCommand(resolve)
+	var removeKeep, removeQuarantine, removeRisk, removePlan, removeDry bool
+	remove := &cobra.Command{Use: "remove", Short: "Remove this explicit workspace's list while preserving its root", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		if *nonInteractive && !removeKeep && !removeQuarantine {
+			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Choose --keep-files or --quarantine explicitly."))
+			return
+		}
+		mode := "execute"
+		if removePlan {
+			mode = "plan"
+		}
+		if removeDry {
+			mode = "dry-run"
+		}
+		if mode == "execute" && !*yes {
+			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review removal with --plan or confirm with --yes."))
+			return
+		}
+		policy := "keep-files"
+		if removeQuarantine {
+			policy = "quarantine"
+		}
+		run(cmd, "workspace.remove", mode, map[string]any{"removalPolicy": policy, "acknowledgeRisk": removeRisk})
+	}}
+	remove.Flags().BoolVar(&removeKeep, "keep-files", false, "Keep every local folder")
+	remove.Flags().BoolVar(&removeQuarantine, "quarantine", false, "Quarantine bound subtrees while preserving the workspace root and unbound root files")
+	remove.MarkFlagsMutuallyExclusive("keep-files", "quarantine")
+	remove.Flags().BoolVar(&removeRisk, "acknowledge-risk", false, "Acknowledge unknown Git status")
+	remove.Flags().BoolVar(&removePlan, "plan", false, "Save a removal plan")
+	remove.Flags().BoolVar(&removeDry, "dry-run", false, "Preview without saving")
+	remove.MarkFlagsMutuallyExclusive("plan", "dry-run")
+	group("workspace").AddCommand(remove)
+}

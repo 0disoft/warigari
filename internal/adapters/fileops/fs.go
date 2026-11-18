@@ -1,0 +1,213 @@
+// Package fileops provides rooted, no-replace primitives and bounded observations.
+package fileops
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"warigari/internal/adapters/discovery"
+	"warigari/internal/domain"
+)
+
+func Relative(value string, internal bool) error {
+	if value == "" || value == "." || path.Clean(value) != value || !filepath.IsLocal(filepath.FromSlash(value)) || strings.ContainsAny(value, "\\\x00\r\n") {
+		return domain.Fail("PATH_INVALID", "A file operation requires a non-root relative path.")
+	}
+	for _, part := range strings.Split(value, "/") {
+		if part == "." || part == ".." || domain.Fold(part) == ".git" || (!internal && domain.Fold(part) == ".warigari") {
+			return domain.Fail("PATH_INVALID", "Administrative paths and traversal are not project targets.")
+		}
+	}
+	return nil
+}
+func ID(root *os.Root, p string) (string, error) {
+	if err := discovery.NoLinks(root, p, true); err != nil {
+		return "", err
+	}
+	return discovery.Identity(filepath.Join(root.Name(), filepath.FromSlash(p)))
+}
+func Volume(id string) string { return strings.SplitN(id, ":", 2)[0] }
+
+// Parent handles stay anchored across a concurrent ancestor-link replacement.
+func Move(root *os.Root, from, to, identity string, parents ...map[string]string) error {
+	if err := Relative(from, true); err != nil {
+		return err
+	}
+	if err := Relative(to, true); err != nil {
+		return err
+	}
+	if err := discovery.NoLinks(root, path.Dir(from), true); err != nil {
+		return domain.Fail("PLAN_STALE", "The source parent is unavailable or linked.")
+	}
+	if err := discovery.NoLinks(root, path.Dir(to), true); err != nil {
+		return domain.Fail("PLAN_STALE", "The destination parent is unavailable or linked.")
+	}
+	source, err := root.OpenRoot(filepath.FromSlash(path.Dir(from)))
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	target, err := root.OpenRoot(filepath.FromSlash(path.Dir(to)))
+	if err != nil {
+		return err
+	}
+	defer target.Close()
+	if len(parents) > 0 {
+		for p, r := range map[string]*os.Root{path.Dir(from): source, path.Dir(to): target} {
+			expected, ok := parents[0][p]
+			actual, e := ID(r, ".")
+			if !ok || e != nil || actual != expected {
+				return domain.Fail("PLAN_STALE", "A parent handle does not match the recorded directory.")
+			}
+		}
+	}
+	actual, err := ID(source, path.Base(from))
+	if err != nil || actual != identity {
+		return domain.Fail("PLAN_STALE", "The source directory identity changed.")
+	}
+	err = renameExclusive(source, path.Base(from), target, path.Base(to), identity)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return domain.Fail("PATH_CONFLICT", "The destination is occupied. Nothing was overwritten.")
+		}
+		var fault *domain.Fault
+		if errors.As(err, &fault) {
+			return err
+		}
+		return domain.Fail("PRECONDITION_FAILED", "The native no-replace move failed. Cross-volume copying and replacement are never used.")
+	}
+	return nil
+}
+
+type Observation struct {
+	Identity     string
+	Evidence     string
+	Repositories int
+}
+
+func Inspect(ctx context.Context, root *os.Root, start string) (Observation, error) {
+	if err := Relative(start, true); err != nil {
+		return Observation{}, err
+	}
+	identity, err := ID(root, start)
+	if err != nil {
+		return Observation{}, domain.Fail("RESOURCE_NOT_FOUND", "The selected directory is missing or linked.")
+	}
+	facts := []string{identity}
+	queue := []string{start}
+	entries := 0
+	repositories := 0
+	for len(queue) > 0 {
+		if ctx.Err() != nil {
+			return Observation{}, domain.Fail("CANCELLED", "File inspection was cancelled or reached its time limit.")
+		}
+		p := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		relative := strings.TrimPrefix(strings.TrimPrefix(p, start), "/")
+		if len(strings.Split(relative, "/")) > 64 {
+			return Observation{}, domain.Fail("PRECONDITION_FAILED", "The selected tree exceeds the 64-level inspection limit.")
+		}
+		id, err := ID(root, p)
+		if err != nil {
+			return Observation{}, domain.Fail("PLAN_STALE", "A directory changed or became linked during inspection.")
+		}
+		if Volume(id) != Volume(identity) {
+			return Observation{}, domain.Fail("PRECONDITION_FAILED", "Nested volumes cannot be relocated automatically.")
+		}
+		facts = append(facts, relative, id)
+		observed, err := discovery.Observe(ctx, root, p)
+		if err != nil {
+			return Observation{}, domain.Fail("PRECONDITION_FAILED", "The selected tree could not be inspected safely.")
+		}
+		if observed.Kind == "repository" {
+			if !observed.Registerable || !(observed.Structure == "github" || observed.Structure == "local-only" || observed.Structure == "unsupported-remote") {
+				return Observation{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Special or unrecognized Git structures require manual inspection.")
+			}
+			repositories++
+			facts = append(facts, observed.Evidence)
+			for _, name := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
+				if _, e := root.Lstat(filepath.FromSlash(path.Join(p, ".git", name))); e == nil {
+					return Observation{}, domain.Fail("GIT_IN_PROGRESS", "Known Git locks or an in-progress Git operation block relocation.")
+				} else if !errors.Is(e, os.ErrNotExist) {
+					return Observation{}, domain.Fail("IO_FAILED", "Git operation markers cannot be inspected.")
+				}
+			}
+			for _, name := range []string{"worktrees", "modules", "commondir", "objects/info/alternates"} {
+				if _, e := root.Lstat(filepath.FromSlash(path.Join(p, ".git", name))); e == nil {
+					return Observation{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Worktrees, submodule administration, or external object directories block automatic relocation.")
+				} else if !errors.Is(e, os.ErrNotExist) {
+					return Observation{}, e
+				}
+			}
+			// Ref locks may be below refs/heads or refs/remotes.
+			refs := []string{path.Join(p, ".git/refs")}
+			for len(refs) > 0 {
+				r := refs[len(refs)-1]
+				refs = refs[:len(refs)-1]
+				if err := discovery.NoLinks(root, r, true); err != nil {
+					return Observation{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Linked Git refs are not supported.")
+				}
+				f, e := root.Open(filepath.FromSlash(r))
+				if e != nil {
+					return Observation{}, e
+				}
+				batch, e := f.ReadDir(20001)
+				_ = f.Close()
+				entries += len(batch)
+				if e != nil && !errors.Is(e, io.EOF) && len(batch) == 0 {
+					return Observation{}, e
+				}
+				if entries > 20000 {
+					return Observation{}, domain.Fail("PRECONDITION_FAILED", "The selected tree exceeds its 20,000-entry inspection limit.")
+				}
+				for _, entry := range batch {
+					if strings.HasSuffix(entry.Name(), ".lock") {
+						return Observation{}, domain.Fail("GIT_IN_PROGRESS", "A Git ref lock blocks relocation.")
+					}
+					if entry.IsDir() {
+						refs = append(refs, path.Join(r, entry.Name()))
+					}
+					if entry.Type()&os.ModeSymlink != 0 {
+						return Observation{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Linked Git refs are not supported.")
+					}
+				}
+			}
+		}
+		f, err := root.Open(filepath.FromSlash(p))
+		if err != nil {
+			return Observation{}, err
+		}
+		batch, err := f.ReadDir(20001)
+		_ = f.Close()
+		if err != nil && !errors.Is(err, io.EOF) && len(batch) == 0 {
+			return Observation{}, err
+		}
+		entries += len(batch)
+		if entries > 20000 {
+			return Observation{}, domain.Fail("PRECONDITION_FAILED", "The selected tree exceeds its 20,000-entry inspection limit.")
+		}
+		sort.Slice(batch, func(i, j int) bool { return batch[i].Name() < batch[j].Name() })
+		for _, entry := range batch {
+			child := path.Join(p, entry.Name())
+			if entry.Name() == ".git" {
+				continue
+			}
+			if domain.Fold(entry.Name()) == ".warigari" {
+				return Observation{}, domain.Fail("PRECONDITION_FAILED", "A nested Warigari recovery area cannot be relocated.")
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				facts = append(facts, strings.TrimPrefix(child, start), "opaque-link")
+				continue
+			}
+			if entry.IsDir() {
+				queue = append(queue, child)
+			}
+		}
+	}
+	return Observation{identity, domain.Hash(facts), repositories}, nil
+}

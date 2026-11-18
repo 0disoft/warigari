@@ -1,0 +1,46 @@
+{
+  "format": "warigari.plan",
+  "schemaVersion": 1,
+  "id": "plan_00000000-0000-4000-8000-000000000001",
+  "deviceId": "device_00000000-0000-4000-8000-000000000002",
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "createdAt": "2026-11-17T00:00:00Z",
+  "state": "ready",
+  "catalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "localStateRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "targetCatalogRevision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "removal": null,
+  "actions": [
+    {
+      "id": "act_1",
+      "kind": "move",
+      "dependsOn": [],
+      "entityId": "repo_00000000-0000-4000-8000-000000000001",
+      "from": "personal/blog",
+      "to": "company/service/blog",
+      "command": "echo example"
+    },
+    {
+      "id": "act_2",
+      "kind": "catalog-write",
+      "dependsOn": [
+        "act_1"
+      ],
+      "targetRevision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "preconditions": [
+    {
+      "actionId": "act_1",
+      "kind": "source-identity",
+      "evidence": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "actionId": "act_1",
+      "kind": "destination-absent",
+      "evidence": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  ],
+  "conflicts": [],
+  "targetLocalStateRevision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

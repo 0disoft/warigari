@@ -1,0 +1,231 @@
+# Warigari
+
+Warigari keeps a developer's project layout portable across laptops. Scan an
+existing folder, organize its repositories, upload the catalog to a private
+GitHub repository, and restore the layout on another computer.
+
+**Status: phase 10 implemented and verified locally.**
+Warigari supports CLI and local UI project management, private catalog
+synchronization, and second-device restoration. The CLI exposes strict JSON
+automation and an updater for verified global npm, pnpm, and Bun installs.
+Local release artifacts include six direct archives and seven package tarballs.
+Public publishing and native hosted Windows, macOS, and ARM checks remain pending.
+
+## Product
+
+- Windows, Linux, and macOS.
+- Equivalent `wrgr` and `warigari` commands; `wrgr ui` opens the bundled web UI.
+- Multiple workspaces, beginning with one default workspace.
+- Existing-folder discovery; scanning stops at each Git repository.
+- Classification changes move real folders without overwriting existing data.
+- Manual catalog upload/download using a private GitHub repository.
+- Selective and batch clone, fetch, fast-forward-only pull, and ordinary push.
+- Machine-readable CLI contracts for external LLMs and scripts.
+- Package-manager installation, update notifications, and `wrgr upgrade`.
+
+Uncommitted file transfer between computers is outside the first release.
+
+## Start reading
+
+| Document                                            | Purpose                                                                           |
+| --------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [Requirements](docs/requirements.md)                | Accepted scope and acceptance scenarios                                           |
+| [Architecture](docs/architecture.md)                | Go, Svelte, local HTTP, packaging, and ownership                                  |
+| [Development plan](docs/development-plan.md)        | Ten phases, dependencies, and exit criteria                                       |
+| [Operational policies](docs/policies.md)            | Authentication, discovery, paths, Git, deletion, and synchronization              |
+| [Data contracts](docs/contracts/data.md)            | Shared catalog and device-local state                                             |
+| [Operation contracts](docs/contracts/operations.md) | Plans, conflicts, preconditions, and recovery                                     |
+| [CLI contract](docs/contracts/cli.md)               | Commands, flags, JSON, errors, and exit codes                                     |
+| [HTTP contract](docs/contracts/http-api.md)         | Local UI transport and session boundary                                           |
+| [Phase 1 record](docs/phase-1.md)                   | Deliverables, validation, and deferred implementation                             |
+| [Phase 2 record](docs/phase-2.md)                   | Runtime, UI, packaging, evidence, and platform limits                             |
+| [Phase 3 record](docs/phase-3.md)                   | Workspace setup, transactional storage, plans, and recovery                       |
+| [Phase 4 record](docs/phase-4.md)                   | Discovery, ignore rules, selected registration, and evidence                      |
+| [Phase 5 record](docs/phase-5.md)                   | Classification, no-clobber moves, quarantine, and interruption recovery           |
+| [Phase 6 record](docs/phase-6.md)                   | GitHub setup, Git operations/counts, bounded batches, and selective retry         |
+| [Phase 7 record](docs/phase-7.md)                   | Private catalog merge/transport, device roots, placement, and orphan decisions    |
+| [Phase 8 record](docs/phase-8.md)                   | Connected UI, project tree, shared refresh, and full browser restoration journey  |
+| [Phase 9 record](docs/phase-9.md)                   | CLI audit, strict JSON transport, output contracts, and external-process evidence |
+| [Automation guide](docs/automation-guide.md)        | Schemas, explicit choices, exit codes, replay, and a tested client                |
+| [Phase 10 record](docs/phase-10.md)                 | Update behavior, coordination, and release evidence                               |
+| [Install and update](docs/install.md)               | Package and direct executable workflows                                           |
+| [UI guide](docs/ui-guide.md)                        | First setup, restoration, Git work, and recovery                                  |
+
+## Install and update
+
+Use the direct release archives or build the local packages from source. The
+public package installation commands apply once a release is published.
+Check availability with `wrgr upgrade --check`. For a verified global package
+install, stop the UI and use `wrgr upgrade --yes`. See the
+[installation guide](docs/install.md) for exact-version confirmation and direct
+binary replacement.
+
+## Build and run
+
+Development prerequisites: Go 1.27.4, Node.js 24 or later, and Bun 1.4.4.
+Installed packages use a prebuilt Go executable and need no Go compiler or Vite.
+Git and `gh` are detected by diagnostics but are not needed for version/help/UI.
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun run cli version --json
+bun run cli ui
+```
+
+Both `wrgr` and `warigari` are registered by the installable launcher package.
+The checkout command above does not modify your global installation. For headless
+use, run `bun run cli ui --no-open` and open the private launch file printed in
+the terminal. Do not share that file. Stop the foreground server with Ctrl+C.
+
+## Configure a workspace
+
+Choose an existing root folder. Workspace creation saves its configuration;
+scanning and folder operations are separate explicit actions. The first saved workspace becomes this computer's default.
+
+```sh
+bun run cli workspace list --json
+bun run cli workspace create --name Default --root /absolute/existing/projects --plan --json
+bun run cli plan show plan_<uuid> --json
+bun run cli plan apply plan_<uuid> --json --non-interactive
+bun run cli ui
+```
+
+Replace `plan_<uuid>` with the exact ID returned by the preview. A direct creation
+can use `--yes` instead of `--plan`. `workspace select --workspace ws_<uuid> --yes`
+changes the local default. `workspace set-root --workspace ws_<uuid> --root
+/absolute/existing/other --plan` previews a metadata reassociation; old folders
+stay in place. Windows accepts native absolute paths such as `C:\Projects`.
+
+Use `storage status` and `storage backups` to inspect metadata. Recovery requires
+a selected backup, a raw-byte digest preview, and explicit confirmation; see the
+[CLI contract](docs/contracts/cli.md) and [phase record](docs/phase-3.md).
+The UI provides the same preview/apply and recovery workflows. An absolute
+`WARIGARI_DATA_DIR` selects an isolated metadata profile; workspace roots must
+remain outside it.
+
+## Discover existing projects
+
+```sh
+bun run cli scan --workspace ws_<uuid> --json
+bun run cli scan register --workspace ws_<uuid> --scan scan_<uuid> \
+  --candidate candidate_<sha256hex> --plan --json
+bun run cli plan apply plan_<uuid> --json
+```
+
+Use the IDs returned by prior commands. Repeat `--candidate` to select more
+items; required parent categories are included automatically. Repositories stop
+traversal, while exclusions and unsupported structures remain visible. The UI
+provides the same scan/selection/preview workflow. See [phase 4](docs/phase-4.md)
+for `.warigariignore`, configurable defaults, limits, and local-only classification.
+
+## Organize and recover locally
+
+```sh
+bun run cli category list --workspace ws_<uuid> --json
+bun run cli category add --workspace ws_<uuid> --name Personal --plan --json
+bun run cli plan apply plan_<uuid> --json
+bun run cli repo move repo_<uuid> --workspace ws_<uuid> --category cat_<uuid> --plan --json
+bun run cli operation list --json
+bun run cli operation show op_<uuid> --json
+bun run cli operation resume op_<uuid> --json
+```
+
+Use the returned stable IDs. Review the plan before applying it. A blocked
+placement offers explicit alternatives and never overwrites an existing folder.
+Removal supports keeping files or moving selected subtrees into recoverable
+quarantine; it never permanently deletes them. Stopping recorded work preserves
+completed moves. See [phase 5](docs/phase-5.md) for deletion choices, restoration,
+root reconciliation, CLI automation, and recovery boundaries.
+
+## Inspect and work with Git
+
+```sh
+bun run cli repo status --workspace ws_<uuid> --json
+bun run cli repo fetch --workspace ws_<uuid> --repo repo_<uuid> --plan --json
+bun run cli plan apply plan_<uuid> --json
+bun run cli operation list --json
+bun run cli auth status --json
+```
+
+Use actual returned IDs. `pull` and `push` use the same review/apply flow. Pull
+requires a clean working tree and only fast-forwards. Counts without a recent
+fetch remain stale; unavailable counts are unknown, never zero. Clone can use
+`repo clone --github owner/repository --category root --plan` before applying.
+See [phase 6](docs/phase-6.md) for authentication, private repository creation,
+selection limits, cancellation, and explicit retry of unsuccessful items.
+
+## Synchronize and restore a layout
+
+```sh
+bun run cli sync connect --repository owner/private-catalog --plan --json
+bun run cli plan apply plan_<uuid> --json
+bun run cli sync upload --plan --json
+bun run cli plan apply plan_<uuid> --json
+# On another device, connect first and then download the catalog
+bun run cli sync download --plan --json
+bun run cli plan apply plan_<uuid> --json
+bun run cli sync status --json
+bun run cli workspace attach --workspace ws_<uuid> --root /absolute/existing/projects --plan --json
+bun run cli plan apply plan_<uuid> --json
+bun run cli category place cat_<uuid> --workspace ws_<uuid> --plan --json
+bun run cli plan apply plan_<uuid> --json
+bun run cli repo clone --workspace ws_<uuid> --repo repo_<uuid> --plan --json
+```
+
+Select your GitHub account explicitly before connecting. Replace placeholders
+with returned IDs and review each plan. On a new device download before creating
+an unrelated workspace, then attach its shared ID to your own root. Place parent
+categories first. Catalog acceptance does not move/delete local folders or clone
+unselected repositories. `workspace reconcile` reports desired/actual placements;
+`category place` and `repo place` create reviewed per-item plans. Remote deletions
+retain local orphan bindings for explicit keep-files or quarantine decisions.
+See [phase 7](docs/phase-7.md) for private creation, conflict resolution, interrupted
+transfers, per-device restoration, and verified boundaries.
+
+## Automate through JSON
+
+```sh
+bun run cli schema --json --non-interactive
+bun run cli request --file request.json --json --non-interactive
+bun run test:automation
+```
+
+Use IDs and modes from the returned schemas. The request document owns identity
+and workspace selection. Direct mutations require explicit confirmation; saved
+plans, removal policies, conflict choices, and revision guards remain binding.
+See the [automation guide](docs/automation-guide.md) and tested
+[example client](examples/automation-client.mjs). No built-in model API is needed.
+
+## Verify
+
+```sh
+bun run check
+bun run test
+bunx playwright install chromium
+bun run test:e2e
+```
+
+Package-manager smoke tests use temporary prefixes and locally served tarballs:
+
+```sh
+bun run build:all
+bun run pack:local
+bun run test:packages
+```
+
+The checks cover contracts, types, Go services/security, native JSON output,
+launcher selection, and browser behavior. They use disposable folders and do not access GitHub or the user's project
+folders. Filesystem mutation tests relocate only temporary fixtures. See the phase records for
+actual local evidence versus hosted platform checks that remain pending. The
+full browser journey builds a development-only Go fixture with local Git
+transports; it is excluded from distribution packages.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before making changes. Project
+documentation, code comments, and public interfaces are written in English.
+
+## License
+
+[MIT](LICENSE), copyright 2026 Warigari contributors.

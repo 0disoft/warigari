@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-plan:1",
+  "title": "Warigari workspace-plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.workspace-plan"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "plan": {
+      "$ref": "urn:warigari:schema:plan:1"
+    },
+    "command": {
+      "enum": [
+        "workspace.create",
+        "workspace.select",
+        "workspace.set-root",
+        "scan.register",
+        "category.add",
+        "category.rename",
+        "category.move",
+        "category.edit",
+        "category.remove",
+        "repo.add",
+        "repo.rename",
+        "repo.move",
+        "repo.edit",
+        "repo.bind",
+        "repo.remove",
+        "workspace.remove",
+        "trash.restore",
+        "workspace.attach",
+        "category.place",
+        "repo.place",
+        "orphan.remove"
+      ]
+    },
+    "arguments": {
+      "type": "object"
+    },
+    "requestId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+    },
+    "requestDigest": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "baseInitialized": {
+      "type": "boolean"
+    },
+    "rootEvidence": {
+      "type": "string"
+    },
+    "draft": {
+      "$ref": "urn:warigari:schema:snapshot:1"
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+        },
+        "rootIdentity": {
+          "type": "string"
+        },
+        "operationId": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+        },
+        "newEntityId": {
+          "type": "string"
+        },
+        "selectedEntityId": {
+          "type": "string"
+        },
+        "skip": {
+          "type": "boolean"
+        },
+        "adopt": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "mkdir",
+                  "stage",
+                  "move",
+                  "quarantine",
+                  "restore"
+                ]
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "identity": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "done": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "entityId",
+              "from",
+              "to",
+              "identity",
+              "evidence",
+              "done"
+            ]
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "identity": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "identity",
+              "evidence"
+            ]
+          }
+        },
+        "parents": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "removedEntityIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          }
+        },
+        "riskReasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "dirty",
+              "untracked",
+              "unpushed",
+              "status-unknown"
+            ]
+          }
+        },
+        "restoreOperationId": {
+          "type": "string"
+        },
+        "restoreEntityId": {
+          "type": "string"
+        },
+        "orphanSource": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "scan": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "defaultExclusionsDisabled": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "uniqueItems": true
+                },
+                "ignorePatterns": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
+                }
+              },
+              "required": [
+                "defaultExclusionsDisabled",
+                "ignorePatterns"
+              ]
+            },
+            "categories": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                  },
+                  "parentId": {
+                    "anyOf": [
+                      {
+                        "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                  }
+                },
+                "required": [
+                  "id",
+                  "parentId",
+                  "name"
+                ]
+              }
+            },
+            "repositories": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+                  },
+                  "categoryId": {
+                    "anyOf": [
+                      {
+                        "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directoryName": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                  },
+                  "github": {
+                    "anyOf": [
+                      {
+                        "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "categoryId",
+                  "directoryName",
+                  "github"
+                ]
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "scan",
+            "categories",
+            "repositories"
+          ]
+        }
+      },
+      "required": [
+        "root",
+        "rootIdentity",
+        "operationId",
+        "newEntityId",
+        "selectedEntityId",
+        "skip",
+        "adopt",
+        "steps",
+        "checks",
+        "parents",
+        "removedEntityIds",
+        "riskReasons",
+        "restoreOperationId",
+        "restoreEntityId"
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "plan",
+    "command",
+    "arguments",
+    "requestId",
+    "requestDigest",
+    "baseInitialized",
+    "rootEvidence",
+    "draft"
+  ]
+}

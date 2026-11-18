@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:git-status-list:1",
+  "title": "Warigari git-status-list v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:git-status:1"
+      }
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repositoryCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "knownCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknownCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "incomingKnown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outgoingKnown": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "repositoryCount",
+        "knownCount",
+        "unknownCount",
+        "incomingKnown",
+        "outgoingKnown"
+      ]
+    }
+  },
+  "required": [
+    "workspaceId",
+    "repositories",
+    "totals"
+  ]
+}

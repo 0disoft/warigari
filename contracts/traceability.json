@@ -1,0 +1,277 @@
+{
+  "format": "warigari.traceability",
+  "version": 1,
+  "requirements": [
+    {
+      "id": "R-001",
+      "implementationPhases": [
+        1,
+        2,
+        10
+      ]
+    },
+    {
+      "id": "R-002",
+      "implementationPhases": [
+        2,
+        9
+      ]
+    },
+    {
+      "id": "R-003",
+      "implementationPhases": [
+        2,
+        10
+      ]
+    },
+    {
+      "id": "R-004",
+      "implementationPhases": [
+        2,
+        8
+      ]
+    },
+    {
+      "id": "R-005",
+      "implementationPhases": [
+        2,
+        10
+      ]
+    },
+    {
+      "id": "R-006",
+      "implementationPhases": [
+        1,
+        2,
+        9
+      ]
+    },
+    {
+      "id": "R-010",
+      "implementationPhases": [
+        3
+      ]
+    },
+    {
+      "id": "R-011",
+      "implementationPhases": [
+        3,
+        8
+      ]
+    },
+    {
+      "id": "R-012",
+      "implementationPhases": [
+        4
+      ]
+    },
+    {
+      "id": "R-013",
+      "implementationPhases": [
+        4
+      ]
+    },
+    {
+      "id": "R-014",
+      "implementationPhases": [
+        4
+      ]
+    },
+    {
+      "id": "R-015",
+      "implementationPhases": [
+        4,
+        5
+      ]
+    },
+    {
+      "id": "R-020",
+      "implementationPhases": [
+        5,
+        8
+      ]
+    },
+    {
+      "id": "R-021",
+      "implementationPhases": [
+        5,
+        7
+      ]
+    },
+    {
+      "id": "R-022",
+      "implementationPhases": [
+        5,
+        7
+      ]
+    },
+    {
+      "id": "R-023",
+      "implementationPhases": [
+        4,
+        5,
+        7
+      ]
+    },
+    {
+      "id": "R-024",
+      "implementationPhases": [
+        5
+      ]
+    },
+    {
+      "id": "R-025",
+      "implementationPhases": [
+        3,
+        5,
+        9
+      ]
+    },
+    {
+      "id": "R-026",
+      "implementationPhases": [
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "id": "R-027",
+      "implementationPhases": [
+        5,
+        7
+      ]
+    },
+    {
+      "id": "R-030",
+      "implementationPhases": [
+        7
+      ]
+    },
+    {
+      "id": "R-031",
+      "implementationPhases": [
+        6,
+        7
+      ]
+    },
+    {
+      "id": "R-032",
+      "implementationPhases": [
+        3,
+        7
+      ]
+    },
+    {
+      "id": "R-033",
+      "implementationPhases": [
+        7
+      ]
+    },
+    {
+      "id": "R-034",
+      "implementationPhases": [
+        7
+      ]
+    },
+    {
+      "id": "R-035",
+      "implementationPhases": [
+        3,
+        5,
+        7
+      ]
+    },
+    {
+      "id": "R-036",
+      "implementationPhases": [
+        1,
+        3,
+        7,
+        10
+      ]
+    },
+    {
+      "id": "R-040",
+      "implementationPhases": [
+        6,
+        8
+      ]
+    },
+    {
+      "id": "R-041",
+      "implementationPhases": [
+        6,
+        8
+      ]
+    },
+    {
+      "id": "R-042",
+      "implementationPhases": [
+        6
+      ]
+    },
+    {
+      "id": "R-043",
+      "implementationPhases": [
+        6
+      ]
+    },
+    {
+      "id": "R-044",
+      "implementationPhases": [
+        6,
+        9
+      ]
+    },
+    {
+      "id": "R-045",
+      "implementationPhases": [
+        6
+      ]
+    },
+    {
+      "id": "R-046",
+      "implementationPhases": [
+        1,
+        6,
+        7,
+        9
+      ]
+    },
+    {
+      "id": "R-050",
+      "implementationPhases": [
+        2,
+        8
+      ]
+    },
+    {
+      "id": "R-051",
+      "implementationPhases": [
+        2,
+        8
+      ]
+    },
+    {
+      "id": "R-052",
+      "implementationPhases": [
+        10
+      ]
+    },
+    {
+      "id": "R-053",
+      "implementationPhases": [
+        10
+      ]
+    },
+    {
+      "id": "R-054",
+      "implementationPhases": [
+        2,
+        9,
+        10
+      ]
+    }
+  ]
+}

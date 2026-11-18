@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:operation-list:1",
+  "title": "Warigari operation-list v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "operations": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:operation-view:1"
+      }
+    },
+    "recoveryIssue": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ]
+    },
+    "gitOperations": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:git-batch:1"
+      }
+    },
+    "syncOperations": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:sync-operation:1"
+      }
+    }
+  },
+  "required": [
+    "operations"
+  ]
+}

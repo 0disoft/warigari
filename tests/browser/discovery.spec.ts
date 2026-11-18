@@ -1,0 +1,72 @@
+import { test, expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { startRuntime, binary } from '../support/runtime.mjs';
+
+test('the browser previews and registers selected discoveries while retaining project content', async ({
+  page
+}) => {
+  const runtime = await startRuntime();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    const repo = path.join(runtime.workspaceRoot, 'personal', 'project');
+    mkdirSync(repo, { recursive: true });
+    const gitEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_'))
+    );
+    execFileSync('git', ['init', '--template=', '--initial-branch=main', repo], { env: gitEnv });
+    writeFileSync(
+      path.join(repo, '.git', 'config'),
+      '[core]\n repositoryformatversion = 0\n bare = false\n[remote "origin"]\n url = git@github.com:example/project.git\n'
+    );
+    mkdirSync(path.join(repo, 'src', 'hidden-inside-repo'), { recursive: true });
+    mkdirSync(path.join(runtime.workspaceRoot, 'empty'));
+    mkdirSync(path.join(runtime.workspaceRoot, 'node_modules', 'ignored'), { recursive: true });
+    const marker = path.join(repo, 'uncommitted.txt');
+    writeFileSync(marker, 'preserved content');
+    const created = JSON.parse(
+      execFileSync(
+        binary,
+        ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes', '--json'],
+        { encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory } }
+      )
+    );
+    await page.goto(runtime.launchURL);
+    await page.getByLabel('Workspace to manage').selectOption(created.data.receipt.workspaceId);
+    await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await expect(page.getByText(/Discovery complete/)).toBeVisible();
+    await expect(page.locator('.scan-candidate')).toHaveCount(3);
+    await expect(
+      page.locator('.scan-candidate').filter({ hasText: 'hidden-inside-repo' })
+    ).toHaveCount(0);
+    const repository = page
+      .locator('.scan-candidate')
+      .filter({ has: page.getByText('personal/project', { exact: true }) });
+    await repository.getByRole('checkbox').check();
+    await page.getByRole('button', { name: 'Preview registration (1)', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Review selected registration' })).toBeVisible();
+    await expect(page.getByText('Resulting registered paths (2)')).toBeVisible();
+    await page.screenshot({
+      path: 'test-results/phase-4-registration-preview.png',
+      fullPage: true
+    });
+    await page.getByRole('button', { name: 'Apply registration', exact: true }).click();
+    await expect(
+      page.getByText('Selected folders registered. Project files stay in place.')
+    ).toBeVisible();
+    await expect(page.getByText('1 categories · 1 repositories · 2 bound folders')).toBeVisible();
+    expect(readFileSync(marker, 'utf8')).toBe('preserved content');
+    await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await expect(page.getByText(/Already registered/)).toHaveCount(2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true
+    );
+    await page.screenshot({ path: 'test-results/phase-4-discovery-mobile.png', fullPage: true });
+    expect(errors).toEqual([]);
+  } finally {
+    await runtime.stop();
+  }
+});

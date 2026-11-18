@@ -1,0 +1,42 @@
+{
+  "name": "warigari",
+  "version": "0.1.0-dev.0",
+  "description": "Portable project layouts across laptops",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "bun run check:contracts && bun run check:ui && bun run check:go",
+    "test": "bun run test:js && bun run test:go",
+    "check:contracts": "node --test tests/contracts.test.mjs",
+    "check:ui": "svelte-check --tsconfig frontend/tsconfig.json",
+    "check:go": "go vet ./...",
+    "build": "node scripts/build.mjs",
+    "build:all": "node scripts/build.mjs --all",
+    "test:js": "node --test tests/contracts.test.mjs tests/launcher.test.mjs tests/runtime.test.mjs tests/workspaces.test.mjs tests/discovery.test.mjs tests/files.test.mjs tests/git.test.mjs tests/sync.test.mjs tests/automation.test.mjs",
+    "test:go": "go test ./...",
+    "test:e2e": "node scripts/e2e.mjs",
+    "pack:local": "node scripts/pack.mjs",
+    "test:packages": "node scripts/package-smoke.mjs",
+    "cli": "node scripts/run-cli.mjs",
+    "verify": "bun run build && bun run check && bun run test && bun run test:e2e",
+    "test:automation": "node --test tests/automation.test.mjs",
+    "release:local": "bun run build:all && bun run pack:local && go run ./scripts/release"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "prettier": "3.10.1",
+    "svelte": "5.57.3",
+    "svelte-check": "4.7.8",
+    "typescript": "6.0.3",
+    "unicode-case-folding": "1.1.2",
+    "vite": "8.3.8"
+  }
+}

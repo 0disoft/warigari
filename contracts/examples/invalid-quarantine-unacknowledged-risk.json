@@ -1,0 +1,16 @@
+{
+  "format": "warigari.quarantine-receipt",
+  "schemaVersion": 1,
+  "operationId": "op_00000000-0000-4000-8000-000000000002",
+  "deviceId": "device_00000000-0000-4000-8000-000000000002",
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "entityId": "repo_00000000-0000-4000-8000-000000000001",
+  "originalRelativePath": "personal/blog",
+  "quarantinedAt": "2026-11-17T00:00:04Z",
+  "state": "quarantined",
+  "restoredRelativePath": null,
+  "riskAcknowledged": false,
+  "riskReasons": [
+    "untracked"
+  ]
+}

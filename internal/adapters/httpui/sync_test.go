@@ -1,0 +1,108 @@
+package httpui
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"warigari/internal/adapters/gitclient"
+	"warigari/internal/adapters/storage"
+	"warigari/internal/application"
+	"warigari/internal/domain"
+)
+
+func TestHTTPManualCatalogSetupAndUploadUseDurableCore(t *testing.T) {
+	base := t.TempDir()
+	remote := filepath.Join(base, "remote.git")
+	cmd := exec.Command("git", "init", "--bare", "--template=", "--initial-branch=main", remote)
+	if raw, e := cmd.CombinedOutput(); e != nil {
+		t.Fatal(e, string(raw))
+	}
+	validator, e := domain.DefaultValidator()
+	if e != nil {
+		t.Fatal(e)
+	}
+	store, e := storage.New(filepath.Join(base, "data"), validator)
+	if e != nil {
+		t.Fatal(e)
+	}
+	creates := 0
+	store.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if tool == "gh" {
+			switch {
+			case strings.HasPrefix(joined, "auth status"):
+				return []byte(`{"hosts":{"github.com":[{"login":"developer","active":true,"state":"success","tokenSource":"keyring"}]}}`), nil
+			case strings.HasPrefix(joined, "auth switch"):
+				return nil, nil
+			case strings.HasPrefix(joined, "repo view"):
+				return []byte(`{"nameWithOwner":"developer/catalog","isPrivate":true,"viewerPermission":"ADMIN"}`), nil
+			case strings.HasPrefix(joined, "api --method POST"):
+				creates++
+				if !strings.Contains(joined, "private=true") {
+					t.Fatal("public creation request")
+				}
+				return []byte(`{"full_name":"developer/catalog","private":true}`), nil
+			}
+			t.Fatal("unexpected gh call", args)
+		}
+		copyArgs := append([]string{}, args...)
+		for i, v := range copyArgs {
+			if v == "https://github.com/developer/catalog.git" {
+				copyArgs[i] = remote
+			}
+		}
+		return gitclient.Execute(ctx, tool, dir, copyArgs...)
+	}}
+	server := fixture(t)
+	server.app.Store = store
+	cookie, csrf := login(t, server)
+	call := func(id, command, mode string, args map[string]any) application.Result {
+		t.Helper()
+		body, _ := json.Marshal(application.Request{APIVersion: 1, RequestID: id, Command: command, Mode: mode, Arguments: args})
+		response := request(server, "POST", "/api/v1/commands", string(body), testOrigin, cookie, csrf)
+		var result application.Result
+		if json.Unmarshal(response.Body.Bytes(), &result) != nil {
+			t.Fatal(response.Body.String())
+		}
+		if !result.OK {
+			t.Fatal(command, result.Errors)
+		}
+		if e := validator.CheckTyped("result", result, nil); e != nil {
+			t.Fatal(e)
+		}
+		return result
+	}
+	call(domain.ID("req"), "auth.select", "execute", map[string]any{"account": "developer"})
+	args := map[string]any{"owner": "developer", "name": "catalog"}
+	preview := call(domain.ID("req"), "sync.create", "plan", args)
+	if preview.Status != "planned" {
+		t.Fatal(preview)
+	}
+	requestID := domain.ID("req")
+	created := call(requestID, "sync.create", "execute", args)
+	call(requestID, "sync.create", "execute", args)
+	if creates != 1 {
+		t.Fatal("remote creation replayed")
+	}
+	if e = validator.CheckTyped("sync-operation", created.Data, nil); e != nil {
+		t.Fatal(e)
+	}
+	planned := call(domain.ID("req"), "sync.upload", "plan", map[string]any{})
+	planID := planned.Data.(map[string]any)["plan"].(map[string]any)["id"].(string)
+	uploaded := call(domain.ID("req"), "plan.apply", "execute", map[string]any{"planId": planID})
+	if e = validator.CheckTyped("sync-operation", uploaded.Data, nil); e != nil {
+		t.Fatal(e)
+	}
+	status := call(domain.ID("req"), "sync.status", "execute", map[string]any{})
+	if status.Data.(map[string]any)["connected"] != true {
+		t.Fatal(status)
+	}
+	raw, e := os.ReadFile(filepath.Join(base, "data", "state.json"))
+	if e != nil || !strings.Contains(string(raw), "syncBase") {
+		t.Fatal("baseline was not persisted", e)
+	}
+}

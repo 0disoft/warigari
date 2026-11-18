@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "requestId": "req_00000000-0000-4000-8000-000000000003",
+  "command": "repo.status",
+  "mode": "execute",
+  "arguments": {
+    "concurrency": 4
+  },
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001"
+}

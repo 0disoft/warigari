@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:git-status:1",
+  "title": "Warigari git-status v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": 1
+    },
+    "repositoryId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+    },
+    "branch": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "upstream": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state": {
+      "enum": [
+        "fresh",
+        "stale",
+        "unavailable"
+      ]
+    },
+    "incoming": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outgoing": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "fetchedAt": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "dirty": {
+      "type": "boolean"
+    },
+    "head": {
+      "type": "string"
+    },
+    "observedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "remote": {
+      "type": "string"
+    },
+    "mergeRef": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "repositoryId",
+    "branch",
+    "upstream",
+    "state",
+    "incoming",
+    "outgoing",
+    "fetchedAt",
+    "error"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "unavailable"
+          }
+        },
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "incoming": {
+            "type": "null"
+          },
+          "outgoing": {
+            "type": "null"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "fresh"
+          }
+        },
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "upstream": {
+            "type": "string",
+            "minLength": 1
+          },
+          "incoming": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outgoing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fetchedAt": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+          },
+          "error": {
+            "type": "null"
+          }
+        },
+        "type": "object"
+      }
+    }
+  ]
+}

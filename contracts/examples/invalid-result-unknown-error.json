@@ -1,0 +1,29 @@
+{
+  "apiVersion": 1,
+  "requestId": "req_00000000-0000-4000-8000-000000000001",
+  "ok": false,
+  "status": "partially-succeeded",
+  "data": {
+    "operationId": "op_00000000-0000-4000-8000-000000000001"
+  },
+  "errors": [
+    {
+      "code": "SOMETHING_RANDOM",
+      "message": "One repository failed."
+    }
+  ],
+  "items": [
+    {
+      "entityId": "repo_00000000-0000-4000-8000-000000000001",
+      "status": "succeeded"
+    },
+    {
+      "entityId": "repo_00000000-0000-4000-8000-000000000002",
+      "status": "failed",
+      "error": {
+        "code": "GIT_DIVERGED",
+        "message": "Fast-forward is required."
+      }
+    }
+  ]
+}

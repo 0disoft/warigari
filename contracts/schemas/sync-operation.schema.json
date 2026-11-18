@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:sync-operation:1",
+  "title": "Warigari sync-operation v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.sync-operation"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+    },
+    "plan": {
+      "$ref": "urn:warigari:schema:sync-plan:1"
+    },
+    "requestId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+    },
+    "requestDigest": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "state": {
+      "enum": [
+        "running",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})?$"
+    },
+    "startedAt": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+    },
+    "finishedAt": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cancelRequested": {
+      "type": "boolean"
+    },
+    "metadataAccepted": {
+      "type": "boolean"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "id",
+    "plan",
+    "requestId",
+    "requestDigest",
+    "state",
+    "commit",
+    "startedAt",
+    "finishedAt",
+    "cancelRequested",
+    "metadataAccepted",
+    "error"
+  ]
+}

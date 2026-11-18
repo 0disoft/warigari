@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:mutation-result:1",
+  "title": "Warigari mutation-result v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/local"
+    },
+    {
+      "$ref": "urn:warigari:schema:git-batch:1"
+    },
+    {
+      "$ref": "urn:warigari:schema:sync-operation:1"
+    }
+  ],
+  "$defs": {
+    "local": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "receipt": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            },
+            "requestId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+            },
+            "requestDigest": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            "command": {
+              "enum": [
+                "workspace.create",
+                "workspace.select",
+                "workspace.set-root",
+                "scan.register",
+                "category.add",
+                "category.rename",
+                "category.move",
+                "category.edit",
+                "category.remove",
+                "repo.add",
+                "repo.rename",
+                "repo.move",
+                "repo.edit",
+                "repo.bind",
+                "repo.remove",
+                "workspace.remove",
+                "trash.restore",
+                "sync.connect",
+                "sync.upload",
+                "sync.download",
+                "workspace.attach",
+                "category.place",
+                "repo.place",
+                "orphan.remove"
+              ]
+            },
+            "workspaceId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+            },
+            "catalogRevision": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            "localRevision": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            "reverted": {
+              "type": "boolean"
+            },
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            },
+            "projectFilesChanged": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "planId",
+            "requestId",
+            "requestDigest",
+            "command",
+            "catalogRevision",
+            "localRevision"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "command": {
+                    "not": {
+                      "enum": [
+                        "sync.connect",
+                        "sync.upload",
+                        "sync.download"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              },
+              "then": {
+                "required": [
+                  "workspaceId"
+                ],
+                "properties": {
+                  "workspaceId": {}
+                },
+                "type": "object"
+              }
+            }
+          ]
+        },
+        "projectFilesChanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "receipt",
+        "projectFilesChanged"
+      ]
+    },
+    "cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "const": true
+        }
+      },
+      "required": [
+        "cancelled"
+      ]
+    }
+  }
+}

@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"github.com/spf13/cobra"
+	"strings"
+	"warigari/internal/application"
+)
+
+func addSyncCommands(root *cobra.Command, app *application.Service, write func(application.Result), workspace, requestID *string, yes, nonInteractive *bool) {
+	group := func(name string) *cobra.Command {
+		for _, c := range root.Commands() {
+			if c.Name() == name {
+				return c
+			}
+		}
+		c := &cobra.Command{Use: name}
+		root.AddCommand(c)
+		return c
+	}
+	run := func(cmd *cobra.Command, name, mode string, args map[string]any) {
+		id := *requestID
+		if id == "" {
+			id = application.ID("req")
+		}
+		write(app.Dispatch(cmd.Context(), application.Request{APIVersion: 1, RequestID: id, Command: name, Mode: mode, WorkspaceID: *workspace, Arguments: args}))
+	}
+	sync := group("sync")
+	sync.AddCommand(&cobra.Command{Use: "status", Short: "Inspect manual catalog connection, pending placements, and retained orphans", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "sync.status", "execute", map[string]any{}) }})
+	for _, verb := range []string{"connect", "create", "upload", "download"} {
+		var plan, dry bool
+		var repository, branch, transport, owner, name string
+		c := &cobra.Command{Use: verb, Short: "Review manual private catalog synchronization without moving project folders", Args: cobra.NoArgs}
+		c.Flags().BoolVar(&plan, "plan", false, "Preview this catalog change")
+		c.Flags().BoolVar(&dry, "dry-run", false, "Inspect without saving a plan")
+		c.MarkFlagsMutuallyExclusive("plan", "dry-run")
+		if verb == "connect" {
+			c.Flags().StringVar(&repository, "repository", "", "Canonical GitHub owner/repository")
+			_ = c.MarkFlagRequired("repository")
+		}
+		if verb == "create" {
+			c.Flags().StringVar(&owner, "owner", "", "GitHub owner login")
+			c.Flags().StringVar(&name, "name", "", "New private catalog repository name")
+			_ = c.MarkFlagRequired("owner")
+			_ = c.MarkFlagRequired("name")
+		}
+		if verb == "connect" || verb == "create" {
+			c.Flags().StringVar(&branch, "branch", "main", "Selected catalog branch")
+			c.Flags().StringVar(&transport, "transport", "https", "https or ssh")
+		}
+		c.Run = func(cmd *cobra.Command, _ []string) {
+			mode := "execute"
+			if plan {
+				mode = "plan"
+			}
+			if dry {
+				mode = "dry-run"
+			}
+			if mode == "execute" && !*yes {
+				write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review with --plan or explicitly confirm this catalog change with --yes."))
+				return
+			}
+			args := map[string]any{}
+			if verb == "connect" {
+				parts := strings.Split(repository, "/")
+				if len(parts) != 2 {
+					write(application.Failure(application.ID("req"), "INVALID_ARGUMENT", "Use a canonical owner/repository identity."))
+					return
+				}
+				args["repository"] = map[string]any{"host": "github.com", "owner": parts[0], "name": parts[1]}
+			}
+			if verb == "create" {
+				args["owner"] = owner
+				args["name"] = name
+			}
+			if verb == "connect" || verb == "create" {
+				args["branch"] = branch
+				args["transport"] = transport
+			}
+			run(cmd, "sync."+verb, mode, args)
+		}
+		sync.AddCommand(c)
+	}
+	var attachRoot string
+	var attachPlan, attachDry bool
+	attach := &cobra.Command{Use: "attach", Short: "Assign a local root to an accepted workspace without changing its shared ID", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		mode := "execute"
+		if attachPlan {
+			mode = "plan"
+		}
+		if attachDry {
+			mode = "dry-run"
+		}
+		if mode == "execute" && !*yes {
+			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review root attachment with --plan or confirm with --yes."))
+			return
+		}
+		run(cmd, "workspace.attach", mode, map[string]any{"root": attachRoot})
+	}}
+	attach.Flags().StringVar(&attachRoot, "root", "", "Existing absolute device-local directory")
+	_ = attach.MarkFlagRequired("root")
+	attach.Flags().BoolVar(&attachPlan, "plan", false, "Save a root attachment plan")
+	attach.Flags().BoolVar(&attachDry, "dry-run", false, "Do not save the plan")
+	attach.MarkFlagsMutuallyExclusive("plan", "dry-run")
+	group("workspace").AddCommand(attach)
+	group("workspace").AddCommand(&cobra.Command{Use: "reconcile", Short: "List accepted desired versus actual placements; apply each item through category/repo place", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "workspace.reconcile", "execute", map[string]any{}) }})
+	for _, kind := range []string{"category", "repo"} {
+		var plan, dry bool
+		c := &cobra.Command{Use: "place ENTITY_ID", Short: "Plan a missing category or relocation to its accepted catalog placement", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
+			mode := "execute"
+			if plan {
+				mode = "plan"
+			}
+			if dry {
+				mode = "dry-run"
+			}
+			if mode == "execute" && !*yes {
+				write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review placement with --plan or confirm with --yes."))
+				return
+			}
+			key := "categoryId"
+			if kind == "repo" {
+				key = "repositoryId"
+			}
+			run(cmd, kind+".place", mode, map[string]any{key: args[0]})
+		}}
+		c.Flags().BoolVar(&plan, "plan", false, "Save a physical placement plan")
+		c.Flags().BoolVar(&dry, "dry-run", false, "Do not save the plan")
+		c.MarkFlagsMutuallyExclusive("plan", "dry-run")
+		group(kind).AddCommand(c)
+	}
+	var keep, quarantine, risk, orphanPlan, orphanDry bool
+	c := &cobra.Command{Use: "remove ENTITY_ID", Short: "Explicitly unlink or quarantine a retained local orphan", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
+		if *nonInteractive && !keep && !quarantine {
+			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Choose --keep-files or --quarantine explicitly."))
+			return
+		}
+		mode := "execute"
+		if orphanPlan {
+			mode = "plan"
+		}
+		if orphanDry {
+			mode = "dry-run"
+		}
+		if mode == "execute" && !*yes {
+			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review orphan removal with --plan or confirm with --yes."))
+			return
+		}
+		policy := "keep-files"
+		if quarantine {
+			policy = "quarantine"
+		}
+		run(cmd, "orphan.remove", mode, map[string]any{"entityId": args[0], "removalPolicy": policy, "acknowledgeRisk": risk})
+	}}
+	c.Flags().BoolVar(&keep, "keep-files", false, "Remove this local association and preserve files")
+	c.Flags().BoolVar(&quarantine, "quarantine", false, "Move the explicitly selected orphan to recoverable quarantine")
+	c.MarkFlagsMutuallyExclusive("keep-files", "quarantine")
+	c.Flags().BoolVar(&risk, "acknowledge-risk", false, "Acknowledge unknown Git status for quarantine")
+	c.Flags().BoolVar(&orphanPlan, "plan", false, "Save the removal plan")
+	c.Flags().BoolVar(&orphanDry, "dry-run", false, "Do not save the plan")
+	c.MarkFlagsMutuallyExclusive("plan", "dry-run")
+	group("orphan").AddCommand(c)
+}

@@ -1,0 +1,24 @@
+{
+  "format": "warigari.plan",
+  "schemaVersion": 1,
+  "id": "plan_00000000-0000-4000-8000-000000000001",
+  "deviceId": "device_00000000-0000-4000-8000-000000000002",
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "createdAt": "2026-11-17T00:00:00Z",
+  "state": "ready",
+  "catalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "localStateRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "targetCatalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "removal": null,
+  "actions": [
+    {
+      "id": "act_1",
+      "kind": "local-state-write",
+      "dependsOn": [],
+      "targetStateRevision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "preconditions": [],
+  "conflicts": [],
+  "targetLocalStateRevision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

@@ -1,0 +1,166 @@
+package cli
+
+import (
+	"github.com/spf13/cobra"
+	"io"
+	"os/exec"
+	"warigari/internal/application"
+)
+
+func addGitCommands(root *cobra.Command, app *application.Service, write func(application.Result), workspace, requestID *string, yes, nonInteractive, jsonMode *bool, diagnostics io.Writer) {
+	group := func(name string) *cobra.Command {
+		for _, c := range root.Commands() {
+			if c.Name() == name {
+				return c
+			}
+		}
+		c := &cobra.Command{Use: name}
+		root.AddCommand(c)
+		return c
+	}
+	run := func(cmd *cobra.Command, name, mode string, args map[string]any) {
+		id := *requestID
+		if id == "" {
+			id = application.ID("req")
+		}
+		write(app.Dispatch(cmd.Context(), application.Request{APIVersion: 1, RequestID: id, Command: name, Mode: mode, WorkspaceID: *workspace, Arguments: args}))
+	}
+	for _, verb := range []string{"status", "fetch", "pull", "push", "clone"} {
+		var ids []string
+		var all, plan, dry, cached bool
+		var concurrency int
+		var github, name, category, transport string
+		c := &cobra.Command{Use: verb, Short: "Inspect or plan explicitly selected bounded Git work", Args: cobra.NoArgs}
+		c.Flags().StringArrayVar(&ids, "repo", nil, "Explicit repository ID; repeat for a batch")
+		c.Flags().BoolVar(&all, "all", false, "Explicitly select every repository in this workspace (maximum 128)")
+		c.MarkFlagsMutuallyExclusive("repo", "all")
+		if verb != "status" {
+			c.Flags().IntVar(&concurrency, "concurrency", 4, "Maximum parallel items, 1–16")
+		}
+		if verb == "status" {
+			c.Flags().BoolVar(&cached, "cached", false, "Read prior observations as stale; unavailable is never zero")
+		} else {
+			c.Flags().BoolVar(&plan, "plan", false, "Save a Git plan without transport or checkout")
+			c.Flags().BoolVar(&dry, "dry-run", false, "Inspect a plan without saving")
+			c.MarkFlagsMutuallyExclusive("plan", "dry-run")
+		}
+		if verb == "clone" {
+			c.Flags().StringVar(&github, "github", "", "Canonical owner/repository for a new catalog entry")
+			c.Flags().StringVar(&name, "name", "", "Portable destination directory name")
+			c.Flags().StringVar(&category, "category", "root", "Verified category ID or root")
+			c.Flags().StringVar(&transport, "transport", "https", "https or ssh")
+		}
+		c.Run = func(cmd *cobra.Command, _ []string) {
+			mode := "execute"
+			if plan {
+				mode = "plan"
+			}
+			if dry {
+				mode = "dry-run"
+			}
+			if verb != "status" && mode == "execute" && !*yes {
+				write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review Git work with --plan or explicitly confirm with --yes."))
+				return
+			}
+			args := map[string]any{}
+			if verb != "status" {
+				args["concurrency"] = concurrency
+			}
+			if len(ids) > 0 {
+				args["repositoryIds"] = ids
+			}
+			if all {
+				args["all"] = true
+			}
+			if verb == "status" {
+				args["cached"] = cached
+			}
+			if verb == "clone" {
+				args["transport"] = transport
+				if github != "" {
+					args["github"] = github
+					args["categoryId"] = nil
+					if category != "root" {
+						args["categoryId"] = category
+					}
+					if name != "" {
+						args["directoryName"] = name
+					}
+				}
+			}
+			run(cmd, "repo."+verb, mode, args)
+		}
+		group("repo").AddCommand(c)
+	}
+	var retryIDs []string
+	var retryDry bool
+	retry := &cobra.Command{Use: "retry OPERATION_ID", Short: "Plan only explicitly selected unsuccessful Git items", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
+		mode := "plan"
+		if retryDry {
+			mode = "dry-run"
+		}
+		run(cmd, "operation.retry", mode, map[string]any{"operationId": args[0], "repositoryIds": retryIDs})
+	}}
+	retry.Flags().StringArrayVar(&retryIDs, "repo", nil, "Explicit unsuccessful item ID")
+	_ = retry.MarkFlagRequired("repo")
+	retry.Flags().BoolVar(&retryDry, "dry-run", false, "Do not save a retry plan")
+	group("operation").AddCommand(retry)
+	auth := group("auth")
+	auth.AddCommand(&cobra.Command{Use: "status", Short: "Inspect accounts without printing credentials", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "auth.status", "execute", map[string]any{}) }})
+	var account string
+	selectAccount := &cobra.Command{Use: "select", Short: "Explicitly switch gh's active account and record the selection", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		if !*yes {
+			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Use --yes to explicitly switch GitHub CLI's account."))
+			return
+		}
+		run(cmd, "auth.select", "execute", map[string]any{"account": account})
+	}}
+	selectAccount.Flags().StringVar(&account, "account", "", "Previously authenticated GitHub login")
+	_ = selectAccount.MarkFlagRequired("account")
+	auth.AddCommand(selectAccount)
+	auth.AddCommand(&cobra.Command{Use: "login", Short: "Delegate a visible login to GitHub CLI in this terminal", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		if *nonInteractive || *jsonMode || !terminalInput(cmd.InOrStdin()) {
+			write(application.Failure(application.ID("req"), "AUTH_REQUIRED", "Run gh auth login --hostname github.com --web in an interactive terminal, then auth select --account LOGIN --yes."))
+			return
+		}
+		login := exec.CommandContext(cmd.Context(), "gh", "auth", "login", "--hostname", "github.com", "--web")
+		login.Stdin = cmd.InOrStdin()
+		login.Stdout = diagnostics
+		login.Stderr = diagnostics
+		if e := login.Run(); e != nil {
+			write(application.Failure(application.ID("req"), "AUTH_REQUIRED", "GitHub CLI login did not finish successfully."))
+			return
+		}
+		run(cmd, "auth.status", "execute", map[string]any{})
+	}})
+	github := group("github")
+	var owner string
+	list := &cobra.Command{Use: "list", Short: "List up to 100 accessible private repositories", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{}
+		if owner != "" {
+			args["owner"] = owner
+		}
+		run(cmd, "github.list", "execute", args)
+	}}
+	list.Flags().StringVar(&owner, "owner", "", "Owner login, default selected account")
+	github.AddCommand(list)
+	var createOwner, createName string
+	var createPlan bool
+	create := &cobra.Command{Use: "create", Short: "Explicitly create one private GitHub repository", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		mode := "execute"
+		if createPlan {
+			mode = "plan"
+		}
+		if !createPlan && !*yes {
+			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Preview with --plan or confirm private repository creation with --yes."))
+			return
+		}
+		run(cmd, "github.create", mode, map[string]any{"owner": createOwner, "name": createName})
+	}}
+	create.Flags().StringVar(&createOwner, "owner", "", "User or organization login")
+	create.Flags().StringVar(&createName, "name", "", "New private repository name")
+	create.Flags().BoolVar(&createPlan, "plan", false, "Show the creation request without creating a repository")
+	_ = create.MarkFlagRequired("owner")
+	_ = create.MarkFlagRequired("name")
+	github.AddCommand(create)
+}

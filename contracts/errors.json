@@ -1,0 +1,186 @@
+{
+  "format": "warigari.errors",
+  "apiVersion": 1,
+  "errors": [
+    {
+      "code": "INTERNAL_ERROR",
+      "exitCode": 1
+    },
+    {
+      "code": "INVALID_ARGUMENT",
+      "exitCode": 2
+    },
+    {
+      "code": "SCHEMA_INVALID",
+      "exitCode": 2
+    },
+    {
+      "code": "SCHEMA_UNSUPPORTED",
+      "exitCode": 2
+    },
+    {
+      "code": "UNKNOWN_FIELD",
+      "exitCode": 2
+    },
+    {
+      "code": "CATALOG_INVALID",
+      "exitCode": 2
+    },
+    {
+      "code": "PATH_INVALID",
+      "exitCode": 2
+    },
+    {
+      "code": "UNKNOWN_COMMAND",
+      "exitCode": 2
+    },
+    {
+      "code": "REQUEST_ID_REUSED",
+      "exitCode": 2
+    },
+    {
+      "code": "PATH_CONFLICT",
+      "exitCode": 3
+    },
+    {
+      "code": "NAME_CONFLICT",
+      "exitCode": 3
+    },
+    {
+      "code": "CATALOG_CONFLICT",
+      "exitCode": 3
+    },
+    {
+      "code": "DELETE_MODIFY_CONFLICT",
+      "exitCode": 3
+    },
+    {
+      "code": "BINDING_AMBIGUOUS",
+      "exitCode": 3
+    },
+    {
+      "code": "PLAN_STALE",
+      "exitCode": 3
+    },
+    {
+      "code": "PLAN_BLOCKED",
+      "exitCode": 3
+    },
+    {
+      "code": "PLAN_DEVICE_MISMATCH",
+      "exitCode": 3
+    },
+    {
+      "code": "PRECONDITION_FAILED",
+      "exitCode": 3
+    },
+    {
+      "code": "USER_SELECTION_REQUIRED",
+      "exitCode": 3
+    },
+    {
+      "code": "GIT_DIVERGED",
+      "exitCode": 3
+    },
+    {
+      "code": "GIT_DIRTY",
+      "exitCode": 3
+    },
+    {
+      "code": "GIT_UPSTREAM_MISSING",
+      "exitCode": 3
+    },
+    {
+      "code": "GIT_DETACHED_HEAD",
+      "exitCode": 3
+    },
+    {
+      "code": "GIT_IN_PROGRESS",
+      "exitCode": 3
+    },
+    {
+      "code": "ACCOUNT_CHANGED",
+      "exitCode": 3
+    },
+    {
+      "code": "SYNC_NOT_PRIVATE",
+      "exitCode": 3
+    },
+    {
+      "code": "SCAN_ROOT_IS_REPOSITORY",
+      "exitCode": 3
+    },
+    {
+      "code": "STATE_LOCKED",
+      "exitCode": 3
+    },
+    {
+      "code": "AUTH_REQUIRED",
+      "exitCode": 4
+    },
+    {
+      "code": "ACCESS_DENIED",
+      "exitCode": 4
+    },
+    {
+      "code": "LOCAL_SESSION_REQUIRED",
+      "exitCode": 4
+    },
+    {
+      "code": "ORIGIN_REJECTED",
+      "exitCode": 4
+    },
+    {
+      "code": "DEPENDENCY_MISSING",
+      "exitCode": 5
+    },
+    {
+      "code": "PLATFORM_UNSUPPORTED",
+      "exitCode": 5
+    },
+    {
+      "code": "GIT_STRUCTURE_UNSUPPORTED",
+      "exitCode": 5
+    },
+    {
+      "code": "IO_FAILED",
+      "exitCode": 5
+    },
+    {
+      "code": "NETWORK_FAILED",
+      "exitCode": 5
+    },
+    {
+      "code": "GIT_FAILED",
+      "exitCode": 5
+    },
+    {
+      "code": "INSTALLATION_AMBIGUOUS",
+      "exitCode": 5
+    },
+    {
+      "code": "RESOURCE_NOT_FOUND",
+      "exitCode": 5
+    },
+    {
+      "code": "SCAN_INCOMPLETE",
+      "exitCode": 5
+    },
+    {
+      "code": "PARTIAL_FAILURE",
+      "exitCode": 6
+    },
+    {
+      "code": "CANCELLED",
+      "exitCode": 130
+    },
+    {
+      "code": "INTERRUPTED",
+      "exitCode": 130
+    },
+    {
+      "code": "FEATURE_UNAVAILABLE",
+      "exitCode": 5
+    }
+  ]
+}

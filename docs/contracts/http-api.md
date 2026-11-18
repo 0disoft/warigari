@@ -1,0 +1,231 @@
+# Local HTTP contract, API version 1
+
+The local UI is a transport adapter for the same services used by the CLI. This
+is not a remotely hosted API or an unauthenticated localhost control port.
+Phase 8 implements session/schema discovery, workspace setup, discovery and
+registration, classification editing, guarded folder placement, quarantine and
+restore, durable operation inspection/resume/cancel, and metadata recovery through
+the shared Go dispatcher. Git operations and manual private catalog synchronization
+are implemented; event streams remain unavailable.
+Explicit file-operation execution can change project placements; preview does not.
+
+## Session and origin boundary
+
+1. Bind to an available `127.0.0.1` port, validate the exact Host, and print a
+   redacted address plus foreground stop instructions.
+2. Open a one-time bootstrap URL whose secret is in the fragment, not a logged
+   query string. The UI consumes/removes it and exchanges it through the
+   bootstrap endpoint for a local session.
+3. Use a per-run secret, HttpOnly SameSite=Strict session cookie, exact Origin
+   checks, and a session-bound CSRF header for mutations. Loopback HTTP requires
+   testing cookie behavior on all supported browsers; do not claim TLS/Secure
+   semantics that are not actually used.
+4. Reject cross-origin access, wildcard CORS, unexpected Host values, replayed
+   bootstrap tokens, unauthenticated requests, and leaked session data in logs.
+5. Authenticate event streams and close subscriptions when sessions end.
+
+The unauthenticated bootstrap endpoint checks the bootstrap secret, Host, and
+Origin and has a bounded attempt policy. Public static assets grant no API
+access. Sessions are local and unrelated to GitHub's authentication token.
+
+## Endpoints
+
+| Method/path                                   | Purpose                                                     |
+| --------------------------------------------- | ----------------------------------------------------------- |
+| `POST /api/v1/session/bootstrap`              | Exchange the one-time local bootstrap secret                |
+| `GET /api/v1/session`                         | Recover session-bound CSRF information after a page reload  |
+| `DELETE /api/v1/session`                      | End this browser session                                    |
+| `GET /api/v1/version`                         | Authenticated app/contract versions                         |
+| `GET /api/v1/schema`                          | Authenticated command and data schema discovery             |
+| `POST /api/v1/commands`                       | Validated read, planning, or execution request              |
+| `GET /api/v1/operations/{operationId}/events` | Future authenticated SSE progress and outcomes; unavailable |
+
+Use the [request schema](../../contracts/schemas/request.schema.json), explicit
+workspace where required, closed command IDs from `commands.json`, and the
+same [result envelope](../../contracts/schemas/result.schema.json) as CLI.
+Arguments are JSON objects, never shell strings. Each command's adapter must
+validate its typed arguments before calling application services; command
+payload validation is expanded with implementation in later phases.
+
+Requests have `apiVersion`, `requestId`, `command`, `mode`, optional `workspaceId`, and
+`arguments`. Read/plan requests complete with a result. Executions can respond
+202 with an operation ID and pending data, then provide terminal results from
+`operation show` or the event stream. A transport-accepted request does not
+establish successful work. HTTP responses use `Cache-Control: no-store`.
+
+Map invalid requests to 400, missing session/auth to 401, denied access/origin to
+403, missing resource to 404, conflicts/stale plans to 409, unavailable local
+dependencies to 503, unexpected failure to 500. A completed mixed batch can
+return HTTP 200 with `ok: false`, `status: partially-succeeded`; clients inspect
+the envelope. API-vs-local-auth failures must never expose GitHub secrets.
+
+## Idempotency and future progress
+
+File execution uses an operation ID in durable local state. Repeated application
+of the same plan returns its known state/result, not another move or Git push.
+Persist request-to-operation associations before execution. Reusing a request ID
+with a different body returns `REQUEST_ID_REUSED`. After a lost response, query
+the existing operation and reconcile evidence; do not blindly replay writes.
+
+SSE events carry `apiVersion`, `operationId`, monotonic `sequence`, `kind`, and
+redacted payload. Progress is advisory; durable operation results and actual
+bindings are authoritative. A reconnect can request events after a sequence;
+when retention is exhausted, signal that the client must reload the operation
+snapshot. Do not describe an implemented SSE event schema until phase 2/8 adds
+and tests it.
+
+## Restrictions
+
+No arbitrary filesystem read/write endpoint, unrestricted path argument, shell
+execution, credential export, or LAN bind in the first release. Validate local
+root changes in the core even when a native-looking folder field supplied them.
+Keep asynchronous results scoped to the initiating workspace and request. A
+workspace switch cannot apply a late result to a different workspace.
+
+## Phase 2 bounds
+
+The browser session expires after two hours and exists only in the running
+process. The launch file is created in a private temporary directory, with mode
+0600 on POSIX, and contains a fragment-based one-time URL. CLI stdout contains
+only its path, never the token. An already-open unauthenticated page also handles
+the launch fragment without requiring a full reload. Normal foreground shutdown
+removes the file; a forced kill can leave a stale private file whose process-bound
+token no longer works. On Windows, temporary profile ACL behavior still needs
+the native CI evidence; a POSIX mode is not a claim about Windows ACLs.
+
+Requests are limited to 64 KiB and require JSON content type. Bootstrap rejects
+replay and rate-limits invalid attempts to eight per minute. Cookies are
+HttpOnly, SameSite=Strict, and scoped to `/api/v1`; they deliberately omit Secure
+because this loopback service uses HTTP. CSP, no-store, no-referrer, and nosniff
+headers accompany responses. Browser tests verify cookie/reload behavior.
+
+## Phase 3 command execution
+
+The HTTP adapter rejects duplicate members and unknown/invalid arguments before
+calling the same Go schema/domain validation and transactional persistence as the
+CLI. Workspace commands and metadata recovery complete synchronously with HTTP
+200 and a result envelope; `mode: plan` returns `status: planned` and a saved plan.
+`mode: dry-run` returns an unstored preview. Only implemented commands execute;
+other catalog entries return explicit failures.
+
+`workspace.create` takes `{name, root}`; `workspace.select` takes `{}` with an
+explicit `workspaceId`; `workspace.set-root` takes `{root}` with that ID.
+`plan.apply` takes `{planId}` and checks an optional supplied workspace against the
+plan's own workspace. These HTTP execution requests are explicit confirmation;
+the UI obtains a stored plan first and exposes a separate Apply plan action.
+Revisions, root identity, drafts, and exact actions are revalidated under the lock.
+
+Workspace execution and plan application preserve durable request receipts.
+`storage.restore` instead requires `mode: dry-run` to inspect a selected `backupId`,
+then `mode: execute` with the same `expectedCurrentDigest` (including explicit null
+for absence). The recovery protocol is described in the [phase record](../phase-3.md).
+Plan cancellation is idempotent by plan ID. Phase 5 adds durable file-operation status and explicit continuation; event
+streams remain unavailable.
+
+## Phase 4 discovery requests
+
+`scan` uses `mode: execute`, explicit `workspaceId`, and optional `exclude`,
+`includeDefaults`, and `excludeDefaults` arrays. The result data is the saved
+scan snapshot, with `complete` and diagnostics independent of request success.
+It inspects project directories but writes only private discovery evidence.
+Disconnect/cancellation propagates to the bounded scan context.
+
+`scan.register` takes `scanId` plus 1–128 unique `candidateIds` and an explicit
+workspace. `mode: plan` saves a reviewable metadata plan; `dry-run` does not save
+one. `plan.apply` checks that plan's workspace/device, source and policy evidence,
+base revisions, and exact target metadata before publication. Direct `execute`
+is explicit confirmation of the selected registration. No arbitrary raw catalog,
+Git argument, or file-write endpoint was added. See [phase 4](../phase-4.md).
+
+## Phase 5 local folder requests
+
+Category/repository add/rename/move/edit/remove, `repo.bind`, `workspace.remove`,
+and `trash.restore` use the same typed request schemas and preview/apply modes as
+the CLI. `plan.resolve` creates a fresh plan from an allowed explicit conflict
+choice. It cannot override workspace/device/revision or destination guards.
+`workspace.set-root` optionally takes `reconcileBindings: true` to verify original
+native directories at a root changed externally; it does not relocate the tree.
+
+Execution is synchronous and returns its durable operation ID on success or
+interruption. This phase does not return a fabricated asynchronous 202 or expose
+SSE. Disconnect/cancellation stops at the next checked boundary; a pending native
+rename must be reconciled from the journal. Clients inspect `operation.list/show`
+and use explicit `operation.resume/cancel`; HTTP abort does not imply rollback.
+Read-time reconciliation can checkpoint observed completed work without executing
+another move. The UI reviews plans before a separate Apply action and surfaces
+actual versus desired placements. All sessions, origin checks, CSRF checks, and
+request limits continue to apply to these commands.
+
+## Phase 6 Git and GitHub requests
+
+Repository status/clone/fetch/pull/push, account status/select, private repository
+list/create, and explicit retry run through the common dispatcher. Typed argument
+schemas match CLI selection, placement, concurrency, account, and privacy rules.
+`auth.login` returns terminal instructions; it never starts hidden HTTP login.
+
+Git plan/apply is synchronous in this phase. A batch result can be non-success
+with durable per-item outcomes in data; clients must retain that data, rather
+than showing only the first error. `operation.list` returns a separate
+`gitOperations` array, and Git show/cancel returns a `git-batch` view. Cancellation
+of an execution request propagates to its subprocesses and preserves completed
+work. Explicit operation cancellation also supports another authenticated client.
+There is no automatic Git resume, asynchronous 202 execution, or SSE endpoint.
+
+GitHub API operations require an explicit selected account and reject account
+drift. Private creation saves a request intent before the API call and does not
+replay an uncertain request. Creation preview is a typed review response, not a
+saved repository-work plan. All Host/Origin/session/CSRF/request-size protections
+continue to apply. See [phase 6](../phase-6.md) for limits and tested behavior.
+
+## Phase 7 manual catalog requests
+
+All new commands use authenticated `POST /api/v1/commands`, the same strict
+request/result envelope, origin/CSRF boundary, and shared dispatcher as CLI.
+`sync.status` is local inspection. Global `sync.connect/create/upload/download`
+reject `workspaceId`; connection arguments carry canonical `repository` identity,
+optional `branch`, and `transport`. Creation uses `owner`/`name` with the same
+optional connection parameters. Preview and confirmation semantics match CLI;
+creation preview is not a stored applicable plan.
+
+Sync plans use existing `plan.show/apply/cancel/resolve` routes. Explicit
+resolution arrays contain conflict IDs and `keep-local` or `use-remote`. Apply
+returns typed sync-operation evidence; non-success results retain operation data
+for inspection. `operation.list` includes separate `syncOperations`, and
+show/resume/cancel operate on exact IDs. Resume verifies known effects rather
+than replaying push. Transfer calls currently wait for their core outcome; no
+streaming progress or background autosync is implemented.
+
+Workspace-scoped `workspace.attach`, `workspace.reconcile`, `category.place`,
+`repo.place`, and `orphan.remove` expose the same root, identity, no-clobber, and
+explicit local deletion rules. The Svelte panel displays target catalog details,
+conflicts, reviewed placement/clone actions, roots, pending placements, orphan
+choices, and durable transfer state. Accepting metadata is explicitly separated
+from applying physical changes. See [phase 7](../phase-7.md) for positive
+HTTP/core tests and the narrower browser coverage actually performed.
+
+## Phase 8 browser transport behavior
+
+No command schema or unauthenticated route was added. Svelte panel invalidation
+rereads existing command views after executed mutations, including uncertain
+response failures; explicit global refresh observes CLI changes. These reads
+never imply Git fetch or catalog upload/download. Rootless workspaces remain
+shared IDs until an explicit local attachment. Nested project display and filters
+are presentation only; Go owns placement and identity decisions.
+
+After authentication, origin/CSRF checks, bounded body parsing, and request
+validation, `/api/v1/commands` clears the shell's 30-second write deadline so
+legitimate Git work can return its durable outcome. Other routes retain ordinary
+timeouts. Context cancellation and core subprocess bounds still apply. Commands
+remain synchronous, with no streaming or automatic remote retry. Aborting a UI
+request does not promise rollback; history owns its observed outcome. See
+[phase 8](../phase-8.md) for tests and the fixture's external-adapter boundary.
+
+## Phase 9 contract audit
+
+The CLI's new request transport reuses this request schema/dispatcher; it is not
+a new HTTP route or a recursively allowed command. Global requests now reject
+irrelevant workspace IDs except existing plan-match semantics. Resolution arrays
+require one decision per conflict ID and appropriate placement fields. New public
+preview/receipt/status schemas and mode-specific metadata apply to both adapters.
+Partial Git/file result schema coverage now matches durable runtime evidence.
+Sessions, origin/CSRF checks, byte bounds, and cancellation remain unchanged.

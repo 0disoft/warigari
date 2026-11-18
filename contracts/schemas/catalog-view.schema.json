@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:catalog-view:1",
+  "title": "Warigari catalog-view v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "name": {
+      "type": "string"
+    },
+    "root": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+    },
+    "catalogRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "localRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+          },
+          "desiredPath": {
+            "type": "string"
+          },
+          "actualPath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identityVerified": {
+            "type": "boolean"
+          },
+          "unapplied": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "desiredPath",
+          "actualPath",
+          "identityVerified",
+          "unapplied",
+          "name",
+          "parentId"
+        ]
+      }
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "desiredPath": {
+            "type": "string"
+          },
+          "actualPath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identityVerified": {
+            "type": "boolean"
+          },
+          "unapplied": {
+            "type": "boolean"
+          },
+          "directoryName": {
+            "type": "string"
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "github": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "desiredPath",
+          "actualPath",
+          "identityVerified",
+          "unapplied",
+          "directoryName",
+          "categoryId",
+          "github"
+        ]
+      }
+    },
+    "orphanBindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          },
+          "kind": {
+            "enum": [
+              "category",
+              "repository"
+            ]
+          },
+          "actualRelativePath": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          },
+          "orphaned": {
+            "type": "boolean"
+          },
+          "appliedCatalogRevision": {
+            "anyOf": [
+              {
+                "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "directoryIdentity": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          }
+        },
+        "required": [
+          "entityId",
+          "kind",
+          "actualRelativePath",
+          "orphaned",
+          "appliedCatalogRevision"
+        ]
+      }
+    }
+  },
+  "required": [
+    "workspaceId",
+    "name",
+    "root",
+    "catalogRevision",
+    "localRevision",
+    "categories",
+    "repositories",
+    "orphanBindings"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "format": "warigari.local-state",
+  "schemaVersion": 1,
+  "deviceId": "device_00000000-0000-4000-8000-000000000001",
+  "stateRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "activeWorkspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "sync": {
+    "repository": {
+      "host": "github.com",
+      "owner": "example-user",
+      "name": "warigari-catalog"
+    },
+    "branch": "main",
+    "githubAccount": "example-user",
+    "transport": "ssh",
+    "acceptedCatalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "remoteRevision": "git:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "workspaces": [
+    {
+      "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+      "root": "/home/developer/workspace",
+      "targetCatalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bindings": [
+        {
+          "entityId": "repo_00000000-0000-4000-8000-000000000001",
+          "kind": "category",
+          "actualRelativePath": "personal/blog",
+          "orphaned": false,
+          "appliedCatalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "diagnostics": []
+    }
+  ]
+}

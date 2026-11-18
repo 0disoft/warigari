@@ -1,0 +1,11 @@
+{
+  "format": "warigari.github-write",
+  "schemaVersion": 1,
+  "requestId": "req_00000000-0000-4000-8000-000000000001",
+  "requestDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "owner": "developer",
+  "name": "private-project",
+  "account": "developer",
+  "state": "pending",
+  "repository": null
+}

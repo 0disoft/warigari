@@ -1,0 +1,29 @@
+{
+  "format": "warigari.scan",
+  "schemaVersion": 1,
+  "id": "scan_00000000-0000-4000-8000-000000000001",
+  "deviceId": "device_00000000-0000-4000-8000-000000000001",
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "catalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "localStateRevision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "rootEvidence": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "createdAt": "2026-11-17T00:00:00Z",
+  "complete": true,
+  "visitedEntries": 0,
+  "omittedDiagnostics": 0,
+  "limits": {
+    "entries": 20000,
+    "candidates": 1000,
+    "diagnostics": 1000,
+    "depth": 64,
+    "seconds": 30
+  },
+  "policy": {
+    "defaultExclusionsDisabled": [],
+    "ignorePatterns": [],
+    "exclude": [],
+    "ignoreDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "candidates": [],
+  "diagnostics": []
+}

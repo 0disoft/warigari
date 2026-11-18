@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:result:1",
+  "title": "Warigari result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": 1
+    },
+    "requestId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "status": {
+      "enum": [
+        "accepted",
+        "planned",
+        "succeeded",
+        "partially-succeeded",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "data": {
+      "type": "object"
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/error"
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "skipped",
+              "cancelled"
+            ]
+          },
+          "error": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/error"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "entityId",
+          "status"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "failed"
+                }
+              },
+              "type": "object"
+            },
+            "then": {
+              "required": [
+                "error"
+              ],
+              "type": "object",
+              "properties": {
+                "error": {}
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "succeeded"
+                }
+              },
+              "type": "object"
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "error"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "error": {}
+                    }
+                  },
+                  {
+                    "required": [
+                      "reason"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "reason": {}
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "skipped"
+                }
+              },
+              "type": "object"
+            },
+            "then": {
+              "required": [
+                "reason"
+              ],
+              "type": "object",
+              "properties": {
+                "reason": {}
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "apiVersion",
+    "requestId",
+    "ok",
+    "status",
+    "data",
+    "errors"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "accepted",
+              "planned",
+              "succeeded"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "errors": {
+            "maxItems": 0,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "else": {
+        "properties": {
+          "ok": {
+            "const": false
+          },
+          "errors": {
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "partially-succeeded"
+          }
+        },
+        "type": "object"
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "items": {
+                "minItems": 2,
+                "allOf": [
+                  {
+                    "contains": {
+                      "properties": {
+                        "status": {
+                          "const": "succeeded"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "contains": {
+                      "properties": {
+                        "status": {
+                          "enum": [
+                            "failed",
+                            "cancelled"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "type": "object",
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "allOf": [
+                  {
+                    "$ref": "urn:warigari:schema:git-batch:1"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "state": {
+                        "const": "partially-succeeded"
+                      },
+                      "items": {
+                        "type": "array",
+                        "minItems": 2,
+                        "allOf": [
+                          {
+                            "contains": {
+                              "type": "object",
+                              "required": [
+                                "status"
+                              ],
+                              "properties": {
+                                "status": {
+                                  "const": "succeeded"
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "contains": {
+                              "type": "object",
+                              "required": [
+                                "status"
+                              ],
+                              "properties": {
+                                "status": {
+                                  "enum": [
+                                    "failed",
+                                    "cancelled"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "operationId",
+                  "unapplied",
+                  "projectFilesMayHaveChanged"
+                ],
+                "properties": {
+                  "operationId": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+                  },
+                  "unapplied": {
+                    "const": true
+                  },
+                  "projectFilesMayHaveChanged": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

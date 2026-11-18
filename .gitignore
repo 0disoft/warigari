@@ -1,0 +1,16 @@
+node_modules/
+coverage/
+.DS_Store
+Thumbs.db
+/dist/
+/build/
+/frontend/dist/*
+!/frontend/dist/.gitkeep
+/playwright-report/
+/test-results/
+/packages/platforms/*/bin/
+/work/
+*.log
+.env
+.env.*
+!.env.example

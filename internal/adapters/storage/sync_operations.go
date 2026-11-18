@@ -1,0 +1,593 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/gofrs/flock"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"warigari/internal/adapters/fileops"
+	"warigari/internal/domain"
+)
+
+func (s *Store) syncOperations(root *os.Root) ([]SyncOperation, error) {
+	out := []SyncOperation{}
+	if root == nil {
+		return out, nil
+	}
+	entries, e := list(root, "sync-operations")
+	if errors.Is(e, os.ErrNotExist) {
+		return out, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	for _, entry := range entries {
+		if !operationFile.MatchString(entry.Name()) {
+			continue
+		}
+		raw, e := read(root, "sync-operations/"+entry.Name())
+		if e != nil {
+			return nil, e
+		}
+		if e = s.checkDocument("sync-operation", raw); e != nil {
+			return nil, e
+		}
+		var op SyncOperation
+		_ = json.Unmarshal(raw, &op)
+		if op.ID+".json" != entry.Name() {
+			return nil, domain.Fail("SCHEMA_INVALID", "Sync operation identity does not match its filename.")
+		}
+		if e = s.validateSyncPlan(op.Plan); e != nil {
+			return nil, e
+		}
+		if op.State == "succeeded" && !op.Accepted {
+			return nil, domain.Fail("SCHEMA_INVALID", "Successful catalog transfer is missing its acceptance evidence.")
+		}
+		out = append(out, op)
+	}
+	return out, nil
+}
+func (s *Store) guardSync(root *os.Root) error {
+	ops, e := s.syncOperations(root)
+	if e != nil {
+		return e
+	}
+	for _, op := range ops {
+		if op.State == "running" || op.State == "interrupted" {
+			return &OperationError{Fault: &domain.Fault{Code: "STATE_LOCKED", Message: "A catalog transfer is running or interrupted. Inspect, reconcile, or stop it before another mutation."}, OperationID: op.ID}
+		}
+	}
+	return nil
+}
+func (s *Store) saveSyncOperation(root *os.Root, op SyncOperation) error {
+	if e := directory(root, "sync-operations"); e != nil {
+		return e
+	}
+	raw, _ := domain.Encode(op)
+	if e := s.checkDocument("sync-operation", raw); e != nil {
+		return e
+	}
+	return atomic(root, "sync-operations/"+op.ID+".json", raw)
+}
+func (s *Store) syncUpdate(ctx context.Context, id string, update func(*SyncOperation) error) (SyncOperation, error) {
+	var out SyncOperation
+	e := s.locked(ctx, true, func(root *os.Root) error {
+		ops, e := s.syncOperations(root)
+		if e != nil {
+			return e
+		}
+		for _, op := range ops {
+			if op.ID != id {
+				continue
+			}
+			if e = update(&op); e != nil {
+				return e
+			}
+			out = op
+			return s.saveSyncOperation(root, op)
+		}
+		return domain.Fail("RESOURCE_NOT_FOUND", "This sync operation was not found.")
+	})
+	return out, e
+}
+func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest string) (SyncOperation, error) {
+	var op SyncOperation
+	e := s.locked(ctx, true, func(root *os.Root) error {
+		view, e := s.syncView(root, true)
+		if e != nil {
+			return e
+		}
+		ops, e := s.syncOperations(root)
+		if e != nil {
+			return e
+		}
+		for _, existing := range ops {
+			if existing.RequestID == request {
+				if existing.Digest != digest {
+					return domain.Fail("REQUEST_ID_REUSED", "This execution ID has another body.")
+				}
+				op = existing
+				return nil
+			}
+			if existing.Plan.ID == p.ID {
+				op = existing
+				return nil
+			}
+		}
+		if receipt, e := receiptByRequest(view.Snapshot, request, digest); e != nil {
+			return e
+		} else if receipt != nil {
+			return domain.Fail("INTERRUPTED", "This request already has an acceptance receipt. Inspect its original operation instead of replaying it.")
+		}
+		if e = s.guardOperations(root); e != nil {
+			return e
+		}
+		if p.State != "ready" {
+			return domain.Fail("PLAN_BLOCKED", "Resolve catalog conflicts before accepting this plan.")
+		}
+		if e = s.validateSyncPlan(p); e != nil {
+			return e
+		}
+		if view.Snapshot.Local.DeviceID != p.DeviceID {
+			return domain.Fail("PLAN_DEVICE_MISMATCH", "The sync plan belongs to another device.")
+		}
+		if view.Initialized != p.Initialized || view.Snapshot.CatalogRevision() != p.Before.CatalogRevision() || view.Snapshot.Local.Revision != p.Before.Local.Revision {
+			return domain.Fail("PLAN_STALE", "The catalog or local settings changed after this preview.")
+		}
+		op = SyncOperation{Format: "warigari.sync-operation", Version: 1, ID: domain.ID("op"), Plan: p, RequestID: request, Digest: digest, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano)}
+		return s.saveSyncOperation(root, op)
+	})
+	if e != nil || op.ID == "" || op.State != "running" {
+		return op, e
+	}
+	return s.runSync(ctx, op, false)
+}
+func (s *Store) runSync(ctx context.Context, op SyncOperation, resume bool) (SyncOperation, error) {
+	lock, cache, e := s.syncCache(ctx)
+	if e != nil {
+		return op, e
+	}
+	defer lock.Close()
+	e = s.locked(ctx, false, func(root *os.Root) error {
+		ops, e := s.syncOperations(root)
+		if e != nil {
+			return e
+		}
+		for _, current := range ops {
+			if current.ID == op.ID {
+				op = current
+				return nil
+			}
+		}
+		return domain.Fail("RESOURCE_NOT_FOUND", "The original sync operation is unavailable.")
+	})
+	if e != nil {
+		return op, e
+	}
+	if op.Accepted || (!resume && op.State != "running") {
+		return op, nil
+	}
+	if op.Cancel {
+		return op, domain.Fail("PLAN_BLOCKED", "This transfer was explicitly stopped. Review a fresh comparison.")
+	}
+	// Repeated active requests only inspect their journal; they cannot race the owner.
+	work, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		timer := time.NewTicker(100 * time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-work.Done():
+				return
+			case <-timer.C:
+				stop := false
+				e := s.locked(work, false, func(root *os.Root) error {
+					ops, e := s.syncOperations(root)
+					if e != nil {
+						return e
+					}
+					for _, v := range ops {
+						if v.ID == op.ID {
+							stop = v.Cancel
+						}
+					}
+					return nil
+				})
+				if e != nil || stop {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	finish := func(err error, uncertain bool) (SyncOperation, error) {
+		saved, e := s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
+			v.Error = gitProblem(err)
+			v.State = "failed"
+			if uncertain {
+				v.State = "interrupted"
+			}
+			if v.Cancel || ctx.Err() != nil {
+				v.State = "cancelled"
+				if uncertain {
+					v.State = "interrupted"
+				}
+			}
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			v.Finished = &now
+			return nil
+		})
+		return saved, e
+	}
+	// A metadata WAL may already have accepted the exact request before its reply was lost.
+	accepted := false
+	e = s.locked(work, false, func(root *os.Root) error {
+		view, e := s.syncView(root, true)
+		if e != nil {
+			return e
+		}
+		if r := receiptByPlan(view.Snapshot, op.Plan.ID); r != nil {
+			if r.Reverted {
+				return domain.Fail("PLAN_BLOCKED", "Metadata recovery superseded this transfer.")
+			}
+			accepted = true
+		}
+		return nil
+	})
+	if e != nil {
+		return finish(e, false)
+	}
+	if accepted {
+		return s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
+			v.State = "succeeded"
+			v.Accepted = true
+			v.Error = nil
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			v.Finished = &now
+			return nil
+		})
+	}
+	if e = s.syncAccess(work, op.Plan.Configuration, op.Plan.Command == "sync.upload"); e != nil {
+		return finish(e, op.Commit != "")
+	}
+	head, remote, present, e := s.observeCatalog(work, cache, op.Plan.Configuration)
+	if e != nil {
+		return finish(e, op.Commit != "")
+	}
+	if resume && op.Plan.Command == "sync.upload" && op.Commit == "" {
+		return finish(domain.Fail("PLAN_BLOCKED", "No remote commit intent was recorded. Stop this operation and review a fresh upload rather than replaying it."), false)
+	}
+	if resume && op.Commit != "" {
+		if head == "" {
+			return finish(domain.Fail("INTERRUPTED", "The recorded commit is not confirmed on the selected branch."), true)
+		}
+		if _, e = s.gitClient().CatalogGit(work, cache, "merge-base", "--is-ancestor", op.Commit, head); e != nil {
+			return finish(domain.Fail("INTERRUPTED", "The recorded commit is not reachable from the current remote branch. No push was replayed."), true)
+		}
+	} else if head != op.Plan.RemoteHead || present != op.Plan.RemotePresent || domain.Hash(remote) != domain.Hash(op.Plan.Remote) {
+		return finish(domain.Fail("PLAN_STALE", "The remote catalog or branch changed. Create a fresh comparison."), false)
+	}
+	if op.Plan.Command == "sync.upload" && op.Commit == "" {
+		if _, e = s.gitClient().CatalogGit(work, cache, "read-tree", "--empty"); e != nil {
+			return finish(e, false)
+		}
+		if head != "" {
+			if _, e = s.gitClient().CatalogGit(work, cache, "read-tree", head); e != nil {
+				return finish(e, false)
+			}
+		}
+		temporary := filepath.Join(s.Directory, "sync-cache", "catalog-"+op.ID+".json")
+		raw, _ := domain.Encode(op.Plan.Target.Canonical())
+		e = s.locked(work, true, func(root *os.Root) error { return atomic(root, "sync-cache/catalog-"+op.ID+".json", raw) })
+		if e != nil {
+			return finish(e, false)
+		}
+		blob, e := s.gitClient().CatalogGit(work, cache, "hash-object", "-w", "--no-filters", "--", temporary)
+		if e != nil {
+			return finish(e, false)
+		}
+		if !objectID.Match(blob) {
+			return finish(domain.Fail("GIT_FAILED", "Git returned an invalid catalog object identity."), false)
+		}
+		if _, e = s.gitClient().CatalogGit(work, cache, "update-index", "--add", "--cacheinfo", "100644,"+string(blob)+",catalog.json"); e != nil {
+			return finish(e, false)
+		}
+		tree, e := s.gitClient().CatalogGit(work, cache, "write-tree")
+		if e != nil || !objectID.Match(tree) {
+			if e == nil {
+				e = domain.Fail("GIT_FAILED", "Git returned an invalid tree identity.")
+			}
+			return finish(e, false)
+		}
+		args := []string{"commit-tree", string(tree), "-m", "Update Warigari catalog"}
+		if head != "" {
+			args = append(args, "-p", head)
+		}
+		commit, e := s.gitClient().CatalogGit(work, cache, args...)
+		if e != nil || !objectID.Match(commit) {
+			if e == nil {
+				e = domain.Fail("GIT_FAILED", "Git returned an invalid commit identity.")
+			}
+			return finish(e, false)
+		}
+		op, e = s.syncUpdate(work, op.ID, func(v *SyncOperation) error { v.Commit = string(commit); return nil })
+		if e != nil {
+			return finish(e, true)
+		}
+		if s.Fault != nil {
+			if e = s.Fault("before-sync-push"); e != nil {
+				return finish(e, false)
+			}
+		}
+		if _, e = s.gitClient().CatalogGit(work, cache, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", syncURL(op.Plan.Configuration), op.Commit+":refs/heads/"+op.Plan.Configuration.Branch); e != nil {
+			problem := gitProblem(e)
+			if problem.Code == "GIT_DIVERGED" {
+				return finish(domain.Fail("PLAN_STALE", "The remote rejected this catalog commit. Fetch and compare again; nothing was forced."), false)
+			}
+			return finish(e, true)
+		}
+		if s.Fault != nil {
+			if e = s.Fault("after-sync-push"); e != nil {
+				return finish(e, true)
+			}
+		}
+		latest, _, _, e := s.observeCatalog(work, cache, op.Plan.Configuration)
+		if e != nil {
+			return finish(e, true)
+		}
+		if latest == "" {
+			return finish(domain.Fail("INTERRUPTED", "The pushed commit could not be confirmed."), true)
+		}
+		if _, e = s.gitClient().CatalogGit(work, cache, "merge-base", "--is-ancestor", op.Commit, latest); e != nil {
+			return finish(domain.Fail("INTERRUPTED", "Remote acceptance could not be confirmed. Inspect the operation before proceeding."), true)
+		}
+	}
+	if s.Fault != nil {
+		if e = s.Fault("before-sync-accept"); e != nil {
+			return finish(e, op.Commit != "")
+		}
+	}
+	e = s.locked(work, true, func(root *os.Root) error {
+		view, e := s.syncView(root, true)
+		if e != nil {
+			return e
+		}
+		currentOps, e := s.syncOperations(root)
+		if e != nil {
+			return e
+		}
+		for _, current := range currentOps {
+			if current.ID == op.ID && current.Cancel {
+				return domain.Fail("CANCELLED", "Catalog acceptance was stopped; remote effects may already exist.")
+			}
+		}
+		if view.Snapshot.Local.DeviceID != op.Plan.DeviceID || view.Initialized != op.Plan.Initialized || view.Snapshot.CatalogRevision() != op.Plan.Before.CatalogRevision() || view.Snapshot.Local.Revision != op.Plan.Before.Local.Revision {
+			return domain.Fail("PLAN_STALE", "Local state changed before catalog acceptance. Existing state was preserved.")
+		}
+		target := domain.Clone(view.Snapshot)
+		if op.Plan.Command == "sync.connect" {
+			target.Local.Sync = &op.Plan.Configuration
+			target.SyncBase = nil
+			if old := op.Plan.Before.Local.Sync; old != nil && old.Repository == op.Plan.Configuration.Repository && old.Branch == op.Plan.Configuration.Branch {
+				target.SyncBase = op.Plan.Before.SyncBase
+			}
+		} else {
+			target.Catalog = op.Plan.Target.Canonical()
+			baseline := op.Plan.Remote.Canonical()
+			revision := op.Plan.RemoteHead
+			if op.Plan.Command == "sync.upload" {
+				baseline = op.Plan.Target.Canonical()
+				revision = op.Commit
+			}
+			target.SyncBase = &baseline
+			config := op.Plan.Configuration
+			hash := domain.Hash(baseline)
+			config.AcceptedRevision = &hash
+			if revision != "" {
+				revision = "git:" + revision
+				config.RemoteRevision = &revision
+			}
+			target.Local.Sync = &config
+			s.acceptPlacements(&target, view.Snapshot.Catalog)
+		}
+		target.Refresh()
+		receipt := domain.Receipt{PlanID: op.Plan.ID, RequestID: op.RequestID, RequestDigest: op.Digest, Command: op.Plan.Command, CatalogRevision: target.CatalogRevision(), LocalRevision: target.Local.Revision, OperationID: op.ID}
+		target.Receipts = append(target.Receipts, receipt)
+		return s.commit(root, view, target)
+	})
+	if e != nil {
+		return finish(e, op.Commit != "")
+	}
+	return s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
+		v.State = "succeeded"
+		v.Accepted = true
+		v.Error = nil
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		v.Finished = &now
+		return nil
+	})
+}
+func (s *Store) acceptPlacements(target *domain.Snapshot, before domain.Catalog) {
+	identities := map[string]string{}
+	for _, w := range before.Workspaces {
+		for _, r := range w.Repositories {
+			identities[r.ID] = domain.Hash(r.GitHub)
+		}
+	}
+	revision := target.CatalogRevision()
+	for i := range target.Local.Workspaces {
+		local := &target.Local.Workspaces[i]
+		w, _ := target.Find(local.WorkspaceID)
+		paths := map[string]string{}
+		if w != nil {
+			paths = domain.WorkspacePaths(*w)
+		}
+		local.TargetRevision = &revision
+		for j := range local.Bindings {
+			b := &local.Bindings[j]
+			_, exists := paths[b.EntityID]
+			b.Orphaned = !exists
+			identityMatches := true
+			if b.Kind == "repository" && w != nil {
+				repository := editRepo(w, b.EntityID)
+				identityMatches = repository != nil && identities[b.EntityID] == domain.Hash(repository.GitHub)
+			}
+			if exists && identityMatches && b.ActualPath == paths[b.EntityID] && b.AppliedRevision != nil {
+				b.AppliedRevision = &revision
+			} else {
+				b.AppliedRevision = nil
+			}
+		}
+	}
+}
+func (s *Store) SyncOperations(ctx context.Context, id, action string) ([]SyncOperation, error) {
+	out := []SyncOperation{}
+	e := s.locked(ctx, action == "cancel", func(root *os.Root) error {
+		ops, e := s.syncOperations(root)
+		if e != nil {
+			return e
+		}
+		for _, op := range ops {
+			if id != "" && op.ID != id {
+				continue
+			}
+			if action == "cancel" && !op.Accepted && op.State != "succeeded" {
+				op.Cancel = true
+				owner := flock.New(filepath.Join(s.Directory, "sync-cache", ".lock"))
+				defer owner.Close()
+				free, lockErr := owner.TryLock()
+				if lockErr != nil {
+					return lockErr
+				}
+				if free {
+					op.State = "cancelled"
+					now := time.Now().UTC().Format(time.RFC3339Nano)
+					op.Finished = &now
+				}
+
+				op.Error = gitProblem(domain.Fail("CANCELLED", "Further catalog work was stopped. A remote commit may already exist; local acceptance was not rolled back."))
+				if e = s.saveSyncOperation(root, op); e != nil {
+					return e
+				}
+			}
+			out = append(out, op)
+		}
+		return nil
+	})
+	if e != nil {
+		return out, e
+	}
+	if action == "resume" {
+		if len(out) != 1 {
+			return nil, domain.Fail("RESOURCE_NOT_FOUND", "The sync operation was not found.")
+		}
+		if out[0].Accepted {
+			return out, nil
+		}
+		if out[0].Cancel {
+			return out, domain.Fail("PLAN_BLOCKED", "A stopped transfer requires a fresh comparison; it is not replayed.")
+		}
+		value, e := s.runSync(ctx, out[0], true)
+		return []SyncOperation{value}, e
+	}
+	return out, nil
+}
+func (s *Store) SyncCancelPlan(ctx context.Context, id string) error {
+	return s.locked(ctx, true, func(root *os.Root) error {
+		ops, e := s.syncOperations(root)
+		if e != nil {
+			return e
+		}
+		for _, op := range ops {
+			if op.Plan.ID == id {
+				return domain.Fail("PLAN_BLOCKED", "This sync plan already has operation evidence. Stop that operation instead.")
+			}
+		}
+		plans, e := s.syncPlans(root)
+		if e != nil {
+			return e
+		}
+		for _, p := range plans {
+			if p.ID == id {
+				p.State = "cancelled"
+				return s.saveSyncPlan(root, p)
+			}
+		}
+		return domain.Fail("RESOURCE_NOT_FOUND", "The sync plan was not found.")
+	})
+}
+func (s *Store) SyncStatus(ctx context.Context) (map[string]any, error) {
+	view, e := s.Load(ctx)
+	if e != nil {
+		return nil, e
+	}
+	pending := []any{}
+	unconfigured := []domain.Workspace{}
+	for _, w := range view.Snapshot.Catalog.Workspaces {
+		_, local := view.Snapshot.Find(w.ID)
+		if local == nil {
+			unconfigured = append(unconfigured, w)
+			continue
+		}
+		paths := domain.WorkspacePaths(w)
+		workspaceRoot, rootErr := os.OpenRoot(local.Root)
+		isPending := func(b *domain.Binding, p string) bool {
+			if b == nil || b.ActualPath != p || b.AppliedRevision == nil || b.DirectoryIdentity == nil || rootErr != nil {
+				return true
+			}
+			id, e := fileops.ID(workspaceRoot, b.ActualPath)
+			return e != nil || domain.Digest([]byte(id)) != *b.DirectoryIdentity
+		}
+		for _, c := range w.Categories {
+			b := binding(local, c.ID)
+			if isPending(b, paths[c.ID]) {
+				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": c.ID, "kind": "category", "desiredPath": paths[c.ID]})
+			}
+		}
+		for _, r := range w.Repositories {
+			b := binding(local, r.ID)
+			if isPending(b, paths[r.ID]) {
+				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": r.ID, "kind": "repository", "desiredPath": paths[r.ID], "clonable": r.GitHub != nil, "hasBinding": b != nil})
+			}
+		}
+		if rootErr == nil {
+			_ = workspaceRoot.Close()
+		}
+	}
+	sort.SliceStable(pending, func(i, j int) bool {
+		a := pending[i].(map[string]any)["desiredPath"].(string)
+		b := pending[j].(map[string]any)["desiredPath"].(string)
+		if len(strings.Split(a, "/")) != len(strings.Split(b, "/")) {
+			return len(strings.Split(a, "/")) < len(strings.Split(b, "/"))
+		}
+		return a < b
+	})
+	orphans := []any{}
+	for _, local := range view.Snapshot.Local.Workspaces {
+		for _, b := range local.Bindings {
+			if b.Orphaned {
+				orphans = append(orphans, map[string]any{"workspaceId": local.WorkspaceID, "root": local.Root, "binding": b})
+			}
+		}
+	}
+	return map[string]any{"connected": view.Snapshot.Local.Sync != nil, "configuration": view.Snapshot.Local.Sync, "catalogRevision": view.Snapshot.CatalogRevision(), "pendingPlacements": pending, "unconfiguredWorkspaces": unconfigured, "orphanBindings": orphans, "automaticSync": false}, nil
+}
+
+// Reconcile reports accepted placement intent; each physical item is separately reviewable.
+func (s *Store) Reconcile(ctx context.Context, workspace string) (map[string]any, error) {
+	catalog, e := s.Catalog(ctx, workspace)
+	if e != nil {
+		return nil, e
+	}
+	return catalog, nil
+}

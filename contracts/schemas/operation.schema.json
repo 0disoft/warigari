@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:operation:1",
+  "title": "Warigari operation v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.operation"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+    },
+    "planId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+    },
+    "deviceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/deviceId"
+    },
+    "workspaceId": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state": {
+      "enum": [
+        "running",
+        "succeeded",
+        "partially-succeeded",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "startedAt": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+    },
+    "finishedAt": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "selectedEntityIds": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+      },
+      "uniqueItems": true
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "actionId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+          },
+          "state": {
+            "enum": [
+              "intent",
+              "started",
+              "succeeded",
+              "failed",
+              "skipped",
+              "interrupted"
+            ]
+          },
+          "observedAt": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+          },
+          "actualRelativePath": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          },
+          "error": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/error"
+          }
+        },
+        "required": [
+          "sequence",
+          "actionId",
+          "state",
+          "observedAt"
+        ]
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/error"
+      }
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "id",
+    "planId",
+    "deviceId",
+    "workspaceId",
+    "state",
+    "startedAt",
+    "finishedAt",
+    "selectedEntityIds",
+    "entries",
+    "errors"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "const": "running"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "finishedAt": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "finishedAt": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "const": "succeeded"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

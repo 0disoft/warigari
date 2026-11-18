@@ -1,0 +1,15 @@
+{
+  "version": "0.1.0-dev.0",
+  "apiVersion": 1,
+  "schemaVersion": 1,
+  "phase": 2,
+  "platform": "linux",
+  "architecture": "amd64",
+  "implementedCommands": [
+    "version",
+    "doctor",
+    "schema",
+    "ui",
+    "completion"
+  ]
+}

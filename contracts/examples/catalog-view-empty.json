@@ -1,0 +1,10 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "name": "Default",
+  "root": "/home/developer/projects",
+  "catalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "localRevision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "categories": [],
+  "repositories": [],
+  "orphanBindings": []
+}

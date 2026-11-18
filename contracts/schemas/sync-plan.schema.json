@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:sync-plan:1",
+  "title": "Warigari sync-plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.sync-plan"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+    },
+    "deviceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/deviceId"
+    },
+    "command": {
+      "enum": [
+        "sync.connect",
+        "sync.upload",
+        "sync.download"
+      ]
+    },
+    "state": {
+      "enum": [
+        "ready",
+        "blocked",
+        "cancelled"
+      ]
+    },
+    "createdAt": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+    },
+    "requestId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+    },
+    "requestDigest": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "arguments": {
+      "type": "object"
+    },
+    "baseInitialized": {
+      "type": "boolean"
+    },
+    "before": {
+      "$ref": "urn:warigari:schema:snapshot:1"
+    },
+    "configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "githubAccount": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "transport": {
+          "enum": [
+            "ssh",
+            "https"
+          ]
+        },
+        "acceptedCatalogRevision": {
+          "anyOf": [
+            {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remoteRevision": {
+          "anyOf": [
+            {
+              "$ref": "urn:warigari:schema:common:1#/$defs/gitRevision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "branch",
+        "githubAccount",
+        "transport",
+        "acceptedCatalogRevision",
+        "remoteRevision"
+      ]
+    },
+    "remoteHead": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})?$"
+    },
+    "remoteCatalogPresent": {
+      "type": "boolean"
+    },
+    "remote": {
+      "$ref": "urn:warigari:schema:catalog:1"
+    },
+    "target": {
+      "$ref": "urn:warigari:schema:catalog:1"
+    },
+    "decisions": {
+      "type": "object",
+      "additionalProperties": {
+        "enum": [
+          "keep-local",
+          "use-remote"
+        ]
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/conflictId"
+          },
+          "code": {
+            "enum": [
+              "CATALOG_CONFLICT",
+              "DELETE_MODIFY_CONFLICT"
+            ]
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "base": {},
+          "local": {},
+          "remote": {},
+          "choices": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "keep-local",
+                "use-remote"
+              ]
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "entityId",
+          "field",
+          "base",
+          "local",
+          "remote",
+          "choices"
+        ]
+      }
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "id",
+    "deviceId",
+    "command",
+    "state",
+    "createdAt",
+    "requestId",
+    "requestDigest",
+    "arguments",
+    "baseInitialized",
+    "before",
+    "configuration",
+    "remoteHead",
+    "remoteCatalogPresent",
+    "remote",
+    "target",
+    "decisions",
+    "conflicts"
+  ]
+}

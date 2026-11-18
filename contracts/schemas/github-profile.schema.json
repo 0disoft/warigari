@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:github-profile:1",
+  "title": "Warigari github-profile v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.github-profile"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "account": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "account"
+  ]
+}

@@ -1,0 +1,204 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"regexp"
+	"warigari/internal/adapters/gitclient"
+	"warigari/internal/domain"
+)
+
+type githubProfile struct {
+	Format  string `json:"format"`
+	Version int    `json:"schemaVersion"`
+	Account string `json:"account"`
+}
+
+func (s *Store) selectedGitHub(ctx context.Context) (string, error) {
+	account := ""
+	e := s.locked(ctx, false, func(root *os.Root) error {
+		if root == nil {
+			return nil
+		}
+		raw, e := read(root, "github-profile.json")
+		if errors.Is(e, os.ErrNotExist) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		if e = s.checkDocument("github-profile", raw); e != nil {
+			return e
+		}
+		var profile githubProfile
+		_ = json.Unmarshal(raw, &profile)
+		account = profile.Account
+		return nil
+	})
+	return account, e
+}
+func (s *Store) GitHub(ctx context.Context, command string, args map[string]any, execute bool, identifiers ...string) (any, error) {
+	selected, e := s.selectedGitHub(ctx)
+	if e != nil {
+		return nil, e
+	}
+	client := s.gitClient()
+	switch command {
+	case "auth.login":
+		return map[string]any{"loginCommand": "gh auth login --hostname github.com --web", "interactiveTerminalRequired": true}, nil
+	case "auth.status":
+		accounts, e := client.Accounts(ctx)
+		if e != nil {
+			return nil, e
+		}
+		changed := false
+		var value *string
+		if selected != "" {
+			value = &selected
+			for _, a := range accounts {
+				if a.Active && a.Login != selected {
+					changed = true
+				}
+			}
+		}
+		return gitclient.Accounts{Accounts: accounts, Selected: value, Changed: changed}, nil
+	case "auth.select":
+		account := argString(args, "account")
+		if !gitclient.LoginName.MatchString(account) {
+			return nil, domain.Fail("INVALID_ARGUMENT", "Select a valid GitHub login.")
+		}
+		if !execute {
+			return map[string]any{"account": account, "willSwitchGitHubCLIAccount": true}, nil
+		}
+		if e = s.locked(ctx, false, func(root *os.Root) error { return s.guardOperations(root) }); e != nil {
+			return nil, e
+		}
+		accounts, e := client.Accounts(ctx)
+		if e != nil {
+			return nil, e
+		}
+		found := false
+		for _, a := range accounts {
+			if a.Login == account && a.State == "authenticated" {
+				found = true
+			}
+		}
+		if !found {
+			return nil, domain.Fail("AUTH_REQUIRED", "Authenticate this account through gh before selecting it.")
+		}
+		if _, e = client.Run(ctx, "gh", "", "auth", "switch", "--hostname", "github.com", "--user", account); e != nil {
+			return nil, e
+		}
+		if _, e = client.Active(ctx, account); e != nil {
+			return nil, e
+		}
+		e = s.locked(ctx, true, func(root *os.Root) error {
+			if e := s.guardOperations(root); e != nil {
+				return e
+			}
+			raw, _ := domain.Encode(githubProfile{"warigari.github-profile", 1, account})
+			return atomic(root, "github-profile.json", raw)
+		})
+		return map[string]any{"selected": account}, e
+	}
+	if selected == "" {
+		return nil, domain.Fail("USER_SELECTION_REQUIRED", "Select a GitHub account explicitly with auth select first.")
+	}
+	active, e := client.Active(ctx, selected)
+	if e != nil {
+		return nil, e
+	}
+	owner := argString(args, "owner")
+	if owner == "" {
+		owner = active.Login
+	}
+	if command == "github.list" {
+		repositories, e := client.List(ctx, owner)
+		return map[string]any{"repositories": repositories, "limit": 100, "mayHaveMore": len(repositories) == 100}, e
+	}
+	if command == "github.create" {
+		name := argString(args, "name")
+		if !execute {
+			return map[string]any{"owner": owner, "name": name, "visibility": "private", "account": selected}, nil
+		}
+		if len(identifiers) != 2 {
+			return nil, domain.Fail("INVALID_ARGUMENT", "Remote creation requires request identity.")
+		}
+		return s.createGitHub(ctx, owner, name, active.Login, identifiers[0], identifiers[1])
+	}
+	return nil, domain.Fail("UNKNOWN_COMMAND", "Unknown GitHub operation.")
+}
+
+type githubWrite struct {
+	Format     string                      `json:"format"`
+	Version    int                         `json:"schemaVersion"`
+	RequestID  string                      `json:"requestId"`
+	Digest     string                      `json:"requestDigest"`
+	Owner      string                      `json:"owner"`
+	Name       string                      `json:"name"`
+	Account    string                      `json:"account"`
+	State      string                      `json:"state"`
+	Repository *gitclient.RemoteRepository `json:"repository"`
+}
+
+func (s *Store) createGitHub(ctx context.Context, owner, name, account, request, digest string) (any, error) {
+	intent := githubWrite{"warigari.github-write", 1, request, digest, owner, name, account, "pending", nil}
+	existing := false
+	e := s.locked(ctx, true, func(root *os.Root) error {
+		if e := s.guardOperations(root); e != nil {
+			return e
+		}
+		if !requestFile.MatchString(request + ".json") {
+			return domain.Fail("INVALID_ARGUMENT", "A stable request ID is required for remote creation.")
+		}
+		raw, e := read(root, "github-writes/"+request+".json")
+		if e == nil {
+			if e = s.checkDocument("github-write", raw); e != nil {
+				return e
+			}
+			var old githubWrite
+			_ = json.Unmarshal(raw, &old)
+			if old.Digest != digest || old.Owner != owner || old.Name != name || old.Account != account {
+				return domain.Fail("REQUEST_ID_REUSED", "This creation request has another body or account.")
+			}
+			intent = old
+			existing = true
+			return nil
+		}
+		if !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		if e = directory(root, "github-writes"); e != nil {
+			return e
+		}
+		raw, _ = domain.Encode(intent)
+		return atomic(root, "github-writes/"+request+".json", raw)
+	})
+	if e != nil {
+		return nil, e
+	}
+	if existing {
+		if intent.State == "succeeded" {
+			return intent.Repository, nil
+		}
+		return nil, domain.Fail("INTERRUPTED", "This creation request has an uncertain external outcome. Inspect the private repository on GitHub before choosing a new request; it was not replayed.")
+	}
+	repository, e := s.gitClient().Create(ctx, owner, name, account)
+	if e != nil {
+		return nil, e
+	}
+	intent.State = "succeeded"
+	intent.Repository = &repository
+	e = s.locked(context.Background(), true, func(root *os.Root) error {
+		raw, _ := domain.Encode(intent)
+		return atomic(root, "github-writes/"+request+".json", raw)
+	})
+	if e != nil {
+		return nil, e
+	}
+	return repository, nil
+}
+
+var requestFile = regexp.MustCompile(`^req_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$`)

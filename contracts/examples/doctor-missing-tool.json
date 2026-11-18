@@ -1,0 +1,18 @@
+{
+  "version": "0.1.0-dev.0",
+  "platform": "linux",
+  "architecture": "amd64",
+  "ready": false,
+  "checks": [
+    {
+      "name": "gh",
+      "status": "missing",
+      "message": "Install GitHub CLI."
+    }
+  ],
+  "directories": {
+    "config": "/home/example/.config/warigari"
+  },
+  "writesPerformed": false,
+  "authenticationInspected": false
+}

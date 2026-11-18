@@ -1,0 +1,704 @@
+{
+  "format": "warigari.contract-cases",
+  "version": 1,
+  "cases": [
+    {
+      "name": "catalog-two-workspaces",
+      "schema": "catalog",
+      "file": "catalog-two-workspaces.json",
+      "valid": true
+    },
+    {
+      "name": "catalog-empty",
+      "schema": "catalog",
+      "file": "catalog-empty.json",
+      "valid": true
+    },
+    {
+      "name": "catalog-unicode",
+      "schema": "catalog",
+      "file": "catalog-unicode.json",
+      "valid": true
+    },
+    {
+      "name": "catalog-moved",
+      "schema": "catalog",
+      "file": "catalog-moved.json",
+      "valid": true
+    },
+    {
+      "name": "catalog-duplicate-remote-distinct-clone",
+      "schema": "catalog",
+      "file": "catalog-duplicate-remote-distinct-clone.json",
+      "valid": true
+    },
+    {
+      "name": "local-device-a",
+      "schema": "local-state",
+      "file": "local-device-a.json",
+      "valid": true,
+      "contextCatalog": "catalog-two-workspaces.json"
+    },
+    {
+      "name": "local-device-b-pending-move",
+      "schema": "local-state",
+      "file": "local-device-b-pending-move.json",
+      "valid": true,
+      "contextCatalog": "catalog-moved.json"
+    },
+    {
+      "name": "local-orphan-retained",
+      "schema": "local-state",
+      "file": "local-orphan-retained.json",
+      "valid": true,
+      "contextCatalog": "catalog-two-workspaces.json"
+    },
+    {
+      "name": "plan-ready-move",
+      "schema": "plan",
+      "file": "plan-ready-move.json",
+      "valid": true
+    },
+    {
+      "name": "plan-blocked-destination",
+      "schema": "plan",
+      "file": "plan-blocked-destination.json",
+      "valid": true
+    },
+    {
+      "name": "plan-explicit-quarantine",
+      "schema": "plan",
+      "file": "plan-explicit-quarantine.json",
+      "valid": true
+    },
+    {
+      "name": "request-plan-category-move",
+      "schema": "request",
+      "file": "request-plan-category-move.json",
+      "valid": true
+    },
+    {
+      "name": "request-explicit-batch-pull",
+      "schema": "request",
+      "file": "request-explicit-batch-pull.json",
+      "valid": true
+    },
+    {
+      "name": "request-apply-bound-plan",
+      "schema": "request",
+      "file": "request-apply-bound-plan.json",
+      "valid": true
+    },
+    {
+      "name": "result-partial-batch",
+      "schema": "result",
+      "file": "result-partial-batch.json",
+      "valid": true
+    },
+    {
+      "name": "result-success",
+      "schema": "result",
+      "file": "result-success.json",
+      "valid": true
+    },
+    {
+      "name": "git-status-fresh",
+      "schema": "git-status",
+      "file": "git-status-fresh.json",
+      "valid": true
+    },
+    {
+      "name": "git-status-unknown",
+      "schema": "git-status",
+      "file": "git-status-unknown.json",
+      "valid": true
+    },
+    {
+      "name": "invalid-catalog-version",
+      "schema": "catalog",
+      "file": "invalid-catalog-version.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-catalog-secret-field",
+      "schema": "catalog",
+      "file": "invalid-catalog-secret-field.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "name": "invalid-catalog-duplicate-id",
+      "schema": "catalog",
+      "file": "invalid-catalog-duplicate-id.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID"
+    },
+    {
+      "name": "invalid-catalog-cycle",
+      "schema": "catalog",
+      "file": "invalid-catalog-cycle.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID"
+    },
+    {
+      "name": "invalid-catalog-cross-workspace-parent",
+      "schema": "catalog",
+      "file": "invalid-catalog-cross-workspace-parent.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID"
+    },
+    {
+      "name": "invalid-catalog-case-collision",
+      "schema": "catalog",
+      "file": "invalid-catalog-case-collision.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "NAME_CONFLICT"
+    },
+    {
+      "name": "invalid-catalog-category-repo-collision",
+      "schema": "catalog",
+      "file": "invalid-catalog-category-repo-collision.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "NAME_CONFLICT"
+    },
+    {
+      "name": "invalid-catalog-reserved-name",
+      "schema": "catalog",
+      "file": "invalid-catalog-reserved-name.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PATH_INVALID"
+    },
+    {
+      "name": "invalid-catalog-trailing-dot",
+      "schema": "catalog",
+      "file": "invalid-catalog-trailing-dot.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PATH_INVALID"
+    },
+    {
+      "name": "invalid-catalog-traversal-name",
+      "schema": "catalog",
+      "file": "invalid-catalog-traversal-name.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PATH_INVALID"
+    },
+    {
+      "name": "invalid-catalog-absolute-name",
+      "schema": "catalog",
+      "file": "invalid-catalog-absolute-name.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-catalog-nfd-name",
+      "schema": "catalog",
+      "file": "invalid-catalog-nfd-name.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PATH_INVALID"
+    },
+    {
+      "name": "invalid-catalog-utf8-limit",
+      "schema": "catalog",
+      "file": "invalid-catalog-utf8-limit.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PATH_INVALID"
+    },
+    {
+      "name": "invalid-catalog-unicode-casefold",
+      "schema": "catalog",
+      "file": "invalid-catalog-unicode-casefold.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "NAME_CONFLICT"
+    },
+    {
+      "name": "invalid-catalog-disable-internal-ignore",
+      "schema": "catalog",
+      "file": "invalid-catalog-disable-internal-ignore.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PATH_INVALID"
+    },
+    {
+      "name": "invalid-local-relative-root",
+      "schema": "local-state",
+      "file": "invalid-local-relative-root.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-local-root-escape",
+      "schema": "local-state",
+      "file": "invalid-local-root-escape.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-local-binding-kind",
+      "schema": "local-state",
+      "file": "invalid-local-binding-kind.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID"
+    },
+    {
+      "name": "invalid-local-active-workspace",
+      "schema": "local-state",
+      "file": "invalid-local-active-workspace.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID"
+    },
+    {
+      "name": "invalid-local-overlapping-roots",
+      "schema": "local-state",
+      "file": "invalid-local-overlapping-roots.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PATH_CONFLICT"
+    },
+    {
+      "name": "invalid-local-missing-non-orphan",
+      "schema": "local-state",
+      "file": "invalid-local-missing-non-orphan.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID",
+      "contextCatalog": "catalog-two-workspaces.json"
+    },
+    {
+      "name": "invalid-plan-ready-conflict",
+      "schema": "plan",
+      "file": "invalid-plan-ready-conflict.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-plan-missing-guard",
+      "schema": "plan",
+      "file": "invalid-plan-missing-guard.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PRECONDITION_FAILED"
+    },
+    {
+      "name": "invalid-plan-cycle",
+      "schema": "plan",
+      "file": "invalid-plan-cycle.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID"
+    },
+    {
+      "name": "invalid-plan-unguarded-quarantine",
+      "schema": "plan",
+      "file": "invalid-plan-unguarded-quarantine.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "USER_SELECTION_REQUIRED"
+    },
+    {
+      "name": "invalid-plan-no-workspace",
+      "schema": "plan",
+      "file": "invalid-plan-no-workspace.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "INVALID_ARGUMENT"
+    },
+    {
+      "name": "invalid-plan-shell-action",
+      "schema": "plan",
+      "file": "invalid-plan-shell-action.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "name": "invalid-request-unknown-command",
+      "schema": "request",
+      "file": "invalid-request-unknown-command.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-request-missing-workspace",
+      "schema": "request",
+      "file": "invalid-request-missing-workspace.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-request-extra-argument",
+      "schema": "request",
+      "file": "invalid-request-extra-argument.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "name": "invalid-request-batch-implicit",
+      "schema": "request",
+      "file": "invalid-request-batch-implicit.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-request-batch-all-and-ids",
+      "schema": "request",
+      "file": "invalid-request-batch-all-and-ids.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-result-hidden-failure",
+      "schema": "result",
+      "file": "invalid-result-hidden-failure.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PARTIAL_FAILURE"
+    },
+    {
+      "name": "invalid-result-partial-success-flag",
+      "schema": "result",
+      "file": "invalid-result-partial-success-flag.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-result-unknown-error",
+      "schema": "result",
+      "file": "invalid-result-unknown-error.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-status-unknown-zero",
+      "schema": "git-status",
+      "file": "invalid-status-unknown-zero.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-status-half-known",
+      "schema": "git-status",
+      "file": "invalid-status-half-known.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID"
+    },
+    {
+      "name": "invalid-status-fresh-missing-time",
+      "schema": "git-status",
+      "file": "invalid-status-fresh-missing-time.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "operation-interrupted",
+      "schema": "operation",
+      "file": "operation-interrupted.json",
+      "valid": true
+    },
+    {
+      "name": "invalid-operation-sequence",
+      "schema": "operation",
+      "file": "invalid-operation-sequence.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "CATALOG_INVALID"
+    },
+    {
+      "name": "quarantine-receipt",
+      "schema": "quarantine-receipt",
+      "file": "quarantine-receipt.json",
+      "valid": true
+    },
+    {
+      "name": "invalid-quarantine-unacknowledged-risk",
+      "schema": "quarantine-receipt",
+      "file": "invalid-quarantine-unacknowledged-risk.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "USER_SELECTION_REQUIRED"
+    },
+    {
+      "name": "plan-local-root-setting",
+      "schema": "plan",
+      "file": "plan-local-root-setting.json",
+      "valid": true
+    },
+    {
+      "name": "invalid-plan-local-draft-mismatch",
+      "schema": "plan",
+      "file": "invalid-plan-local-draft-mismatch.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "PLAN_STALE"
+    },
+    {
+      "name": "version-runtime",
+      "schema": "version",
+      "file": "version-runtime.json",
+      "valid": true
+    },
+    {
+      "name": "doctor-missing-tool",
+      "schema": "doctor",
+      "file": "doctor-missing-tool.json",
+      "valid": true
+    },
+    {
+      "name": "ui-ready-local",
+      "schema": "ui-ready",
+      "file": "ui-ready-local.json",
+      "valid": true
+    },
+    {
+      "name": "session-local",
+      "schema": "local-session",
+      "file": "session-local.json",
+      "valid": true
+    },
+    {
+      "name": "invalid-ui-ready-lan",
+      "schema": "ui-ready",
+      "file": "invalid-ui-ready-lan.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "snapshot-local",
+      "schema": "snapshot",
+      "file": "snapshot-local.json",
+      "valid": true
+    },
+    {
+      "name": "device-local",
+      "schema": "device",
+      "file": "device-local.json",
+      "valid": true
+    },
+    {
+      "name": "pending-write-local",
+      "schema": "pending-write",
+      "file": "pending-write-local.json",
+      "valid": true
+    },
+    {
+      "name": "recovery-intent-local",
+      "schema": "recovery-intent",
+      "file": "recovery-intent-local.json",
+      "valid": true
+    },
+    {
+      "name": "workspace-plan-local",
+      "schema": "workspace-plan",
+      "file": "workspace-plan-local.json",
+      "valid": true
+    },
+    {
+      "name": "invalid-snapshot-unknown",
+      "schema": "snapshot",
+      "file": "invalid-snapshot-unknown.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "name": "workspace-list-empty",
+      "schema": "workspace-list",
+      "file": "workspace-list-empty.json",
+      "valid": true
+    },
+    {
+      "name": "scan-empty",
+      "schema": "scan",
+      "file": "scan-empty.json",
+      "valid": true
+    },
+    {
+      "name": "file-operation-interrupted",
+      "schema": "file-operation",
+      "file": "file-operation-interrupted.json",
+      "valid": true
+    },
+    {
+      "name": "catalog-view-empty",
+      "schema": "catalog-view",
+      "file": "catalog-view-empty.json",
+      "valid": true
+    },
+    {
+      "name": "operation-view-interrupted",
+      "schema": "operation-view",
+      "file": "operation-view-interrupted.json",
+      "valid": true
+    },
+    {
+      "name": "operation-list-empty",
+      "schema": "operation-list",
+      "file": "operation-list-empty.json",
+      "valid": true
+    },
+    {
+      "name": "trash-list-empty",
+      "schema": "trash-list",
+      "file": "trash-list-empty.json",
+      "valid": true
+    },
+    {
+      "name": "git-plan-local",
+      "file": "git-plan-local.json",
+      "schema": "git-plan",
+      "valid": true
+    },
+    {
+      "name": "git-batch-interrupted",
+      "file": "git-batch-interrupted.json",
+      "schema": "git-batch",
+      "valid": true
+    },
+    {
+      "name": "git-cache-unknown",
+      "file": "git-cache-unknown.json",
+      "schema": "git-cache",
+      "valid": true
+    },
+    {
+      "name": "github-profile-selected",
+      "file": "github-profile-selected.json",
+      "schema": "github-profile",
+      "valid": true
+    },
+    {
+      "name": "github-write-pending",
+      "file": "github-write-pending.json",
+      "schema": "github-write",
+      "valid": true
+    },
+    {
+      "name": "sync-plan-connect",
+      "schema": "sync-plan",
+      "file": "sync-plan-connect.json",
+      "valid": true
+    },
+    {
+      "name": "sync-operation-interrupted",
+      "schema": "sync-operation",
+      "file": "sync-operation-interrupted.json",
+      "valid": true
+    },
+    {
+      "name": "preview-workspace",
+      "schema": "plan-preview",
+      "file": "preview-workspace.json",
+      "valid": true
+    },
+    {
+      "name": "preview-git",
+      "schema": "plan-preview",
+      "file": "preview-git.json",
+      "valid": true
+    },
+    {
+      "name": "preview-sync",
+      "schema": "plan-preview",
+      "file": "preview-sync.json",
+      "valid": true
+    },
+    {
+      "name": "preview-private-create",
+      "schema": "plan-preview",
+      "file": "preview-private-create.json",
+      "valid": true
+    },
+    {
+      "name": "mutation-receipt",
+      "schema": "mutation-result",
+      "file": "mutation-receipt.json",
+      "valid": true
+    },
+    {
+      "name": "git-status-list-empty",
+      "schema": "git-status-list",
+      "file": "git-status-list-empty.json",
+      "valid": true
+    },
+    {
+      "name": "sync-status-empty",
+      "schema": "sync-status",
+      "file": "sync-status-empty.json",
+      "valid": true
+    },
+    {
+      "name": "invalid-request-global-workspace",
+      "schema": "request",
+      "file": "invalid-request-global-workspace.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-request-status-concurrency",
+      "schema": "request",
+      "file": "invalid-request-status-concurrency.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "UNKNOWN_FIELD"
+    },
+    {
+      "name": "result-partial-file-operation",
+      "schema": "result",
+      "file": "result-partial-file-operation.json",
+      "valid": true
+    },
+    {
+      "name": "invalid-resolution-unused-field",
+      "schema": "request",
+      "file": "invalid-resolution-unused-field.json",
+      "valid": false,
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "name": "invalid-resolution-duplicate-id",
+      "schema": "request",
+      "file": "invalid-resolution-duplicate-id.json",
+      "valid": false,
+      "expectedLayer": "semantic",
+      "expectedCode": "INVALID_ARGUMENT"
+    },
+    {
+      "name": "update-status-available",
+      "schema": "update-status",
+      "file": "update-status-available.json",
+      "valid": true
+    }
+  ]
+}

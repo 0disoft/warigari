@@ -1,0 +1,403 @@
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+
+const exec = promisify(execFile);
+const publicRegistry = 'https://registry.npmjs.org';
+const fail = (code, message) => Object.assign(new Error(message), { code });
+const parse = (file) => JSON.parse(readFileSync(file, 'utf8'));
+const canonical = (file) => {
+  try {
+    return realpathSync(file);
+  } catch {
+    return null;
+  }
+};
+const eq = (a, b) =>
+  a !== null &&
+  b !== null &&
+  (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+const ambiguous = () =>
+  fail(
+    'INSTALLATION_AMBIGUOUS',
+    'The launcher could not identify one matching global installation. Use the manager and location that originally installed this copy.'
+  );
+
+function tool(name) {
+  if (process.platform !== 'win32') return [name];
+  if (name === 'npm')
+    return [
+      process.execPath,
+      path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')
+    ];
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(path.isAbsolute)) {
+    const native = path.join(dir, name + '.exe');
+    if (existsSync(native)) return [native];
+    if (name === 'pnpm') {
+      for (const script of [
+        path.join(dir, 'pnpm.cjs'),
+        path.join(dir, 'node_modules/pnpm/bin/pnpm.cjs')
+      ]) {
+        if (existsSync(script)) return [process.execPath, script];
+      }
+    }
+  }
+  throw ambiguous();
+}
+
+async function runTool([file, ...prefix], args, cwd, env, timeout = 12_000) {
+  return (
+    await exec(file, [...prefix, ...args], {
+      cwd,
+      env,
+      timeout,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+      encoding: 'utf8'
+    })
+  ).stdout.trim();
+}
+
+async function pnpmLocation(command, cwd, env) {
+  const entries = JSON.parse(
+    await runTool(command, ['list', '--global', '--json', '--depth=0'], cwd, env)
+  );
+  const matches = entries.map((row) => row.dependencies?.warigari?.path).filter(Boolean);
+  return matches.length === 1 && path.isAbsolute(matches[0]) ? matches[0] : null;
+}
+
+function bunShimMatches(bin, launcher, alias) {
+  const executable = path.join(bin, alias + (process.platform === 'win32' ? '.exe' : ''));
+  const entry = canonical(path.join(launcher, 'bin/warigari.mjs'));
+  if (eq(canonical(executable), entry)) return true;
+  if (process.platform !== 'win32' || !existsSync(executable)) return false;
+  // Bun's Windows shim stores its UTF-16 target first, relative to the bin
+  // directory's parent unless the target is an absolute path.
+  const sidecar = readFileSync(path.join(bin, alias + '.bunx'), 'utf16le');
+  const end = sidecar.indexOf('"\0');
+  return end > 0 && eq(canonical(path.resolve(bin, '..', sidecar.slice(0, end))), entry);
+}
+
+async function installation(launcher, cwd, env) {
+  const candidates = [];
+  // npm global package roots have a fixed shape on each host. Query the inferred
+  // explicit prefix before accepting it, which also supports custom prefixes.
+  const modules = path.dirname(launcher);
+  const windows = process.platform === 'win32';
+  const prefix = windows ? path.dirname(modules) : path.dirname(path.dirname(modules));
+  const npmModules = windows
+    ? path.join(prefix, 'node_modules')
+    : path.join(prefix, 'lib', 'node_modules');
+  const npmShim = windows
+    ? path.join(prefix, 'warigari.cmd')
+    : path.join(prefix, 'bin', 'warigari');
+  const npmMatch = windows
+    ? existsSync(npmShim) &&
+      readFileSync(npmShim, 'utf8').includes('node_modules\\warigari\\bin\\warigari.mjs')
+    : eq(canonical(npmShim), canonical(path.join(launcher, 'bin/warigari.mjs')));
+  if (npmMatch && eq(canonical(npmModules), canonical(modules))) {
+    try {
+      const command = tool('npm');
+      const actual = await runTool(command, ['root', '--global', '--prefix', prefix], cwd, env);
+      if (path.isAbsolute(actual) && eq(canonical(path.join(actual, 'warigari')), launcher)) {
+        candidates.push({
+          name: 'npm',
+          command,
+          env,
+          flags: [
+            'install',
+            '--global',
+            '--prefix',
+            prefix,
+            '--include=optional',
+            '--no-audit',
+            '--no-fund'
+          ],
+          locate: async () => launcher
+        });
+      }
+    } catch {
+      /* This manager could not identify the launcher. */
+    }
+  }
+
+  try {
+    const command = tool('pnpm');
+    const actual = await pnpmLocation(command, cwd, env);
+    if (actual && eq(canonical(actual), launcher)) {
+      candidates.push({
+        name: 'pnpm',
+        command,
+        env,
+        flags: ['add', '--global'],
+        locate: () => pnpmLocation(command, cwd, env)
+      });
+    }
+  } catch {
+    /* This manager could not identify the launcher. */
+  }
+
+  const globalDir = path.dirname(modules);
+  try {
+    const declared = parse(path.join(globalDir, 'package.json')).dependencies?.warigari;
+    if (
+      typeof declared === 'string' &&
+      (existsSync(path.join(globalDir, 'bun.lock')) ||
+        existsSync(path.join(globalDir, 'bun.lockb')))
+    ) {
+      const command = tool('bun');
+      const bin = await runTool(command, ['pm', 'bin', '--global'], cwd, env);
+      const declaredDir = env.BUN_INSTALL_GLOBAL_DIR;
+      if (
+        path.isAbsolute(bin) &&
+        (!declaredDir || eq(canonical(declaredDir), canonical(globalDir))) &&
+        path.basename(modules) === 'node_modules' &&
+        ['warigari', 'wrgr'].every((alias) => bunShimMatches(bin, launcher, alias))
+      )
+        candidates.push({
+          name: 'bun',
+          command,
+          flags: ['add', '--global', '--no-env-file'],
+          env: { ...env, BUN_INSTALL_GLOBAL_DIR: globalDir, BUN_INSTALL_BIN: bin },
+          locate: async () => launcher
+        });
+    }
+  } catch {
+    /* This manager could not identify the launcher. */
+  }
+  if (candidates.length !== 1) throw ambiguous();
+  return candidates[0];
+}
+
+function holdLease(binary, env) {
+  const child = spawn(binary, ['__upgrade-lease', '--json', '--non-interactive'], {
+    env,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: true
+  });
+  child.stdin.on('error', () => {});
+  const exited = new Promise((resolve) => {
+    child.once('error', () => resolve(null));
+    child.once('close', resolve);
+  });
+  const ready = new Promise((resolve, reject) => {
+    const reader = readline.createInterface({ input: child.stdout });
+    reader.once('line', (line) => {
+      try {
+        const result = JSON.parse(line);
+        if (result.ok && result.status === 'accepted') resolve(result.data);
+        else {
+          const error = fail(result.errors[0].code, result.errors[0].message);
+          error.data = result.data;
+          reject(error);
+        }
+      } catch (error) {
+        reject(error.code ? error : fail('IO_FAILED', 'The upgrade lease response was invalid.'));
+      }
+    });
+    void exited.then(() => reject(fail('IO_FAILED', 'The upgrade lease could not be started.')));
+  });
+  return {
+    ready,
+    async close() {
+      child.stdin.end();
+      await exited;
+    }
+  };
+}
+
+export function jsonRequested(args) {
+  let value = false;
+  for (const arg of args) {
+    if (arg === '--') break;
+    if (arg === '--json') value = true;
+    if (arg.startsWith('--json=')) {
+      // Match Go's Boolean flag syntax, including JSON errors for invalid values.
+      value = !['0', 'f', 'F', 'false', 'False', 'FALSE'].includes(arg.slice('--json='.length));
+    }
+  }
+  return value;
+}
+
+export function isUpgrade(args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') return false;
+    if (arg === '--request-id' || arg === '--workspace') {
+      i++;
+      continue;
+    }
+    if (!arg.startsWith('-'))
+      return arg === 'upgrade' && !args.includes('--help') && !args.includes('-h');
+  }
+  return false;
+}
+
+export async function upgrade(binary, args, launcher, env) {
+  let requestId = `req_${randomUUID()}`;
+  let temporary, lease;
+  const signals = ['SIGINT', 'SIGTERM'];
+  // Keep the lease until the manager has finished even when the parent receives
+  // a terminal signal. The manager itself belongs to the same process group.
+  const hold = () => {};
+  for (const signal of signals) process.on(signal, hold);
+  const emit = (value, code) => {
+    if (jsonRequested(args)) console.log(JSON.stringify(value));
+    else if (value.ok) console.log(JSON.stringify(value.data, null, 2));
+    else for (const error of value.errors) console.error(`${error.code}: ${error.message}`);
+    process.exitCode = code;
+  };
+  try {
+    const separator = args.indexOf('--');
+    const nativeArgs =
+      separator < 0
+        ? [...args, '--json=true']
+        : [...args.slice(0, separator), '--json=true', ...args.slice(separator)];
+    // The native CLI owns parsing, confirmation, release validation and request IDs.
+    const output = await exec(binary, nativeArgs, {
+      env,
+      timeout: 15_000,
+      maxBuffer: 1024 * 1024,
+      encoding: 'utf8'
+    }).catch((error) => {
+      if (typeof error.code === 'number' && error.stdout) return error;
+      throw fail('IO_FAILED', 'The native update check did not return a result.');
+    });
+    const result = JSON.parse(output.stdout);
+    requestId = result.requestId;
+    if (!result.ok || result.status !== 'planned' || result.data.state !== 'available') {
+      if (result.status === 'planned') result.status = 'succeeded';
+      emit(result, typeof output.code === 'number' ? output.code : 0);
+      return;
+    }
+
+    temporary = mkdtempSync(path.join(os.tmpdir(), 'warigari-upgrade-'));
+    const selected = await installation(launcher, temporary, env);
+    const helper = path.join(temporary, path.basename(binary));
+    copyFileSync(binary, helper);
+    lease = holdLease(helper, env);
+    const { backupId } = await lease.ready;
+    const verified = await runTool([helper], ['upgrade', '--check', '--json'], temporary, env);
+    if (
+      JSON.parse(verified).data.latestVersion !== result.data.latestVersion ||
+      JSON.parse(verified).data.state !== 'available'
+    ) {
+      throw fail(
+        'PLAN_STALE',
+        'The target release changed while preparing the upgrade. Review it again.'
+      );
+    }
+    const current = await selected.locate();
+    if (
+      !current ||
+      !eq(canonical(current), launcher) ||
+      parse(path.join(current, 'package.json')).version !== result.data.installedVersion
+    ) {
+      throw fail('INSTALLATION_AMBIGUOUS', 'The original installation changed before execution.');
+    }
+    try {
+      await runTool(
+        selected.command,
+        [
+          ...selected.flags,
+          '--ignore-scripts',
+          '--registry',
+          env.WARIGARI_UPDATE_REGISTRY || publicRegistry,
+          `warigari@${result.data.latestVersion}`
+        ],
+        temporary,
+        selected.env,
+        180_000
+      );
+      const next = await selected.locate();
+      if (!next || parse(path.join(next, 'package.json')).version !== result.data.latestVersion)
+        throw new Error('version mismatch');
+      const response = JSON.parse(
+        await runTool(
+          [process.execPath],
+          [path.join(next, 'bin', 'warigari.mjs'), '__verify-release', '--json'],
+          temporary,
+          env
+        )
+      );
+      if (
+        !response.ok ||
+        response.data.version !== result.data.latestVersion ||
+        response.data.schemaVersion !== 1 ||
+        response.data.apiVersion !== 1
+      )
+        throw new Error('runtime mismatch');
+    } catch {
+      throw fail(
+        'IO_FAILED',
+        'The package manager did not produce a verified installation. Inspect this installation with its original package manager before retrying.'
+      );
+    }
+    emit(
+      {
+        ...result,
+        status: 'succeeded',
+        data: {
+          ...result.data,
+          state: 'upgraded',
+          installedVersion: result.data.latestVersion,
+          previousVersion: result.data.installedVersion,
+          manager: selected.name,
+          backupId
+        }
+      },
+      0
+    );
+  } catch (error) {
+    const known = [
+      'STATE_LOCKED',
+      'PLAN_STALE',
+      'INVALID_ARGUMENT',
+      'SCHEMA_INVALID',
+      'SCHEMA_UNSUPPORTED',
+      'CANCELLED',
+      'INSTALLATION_AMBIGUOUS',
+      'IO_FAILED',
+      'UNKNOWN_FIELD',
+      'NETWORK_FAILED',
+      'DEPENDENCY_MISSING'
+    ];
+    const code = known.includes(error.code) ? error.code : 'IO_FAILED';
+    const mapping = {
+      STATE_LOCKED: 3,
+      PLAN_STALE: 3,
+      INVALID_ARGUMENT: 2,
+      SCHEMA_INVALID: 2,
+      SCHEMA_UNSUPPORTED: 2,
+      UNKNOWN_FIELD: 2,
+      CANCELLED: 130
+    };
+    emit(
+      {
+        apiVersion: 1,
+        requestId,
+        ok: false,
+        status: code === 'CANCELLED' ? 'cancelled' : 'failed',
+        data: error.data ?? {},
+        errors: [
+          {
+            code,
+            message: known.includes(error.code)
+              ? error.message
+              : 'The upgrade could not be verified.'
+          }
+        ]
+      },
+      mapping[code] ?? 5
+    );
+  } finally {
+    if (lease) await lease.close();
+    if (temporary)
+      rmSync(temporary, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+    for (const signal of signals) process.removeListener(signal, hold);
+  }
+}

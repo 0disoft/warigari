@@ -1,0 +1,248 @@
+package storage
+
+import (
+	"context"
+	"os"
+	"path"
+	"strings"
+	"warigari/internal/adapters/discovery"
+	"warigari/internal/adapters/fileops"
+	"warigari/internal/domain"
+)
+
+func (s *Store) sourceOperation(root *os.Root, operationID, workspaceID, entityID string) (FileOperation, FileStep, error) {
+	ops, err := s.operations(root)
+	if err != nil {
+		return FileOperation{}, FileStep{}, err
+	}
+	for _, op := range ops {
+		if op.Operation.ID != operationID || op.Operation.WorkspaceID != workspaceID {
+			continue
+		}
+		for _, step := range op.Steps {
+			if step.Kind != "quarantine" || step.EntityID != entityID || !step.Done {
+				continue
+			}
+			for _, later := range ops {
+				if later.Plan.File.RestoreOperation == operationID && later.Plan.File.RestoreEntity == entityID {
+					for _, restore := range later.Steps {
+						if restore.Kind == "restore" && restore.Done {
+							return op, step, domain.Fail("RESOURCE_NOT_FOUND", "This quarantine receipt has already been restored.")
+						}
+					}
+				}
+			}
+			return op, step, nil
+		}
+	}
+	return FileOperation{}, FileStep{}, domain.Fail("RESOURCE_NOT_FOUND", "The selected local quarantine receipt was not found.")
+}
+func (s *Store) restoreWorkspaceBase(root *os.Root, base domain.Snapshot, change Change) (domain.Snapshot, error) {
+	op, _, err := s.sourceOperation(root, argString(change.Arguments, "operationId"), change.WorkspaceID, argString(change.Arguments, "entityId"))
+	if err != nil {
+		return base, err
+	}
+	if op.Operation.DeviceID != base.Local.DeviceID {
+		return base, domain.Fail("PLAN_DEVICE_MISMATCH", "The receipt belongs to another device.")
+	}
+	old, local := op.Base.Find(change.WorkspaceID)
+	if op.Plan.File.OrphanSource != nil {
+		old = op.Plan.File.OrphanSource
+	}
+	if old == nil || local == nil {
+		return base, domain.Fail("RESOURCE_NOT_FOUND", "The receipt lacks its original workspace metadata.")
+	}
+	others := []string{}
+	for _, w := range base.Local.Workspaces {
+		if w.WorkspaceID == change.WorkspaceID {
+			continue
+		}
+		others = append(others, w.Root)
+	}
+	if _, _, err = VerifyRoot(op.Plan.File.Root, s.Directory, others); err != nil {
+		return base, err
+	}
+	base = domain.Clone(base)
+	workspace := domain.Clone(*old)
+	workspace.Categories = []domain.Category{}
+	workspace.Repositories = []domain.Repository{}
+	base.Catalog.Workspaces = append(base.Catalog.Workspaces, workspace)
+	_, existingLocal := base.Find(change.WorkspaceID)
+	if existingLocal == nil {
+		base.Local.Workspaces = append(base.Local.Workspaces, domain.LocalWorkspace{WorkspaceID: workspace.ID, Root: op.Plan.File.Root, Bindings: []domain.Binding{}, Diagnostics: []domain.Diagnostic{}})
+	}
+	if base.Local.ActiveID == nil {
+		value := workspace.ID
+		base.Local.ActiveID = &value
+	}
+	base.Refresh()
+	return base, nil
+}
+func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, target domain.Snapshot, change Change, draft FileDraft) (domain.Snapshot, FileDraft, string, string, error) {
+	operationID, entityID := argString(change.Arguments, "operationId"), argString(change.Arguments, "entityId")
+	op, step, err := s.sourceOperation(root, operationID, change.WorkspaceID, entityID)
+	if err != nil {
+		return target, draft, "", "", err
+	}
+	if op.Operation.DeviceID != target.Local.DeviceID || op.Plan.File.RootIdentity != draft.RootIdentity {
+		return target, draft, "", "", domain.Fail("PLAN_DEVICE_MISMATCH", "The receipt does not match this device and root directory.")
+	}
+	original, oldLocal := op.Base.Find(change.WorkspaceID)
+	if op.Plan.File.OrphanSource != nil {
+		original = op.Plan.File.OrphanSource
+	}
+	tw, tl := target.Find(change.WorkspaceID)
+	if original == nil || oldLocal == nil || tw == nil || tl == nil {
+		return target, draft, "", "", domain.Fail("RESOURCE_NOT_FOUND", "The original subtree metadata is unavailable.")
+	}
+	destination := argString(change.Arguments, "destination")
+	if destination == "" {
+		destination = step.From
+	}
+	if err = fileops.Relative(destination, false); err != nil {
+		return target, draft, "", "", err
+	}
+	paths := domain.WorkspacePaths(*tw)
+	var parentID *string
+	if path.Dir(destination) != "." {
+		for _, c := range tw.Categories {
+			if paths[c.ID] == path.Dir(destination) {
+				value := c.ID
+				parentID = &value
+				b := binding(tl, c.ID)
+				if b == nil || b.ActualPath != path.Dir(destination) {
+					return target, draft, "", "", domain.Fail("BINDING_AMBIGUOUS", "The restore parent must have its desired actual binding.")
+				}
+			}
+		}
+		if parentID == nil {
+			return target, draft, "", "", domain.Fail("RESOURCE_NOT_FOUND", "Restore into the root or an existing registered category.")
+		}
+	}
+	originalPaths := domain.WorkspacePaths(*original)
+	ids := []string{}
+	rootPath, exists := originalPaths[entityID]
+	if exists {
+		for id, p := range originalPaths {
+			if under(p, rootPath) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	for _, b := range oldLocal.Bindings {
+		if under(b.ActualPath, step.From) && !hasID(ids, b.EntityID) {
+			ids = append(ids, b.EntityID)
+		}
+	}
+	for _, current := range target.Catalog.Workspaces {
+		for _, c := range current.Categories {
+			if hasID(ids, c.ID) {
+				return target, draft, "", "", domain.Fail("NAME_CONFLICT", "A restored identity is already present in the catalog.")
+			}
+		}
+		for _, r := range current.Repositories {
+			if hasID(ids, r.ID) {
+				return target, draft, "", "", domain.Fail("NAME_CONFLICT", "A restored identity is already present in the catalog.")
+			}
+		}
+	}
+	for _, c := range original.Categories {
+		if !hasID(ids, c.ID) {
+			continue
+		}
+		copy := c
+		if c.ID == entityID {
+			copy.ParentID = parentID
+			copy.Name = path.Base(destination)
+		}
+		tw.Categories = append(tw.Categories, copy)
+	}
+	for _, r := range original.Repositories {
+		if !hasID(ids, r.ID) {
+			continue
+		}
+		copy := r
+		if r.ID == entityID {
+			copy.CategoryID = parentID
+			copy.DirectoryName = path.Base(destination)
+		}
+		b := binding(oldLocal, r.ID)
+		if b != nil && under(b.ActualPath, step.From) {
+			actual := step.To + strings.TrimPrefix(b.ActualPath, step.From)
+			observed, e := discovery.Observe(ctx, workspace, actual)
+			if e != nil || !observed.Registerable || domain.Hash(observed.GitHub) != domain.Hash(r.GitHub) {
+				return target, draft, "", "", domain.Fail("BINDING_AMBIGUOUS", "A quarantined repository no longer matches its recorded identity.")
+			}
+		}
+		tw.Repositories = append(tw.Repositories, copy)
+	}
+	for _, b := range oldLocal.Bindings {
+		if under(b.ActualPath, step.From) {
+			copy := b
+			copy.ActualPath = destination + strings.TrimPrefix(b.ActualPath, step.From)
+			copy.AppliedRevision = nil
+			tl.Bindings = append(tl.Bindings, copy)
+		}
+	}
+	actual, err := fileops.ID(workspace, step.To)
+	if err != nil || actual != step.Identity {
+		return target, draft, "", "", domain.Fail("PLAN_STALE", "The quarantined directory is missing, linked, or replaced.")
+	}
+	draft.RestoreOperation = operationID
+	draft.RestoreEntity = entityID
+	draft.SelectedID = entityID
+	return target, draft, step.To, destination, nil
+}
+
+func (s *Store) receipts(root *os.Root, op FileOperation) []map[string]any {
+	rows := []map[string]any{}
+	ops, err := s.operations(root)
+	if err != nil {
+		return rows
+	}
+	for _, step := range op.Steps {
+		if step.Kind != "quarantine" || !step.Done {
+			continue
+		}
+		state := "quarantined"
+		var restored *string
+		for _, later := range ops {
+			if later.Plan.File.RestoreOperation == op.Operation.ID && later.Plan.File.RestoreEntity == step.EntityID {
+				for _, item := range later.Steps {
+					if item.Kind == "restore" && item.Done {
+						state = "restored"
+						value := item.To
+						restored = &value
+					}
+				}
+			}
+		}
+		ack := false
+		if removal, ok := op.Plan.Plan.Removal.(map[string]any); ok {
+			value, _ := removal["acknowledgeRisk"].(bool)
+			ack = value
+		}
+		receipt := map[string]any{"format": "warigari.quarantine-receipt", "schemaVersion": 1, "operationId": op.Operation.ID, "deviceId": op.Operation.DeviceID, "workspaceId": op.Operation.WorkspaceID, "entityId": step.EntityID, "originalRelativePath": step.From, "quarantinedAt": op.Operation.Started, "state": state, "restoredRelativePath": restored, "riskAcknowledged": ack, "riskReasons": op.Plan.File.Risk}
+		rows = append(rows, receipt)
+	}
+	return rows
+}
+func (s *Store) Trash(ctx context.Context, workspaceID string) ([]map[string]any, error) {
+	rows := []map[string]any{}
+	err := s.locked(ctx, false, func(root *os.Root) error {
+		if _, err := s.load(root, true); err != nil {
+			return err
+		}
+		ops, err := s.operations(root)
+		if err != nil {
+			return err
+		}
+		for _, op := range ops {
+			if op.Operation.WorkspaceID == workspaceID {
+				rows = append(rows, s.receipts(root, op)...)
+			}
+		}
+		return nil
+	})
+	return rows, err
+}

@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:doctor:1",
+  "title": "Warigari doctor v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "platform": {
+      "type": "string",
+      "minLength": 1
+    },
+    "architecture": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ready": {
+      "type": "boolean"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "available",
+              "missing",
+              "unavailable",
+              "unsupported"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "message"
+        ]
+      }
+    },
+    "directories": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+        },
+        "data": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+        },
+        "cache": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+        }
+      },
+      "required": []
+    },
+    "writesPerformed": {
+      "const": false
+    },
+    "authenticationInspected": {
+      "const": false
+    },
+    "discoveryLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "candidates": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "diagnostics": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "entries",
+        "candidates",
+        "diagnostics",
+        "depth",
+        "seconds"
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "platform",
+    "architecture",
+    "ready",
+    "checks",
+    "directories",
+    "writesPerformed",
+    "authenticationInspected"
+  ]
+}

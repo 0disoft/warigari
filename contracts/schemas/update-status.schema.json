@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:update-status:1",
+  "title": "Warigari release status v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "installedVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "latestVersion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "state": {
+      "enum": [
+        "available",
+        "current",
+        "ahead",
+        "unpublished",
+        "prerelease-only",
+        "upgraded"
+      ]
+    },
+    "checkedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "previousVersion": {
+      "type": "string"
+    },
+    "manager": {
+      "enum": [
+        "npm",
+        "pnpm",
+        "bun"
+      ]
+    },
+    "backupId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "installedVersion",
+    "latestVersion",
+    "state",
+    "checkedAt"
+  ]
+}

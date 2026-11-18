@@ -1,0 +1,92 @@
+{
+  "format": "warigari.catalog",
+  "schemaVersion": 1,
+  "workspaces": [
+    {
+      "id": "ws_00000000-0000-4000-8000-000000000001",
+      "name": "Default",
+      "scan": {
+        "defaultExclusionsDisabled": [],
+        "ignorePatterns": [
+          "scratch/",
+          "!scratch/keep/"
+        ]
+      },
+      "categories": [
+        {
+          "id": "cat_00000000-0000-4000-8000-000000000001",
+          "parentId": "cat_00000000-0000-4000-8000-000000000004",
+          "name": "personal"
+        },
+        {
+          "id": "cat_00000000-0000-4000-8000-000000000002",
+          "parentId": null,
+          "name": "company"
+        },
+        {
+          "id": "cat_00000000-0000-4000-8000-000000000003",
+          "parentId": "cat_00000000-0000-4000-8000-000000000002",
+          "name": "service"
+        }
+      ],
+      "repositories": [
+        {
+          "id": "repo_00000000-0000-4000-8000-000000000001",
+          "categoryId": "cat_00000000-0000-4000-8000-000000000001",
+          "directoryName": "blog",
+          "github": {
+            "host": "github.com",
+            "owner": "example-user",
+            "name": "blog"
+          }
+        },
+        {
+          "id": "repo_00000000-0000-4000-8000-000000000002",
+          "categoryId": "cat_00000000-0000-4000-8000-000000000003",
+          "directoryName": "frontend",
+          "github": {
+            "host": "github.com",
+            "owner": "example-user",
+            "name": "frontend"
+          }
+        },
+        {
+          "id": "repo_00000000-0000-4000-8000-000000000003",
+          "categoryId": null,
+          "directoryName": "local-notes",
+          "github": null
+        }
+      ]
+    },
+    {
+      "id": "ws_00000000-0000-4000-8000-000000000002",
+      "name": "Research",
+      "scan": {
+        "defaultExclusionsDisabled": [],
+        "ignorePatterns": [
+          "scratch/",
+          "!scratch/keep/"
+        ]
+      },
+      "categories": [
+        {
+          "id": "cat_00000000-0000-4000-8000-000000000004",
+          "parentId": null,
+          "name": "research"
+        }
+      ],
+      "repositories": [
+        {
+          "id": "repo_00000000-0000-4000-8000-000000000004",
+          "categoryId": "cat_00000000-0000-4000-8000-000000000004",
+          "directoryName": "tools",
+          "github": {
+            "host": "github.com",
+            "owner": "example-user",
+            "name": "tools"
+          }
+        }
+      ]
+    }
+  ]
+}

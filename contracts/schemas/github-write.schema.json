@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:github-write:1",
+  "title": "Warigari GitHub write intent v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.github-write"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "requestId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+    },
+    "requestDigest": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "owner": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "account": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "pending",
+        "succeeded"
+      ]
+    },
+    "repository": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "nameWithOwner": {
+              "type": "string"
+            },
+            "isPrivate": {
+              "const": true
+            },
+            "viewerPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nameWithOwner",
+            "isPrivate",
+            "viewerPermission"
+          ]
+        }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "requestId",
+    "requestDigest",
+    "owner",
+    "name",
+    "account",
+    "state",
+    "repository"
+  ]
+}

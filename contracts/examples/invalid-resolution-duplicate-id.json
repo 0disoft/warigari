@@ -1,0 +1,19 @@
+{
+  "apiVersion": 1,
+  "requestId": "req_00000000-0000-4000-8000-000000000001",
+  "command": "plan.resolve",
+  "mode": "execute",
+  "arguments": {
+    "planId": "plan_00000000-0000-4000-8000-000000000001",
+    "resolutions": [
+      {
+        "conflictId": "conflict_00000000-0000-4000-8000-000000000001",
+        "choice": "use-remote"
+      },
+      {
+        "conflictId": "conflict_00000000-0000-4000-8000-000000000001",
+        "choice": "keep-local"
+      }
+    ]
+  }
+}

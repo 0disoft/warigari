@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:version:1",
+  "title": "Warigari version v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "apiVersion": {
+      "const": 1
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "phase": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "platform": {
+      "type": "string",
+      "minLength": 1
+    },
+    "architecture": {
+      "type": "string",
+      "minLength": 1
+    },
+    "implementedCommands": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "packaged": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "version",
+    "apiVersion",
+    "schemaVersion",
+    "phase",
+    "platform",
+    "architecture",
+    "implementedCommands"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "requestId": "req_00000000-0000-4000-8000-000000000001",
+  "ok": false,
+  "status": "partially-succeeded",
+  "data": {
+    "operationId": "op_00000000-0000-4000-8000-000000000001",
+    "unapplied": true,
+    "projectFilesMayHaveChanged": true
+  },
+  "errors": [
+    {
+      "code": "PARTIAL_FAILURE",
+      "message": "One repository failed."
+    }
+  ]
+}

@@ -1,0 +1,525 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:plan-preview:1",
+  "title": "Warigari plan-preview v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/workspace"
+    },
+    {
+      "$ref": "#/$defs/git"
+    },
+    {
+      "$ref": "#/$defs/sync"
+    },
+    {
+      "$ref": "#/$defs/creation"
+    }
+  ],
+  "$defs": {
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plan": {
+          "$ref": "urn:warigari:schema:plan:1"
+        },
+        "persisted": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "projectFilesChanged": {
+          "const": false
+        },
+        "willChangeProjectFiles": {
+          "type": "boolean"
+        },
+        "resultingPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "plan",
+        "persisted",
+        "command",
+        "arguments",
+        "name",
+        "root",
+        "projectFilesChanged",
+        "willChangeProjectFiles",
+        "resultingPaths"
+      ]
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plan": {
+          "$ref": "urn:warigari:schema:plan:1"
+        },
+        "command": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repository": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+                  },
+                  "categoryId": {
+                    "anyOf": [
+                      {
+                        "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "directoryName": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                  },
+                  "github": {
+                    "anyOf": [
+                      {
+                        "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "categoryId",
+                  "directoryName",
+                  "github"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "identity": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "parentIdentity": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "urn:warigari:schema:git-status:1"
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "repository",
+              "path",
+              "identity",
+              "evidence",
+              "parentIdentity",
+              "status",
+              "error"
+            ]
+          }
+        },
+        "persisted": {
+          "type": "boolean"
+        },
+        "projectFilesChanged": {
+          "const": false
+        },
+        "willChangeProjectFiles": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "plan",
+        "command",
+        "arguments",
+        "targets",
+        "persisted",
+        "projectFilesChanged",
+        "willChangeProjectFiles"
+      ]
+    },
+    "sync": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plan": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            },
+            "state": {
+              "enum": [
+                "ready",
+                "blocked",
+                "cancelled"
+              ]
+            },
+            "conflicts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/conflictId"
+                  },
+                  "code": {
+                    "enum": [
+                      "CATALOG_CONFLICT",
+                      "DELETE_MODIFY_CONFLICT"
+                    ]
+                  },
+                  "entityId": {
+                    "type": "string"
+                  },
+                  "field": {
+                    "type": "string"
+                  },
+                  "base": {},
+                  "local": {},
+                  "remote": {},
+                  "choices": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "keep-local",
+                        "use-remote"
+                      ]
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "required": [
+                  "id",
+                  "code",
+                  "entityId",
+                  "field",
+                  "base",
+                  "local",
+                  "remote",
+                  "choices"
+                ]
+              }
+            },
+            "deviceId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/deviceId"
+            },
+            "catalogRevision": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            "localStateRevision": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            "targetCatalogRevision": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            "remoteRevision": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})?$"
+            }
+          },
+          "required": [
+            "id",
+            "state",
+            "conflicts",
+            "deviceId",
+            "catalogRevision",
+            "localStateRevision",
+            "targetCatalogRevision",
+            "remoteRevision"
+          ]
+        },
+        "command": {
+          "enum": [
+            "sync.connect",
+            "sync.upload",
+            "sync.download"
+          ]
+        },
+        "configuration": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "githubAccount": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "transport": {
+              "enum": [
+                "ssh",
+                "https"
+              ]
+            },
+            "acceptedCatalogRevision": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "remoteRevision": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/gitRevision"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "repository",
+            "branch",
+            "githubAccount",
+            "transport",
+            "acceptedCatalogRevision",
+            "remoteRevision"
+          ]
+        },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "scan": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "defaultExclusionsDisabled": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "uniqueItems": true
+                  },
+                  "ignorePatterns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    }
+                  }
+                },
+                "required": [
+                  "defaultExclusionsDisabled",
+                  "ignorePatterns"
+                ]
+              },
+              "categories": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                    },
+                    "parentId": {
+                      "anyOf": [
+                        {
+                          "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "parentId",
+                    "name"
+                  ]
+                }
+              },
+              "repositories": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+                    },
+                    "categoryId": {
+                      "anyOf": [
+                        {
+                          "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "directoryName": {
+                      "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                    },
+                    "github": {
+                      "anyOf": [
+                        {
+                          "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "categoryId",
+                    "directoryName",
+                    "github"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "scan",
+              "categories",
+              "repositories"
+            ]
+          }
+        },
+        "persisted": {
+          "type": "boolean"
+        },
+        "projectFilesChanged": {
+          "const": false
+        },
+        "physicalPlacementIsSeparate": {
+          "const": true
+        }
+      },
+      "required": [
+        "plan",
+        "command",
+        "configuration",
+        "workspaces",
+        "persisted",
+        "projectFilesChanged",
+        "physicalPlacementIsSeparate"
+      ]
+    },
+    "creation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "visibility": {
+          "const": "private"
+        },
+        "account": {
+          "type": "string"
+        },
+        "command": {
+          "const": "sync.create"
+        },
+        "physicalPlacementIsSeparate": {
+          "const": true
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "visibility",
+        "account"
+      ]
+    },
+    "list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plans": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:warigari:schema:plan-preview:1"
+          }
+        }
+      },
+      "required": [
+        "plans"
+      ]
+    }
+  }
+}

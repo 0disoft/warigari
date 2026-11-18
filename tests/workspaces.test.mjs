@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { execFile } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { binary, startRuntime } from './support/runtime.mjs';
+import { validateContract } from '../scripts/contract-validator.mjs';
+
+const id = () => `req_${randomUUID()}`;
+const cli = (runtime, args) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      binary,
+      [...args, '--json', '--non-interactive'],
+      { env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory } },
+      (error, stdout) => {
+        try {
+          const result = JSON.parse(stdout);
+          assert.deepEqual(validateContract('result', result), []);
+          resolve({ code: error?.code ?? 0, ...result });
+        } catch (cause) {
+          reject(cause);
+        }
+      }
+    );
+  });
+async function session(runtime) {
+  const url = runtime.result.data.url;
+  const token = new URLSearchParams(new URL(runtime.launchURL).hash.slice(1)).get('bootstrap');
+  const response = await fetch(`${url}/api/v1/session/bootstrap`, {
+    method: 'POST',
+    headers: { Origin: url, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token })
+  });
+  const envelope = await response.json();
+  const headers = {
+    Origin: url,
+    'Content-Type': 'application/json',
+    Cookie: response.headers.get('set-cookie').split(';')[0],
+    'X-Warigari-CSRF': envelope.data.csrfToken
+  };
+  const post = async (body) => {
+    const response = await fetch(`${url}/api/v1/commands`, {
+      method: 'POST',
+      headers,
+      body: typeof body === 'string' ? body : JSON.stringify(body)
+    });
+    return { http: response.status, ...(await response.json()) };
+  };
+  return {
+    post,
+    command: (command, args = {}, workspaceId, mode = 'execute') =>
+      post({
+        apiVersion: 1,
+        requestId: id(),
+        command,
+        mode,
+        arguments: args,
+        ...(workspaceId ? { workspaceId } : {})
+      })
+  };
+}
+
+test('CLI and HTTP share durable workspaces, concurrent writes, stale plans, and explicit recovery', async () => {
+  const runtime = await startRuntime();
+  try {
+    const api = await session(runtime);
+    const fresh = await api.command('workspace.list');
+    assert.equal(fresh.data.initialized, false);
+    assert.equal(existsSync(runtime.dataDirectory), false);
+    const dry = await cli(runtime, [
+      'workspace',
+      'create',
+      '--root',
+      runtime.workspaceRoot,
+      '--dry-run'
+    ]);
+    assert.equal(dry.status, 'planned');
+    assert.equal(dry.data.persisted, false);
+    assert.equal(existsSync(runtime.dataDirectory), false);
+    assert.equal(
+      (await cli(runtime, ['workspace', 'create', '--root', runtime.workspaceRoot])).errors[0].code,
+      'USER_SELECTION_REQUIRED'
+    );
+    const request = id();
+    const args = [
+      'workspace',
+      'create',
+      '--root',
+      runtime.workspaceRoot,
+      '--yes',
+      '--request-id',
+      request
+    ];
+    const created = await cli(runtime, args);
+    assert.equal(created.code, 0);
+    assert.deepEqual((await cli(runtime, args)).data.receipt, created.data.receipt);
+    assert.equal(
+      (await cli(runtime, [...args, '--name', 'Different'])).errors[0].code,
+      'REQUEST_ID_REUSED'
+    );
+    const workspaceId = created.data.receipt.workspaceId;
+    const otherRoot = path.join(runtime.directory, 'new-root');
+    mkdirSync(otherRoot);
+    writeFileSync(path.join(runtime.workspaceRoot, 'uncommitted.txt'), 'keep me');
+    const planned = await api.command(
+      'workspace.set-root',
+      { root: otherRoot },
+      workspaceId,
+      'plan'
+    );
+    assert.equal(planned.status, 'planned');
+    const jobs = Array.from({ length: 10 }, (_, index) => {
+      const root = path.join(runtime.directory, `parallel-${index}`);
+      mkdirSync(root);
+      return index % 2
+        ? api.command('workspace.create', { name: `HTTP ${index}`, root })
+        : cli(runtime, ['workspace', 'create', '--name', `CLI ${index}`, '--root', root, '--yes']);
+    });
+    const results = await Promise.all(jobs);
+    results.forEach((result) => assert.equal(result.ok, true, JSON.stringify(result)));
+    const all = await api.command('workspace.list');
+    assert.deepEqual(validateContract('workspace-list', all.data), []);
+    assert.equal(all.data.workspaces.length, 11);
+    assert.equal(all.data.activeWorkspaceId, workspaceId);
+    assert.equal(
+      (await api.command('plan.apply', { planId: planned.data.plan.id })).errors[0].code,
+      'PLAN_STALE'
+    );
+    const next = await api.command('workspace.set-root', { root: otherRoot }, workspaceId, 'plan');
+    assert.equal((await cli(runtime, ['plan', 'apply', next.data.plan.id])).code, 0);
+    assert.equal(
+      readFileSync(path.join(runtime.workspaceRoot, 'uncommitted.txt'), 'utf8'),
+      'keep me'
+    );
+    assert.deepEqual(readdirSync(otherRoot), []);
+    const roots = await cli(runtime, ['workspace', 'list']);
+    assert.equal(roots.data.workspaces.find((w) => w.id === workspaceId).root, otherRoot);
+    const pick = roots.data.workspaces.find((w) => w.id !== workspaceId).id;
+    assert.equal(
+      (await cli(runtime, ['workspace', 'select', '--workspace', pick, '--yes'])).ok,
+      true
+    );
+    assert.equal((await api.command('workspace.list')).data.activeWorkspaceId, pick);
+    const snapshotFile = path.join(runtime.dataDirectory, 'state.json');
+    const backups = await api.command('storage.backups');
+    assert.ok(backups.data.backups.length >= 12);
+    writeFileSync(snapshotFile, '{corrupt');
+    assert.equal((await api.command('workspace.list')).ok, false);
+    assert.equal(
+      (await cli(runtime, ['workspace', 'select', '--workspace', pick, '--yes'])).ok,
+      false
+    );
+    assert.equal(readFileSync(snapshotFile, 'utf8'), '{corrupt');
+    const backupId = backups.data.backups.find((b) => b.workspaces === 11).id;
+    const recovery = await api.command('storage.restore', { backupId }, undefined, 'dry-run');
+    assert.equal(recovery.ok, true);
+    assert.equal(
+      (await api.command('storage.restore', { backupId })).errors[0].code,
+      'USER_SELECTION_REQUIRED'
+    );
+    const restored = await api.command('storage.restore', {
+      backupId,
+      expectedCurrentDigest: recovery.data.currentDigest
+    });
+    assert.equal(restored.data.restored, true);
+    assert.equal((await api.command('workspace.list')).data.workspaces.length, 11);
+    assert.ok(readdirSync(path.join(runtime.dataDirectory, 'preserved')).length >= 2);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('HTTP rejects extra, duplicate, malformed, or unscoped input before writing metadata', async () => {
+  const runtime = await startRuntime();
+  try {
+    const api = await session(runtime);
+    const base = {
+      apiVersion: 1,
+      requestId: id(),
+      command: 'workspace.create',
+      mode: 'execute',
+      arguments: { name: 'Default', root: runtime.workspaceRoot }
+    };
+    for (const body of [
+      { ...base, surprise: true },
+      { ...base, arguments: { ...base.arguments, surprise: true } },
+      { ...base, command: 'workspace.set-root', arguments: { root: runtime.workspaceRoot } },
+      { ...base, requestId: 'bad' },
+      { ...base, workspaceId: null },
+      JSON.stringify(base).replace('"name":"Default"', '"name":"Default","name":"Other"')
+    ]) {
+      const result = await api.post(body);
+      assert.equal(result.http, 400, JSON.stringify(result));
+      assert.equal(result.ok, false);
+      assert.deepEqual(
+        validateContract('result', {
+          apiVersion: result.apiVersion,
+          requestId: result.requestId,
+          ok: result.ok,
+          status: result.status,
+          data: result.data,
+          errors: result.errors
+        }),
+        []
+      );
+    }
+    assert.equal(existsSync(runtime.dataDirectory), false);
+  } finally {
+    await runtime.stop();
+  }
+});

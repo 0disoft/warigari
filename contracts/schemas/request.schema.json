@@ -1,0 +1,2543 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:request:1",
+  "title": "Warigari request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": 1
+    },
+    "requestId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+    },
+    "command": {
+      "enum": [
+        "workspace.list",
+        "workspace.create",
+        "workspace.select",
+        "workspace.set-root",
+        "workspace.remove",
+        "scan",
+        "scan.register",
+        "category.list",
+        "category.add",
+        "category.rename",
+        "category.move",
+        "category.remove",
+        "repo.list",
+        "repo.status",
+        "repo.bind",
+        "repo.remove",
+        "repo.clone",
+        "repo.fetch",
+        "repo.pull",
+        "repo.push",
+        "sync.connect",
+        "sync.create",
+        "sync.status",
+        "sync.upload",
+        "sync.download",
+        "plan.list",
+        "plan.show",
+        "plan.resolve",
+        "plan.apply",
+        "plan.cancel",
+        "operation.list",
+        "operation.show",
+        "operation.cancel",
+        "trash.list",
+        "trash.restore",
+        "auth.status",
+        "auth.login",
+        "doctor",
+        "schema",
+        "version",
+        "storage.status",
+        "storage.backups",
+        "storage.restore",
+        "category.edit",
+        "repo.add",
+        "repo.rename",
+        "repo.move",
+        "repo.edit",
+        "operation.resume",
+        "auth.select",
+        "github.list",
+        "github.create",
+        "operation.retry",
+        "workspace.attach",
+        "workspace.reconcile",
+        "category.place",
+        "repo.place",
+        "orphan.remove",
+        "update.status"
+      ]
+    },
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "mode": {
+      "enum": [
+        "execute",
+        "plan",
+        "dry-run"
+      ]
+    },
+    "arguments": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "requestId",
+    "command",
+    "mode",
+    "arguments"
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "command": {
+          "const": "workspace.list"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "workspace.create"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "root": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+            }
+          },
+          "required": [
+            "name",
+            "root"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "workspace.select"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "workspace.set-root"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "root": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+            },
+            "reconcileBindings": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "root"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "workspace.remove"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "removalPolicy": {
+              "enum": [
+                "keep-files",
+                "quarantine"
+              ]
+            },
+            "acknowledgeRisk": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "removalPolicy"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "scan"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "exclude": {
+              "type": "array",
+              "maxItems": 1000,
+              "items": {
+                "type": "string",
+                "maxLength": 2048
+              }
+            },
+            "includeDefaults": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "node_modules",
+                  "vendor",
+                  ".venv",
+                  "venv",
+                  "__pycache__",
+                  ".cache",
+                  ".svelte-kit",
+                  ".next",
+                  ".nuxt",
+                  "dist",
+                  "build",
+                  "target"
+                ]
+              }
+            },
+            "excludeDefaults": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "node_modules",
+                  "vendor",
+                  ".venv",
+                  "venv",
+                  "__pycache__",
+                  ".cache",
+                  ".svelte-kit",
+                  ".next",
+                  ".nuxt",
+                  "dist",
+                  "build",
+                  "target"
+                ]
+              }
+            }
+          },
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "scan.register"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scanId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/scanId"
+            },
+            "candidateIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/candidateId"
+              },
+              "minItems": 1,
+              "uniqueItems": true,
+              "maxItems": 128
+            }
+          },
+          "required": [
+            "scanId",
+            "candidateIds"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "category.list"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "category.add"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "parentId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "category.rename"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "categoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+            },
+            "name": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+            }
+          },
+          "required": [
+            "categoryId",
+            "name"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "category.move"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "categoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "categoryId",
+            "parentId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "category.remove"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "categoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+            },
+            "removalPolicy": {
+              "enum": [
+                "keep-files",
+                "quarantine"
+              ]
+            },
+            "acknowledgeRisk": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "categoryId",
+            "removalPolicy"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "repo.list"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "repo.status"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "all": {
+              "type": "boolean"
+            },
+            "cached": {
+              "type": "boolean"
+            }
+          },
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "repo.bind"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "relativePath": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+            }
+          },
+          "required": [
+            "repositoryId",
+            "relativePath"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "repo.remove"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "removalPolicy": {
+              "enum": [
+                "keep-files",
+                "quarantine"
+              ]
+            },
+            "acknowledgeRisk": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "repositoryId",
+            "removalPolicy"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "repo.clone"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "all": {
+              "type": "boolean"
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            },
+            "github": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$"
+            },
+            "directoryName": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+            },
+            "categoryId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            }
+          },
+          "required": [],
+          "oneOf": [
+            {
+              "required": [
+                "repositoryIds"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "all"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "all": {}
+                    }
+                  },
+                  {
+                    "required": [
+                      "github"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "github": {}
+                    }
+                  }
+                ]
+              },
+              "type": "object",
+              "properties": {
+                "repositoryIds": {}
+              }
+            },
+            {
+              "required": [
+                "all"
+              ],
+              "properties": {
+                "all": {
+                  "const": true
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "repositoryIds"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "repositoryIds": {}
+                    }
+                  },
+                  {
+                    "required": [
+                      "github"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "github": {}
+                    }
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "required": [
+                "github"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "repositoryIds"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "repositoryIds": {}
+                    }
+                  },
+                  {
+                    "required": [
+                      "all"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "all": {}
+                    }
+                  }
+                ]
+              },
+              "type": "object",
+              "properties": {
+                "github": {}
+              }
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "repo.fetch"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "all": {
+              "type": "boolean"
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            }
+          },
+          "required": [],
+          "oneOf": [
+            {
+              "required": [
+                "repositoryIds"
+              ],
+              "not": {
+                "required": [
+                  "all"
+                ],
+                "type": "object",
+                "properties": {
+                  "all": {}
+                }
+              },
+              "type": "object",
+              "properties": {
+                "repositoryIds": {}
+              }
+            },
+            {
+              "required": [
+                "all"
+              ],
+              "properties": {
+                "all": {
+                  "const": true
+                }
+              },
+              "not": {
+                "required": [
+                  "repositoryIds"
+                ],
+                "type": "object",
+                "properties": {
+                  "repositoryIds": {}
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "repo.pull"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "all": {
+              "type": "boolean"
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            }
+          },
+          "required": [],
+          "oneOf": [
+            {
+              "required": [
+                "repositoryIds"
+              ],
+              "not": {
+                "required": [
+                  "all"
+                ],
+                "type": "object",
+                "properties": {
+                  "all": {}
+                }
+              },
+              "type": "object",
+              "properties": {
+                "repositoryIds": {}
+              }
+            },
+            {
+              "required": [
+                "all"
+              ],
+              "properties": {
+                "all": {
+                  "const": true
+                }
+              },
+              "not": {
+                "required": [
+                  "repositoryIds"
+                ],
+                "type": "object",
+                "properties": {
+                  "repositoryIds": {}
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "repo.push"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "all": {
+              "type": "boolean"
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            }
+          },
+          "required": [],
+          "oneOf": [
+            {
+              "required": [
+                "repositoryIds"
+              ],
+              "not": {
+                "required": [
+                  "all"
+                ],
+                "type": "object",
+                "properties": {
+                  "all": {}
+                }
+              },
+              "type": "object",
+              "properties": {
+                "repositoryIds": {}
+              }
+            },
+            {
+              "required": [
+                "all"
+              ],
+              "properties": {
+                "all": {
+                  "const": true
+                }
+              },
+              "not": {
+                "required": [
+                  "repositoryIds"
+                ],
+                "type": "object",
+                "properties": {
+                  "repositoryIds": {}
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "sync.connect"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/githubIdentity"
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            }
+          },
+          "required": [
+            "repository"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "sync.create"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            }
+          },
+          "required": [
+            "owner",
+            "name"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "sync.status"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "sync.upload"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "sync.download"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "plan.list"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "plan.show"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            }
+          },
+          "required": [
+            "planId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "plan.resolve"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            },
+            "resolutions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "conflictId": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/conflictId"
+                  },
+                  "choice": {
+                    "enum": [
+                      "skip",
+                      "keep-local",
+                      "use-remote",
+                      "bind-existing",
+                      "choose-placement"
+                    ]
+                  },
+                  "relativePath": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+                  },
+                  "parentId": {
+                    "anyOf": [
+                      {
+                        "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                  }
+                },
+                "required": [
+                  "conflictId",
+                  "choice"
+                ],
+                "allOf": [
+                  {
+                    "if": {
+                      "type": "object",
+                      "required": [
+                        "choice"
+                      ],
+                      "properties": {
+                        "choice": {
+                          "const": "choose-placement"
+                        }
+                      }
+                    },
+                    "then": {
+                      "type": "object",
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "name"
+                          ],
+                          "properties": {
+                            "name": {}
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "parentId"
+                          ],
+                          "properties": {
+                            "parentId": {}
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "relativePath"
+                          ],
+                          "properties": {
+                            "relativePath": {}
+                          }
+                        }
+                      ]
+                    },
+                    "else": {
+                      "type": "object",
+                      "not": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "required": [
+                              "name"
+                            ],
+                            "properties": {
+                              "name": {}
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "parentId"
+                            ],
+                            "properties": {
+                              "parentId": {}
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "relativePath"
+                            ],
+                            "properties": {
+                              "relativePath": {}
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "planId",
+            "resolutions"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "plan.apply"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            }
+          },
+          "required": [
+            "planId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "plan.cancel"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            }
+          },
+          "required": [
+            "planId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "operation.list"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "operation.show"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            }
+          },
+          "required": [
+            "operationId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "operation.cancel"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            }
+          },
+          "required": [
+            "operationId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "trash.list"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "trash.restore"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            },
+            "entityId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+            },
+            "destination": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+            }
+          },
+          "required": [
+            "operationId",
+            "entityId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "auth.status"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "auth.login"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "doctor"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "schema"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "version"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "type": "object",
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "storage.status"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "storage.backups"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "storage.restore"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "backupId": {
+              "type": "string",
+              "pattern": "^snapshot-[0-9a-f]{64}\\.json$"
+            },
+            "expectedCurrentDigest": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "backupId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "dry-run"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "category.edit"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "categoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+            },
+            "name": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "categoryId",
+            "name",
+            "parentId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.add"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "relativePath": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+            },
+            "directoryName": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+            },
+            "categoryId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "relativePath",
+            "categoryId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.rename"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "directoryName": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+            }
+          },
+          "required": [
+            "repositoryId",
+            "directoryName"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.move"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "categoryId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "repositoryId",
+            "categoryId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.edit"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "directoryName": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+            },
+            "categoryId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "repositoryId",
+            "directoryName",
+            "categoryId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "operation.resume"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            }
+          },
+          "required": [
+            "operationId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "auth.select"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+            }
+          },
+          "required": [
+            "account"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "github.list"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+            }
+          },
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "github.create"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,100}$"
+            }
+          },
+          "required": [
+            "owner",
+            "name"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "operation.retry"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            },
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "operationId",
+            "repositoryIds"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.attach"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "root": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/absolutePath"
+            }
+          },
+          "required": [
+            "root"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.reconcile"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "category.place"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "categoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+            }
+          },
+          "required": [
+            "categoryId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.place"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            }
+          },
+          "required": [
+            "repositoryId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "orphan.remove"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "entityId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+            },
+            "removalPolicy": {
+              "enum": [
+                "keep-files",
+                "quarantine"
+              ]
+            },
+            "acknowledgeRisk": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "entityId",
+            "removalPolicy"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "update.status"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    }
+  ]
+}

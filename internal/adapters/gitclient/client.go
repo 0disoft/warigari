@@ -1,0 +1,228 @@
+// Package gitclient runs bounded system Git and GitHub CLI processes without shell interpolation.
+package gitclient
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"warigari/internal/domain"
+)
+
+type RunFunc func(context.Context, string, string, ...string) ([]byte, error)
+type Client struct{ Run RunFunc }
+
+func New() *Client { return &Client{Run: Execute} }
+
+type buffer struct {
+	sync.Mutex
+	data     []byte
+	exceeded bool
+}
+
+func (b *buffer) Write(p []byte) (int, error) {
+	b.Lock()
+	defer b.Unlock()
+	n := len(p)
+	left := 1024*1024 - len(b.data)
+	if len(p) > left {
+		b.exceeded = true
+		p = p[:left]
+	}
+	b.data = append(b.data, p...)
+	return n, nil
+}
+func Execute(ctx context.Context, tool, directory string, args ...string) ([]byte, error) {
+	executable, err := exec.LookPath(tool)
+	if err != nil {
+		return nil, domain.Fail("DEPENDENCY_MISSING", "Install the required Git, SSH, or GitHub CLI executable.")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd.Dir = directory
+	for _, entry := range os.Environ() {
+		key := strings.ToUpper(strings.SplitN(entry, "=", 2)[0])
+		if strings.HasPrefix(key, "GIT_") || key == "GH_DEBUG" || key == "GH_HOST" || key == "LC_ALL" || key == "SSH_ASKPASS" {
+			continue
+		}
+		cmd.Env = append(cmd.Env, entry)
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GCM_INTERACTIVE=never", "GH_PROMPT_DISABLED=1", "GH_HOST=github.com", "LC_ALL=C", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+	out, diagnostic := &buffer{}, &buffer{}
+	cmd.Stdout = out
+	cmd.Stderr = diagnostic
+	cmd.Stdin = nil
+	cmd.WaitDelay = 500 * time.Millisecond
+	configure(cmd)
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return nil, domain.Fail("CANCELLED", "The subprocess was cancelled or reached its two-minute limit. Its outcome may need inspection.")
+	}
+	if out.exceeded || diagnostic.exceeded {
+		return nil, domain.Fail("GIT_FAILED", "Subprocess output exceeded the bounded limit; raw output was discarded.")
+	}
+	if err != nil {
+		message := strings.ToLower(string(diagnostic.data) + "\n" + string(out.data))
+		code := "GIT_FAILED"
+		if strings.Contains(message, "authentication") || strings.Contains(message, "publickey") || strings.Contains(message, "could not read username") || strings.Contains(message, "gh auth login") || strings.Contains(message, "bad credentials") {
+			code = "AUTH_REQUIRED"
+		} else if strings.Contains(message, "could not resolve") || strings.Contains(message, "unable to access") || strings.Contains(message, "connection timed out") {
+			code = "NETWORK_FAILED"
+		} else if strings.Contains(message, "non-fast-forward") || strings.Contains(message, "fetch first") {
+			code = "GIT_DIVERGED"
+		} else if tool == "gh" {
+			code = "ACCESS_DENIED"
+		}
+		return nil, domain.Fail(code, "The external command failed. Inspect Git/GitHub authentication and repository access; raw subprocess output was withheld.")
+	}
+	return bytes.TrimSpace(out.data), nil
+}
+func (c *Client) Git(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	prefix := []string{"-c", "pull.rebase=false", "-c", "pull.ff=only", "-c", "pull.autostash=false", "-c", "merge.autostash=false", "-c", "rebase.autostash=false", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no"}
+	return c.Run(ctx, "git", directory, append(prefix, args...)...)
+}
+
+type Status struct {
+	APIVersion   int                `json:"apiVersion"`
+	RepositoryID string             `json:"repositoryId"`
+	Branch       *string            `json:"branch"`
+	Upstream     *string            `json:"upstream"`
+	State        string             `json:"state"`
+	Incoming     *int               `json:"incoming"`
+	Outgoing     *int               `json:"outgoing"`
+	FetchedAt    *string            `json:"fetchedAt"`
+	Error        *domain.Diagnostic `json:"error"`
+	Dirty        bool               `json:"dirty"`
+	Head         string             `json:"head"`
+	ObservedAt   string             `json:"observedAt"`
+	Remote       string             `json:"remote"`
+	MergeRef     string             `json:"mergeRef"`
+}
+
+func Unknown(id string, err error) Status {
+	var f *domain.Fault
+	code, message := "GIT_FAILED", "Repository state could not be inspected."
+	if errors.As(err, &f) {
+		code, message = f.Code, f.Message
+	}
+	return Status{APIVersion: 1, RepositoryID: id, State: "unavailable", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), Error: &domain.Diagnostic{Code: code, Message: message}}
+}
+func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *string) (Status, error) {
+	st := Status{APIVersion: 1, RepositoryID: id, State: "stale", FetchedAt: fetchedAt, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	head, e := c.Git(ctx, directory, "rev-parse", "--verify", "HEAD")
+	if e != nil {
+		return Unknown(id, e), e
+	}
+	st.Head = string(head)
+	dirty, e := c.Git(ctx, directory, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none")
+	if e != nil {
+		return Unknown(id, e), e
+	}
+	st.Dirty = len(dirty) > 0
+	branch, e := c.Git(ctx, directory, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if e != nil {
+		e = domain.Fail("GIT_DETACHED_HEAD", "HEAD is detached; select a branch outside Warigari.")
+		st.Error = &domain.Diagnostic{Code: "GIT_DETACHED_HEAD", Message: e.Error()}
+		st.State = "unavailable"
+		return st, e
+	}
+	value := string(branch)
+	st.Branch = &value
+	upstream, e := c.Git(ctx, directory, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+	if e != nil {
+		e = domain.Fail("GIT_UPSTREAM_MISSING", "This branch has no available configured upstream.")
+		st.Error = &domain.Diagnostic{Code: "GIT_UPSTREAM_MISSING", Message: e.Error()}
+		st.State = "unavailable"
+		return st, e
+	}
+	upstreamValue := string(upstream)
+	st.Upstream = &upstreamValue
+	counts, e := c.Git(ctx, directory, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+	if e != nil {
+		return Unknown(id, e), e
+	}
+	fields := strings.Fields(string(counts))
+	if len(fields) != 2 {
+		return Unknown(id, io.ErrUnexpectedEOF), io.ErrUnexpectedEOF
+	}
+	out, e := strconv.Atoi(fields[0])
+	if e != nil {
+		return Unknown(id, e), e
+	}
+	in, e := strconv.Atoi(fields[1])
+	if e != nil {
+		return Unknown(id, e), e
+	}
+	st.Incoming = &in
+	st.Outgoing = &out
+	remote, e := c.Git(ctx, directory, "config", "--get", "branch."+*st.Branch+".remote")
+	if e != nil {
+		return st, e
+	}
+	st.Remote = string(remote)
+	if !regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`).MatchString(st.Remote) {
+		return Unknown(id, domain.Fail("GIT_UPSTREAM_MISSING", "The upstream must reference a named remote, not an arbitrary URL.")), domain.Fail("GIT_UPSTREAM_MISSING", "A named remote is required.")
+	}
+	merge, e := c.Git(ctx, directory, "config", "--get", "branch."+*st.Branch+".merge")
+	if e != nil {
+		return st, e
+	}
+	st.MergeRef = string(merge)
+	if fetchedAt != nil {
+		when, e := time.Parse(time.RFC3339Nano, *fetchedAt)
+		if e == nil && time.Since(when) < 5*time.Minute {
+			st.State = "fresh"
+		}
+	}
+	return st, nil
+}
+func (c *Client) Work(ctx context.Context, directory, verb string, before Status) (Status, error) {
+	if before.Branch == nil {
+		return before, domain.Fail("GIT_DETACHED_HEAD", "A branch is required for this operation.")
+	}
+	if before.Upstream == nil || before.Remote == "" || before.Remote == "." || !strings.HasPrefix(before.MergeRef, "refs/heads/") {
+		return before, domain.Fail("GIT_UPSTREAM_MISSING", "An ordinary configured remote branch is required.")
+	}
+	if verb == "pull" && before.Dirty {
+		return before, domain.Fail("GIT_DIRTY", "Pull requires a clean worktree, including untracked files.")
+	}
+	if _, err := c.Git(ctx, directory, "fetch", "--no-recurse-submodules", "--no-tags", "--", before.Remote); err != nil {
+		return before, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	current, err := c.Status(ctx, directory, before.RepositoryID, &now)
+	if err != nil {
+		return current, err
+	}
+	if current.Head != before.Head || current.Branch == nil || *current.Branch != *before.Branch || current.Upstream == nil || *current.Upstream != *before.Upstream || current.Remote != before.Remote || current.MergeRef != before.MergeRef {
+		return current, domain.Fail("PLAN_STALE", "HEAD or upstream changed while fetching. Review a new plan.")
+	}
+	if verb == "fetch" {
+		return current, nil
+	}
+	if current.Incoming != nil && current.Outgoing != nil && *current.Incoming > 0 && *current.Outgoing > 0 {
+		return current, domain.Fail("GIT_DIVERGED", "The branch has diverged from its upstream.")
+	}
+	if verb == "pull" {
+		if current.Dirty {
+			return current, domain.Fail("GIT_DIRTY", "Worktree changes appeared during fetch.")
+		}
+		_, err = c.Git(ctx, directory, "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules", "--", current.Remote, current.MergeRef)
+	} else if verb == "push" {
+		_, err = c.Git(ctx, directory, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", current.Remote, current.Head+":"+current.MergeRef)
+	} else {
+		err = domain.Fail("INVALID_ARGUMENT", "Unsupported Git operation.")
+	}
+	if err != nil {
+		return current, err
+	}
+	return c.Status(ctx, directory, before.RepositoryID, &now)
+}

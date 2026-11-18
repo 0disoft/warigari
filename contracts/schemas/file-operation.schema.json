@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:file-operation:1",
+  "title": "Warigari file-operation journal v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.file-operation"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "operation": {
+      "$ref": "urn:warigari:schema:operation:1"
+    },
+    "plan": {
+      "$ref": "urn:warigari:schema:workspace-plan:1"
+    },
+    "base": {
+      "$ref": "urn:warigari:schema:snapshot:1"
+    },
+    "requestId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+    },
+    "requestDigest": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "mkdir",
+              "stage",
+              "move",
+              "quarantine",
+              "restore"
+            ]
+          },
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "done": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "entityId",
+          "from",
+          "to",
+          "identity",
+          "evidence",
+          "done"
+        ]
+      }
+    },
+    "pendingStep": {
+      "type": "integer",
+      "minimum": -1
+    },
+    "acceptedSnapshotDigests": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+      }
+    },
+    "published": {
+      "type": "boolean"
+    },
+    "parents": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "operation",
+    "plan",
+    "base",
+    "requestId",
+    "requestDigest",
+    "steps",
+    "pendingStep",
+    "acceptedSnapshotDigests",
+    "published",
+    "parents"
+  ]
+}

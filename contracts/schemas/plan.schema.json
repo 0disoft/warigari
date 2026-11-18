@@ -1,0 +1,673 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:plan:1",
+  "title": "Warigari plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.plan"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+    },
+    "deviceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/deviceId"
+    },
+    "workspaceId": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "createdAt": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+    },
+    "state": {
+      "enum": [
+        "ready",
+        "blocked",
+        "applied",
+        "partially-applied",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "catalogRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "localStateRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "targetCatalogRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "removal": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "policy": {
+              "enum": [
+                "keep-files",
+                "quarantine"
+              ]
+            },
+            "acknowledgeRisk": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "policy",
+            "acknowledgeRisk"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "catalog-write"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "targetRevision": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "targetRevision"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "mkdir"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              "path": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId",
+              "path"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "move"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+              },
+              "from": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+              },
+              "to": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId",
+              "from",
+              "to"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "bind"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+              },
+              "path": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId",
+              "path"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "unbind"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "quarantine"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+              },
+              "path": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId",
+              "path"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "clone"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "to": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId",
+              "to"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "git-fetch"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "git-pull"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "git-push"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "sync-upload"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "expectedRemoteRevision": {
+                "anyOf": [
+                  {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/gitRevision"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "expectedRemoteRevision"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "sync-download"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "expectedRemoteRevision": {
+                "anyOf": [
+                  {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/gitRevision"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "expectedRemoteRevision"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "restore"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "entityId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+              },
+              "receiptOperationId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+              },
+              "to": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "entityId",
+              "receiptOperationId",
+              "to"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+              },
+              "kind": {
+                "const": "local-state-write"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+                },
+                "uniqueItems": true
+              },
+              "targetStateRevision": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "dependsOn",
+              "targetStateRevision"
+            ]
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "preconditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "actionId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
+          },
+          "kind": {
+            "enum": [
+              "source-identity",
+              "destination-absent",
+              "binding-revision",
+              "git-head",
+              "remote-head"
+            ]
+          },
+          "evidence": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          }
+        },
+        "required": [
+          "actionId",
+          "kind",
+          "evidence"
+        ]
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/conflictId"
+          },
+          "code": {
+            "enum": [
+              "PATH_CONFLICT",
+              "NAME_CONFLICT",
+              "CATALOG_CONFLICT",
+              "DELETE_MODIFY_CONFLICT",
+              "BINDING_AMBIGUOUS",
+              "PATH_INVALID",
+              "RESOURCE_NOT_FOUND",
+              "GIT_STRUCTURE_UNSUPPORTED",
+              "PRECONDITION_FAILED"
+            ]
+          },
+          "entityIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "skip",
+                "keep-local",
+                "use-remote",
+                "bind-existing",
+                "choose-placement"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "entityIds",
+          "message",
+          "choices"
+        ]
+      }
+    },
+    "targetLocalStateRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "id",
+    "deviceId",
+    "workspaceId",
+    "createdAt",
+    "state",
+    "catalogRevision",
+    "localStateRevision",
+    "targetCatalogRevision",
+    "removal",
+    "actions",
+    "preconditions",
+    "conflicts",
+    "targetLocalStateRevision"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "ready"
+          }
+        },
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "conflicts": {
+            "maxItems": 0,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "blocked"
+          }
+        },
+        "type": "object"
+      },
+      "then": {
+        "properties": {
+          "conflicts": {
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    }
+  ]
+}
