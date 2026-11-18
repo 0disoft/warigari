@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	syncatomic "sync/atomic"
 	"testing"
@@ -15,6 +16,9 @@ import (
 
 func gitFixture(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		args = append([]string{"-c", "core.longpaths=true"}, args...)
+	}
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	for _, e := range os.Environ() {
@@ -217,6 +221,9 @@ func TestCloneUsesStagingNoClobberAndStableIdentity(t *testing.T) {
 	}
 	b, e := s.GitApply(ctx, p, domain.ID("req"), domain.Hash("clone"))
 	if e != nil || b.State != "succeeded" {
+		if len(b.Items) == 1 {
+			t.Fatalf("clone: %s, error %v, item error %+v", b.State, e, b.Items[0].Error)
+		}
 		t.Fatal("clone", e, b.State, b.Items)
 	}
 	if content, e := os.ReadFile(filepath.Join(root, "cloned", "file")); e != nil || string(content) != "preserve" {

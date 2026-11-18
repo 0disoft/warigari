@@ -4,12 +4,13 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Status: phase 10 implemented and verified locally.**
+**Status: phase 10 implemented. Native package installation and upgrade verified.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
-Local release artifacts include six direct archives and seven package tarballs.
-Public publishing and native hosted Windows, macOS, and ARM checks remain pending.
+Hosted runners verified npm, pnpm, and Bun on Linux, Windows, and macOS on x64
+and ARM64. Local release artifacts include six direct archives and seven package
+tarballs. Public publishing remains pending.
 
 ## Product
 
@@ -216,8 +217,8 @@ bun run test:packages
 
 The checks cover contracts, types, Go services/security, native JSON output,
 launcher selection, and browser behavior. They use disposable folders and do not access GitHub or the user's project
-folders. Filesystem mutation tests relocate only temporary fixtures. See the phase records for
-actual local evidence versus hosted platform checks that remain pending. The
+folders. Filesystem mutation tests relocate only temporary fixtures. See the
+[phase 10 record](docs/phase-10.md) for the native package matrix. The
 full browser journey builds a development-only Go fixture with local Git
 transports; it is excluded from distribution packages.
 

@@ -13,7 +13,7 @@
 | 7. Catalog synchronization and second-device restoration | Implemented and locally verified with isolated devices/local bare remotes; live integration and native hosted CI pending. See the [phase record](phase-7.md).                                  |
 | 8. Complete the local web UI                             | Implemented and locally verified, including two-device browser setup/scan/upload/restoration with local remotes. Live GitHub and native hosted CI pending. See the [phase record](phase-8.md). |
 | 9. Verify the full automation contract                   | Implemented and locally verified with external native processes, strict JSON requests, local Git batches, and two-device adapter fixtures. See the [phase record](phase-9.md).                 |
-| 10. Upgrades and first distribution                      | Implemented and locally verified with npm, pnpm, and Bun upgrades and six direct archives. Native hosted CI and public release remain pending. See the [phase record](phase-10.md).            |
+| 10. Upgrades and first distribution                      | Implemented. Native npm, pnpm, and Bun install and upgrade checks passed on all six targets. Public release remains pending. See the [phase record](phase-10.md). |
 
 Documented commands are not implemented features. Phase completion requires
 the exit evidence below. Local development does not authorize publication.

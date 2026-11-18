@@ -154,6 +154,7 @@ func TestExclusionsLimitsInvalidNamesAndCancellation(t *testing.T) {
 	directory(t, root, "node_modules/kept")
 	directory(t, root, "ignored/deep")
 	directory(t, root, "visible/skip")
+	directory(t, root, "also-visible")
 	text(t, root, ".warigariignore", "ignored/\n!ignored/deep/\nvisible/*\n")
 	report := scan(t, root, Options{IncludeDefaults: []string{"node_modules"}})
 	found := candidates(report)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,6 +88,10 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 }
 func (c *Client) Git(ctx context.Context, directory string, args ...string) ([]byte, error) {
 	prefix := []string{"-c", "pull.rebase=false", "-c", "pull.ff=only", "-c", "pull.autostash=false", "-c", "merge.autostash=false", "-c", "rebase.autostash=false", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no"}
+	if runtime.GOOS == "windows" {
+		// The reserved clone staging directory can exceed Git for Windows' default path limit.
+		prefix = append(prefix, "-c", "core.longpaths=true")
+	}
 	return c.Run(ctx, "git", directory, append(prefix, args...)...)
 }
 

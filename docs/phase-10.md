@@ -30,6 +30,12 @@ matches return an installation error with instructions. This design supports
 global installs. Project-local and temporary launcher contexts use the original
 manager workflow. Direct binaries use verified release archives.
 
+On Windows, installation discovery compares filesystem identities for paths
+that can refer to the same package through directory junctions or short names.
+Bun's executable shims are checked against their recorded targets. A pnpm
+upgrade uses the PowerShell shim because pnpm can replace its active `.cmd`
+wrapper during upgrade. Command Prompt invocations stop before replacement.
+
 Automated callers can add `--target VERSION` with the exact version returned by
 a prior check. The installer rechecks the candidate immediately before invoking
 the manager and passes the exact version. Lifecycle scripts are disabled.
@@ -85,10 +91,25 @@ the Go suite with race detection, and all nine Chromium scenarios. All six
 direct ZIPs and seven npm tarballs matched their integrity manifests. The Linux
 x64 executable was extracted from its ZIP and verified with its embedded UI.
 
+The [native package matrix](https://github.com/0disoft/warigari/actions/runs/44264707532)
+passed all 18 install and upgrade combinations on November 18, 2026. npm, pnpm,
+and Bun each installed `0.1.0-dev.0` and upgraded it to the fixture version
+`99.0.0-test.1`. Each run checked the native executable's architecture, both
+aliases, the matching embedded UI, and preservation of local metadata and project
+files. Windows pnpm checks covered the Command Prompt guard and successful
+PowerShell upgrade.
+
+| Native target | npm | pnpm | Bun |
+| --- | --- | --- | --- |
+| Linux x64 | Pass | Pass | Pass |
+| Linux ARM64 | Pass | Pass | Pass |
+| Windows x64 | Pass | Pass (PowerShell) | Pass |
+| Windows ARM64 | Pass | Pass (PowerShell) | Pass |
+| macOS Intel | Pass | Pass | Pass |
+| macOS Apple Silicon | Pass | Pass | Pass |
+
 The public registry returned 404 for `warigari` and all six
 `@warigari/cli-<os>-<cpu>` packages on 2026-11-18. The checks establish the
 observed HTTP responses. The publisher still needs to secure the names and
-scope and recheck them at release time. Native execution was verified on Linux
-amd64. The other artifacts were cross-built, with hosted native Windows, macOS,
-and ARM checks pending. No packages, GitHub release, or repository push were
-published.
+scope and recheck them at release time. Public package and release publication
+remain pending.
