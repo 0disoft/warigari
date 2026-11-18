@@ -91,7 +91,20 @@ export function run(args) {
     });
     return;
   }
-  const child = spawn(binary, args, { stdio: 'inherit', shell: false, env });
+  const startupFailure = () => report(
+    {
+      code: 'DEPENDENCY_MISSING',
+      message: 'The Warigari executable could not be started. Reinstall the matching platform package.'
+    },
+    args
+  );
+  let child;
+  try {
+    child = spawn(binary, args, { stdio: 'inherit', shell: false, env });
+  } catch {
+    startupFailure();
+    return;
+  }
   const forward = (signal) => {
     if (child.exitCode === null && child.signalCode === null) child.kill(signal);
   };
@@ -102,14 +115,7 @@ export function run(args) {
   child.once('error', () => {
     process.removeListener('SIGINT', onInt);
     process.removeListener('SIGTERM', onTerm);
-    report(
-      {
-        code: 'DEPENDENCY_MISSING',
-        message:
-          'The Warigari executable could not be started. Reinstall the matching platform package.'
-      },
-      args
-    );
+    startupFailure();
   });
   child.once('exit', (code, signal) => {
     process.removeListener('SIGINT', onInt);

@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Native runner group
+        type: choice
+        default: all
+        options: [all, windows]
 
 permissions:
   contents: read
@@ -14,15 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          [
-            ubuntu-latest,
-            ubuntu-24.04-arm,
-            windows-latest,
-            windows-11-arm,
-            macos-15-intel,
-            macos-latest
-          ]
+        os: ${{ fromJSON(inputs.platforms == 'windows' && '["windows-latest", "windows-11-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-15-intel", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -225,27 +225,6 @@ async function verifyInstallation(manager, launcher) {
       ],
       { cwd: directory, env: { ...env, BUN_INSTALL: prefix } }
     );
-  }
-  if (process.platform === 'win32' && manager === 'pnpm') {
-    const listed = await runCommand(
-      'pnpm', ['list', 'warigari', '--global', '--json', '--depth=0'], { cwd: temporary, env }
-    );
-    const installed = JSON.parse(listed.stdout)[0]?.dependencies?.warigari?.path;
-    console.log('pnpm global listing path:', installed, installed && existsSync(installed));
-    if (existsSync(path.join(bin, 'wrgr.cmd'))) {
-      const targets = readFileSync(path.join(bin, 'wrgr.cmd'), 'utf8').split(/\r?\n/)
-        .filter((line) => line.includes('warigari.mjs'));
-      console.log('pnpm alias targets:', targets);
-      const target = targets[0]?.match(/"%~dp0\\([^"]+warigari\.mjs)"/)?.[1];
-      if (installed && target) {
-        const shimPackage = path.resolve(bin, path.dirname(target), '..');
-        const identity = (file) => {
-          const info = statSync(file, { bigint: true });
-          return [String(info.dev), String(info.ino)];
-        };
-        console.log('pnpm directory identities:', identity(installed), identity(shimPackage));
-      }
-    }
   }
   const aliases = {},
     structuredRequests = {};

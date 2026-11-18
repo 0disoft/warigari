@@ -11,7 +11,7 @@ export const binary = path.join(
 );
 
 export async function startRuntime(options = {}) {
-  const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'warigari-runtime-')));
+  const directory = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'warigari-runtime-')));
   const dataDirectory = path.join(directory, 'data');
   const workspaceRoot = path.join(directory, 'projects');
   mkdirSync(workspaceRoot);
