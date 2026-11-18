@@ -85,6 +85,29 @@ async function pnpmLocation(command, cwd, env) {
   return matches.length === 1 && path.isAbsolute(matches[0]) ? ordinaryPath(matches[0]) : null;
 }
 
+async function requirePowerShellForWindowsPnpm(cwd, env) {
+  if (process.platform !== 'win32') return;
+  const systemRoot = process.env.SystemRoot;
+  const instruction = 'Run wrgr upgrade --yes from PowerShell using the pnpm PowerShell shim, or update with pnpm manually.';
+  let parent;
+  try {
+    if (!systemRoot || !path.isAbsolute(systemRoot)) throw new Error('Windows system directory is unavailable');
+    parent = await runTool(
+      [path.join(systemRoot, 'System32', 'tasklist.exe')],
+      ['/FI', `PID eq ${process.ppid}`, '/FO', 'CSV', '/NH'],
+      cwd,
+      env
+    );
+  } catch {
+    throw fail('USER_SELECTION_REQUIRED', instruction);
+  }
+  // pnpm can replace a live .cmd file. cmd.exe then resumes reading at an
+  // offset in the new file and can return a false failure or execute a fragment.
+  if (!parent.startsWith('"') || /^"cmd\.exe",/i.test(parent)) {
+    throw fail('USER_SELECTION_REQUIRED', instruction);
+  }
+}
+
 function bunShimMatches(bin, launcher, alias) {
   const executable = path.join(bin, alias + (process.platform === 'win32' ? '.exe' : ''));
   const entry = path.join(launcher, 'bin/warigari.mjs');
@@ -292,6 +315,7 @@ export async function upgrade(binary, args, launcher, env) {
 
     temporary = mkdtempSync(path.join(os.tmpdir(), 'warigari-upgrade-'));
     const selected = await installation(launcher, temporary, env);
+    if (selected.name === 'pnpm') await requirePowerShellForWindowsPnpm(temporary, env);
     const helper = path.join(temporary, path.basename(binary));
     copyFileSync(binary, helper);
     lease = holdLease(helper, env);
@@ -371,6 +395,7 @@ export async function upgrade(binary, args, launcher, env) {
     const known = [
       'STATE_LOCKED',
       'PLAN_STALE',
+      'USER_SELECTION_REQUIRED',
       'INVALID_ARGUMENT',
       'SCHEMA_INVALID',
       'SCHEMA_UNSUPPORTED',
@@ -385,6 +410,7 @@ export async function upgrade(binary, args, launcher, env) {
     const mapping = {
       STATE_LOCKED: 3,
       PLAN_STALE: 3,
+      USER_SELECTION_REQUIRED: 3,
       INVALID_ARGUMENT: 2,
       SCHEMA_INVALID: 2,
       SCHEMA_UNSUPPORTED: 2,

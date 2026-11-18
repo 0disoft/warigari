@@ -61,6 +61,12 @@ returns instructions for using the original manager. Local project dependencies,
 temporary launchers such as npx, and direct binaries use their original
 installation workflow.
 
+On Windows, run a pnpm-managed upgrade from PowerShell through the installed
+`wrgr.ps1` or `warigari.ps1` shim. pnpm can rewrite an active `.cmd` shim during
+installation. Warigari blocks that invocation before replacement. If PowerShell
+scripts are restricted, use `pnpm add --global warigari@VERSION` from your
+original installation environment after checking the release version.
+
 For a direct binary, download and verify the new archive. Stop Warigari and
 replace the executable at its original location. Keep a copy of the prior
 executable and your metadata backup until you have opened the updated UI.

@@ -382,6 +382,10 @@ to require the latest version observed previously. The direct executable returns
 manual replacement instructions for upgrade execution. The installed UI can
 notify and check, and delegates installation to the terminal.
 
+On Windows, a pnpm upgrade launched by `cmd.exe` returns
+`USER_SELECTION_REQUIRED` before changing the installation. Use the pnpm
+PowerShell shim for the upgrade.
+
 Execution is guarded by the installation/profile leases and current store
 validation. A successful upgrade returns the verified installed version, prior
 version, selected manager, and backup ID. Invalid compatibility evidence, stale

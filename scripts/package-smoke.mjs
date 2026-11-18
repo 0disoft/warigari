@@ -70,9 +70,15 @@ const server = createServer((request, response) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 registry = 'http://127.0.0.1:' + server.address().port;
 
-function aliasCommand(directory, alias, args) {
+function aliasCommand(directory, alias, args, powerShell) {
   let executable = path.join(directory, alias);
   if (process.platform !== 'win32') return [executable, args];
+  if (powerShell) {
+    return [
+      path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', executable + '.ps1', ...args]
+    ];
+  }
   if (existsSync(executable + '.exe')) return [executable + '.exe', args];
   executable += '.cmd';
   // These arguments and paths are supplied only by this isolated smoke fixture.
@@ -83,8 +89,8 @@ function aliasCommand(directory, alias, args) {
   return [process.env.ComSpec, ['/d', '/s', '/c', '"' + quoted + '"'], true];
 }
 
-async function invoke(directory, alias, flags, env, input) {
-  const [executable, args, windowsVerbatimArguments = false] = aliasCommand(directory, alias, flags);
+async function invoke(directory, alias, flags, env, input, powerShell = false) {
+  const [executable, args, windowsVerbatimArguments = false] = aliasCommand(directory, alias, flags, powerShell);
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
       cwd: temporary,
@@ -320,7 +326,15 @@ async function verifyInstallation(manager, launcher) {
     (await run(['upgrade', '--yes', '--target', '1.0.0'])).data.errors[0].code,
     'PLAN_STALE'
   );
-  const updated = await run(['upgrade', '--yes', '--target', fixtureVersion]);
+  const upgradeArgs = ['upgrade', '--yes', '--target', fixtureVersion, '--json', '--non-interactive'];
+  const powerShell = process.platform === 'win32' && manager === 'pnpm';
+  if (powerShell) {
+    const blocked = await invoke(bin, 'wrgr', upgradeArgs, env);
+    assert.equal(blocked.code, 3, JSON.stringify(blocked.data));
+    assert.equal(blocked.data.errors[0].code, 'USER_SELECTION_REQUIRED');
+    assert.equal(await aliasVersion(bin, 'wrgr', index.version), index.version);
+  }
+  const updated = await invoke(bin, 'wrgr', upgradeArgs, env, undefined, powerShell);
   assert.equal(updated.code, 0, JSON.stringify(updated.data));
   assert.equal(updated.data.data.state, 'upgraded', JSON.stringify(updated.data));
   assert.equal(updated.data.data.manager, manager);
