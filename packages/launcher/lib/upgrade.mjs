@@ -10,12 +10,23 @@ const exec = promisify(execFile);
 const publicRegistry = 'https://registry.npmjs.org';
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const parse = (file) => JSON.parse(readFileSync(file, 'utf8'));
+function ordinaryPath(file) {
+  if (process.platform !== 'win32') return file;
+  // Package managers can return the extended-length spelling of the same
+  // drive or UNC path that Node used to start the launcher.
+  const prefix = '\\\\?\\';
+  if (!file.startsWith(prefix)) return file;
+  const target = file.slice(prefix.length);
+  if (target.slice(0, 4).toUpperCase() === 'UNC\\') return '\\\\' + target.slice(4);
+  return /^[A-Za-z]:\\/.test(target) ? target : file;
+}
+
 const canonical = (file) => {
   try {
-    return realpathSync.native(file);
+    return ordinaryPath(realpathSync.native(file));
   } catch {
     try {
-      return realpathSync(file);
+      return ordinaryPath(realpathSync(file));
     } catch {
       return null;
     }
@@ -24,7 +35,7 @@ const canonical = (file) => {
 const eq = (a, b) =>
   a !== null &&
   b !== null &&
-  (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  (process.platform === 'win32' ? ordinaryPath(a).toLowerCase() === ordinaryPath(b).toLowerCase() : a === b);
 const ambiguous = () =>
   fail(
     'INSTALLATION_AMBIGUOUS',
@@ -71,7 +82,7 @@ async function pnpmLocation(command, cwd, env) {
     await runTool(command, ['list', '--global', '--json', '--depth=0'], cwd, env)
   );
   const matches = entries.map((row) => row.dependencies?.warigari?.path).filter(Boolean);
-  return matches.length === 1 && path.isAbsolute(matches[0]) ? matches[0] : null;
+  return matches.length === 1 && path.isAbsolute(matches[0]) ? ordinaryPath(matches[0]) : null;
 }
 
 function bunShimMatches(bin, launcher, alias) {
