@@ -442,23 +442,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				destination = targetPaths[selected]
 			}
 			if actionKind != "bind" && path.Dir(destination) != "." {
-				parentPath := path.Dir(destination)
-				found := false
-				for _, category := range tw.Categories {
-					if targetPaths[category.ID] != parentPath {
-						continue
-					}
-					found = true
-					b := binding(local, category.ID)
-					actual, e := fileops.ID(fsRoot, parentPath)
-					observed, observeErr := discovery.Observe(ctx, fsRoot, parentPath)
-					if b == nil || b.Orphaned || b.ActualPath != parentPath || b.DirectoryIdentity == nil || e != nil || *b.DirectoryIdentity != domain.Digest([]byte(actual)) || observeErr != nil || observed.Kind != "category" {
-						conflict = domain.Fail("BINDING_AMBIGUOUS", "The destination parent needs its verified desired category binding.")
-					}
-				}
-				if !found {
-					conflict = domain.Fail("RESOURCE_NOT_FOUND", "The destination parent is not a registered category.")
-				}
+				conflict = verifyPlacementParent(ctx, fsRoot, tw, local, path.Dir(destination), targetPaths)
 			}
 			if actionKind != "bind" && source == "" && actionKind != "mkdir" {
 				b := binding(tl, selected)
@@ -485,55 +469,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				}
 			}
 			if conflict == nil {
-				if actionKind == "mkdir" {
-					if e := s.destination(fsRoot, &draft, destination, ""); e != nil {
-						conflict = e
-					} else if draft.Adopt {
-						observed, e := discovery.Observe(ctx, fsRoot, destination)
-						if e != nil || observed.Kind != "category" {
-							conflict = domain.Fail("BINDING_AMBIGUOUS", "Only an existing ordinary directory can be explicitly adopted as a category.")
-						} else {
-							observation, e := fileops.Inspect(ctx, fsRoot, destination)
-							if e != nil {
-								conflict = e
-							} else {
-								draft.Checks = append(draft.Checks, FileCheck{destination, observation.Identity, observation.Evidence})
-							}
-						}
-					} else {
-						draft.Steps = append(draft.Steps, FileStep{Kind: "mkdir", EntityID: selected, To: destination})
-					}
-					tl.Bindings = append(tl.Bindings, domain.Binding{EntityID: selected, Kind: "category", ActualPath: destination})
-				} else if actionKind == "bind" {
-					observation, e := fileops.Inspect(ctx, fsRoot, source)
-					if e != nil {
-						conflict = e
-					} else {
-						draft.Checks = append(draft.Checks, FileCheck{source, observation.Identity, observation.Evidence})
-						conflict = s.parentGuard(fsRoot, &draft, path.Dir(source))
-					}
-				} else {
-					step, e := s.observeMove(ctx, fsRoot, &draft, selected, source, destination, actionKind, true)
-					if e != nil {
-						conflict = e
-					} else if source != destination {
-						if domain.Fold(source) == domain.Fold(destination) {
-							stage := ".warigari/staging/" + draft.OperationID + "/" + selected
-							first := step
-							first.Kind = "stage"
-							first.To = stage
-							draft.Steps = append(draft.Steps, first)
-							step.From = stage
-						}
-						draft.Steps = append(draft.Steps, step)
-					}
-					for i := range tl.Bindings {
-						b := &tl.Bindings[i]
-						if under(b.ActualPath, source) {
-							b.ActualPath = destination + strings.TrimPrefix(b.ActualPath, source)
-						}
-					}
-				}
+				conflict = s.preparePlacementSteps(ctx, fsRoot, &draft, tl, actionKind, source, destination)
 			}
 		}
 	}
