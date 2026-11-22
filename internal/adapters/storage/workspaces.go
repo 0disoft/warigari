@@ -195,6 +195,13 @@ func (s *Store) plans(root *os.Root) ([]WorkspacePlan, error) {
 		if err := s.Validator.CheckTyped("plan", plan.Plan, nil); err != nil {
 			return nil, err
 		}
+		if plan.Command == "trash.restore" && plan.File != nil && (plan.Plan.State == "blocked" || plan.Plan.State == "cancelled") {
+			// Older restore resolutions copied these fields without using them.
+			// Keep the non-executable plan available for resolution or cancellation.
+			delete(plan.Arguments, "relativePath")
+			delete(plan.Arguments, "name")
+			delete(plan.Arguments, "parentId")
+		}
 		request := map[string]any{"apiVersion": 1, "requestId": plan.RequestID, "command": plan.Command, "mode": "plan", "arguments": plan.Arguments}
 		if plan.Command != "workspace.create" {
 			request["workspaceId"] = plan.Plan.WorkspaceID

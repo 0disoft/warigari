@@ -134,6 +134,14 @@ func (s *Store) Resolve(ctx context.Context, planID, requestID, digest string, r
 				}
 				seed.Adopt = true
 			case "choose-placement":
+				if command == "trash.restore" {
+					destination := argString(resolution, "relativePath")
+					if destination == "" {
+						return domain.Fail("INVALID_ARGUMENT", "Choose a relative restore destination.")
+					}
+					args["destination"] = destination
+					break
+				}
 				if _, present := resolution["name"]; present {
 					if command == "repo.add" {
 						args["directoryName"] = resolution["name"]
