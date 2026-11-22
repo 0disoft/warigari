@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { requestSchema } from '../scripts/request-schema.mjs';
 import {
   root, readJSON, commands, errors, schemas, validateContract, catalogPaths,
   portableNameProblems, exitCode
@@ -123,6 +124,11 @@ test('command IDs, typed argument schemas, HTTP allowlist, and scopes stay align
     assert.equal((branch.required ?? []).includes('workspaceId'), command.scope === 'workspace', command.id);
   }
   for (const command of ['ui', 'upgrade', 'completion']) assert.equal(request.properties.command.enum.includes(command), false);
+});
+
+test('the published request schema matches the generated command contract', () => {
+  const checkedIn = schemas.find(schema => schema.$id === 'urn:warigari:schema:request:1');
+  assert.deepEqual(checkedIn, requestSchema(commands), 'Run node scripts/request-schema.mjs to regenerate the request schema.');
 });
 
 test('error codes and schema enum stay aligned and every code has a documented exit class', () => {

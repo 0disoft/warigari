@@ -43,6 +43,8 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 Use the [request schema](../../contracts/schemas/request.schema.json), explicit
 workspace where required, closed command IDs from `commands.json`, and the
 same [result envelope](../../contracts/schemas/result.schema.json) as CLI.
+After editing command modes, scope, or argument schemas in `contracts/commands.json`,
+run `node scripts/request-schema.mjs` to regenerate the published request schema.
 Arguments are JSON objects, never shell strings. Each command's adapter must
 validate its typed arguments before calling application services; command
 payload validation is expanded with implementation in later phases.
