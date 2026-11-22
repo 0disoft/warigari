@@ -33,6 +33,9 @@ type Store struct {
 
 	fileValidationMu sync.Mutex
 	fileValidated    map[string][32]byte
+
+	stateValidationMu sync.Mutex
+	validatedState    string
 }
 type Pending struct {
 	Format  string  `json:"format"`
@@ -220,6 +223,26 @@ func (s *Store) snapshot(data []byte) (domain.Snapshot, error) {
 	}
 	return snapshot, nil
 }
+
+// currentSnapshot reuses validation only for previously checked state.json bytes.
+func (s *Store) currentSnapshot(data []byte, digest string) (domain.Snapshot, error) {
+	s.stateValidationMu.Lock()
+	defer s.stateValidationMu.Unlock()
+	if s.validatedState != digest {
+		snapshot, err := s.snapshot(data)
+		if err == nil {
+			s.validatedState = digest
+		}
+		return snapshot, err
+	}
+	// Each caller receives independent slices and pointers to edit.
+	var snapshot domain.Snapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return domain.Snapshot{}, domain.Fail("SCHEMA_INVALID", "The state snapshot is malformed.")
+	}
+	return snapshot, nil
+}
+
 func asObject(value any) map[string]any { result, _ := value.(map[string]any); return result }
 
 func (s *Store) checkDocument(name string, data []byte) error {
@@ -300,7 +323,7 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 		return View{}, domain.Fail("IO_FAILED", "Recovery evidence is unreadable.")
 	}
 	if exists {
-		if _, err := s.snapshot(current); err != nil {
+		if _, err := s.currentSnapshot(current, domain.Digest(current)); err != nil {
 			return View{}, err
 		}
 	}
@@ -362,11 +385,11 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 		}
 		return View{}, nil
 	}
-	snapshot, err := s.snapshot(current)
+	digest := domain.Digest(current)
+	snapshot, err := s.currentSnapshot(current, digest)
 	if err != nil {
 		return View{}, err
 	}
-	digest := domain.Digest(current)
 	return View{true, snapshot, &digest}, nil
 }
 func list(root *os.Root, name string) ([]os.DirEntry, error) {
