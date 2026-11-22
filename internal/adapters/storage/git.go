@@ -1064,7 +1064,9 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 					if err != nil && st.RepositoryID == "" {
 						st = gitclient.Unknown(id, err)
 					}
-					if err == nil && previous != nil && previous.FetchedAt != nil {
+					if err == nil && previous != nil && previous.FetchedAt != nil &&
+						st.Remote == previous.Remote && st.MergeRef == previous.MergeRef &&
+						st.Upstream != nil && previous.Upstream != nil && *st.Upstream == *previous.Upstream {
 						st, err = s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(b.ActualPath)), id, previous.FetchedAt)
 					}
 					if err != nil && previous != nil && st.State == "unavailable" && st.Branch == nil {
