@@ -487,7 +487,8 @@ func (s *Store) SyncOperations(ctx context.Context, id, action string) ([]SyncOp
 	if e != nil {
 		return out, e
 	}
-	if action == "resume" {
+	// No match lets the dispatcher check the Git and filesystem journals.
+	if action == "resume" && len(out) != 0 {
 		if len(out) != 1 {
 			return nil, domain.Fail("RESOURCE_NOT_FOUND", "The sync operation was not found.")
 		}
