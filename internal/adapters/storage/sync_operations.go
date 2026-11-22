@@ -329,9 +329,9 @@ func (s *Store) runSync(ctx context.Context, op SyncOperation, resume bool) (Syn
 			return finish(e, op.Commit != "")
 		}
 	}
-	e = s.acceptSyncCatalog(work, op)
+	localIntent, e := s.acceptSyncCatalog(work, op)
 	if e != nil {
-		return finish(e, op.Commit != "")
+		return finish(e, localIntent || op.Commit != "")
 	}
 	return s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
 		v.State = "succeeded"
@@ -343,8 +343,9 @@ func (s *Store) runSync(ctx context.Context, op SyncOperation, resume bool) (Syn
 	})
 }
 
-func (s *Store) acceptSyncCatalog(ctx context.Context, op SyncOperation) error {
-	return s.locked(ctx, true, func(root *os.Root) error {
+func (s *Store) acceptSyncCatalog(ctx context.Context, op SyncOperation) (bool, error) {
+	var intentAttempted bool
+	err := s.locked(ctx, true, func(root *os.Root) error {
 		view, e := s.syncView(root, true)
 		if e != nil {
 			return e
@@ -390,8 +391,10 @@ func (s *Store) acceptSyncCatalog(ctx context.Context, op SyncOperation) error {
 		target.Refresh()
 		receipt := domain.Receipt{PlanID: op.Plan.ID, RequestID: op.RequestID, RequestDigest: op.Digest, Command: op.Plan.Command, CatalogRevision: target.CatalogRevision(), LocalRevision: target.Local.Revision, OperationID: op.ID}
 		target.Receipts = append(target.Receipts, receipt)
-		return s.commit(root, view, target)
+		intentAttempted, e = s.commitWithIntent(root, view, target)
+		return e
 	})
+	return intentAttempted, err
 }
 
 func (s *Store) acceptPlacements(target *domain.Snapshot, before domain.Catalog) {

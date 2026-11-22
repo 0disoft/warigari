@@ -413,55 +413,62 @@ func (s *Store) Seed(root *os.Root, persist bool) (string, error) {
 }
 
 func (s *Store) commit(root *os.Root, base View, target domain.Snapshot) error {
+	_, err := s.commitWithIntent(root, base, target)
+	return err
+}
+
+// commitWithIntent reports whether writing the recovery journal was attempted.
+// A write can replace the journal before a directory sync reports failure.
+func (s *Store) commitWithIntent(root *os.Root, base View, target domain.Snapshot) (bool, error) {
 	target.Refresh()
 	data, err := domain.Encode(target)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := s.snapshot(data); err != nil {
-		return err
+		return false, err
 	}
 	if base.Initialized {
 		old, err := read(root, "state.json")
 		if err != nil || domain.Digest(old) != *base.Digest {
-			return domain.Fail("PLAN_STALE", "Current state changed before publication.")
+			return false, domain.Fail("PLAN_STALE", "Current state changed before publication.")
 		}
 		if err = s.backup(root, old); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err = s.backup(root, data); err != nil {
-		return err
+		return false, err
 	}
 	if s.Fault != nil {
 		if err = s.Fault("before-intent"); err != nil {
-			return err
+			return false, err
 		}
 	}
 	journal, _ := domain.Encode(Pending{"warigari.pending-write", 1, base.Digest, domain.Digest(data)})
 	if err = atomic(root, "pending.json", journal); err != nil {
-		return err
+		return true, err
 	}
 	if s.Fault != nil {
 		if err = s.Fault("after-intent"); err != nil {
-			return err
+			return true, err
 		}
 	}
 	if err = atomic(root, "state.json", data); err != nil {
-		return err
+		return true, err
 	}
 	if s.Fault != nil {
 		if err = s.Fault("after-publish"); err != nil {
-			return err
+			return true, err
 		}
 	}
 	if err = atomic(root, "initialized", []byte("warigari.snapshot.v1\n")); err != nil {
-		return err
+		return true, err
 	}
 	if err = root.Remove("pending.json"); err != nil {
-		return err
+		return true, err
 	}
-	return syncDirectory(root, ".")
+	return true, syncDirectory(root, ".")
 }
 
 var snapshotFile = regexp.MustCompile(`^snapshot-[a-f0-9]{64}\.json$`)
