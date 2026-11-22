@@ -8,6 +8,18 @@ import (
 	"warigari/internal/domain"
 )
 
+func hasRecordedPlacement(b *domain.Binding, desired string) bool {
+	return b != nil && b.ActualPath == desired && b.AppliedRevision != nil
+}
+
+func placementIdentityVerified(root *os.Root, b *domain.Binding) bool {
+	if root == nil || b == nil || b.DirectoryIdentity == nil {
+		return false
+	}
+	actual, err := fileops.ID(root, b.ActualPath)
+	return err == nil && *b.DirectoryIdentity == domain.Digest([]byte(actual))
+}
+
 func (s *Store) Catalog(ctx context.Context, workspaceID string) (map[string]any, error) {
 	view, err := s.Load(ctx)
 	if err != nil {
@@ -28,17 +40,13 @@ func (s *Store) Catalog(ctx context.Context, workspaceID string) (map[string]any
 	data := func(id string) map[string]any {
 		b := binding(local, id)
 		var actual *string
-		verified := false
+		verified := placementIdentityVerified(workspaceRoot, b)
 		unapplied := true
 		if b != nil {
 			value := b.ActualPath
 			actual = &value
-			if b.DirectoryIdentity != nil && rootErr == nil {
-				actual, e := fileops.ID(workspaceRoot, b.ActualPath)
-				verified = e == nil && *b.DirectoryIdentity == domain.Digest([]byte(actual))
-			}
-			unapplied = b.Orphaned || b.AppliedRevision == nil || local.TargetRevision == nil || *b.AppliedRevision != *local.TargetRevision || b.ActualPath != desired[id]
-			unapplied = unapplied || !verified
+			unapplied = !hasRecordedPlacement(b, desired[id]) || !verified ||
+				b.Orphaned || local.TargetRevision == nil || *b.AppliedRevision != *local.TargetRevision
 		}
 		return map[string]any{"id": id, "desiredPath": desired[id], "actualPath": actual, "identityVerified": verified, "unapplied": unapplied}
 	}

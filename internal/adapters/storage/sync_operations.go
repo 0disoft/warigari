@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"warigari/internal/adapters/fileops"
 	"warigari/internal/domain"
 )
 
@@ -521,11 +520,7 @@ func (s *Store) SyncStatus(ctx context.Context) (map[string]any, error) {
 		paths := domain.WorkspacePaths(w)
 		workspaceRoot, rootErr := os.OpenRoot(local.Root)
 		isPending := func(b *domain.Binding, p string) bool {
-			if b == nil || b.ActualPath != p || b.AppliedRevision == nil || b.DirectoryIdentity == nil || rootErr != nil {
-				return true
-			}
-			id, e := fileops.ID(workspaceRoot, b.ActualPath)
-			return e != nil || domain.Digest([]byte(id)) != *b.DirectoryIdentity
+			return !hasRecordedPlacement(b, p) || !placementIdentityVerified(workspaceRoot, b)
 		}
 		for _, c := range w.Categories {
 			b := binding(local, c.ID)
