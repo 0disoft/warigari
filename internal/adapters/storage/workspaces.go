@@ -440,7 +440,7 @@ func (s *Store) Apply(ctx context.Context, planID, requestID, digest string, wor
 	return receipt, err
 }
 
-func (s *Store) Cancel(ctx context.Context, planID string) error {
+func (s *Store) Cancel(ctx context.Context, planID string, workspaceIDs ...string) error {
 	return s.locked(ctx, true, func(root *os.Root) error {
 		view, err := s.load(root, true)
 		if err != nil {
@@ -465,6 +465,9 @@ func (s *Store) Cancel(ctx context.Context, planID string) error {
 		for _, plan := range plans {
 			if plan.Plan.ID != planID {
 				continue
+			}
+			if len(workspaceIDs) > 0 && workspaceIDs[0] != "" && workspaceIDs[0] != plan.Plan.WorkspaceID {
+				return domain.Fail("PLAN_BLOCKED", "The explicit workspace does not match this plan.")
 			}
 			plan.Plan.State = "cancelled"
 			data, _ := domain.Encode(plan)

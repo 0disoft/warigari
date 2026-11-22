@@ -84,6 +84,9 @@ func dispatchPlan(ctx context.Context, request Request, store *storage.Store, di
 		if request.Command == "plan.show" {
 			for _, plan := range plans {
 				if plan.Plan.ID == planID {
+					if request.WorkspaceID != "" && request.WorkspaceID != plan.Plan.WorkspaceID {
+						return Failure(request.RequestID, "PLAN_BLOCKED", "This plan belongs to another workspace.")
+					}
 					return Success(request.RequestID, planData(plan, true))
 				}
 			}
@@ -118,7 +121,7 @@ func dispatchPlan(ctx context.Context, request Request, store *storage.Store, di
 		if request.Mode != "execute" {
 			return Failure(request.RequestID, "INVALID_ARGUMENT", "Plan cancellation executes directly and is idempotent.")
 		}
-		if err := store.Cancel(ctx, planID); err != nil {
+		if err := store.Cancel(ctx, planID, request.WorkspaceID); err != nil {
 			return failResult(request.RequestID, err)
 		}
 		return Success(request.RequestID, map[string]any{"cancelled": true})
