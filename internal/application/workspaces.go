@@ -160,6 +160,7 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 				if local != nil {
 					root = local.Root
 					bindings = len(local.Bindings)
+					unapplied = len(w.Categories)+len(w.Repositories) > bindings
 					for _, b := range local.Bindings {
 						if b.Orphaned || b.AppliedRevision == nil || (local.TargetRevision != nil && *b.AppliedRevision != *local.TargetRevision) {
 							unapplied = true
