@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -69,6 +70,10 @@ func operationError(op FileOperation, err error) error {
 var operationFile = regexp.MustCompile(`^op_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$`)
 
 func (s *Store) operations(root *os.Root) ([]FileOperation, error) {
+	return s.fileOperations(root, false)
+}
+
+func (s *Store) fileOperations(root *os.Root, recoveryOnly bool) ([]FileOperation, error) {
 	result := []FileOperation{}
 	if root == nil {
 		return result, nil
@@ -80,84 +85,118 @@ func (s *Store) operations(root *os.Root) ([]FileOperation, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.fileValidationMu.Lock()
+	defer s.fileValidationMu.Unlock()
+	validated := make(map[string][32]byte)
 	for _, entry := range entries {
-		if !operationFile.MatchString(entry.Name()) {
+		name := entry.Name()
+		if !operationFile.MatchString(name) {
 			continue
 		}
-		raw, err := read(root, "operations/"+entry.Name())
+		raw, err := read(root, "operations/"+name)
 		if err != nil {
 			return nil, err
 		}
-		if err = s.checkDocument("file-operation", raw); err != nil {
+		digest := sha256.Sum256(raw)
+		previous, known := s.fileValidated[name]
+		unchanged := known && previous == digest
+		if unchanged && recoveryOnly {
+			// Only fully validated terminal records enter the cache.
+			validated[name] = digest
+			continue
+		}
+		op, err := s.decodeFileOperation(raw, name, unchanged)
+		if err != nil {
 			return nil, err
 		}
-		var op FileOperation
-		if json.Unmarshal(raw, &op) != nil {
-			return nil, domain.Fail("SCHEMA_INVALID", "Invalid file-operation journal.")
+		running := active(op)
+		if !running {
+			validated[name] = digest
 		}
-		if op.Operation.ID+".json" != entry.Name() || op.Plan.File == nil || op.Operation.ID != op.Plan.File.OperationID || op.Operation.PlanID != op.Plan.Plan.ID || op.Operation.WorkspaceID != op.Plan.Plan.WorkspaceID {
-			return nil, domain.Fail("SCHEMA_INVALID", "The operation does not match its immutable plan.")
+		if running || !recoveryOnly {
+			result = append(result, op)
 		}
-		if !fileCommand(op.Plan.Command) {
-			return nil, domain.Fail("SCHEMA_INVALID", "A filesystem journal requires a supported file command.")
-		}
-		if _, err = s.snapshotBytes(op.Base); err != nil {
-			return nil, err
-		}
-		if _, err = s.snapshotBytes(op.Plan.Draft); err != nil {
-			return nil, err
-		}
-		if err = s.Validator.CheckTyped("plan", op.Plan.Plan, nil); err != nil {
-			return nil, err
-		}
-		if op.Operation.DeviceID != op.Base.Local.DeviceID || op.Operation.DeviceID != op.Plan.Plan.DeviceID || op.Plan.RootEvidence != domain.Hash(op.Plan.File) || len(op.Steps) != len(op.Plan.File.Steps) {
-			return nil, domain.Fail("SCHEMA_INVALID", "The file journal's identities, draft, or action count changed.")
-		}
-		pendingFound := false
-		for i, step := range op.Steps {
-			original := op.Plan.File.Steps[i]
-			if step.Kind != original.Kind || step.EntityID != original.EntityID || step.To != original.To {
-				return nil, domain.Fail("SCHEMA_INVALID", "The executable action differs from its saved plan.")
-			}
-			if err = fileops.Relative(step.From, true); err != nil {
-				return nil, err
-			}
-			if err = fileops.Relative(step.To, true); err != nil {
-				return nil, err
-			}
-			if step.Kind == "mkdir" {
-				if step.From != ".warigari/staging/"+op.Operation.ID+"/"+step.EntityID || step.Identity == "" {
-					return nil, domain.Fail("SCHEMA_INVALID", "Invalid owned creation staging path.")
-				}
-			} else if step.From != original.From || step.Identity != original.Identity || step.Evidence != original.Evidence {
-				return nil, domain.Fail("SCHEMA_INVALID", "The executable source evidence changed.")
-			}
-			if !step.Done {
-				pendingFound = true
-			} else if pendingFound {
-				return nil, domain.Fail("SCHEMA_INVALID", "Completed file actions must form a prefix.")
-			}
-			if op.Pending == i && step.Done {
-				return nil, domain.Fail("SCHEMA_INVALID", "A completed action cannot be pending.")
-			}
-		}
-		if op.Pending >= len(op.Steps) {
-			return nil, domain.Fail("SCHEMA_INVALID", "Invalid pending action index.")
-		}
-		if op.Operation.State == "succeeded" && pendingFound {
-			return nil, domain.Fail("SCHEMA_INVALID", "A successful operation cannot hide incomplete file work.")
-		}
-		if op.Operation.State == "succeeded" {
-			for _, action := range op.Plan.Plan.Actions {
-				if actionState(op, action["id"].(string)) != "succeeded" {
-					return nil, domain.Fail("SCHEMA_INVALID", "A successful journal must account for every planned action.")
-				}
-			}
-		}
-		result = append(result, op)
 	}
+	s.fileValidated = validated
 	return result, nil
 }
+
+func (s *Store) decodeFileOperation(raw []byte, name string, validated bool) (FileOperation, error) {
+	var op FileOperation
+	if !validated {
+		if err := s.checkDocument("file-operation", raw); err != nil {
+			return op, err
+		}
+	}
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return op, domain.Fail("SCHEMA_INVALID", "Invalid file-operation journal.")
+	}
+	if validated {
+		return op, nil
+	}
+	var err error
+	if op.Operation.ID+".json" != name || op.Plan.File == nil || op.Operation.ID != op.Plan.File.OperationID || op.Operation.PlanID != op.Plan.Plan.ID || op.Operation.WorkspaceID != op.Plan.Plan.WorkspaceID {
+		return op, domain.Fail("SCHEMA_INVALID", "The operation does not match its immutable plan.")
+	}
+	if !fileCommand(op.Plan.Command) {
+		return op, domain.Fail("SCHEMA_INVALID", "A filesystem journal requires a supported file command.")
+	}
+	if _, err = s.snapshotBytes(op.Base); err != nil {
+		return op, err
+	}
+	if _, err = s.snapshotBytes(op.Plan.Draft); err != nil {
+		return op, err
+	}
+	if err = s.Validator.CheckTyped("plan", op.Plan.Plan, nil); err != nil {
+		return op, err
+	}
+	if op.Operation.DeviceID != op.Base.Local.DeviceID || op.Operation.DeviceID != op.Plan.Plan.DeviceID || op.Plan.RootEvidence != domain.Hash(op.Plan.File) || len(op.Steps) != len(op.Plan.File.Steps) {
+		return op, domain.Fail("SCHEMA_INVALID", "The file journal's identities, draft, or action count changed.")
+	}
+	pendingFound := false
+	for i, step := range op.Steps {
+		original := op.Plan.File.Steps[i]
+		if step.Kind != original.Kind || step.EntityID != original.EntityID || step.To != original.To {
+			return op, domain.Fail("SCHEMA_INVALID", "The executable action differs from its saved plan.")
+		}
+		if err = fileops.Relative(step.From, true); err != nil {
+			return op, err
+		}
+		if err = fileops.Relative(step.To, true); err != nil {
+			return op, err
+		}
+		if step.Kind == "mkdir" {
+			if step.From != ".warigari/staging/"+op.Operation.ID+"/"+step.EntityID || step.Identity == "" {
+				return op, domain.Fail("SCHEMA_INVALID", "Invalid owned creation staging path.")
+			}
+		} else if step.From != original.From || step.Identity != original.Identity || step.Evidence != original.Evidence {
+			return op, domain.Fail("SCHEMA_INVALID", "The executable source evidence changed.")
+		}
+		if !step.Done {
+			pendingFound = true
+		} else if pendingFound {
+			return op, domain.Fail("SCHEMA_INVALID", "Completed file actions must form a prefix.")
+		}
+		if op.Pending == i && step.Done {
+			return op, domain.Fail("SCHEMA_INVALID", "A completed action cannot be pending.")
+		}
+	}
+	if op.Pending >= len(op.Steps) {
+		return op, domain.Fail("SCHEMA_INVALID", "Invalid pending action index.")
+	}
+	if op.Operation.State == "succeeded" && pendingFound {
+		return op, domain.Fail("SCHEMA_INVALID", "A successful operation cannot hide incomplete file work.")
+	}
+	if op.Operation.State == "succeeded" {
+		for _, action := range op.Plan.Plan.Actions {
+			if actionState(op, action["id"].(string)) != "succeeded" {
+				return op, domain.Fail("SCHEMA_INVALID", "A successful journal must account for every planned action.")
+			}
+		}
+	}
+	return op, nil
+}
+
 func (s *Store) saveOperation(root *os.Root, op FileOperation) error {
 	raw, _ := domain.Encode(op)
 	if err := s.checkDocument("file-operation", raw); err != nil {
@@ -181,14 +220,12 @@ func (s *Store) guardOperations(root *os.Root) error {
 	return s.guardSync(root)
 }
 func (s *Store) guardFileOperations(root *os.Root) error {
-	ops, err := s.operations(root)
+	ops, err := s.fileOperations(root, true)
 	if err != nil {
 		return err
 	}
-	for _, op := range ops {
-		if active(op) {
-			return &OperationError{Fault: &domain.Fault{Code: "STATE_LOCKED", Message: "An interrupted file operation must be resumed or explicitly cancelled before another mutation."}, OperationID: op.Operation.ID}
-		}
+	if len(ops) > 0 {
+		return &OperationError{Fault: &domain.Fault{Code: "STATE_LOCKED", Message: "An interrupted file operation must be resumed or explicitly cancelled before another mutation."}, OperationID: ops[0].Operation.ID}
 	}
 	return nil
 }
@@ -468,7 +505,7 @@ func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (
 	return view, nil
 }
 func (s *Store) reconcileFiles(root *os.Root, view View) (View, error) {
-	ops, err := s.operations(root)
+	ops, err := s.fileOperations(root, true)
 	if err != nil {
 		return view, err
 	}

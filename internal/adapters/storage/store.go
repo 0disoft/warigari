@@ -30,6 +30,9 @@ type Store struct {
 
 	syncValidationMu sync.Mutex
 	syncValidated    map[string][32]byte
+
+	fileValidationMu sync.Mutex
+	fileValidated    map[string][32]byte
 }
 type Pending struct {
 	Format  string  `json:"format"`
