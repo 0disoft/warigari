@@ -211,19 +211,24 @@ async function installation(launcher, cwd, env) {
   return candidates[0];
 }
 
-function holdLease(binary, env) {
-  const child = spawn(binary, ['__upgrade-lease', '--json', '--non-interactive'], {
+export function holdLease([file, ...prefix], env, { startupMs = 15_000, shutdownMs = 2_000 } = {}) {
+  const child = spawn(file, [...prefix, '__upgrade-lease', '--json', '--non-interactive'], {
     env,
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true
   });
   child.stdin.on('error', () => {});
+  child.on('error', () => {});
   const exited = new Promise((resolve) => {
-    child.once('error', () => resolve(null));
-    child.once('close', resolve);
+    child.once('close', () => resolve(true));
   });
+  const reader = readline.createInterface({ input: child.stdout });
+  let startupTimer;
   const ready = new Promise((resolve, reject) => {
-    const reader = readline.createInterface({ input: child.stdout });
+    startupTimer = setTimeout(
+      () => reject(fail('IO_FAILED', 'The upgrade lease helper did not respond in time. Installation was not started.')),
+      startupMs
+    );
     reader.once('line', (line) => {
       try {
         const result = JSON.parse(line);
@@ -238,12 +243,33 @@ function holdLease(binary, env) {
       }
     });
     void exited.then(() => reject(fail('IO_FAILED', 'The upgrade lease could not be started.')));
+  }).finally(() => {
+    clearTimeout(startupTimer);
+    reader.close();
+    child.stdout.resume();
   });
+  async function waitForExit() {
+    let timer;
+    try {
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), shutdownMs);
+      });
+      return await Promise.race([exited, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   return {
     ready,
     async close() {
       child.stdin.end();
-      await exited;
+      if (await waitForExit()) return true;
+      child.kill('SIGKILL');
+      if (await waitForExit()) return true;
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.unref();
+      return false;
     }
   };
 }
@@ -318,7 +344,7 @@ export async function upgrade(binary, args, launcher, env) {
     if (selected.name === 'pnpm') await requirePowerShellForWindowsPnpm(temporary, env);
     const helper = path.join(temporary, path.basename(binary));
     copyFileSync(binary, helper);
-    lease = holdLease(helper, env);
+    lease = holdLease([helper], env);
     const { backupId } = await lease.ready;
     const verified = await runTool([helper], ['upgrade', '--check', '--json'], temporary, env);
     if (
@@ -436,8 +462,11 @@ export async function upgrade(binary, args, launcher, env) {
       mapping[code] ?? 5
     );
   } finally {
-    if (lease) await lease.close();
-    if (temporary)
+    const stopped = !lease || await lease.close();
+    if (!stopped) {
+      console.error('The upgrade lease helper has not exited. Its temporary files were preserved.');
+    }
+    if (temporary && stopped)
       rmSync(temporary, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
     for (const signal of signals) process.removeListener(signal, hold);
   }
