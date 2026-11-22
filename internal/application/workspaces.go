@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"sort"
-	"strings"
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/storage"
 	"warigari/internal/domain"
@@ -90,6 +88,12 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return failResult(request.RequestID, err)
 	}
 	digest := domain.Hash(map[string]any{"command": request.Command, "workspaceId": request.WorkspaceID, "mode": request.Mode, "arguments": request.Arguments})
+	switch request.Command {
+	case "plan.list", "plan.show", "plan.apply", "plan.cancel", "plan.resolve":
+		return dispatchPlan(ctx, request, store, digest)
+	case "operation.list", "operation.show", "operation.resume", "operation.cancel":
+		return dispatchOperation(ctx, request, store)
+	}
 	if result, handled := s.dispatchSync(ctx, request, store, digest); handled {
 		return result
 	}
@@ -110,36 +114,6 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 			return failResult(request.RequestID, err)
 		}
 		return Success(request.RequestID, map[string]any{"receipts": rows})
-	case "operation.list", "operation.show", "operation.resume", "operation.cancel":
-		action := strings.TrimPrefix(request.Command, "operation.")
-		data, err := store.Operate(ctx, getString("operationId"), action)
-		if err != nil {
-			return failResult(request.RequestID, err)
-		}
-		if request.Command == "operation.list" {
-			batches, e := store.GitOperations(ctx, "", "list")
-			if e != nil {
-				return failResult(request.RequestID, e)
-			}
-			data["gitOperations"] = batches
-			syncOps, e := store.SyncOperations(ctx, "", "list")
-			if e != nil {
-				return failResult(request.RequestID, e)
-			}
-			data["syncOperations"] = syncOps
-		}
-		return Success(request.RequestID, data)
-	case "plan.resolve":
-		raw, _ := json.Marshal(request.Arguments["resolutions"])
-		var resolutions []map[string]any
-		_ = json.Unmarshal(raw, &resolutions)
-		plan, err := store.Resolve(ctx, getString("planId"), request.RequestID, digest, resolutions, request.Mode != "dry-run", request.WorkspaceID)
-		if err != nil {
-			return failResult(request.RequestID, err)
-		}
-		result := Success(request.RequestID, planData(plan, request.Mode != "dry-run"))
-		result.Status = "planned"
-		return result
 	case "workspace.list":
 		view, err := store.Load(ctx)
 		if err != nil {
@@ -199,53 +173,6 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 			return failResult(request.RequestID, err)
 		}
 		return Success(request.RequestID, map[string]any{"receipt": receipt, "projectFilesChanged": receipt.ProjectFilesChanged})
-	case "plan.list", "plan.show":
-		plans, err := store.Plans(ctx)
-		if err != nil {
-			return failResult(request.RequestID, err)
-		}
-		sort.Slice(plans, func(i, j int) bool { return plans[i].Plan.CreatedAt > plans[j].Plan.CreatedAt })
-		if request.Command == "plan.show" {
-			for _, plan := range plans {
-				if plan.Plan.ID == getString("planId") {
-					return Success(request.RequestID, planData(plan, true))
-				}
-			}
-			return Failure(request.RequestID, "RESOURCE_NOT_FOUND", "The plan was not found.")
-		}
-		rows := []any{}
-		for _, plan := range plans {
-			rows = append(rows, planData(plan, true))
-		}
-		syncPlans, e := store.SyncPlans(ctx)
-		if e != nil {
-			return failResult(request.RequestID, e)
-		}
-		for _, p := range syncPlans {
-			rows = append(rows, syncPlanData(p, true))
-		}
-		gitPlans, e := store.GitPlans(ctx)
-		if e != nil {
-			return failResult(request.RequestID, e)
-		}
-		for _, p := range gitPlans {
-			rows = append(rows, gitPlanData(p, true))
-		}
-		return Success(request.RequestID, map[string]any{"plans": rows})
-	case "plan.apply":
-		receipt, err := store.Apply(ctx, getString("planId"), request.RequestID, digest, request.WorkspaceID)
-		if err != nil {
-			return failResult(request.RequestID, err)
-		}
-		return Success(request.RequestID, map[string]any{"receipt": receipt, "projectFilesChanged": receipt.ProjectFilesChanged})
-	case "plan.cancel":
-		if request.Mode != "execute" {
-			return Failure(request.RequestID, "INVALID_ARGUMENT", "Plan cancellation executes directly and is idempotent.")
-		}
-		if err := store.Cancel(ctx, getString("planId")); err != nil {
-			return failResult(request.RequestID, err)
-		}
-		return Success(request.RequestID, map[string]any{"cancelled": true})
 	case "storage.status":
 		data, err := store.Status(ctx)
 		if err != nil {

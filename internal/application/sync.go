@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"warigari/internal/adapters/storage"
 	"warigari/internal/domain"
@@ -107,62 +106,6 @@ func (s *Service) dispatchSync(ctx context.Context, r Request, store *storage.St
 			return failResult(r.RequestID, e), true
 		}
 		return syncResult(r.RequestID, op), true
-	case "plan.show", "plan.apply", "plan.cancel", "plan.resolve":
-		p, e := store.SyncPlan(ctx, get("planId"))
-		if e != nil {
-			return failResult(r.RequestID, e), true
-		}
-		if p == nil {
-			return Result{}, false
-		}
-		if r.WorkspaceID != "" {
-			return Failure(r.RequestID, "PLAN_BLOCKED", "Catalog synchronization is global; omit workspace selection."), true
-		}
-		if r.Command == "plan.show" {
-			return Success(r.RequestID, syncPlanData(*p, true)), true
-		}
-		if r.Command == "plan.cancel" {
-			if e = store.SyncCancelPlan(ctx, p.ID); e != nil {
-				return failResult(r.RequestID, e), true
-			}
-			return Success(r.RequestID, map[string]any{"cancelled": true}), true
-		}
-		if r.Command == "plan.resolve" {
-			raw, _ := json.Marshal(r.Arguments["resolutions"])
-			var choices []map[string]any
-			_ = json.Unmarshal(raw, &choices)
-			next, e := store.SyncResolve(ctx, p.ID, r.RequestID, digest, choices, r.Mode != "dry-run")
-			if e != nil {
-				return failResult(r.RequestID, e), true
-			}
-			result := Success(r.RequestID, syncPlanData(next, r.Mode != "dry-run"))
-			result.Status = "planned"
-			return result, true
-		}
-		op, e := store.SyncApply(ctx, *p, r.RequestID, digest)
-		if e != nil {
-			return failResult(r.RequestID, e), true
-		}
-		return syncResult(r.RequestID, op), true
-	case "operation.show", "operation.resume", "operation.cancel":
-		action := "show"
-		if r.Command == "operation.resume" {
-			action = "resume"
-		}
-		if r.Command == "operation.cancel" {
-			action = "cancel"
-		}
-		ops, e := store.SyncOperations(ctx, get("operationId"), action)
-		if e != nil {
-			return failResult(r.RequestID, e), true
-		}
-		if len(ops) == 0 {
-			return Result{}, false
-		}
-		if r.Command == "operation.resume" {
-			return syncResult(r.RequestID, ops[0]), true
-		}
-		return Success(r.RequestID, ops[0]), true
 	}
 	return Result{}, false
 }

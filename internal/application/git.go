@@ -101,50 +101,6 @@ func (s *Service) dispatchGit(ctx context.Context, request Request, store *stora
 		r := Success(request.RequestID, gitPlanData(p, request.Mode != "dry-run"))
 		r.Status = "planned"
 		return r, true
-	case "plan.show", "plan.apply", "plan.cancel":
-		p, e := store.GitPlan(ctx, str("planId"))
-		if e != nil {
-			return failResult(request.RequestID, e), true
-		}
-		if p == nil {
-			return Result{}, false
-		}
-		if request.WorkspaceID != "" && request.WorkspaceID != p.Plan.WorkspaceID {
-			return Failure(request.RequestID, "PLAN_BLOCKED", "This plan belongs to another workspace."), true
-		}
-		if request.Command == "plan.show" {
-			return Success(request.RequestID, gitPlanData(*p, true)), true
-		}
-		if request.Command == "plan.cancel" {
-			e = store.GitCancelPlan(ctx, p.Plan.ID)
-			if e != nil {
-				return failResult(request.RequestID, e), true
-			}
-			return Success(request.RequestID, map[string]any{"cancelled": true}), true
-		}
-		b, e := store.GitApply(ctx, *p, request.RequestID, digest)
-		if e != nil {
-			return failResult(request.RequestID, e), true
-		}
-		return gitResult(request.RequestID, b), true
-	case "operation.show", "operation.cancel", "operation.resume":
-		batches, e := store.GitOperations(ctx, str("operationId"), "show")
-		if e != nil {
-			return failResult(request.RequestID, e), true
-		}
-		if len(batches) == 0 {
-			return Result{}, false
-		}
-		if request.Command == "operation.resume" {
-			return Failure(request.RequestID, "USER_SELECTION_REQUIRED", "Git outcomes are not replayed automatically. Stop the old operation, inspect status, and plan operation retry with explicit failed item IDs."), true
-		}
-		if request.Command == "operation.cancel" {
-			batches, e = store.GitOperations(ctx, str("operationId"), "cancel")
-			if e != nil {
-				return failResult(request.RequestID, e), true
-			}
-		}
-		return Success(request.RequestID, batches[0]), true
 	}
 	return Result{}, false
 }
