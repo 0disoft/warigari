@@ -90,7 +90,8 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 	return bytes.TrimSpace(out.data), nil
 }
 func (c *Client) Git(ctx context.Context, directory string, args ...string) ([]byte, error) {
-	prefix := []string{"-c", "pull.rebase=false", "-c", "pull.ff=only", "-c", "pull.autostash=false", "-c", "merge.autostash=false", "-c", "rebase.autostash=false", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no"}
+	// Inspect the working tree directly without a configured filesystem monitor.
+	prefix := []string{"-c", "core.fsmonitor=false", "-c", "pull.rebase=false", "-c", "pull.ff=only", "-c", "pull.autostash=false", "-c", "merge.autostash=false", "-c", "rebase.autostash=false", "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no"}
 	if runtime.GOOS == "windows" {
 		// Allow long paths in repositories and their checked-out files.
 		prefix = append(prefix, "-c", "core.longpaths=true")
