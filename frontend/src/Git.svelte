@@ -8,10 +8,29 @@
   interface Plan { plan: { id: string }; targets: { repository: Repository; path: string; status: Status; error: { message: string } | null }[] }
   interface Batch { id: string; state: string; items: { entityId: string; status: string; error: { message: string } | null }[] }
   let repositories = $state<Repository[]>([]); let selected = $state<string[]>([]); let statuses = $state<Status[]>([]); let busy = $state(false); let error = $state(''); let preview = $state<Plan | null>(null); let batch = $state<Batch | null>(null); let verb = $state('fetch'); let source = $state(''); let cloneName = $state(''); let category = $state('root'); let transport = $state('https'); let concurrency = $state(4); let abort: AbortController | null = null;
-  async function refresh(silent = false) { if (!silent) { busy = true; error = ''; preview = null; } try { repositories = (await command<{ repositories: Repository[] }>('repo.list', {}, workspace.id)).repositories; selected = selected.filter(id => repositories.some(r => r.id === id)); statuses = (await command<{ repositories: Status[] }>('repo.status', {}, workspace.id)).repositories; } catch (cause) { error = cause instanceof Error ? cause.message : 'Git status could not be read.'; } finally { if (!silent) busy = false; } }
+  let refreshRequest = 0;
+  async function refresh(silent = false, showCache = false) {
+    const request = ++refreshRequest;
+    if (!silent) { busy = true; error = ''; preview = null; }
+    try {
+      const list = await command<{ repositories: Repository[] }>('repo.list', {}, workspace.id);
+      if (request !== refreshRequest) return;
+      repositories = list.repositories;
+      selected = selected.filter(id => repositories.some(r => r.id === id));
+      if (showCache) {
+        const cached = await command<{ repositories: Status[] }>('repo.status', { cached: true }, workspace.id).catch(() => null);
+        if (request !== refreshRequest) return;
+        if (cached) statuses = cached.repositories;
+      }
+      const next = await command<{ repositories: Status[] }>('repo.status', {}, workspace.id);
+      if (request === refreshRequest) statuses = next.repositories;
+    } catch (cause) {
+      if (request === refreshRequest) error = cause instanceof Error ? cause.message : 'Git status could not be read.';
+    } finally { if (!silent) busy = false; }
+  }
   async function prepare(clone = false) { busy = true; error = ''; preview = null; batch = null; try { const args: Record<string, unknown> = clone ? { github: source, categoryId: category === 'root' ? null : category, transport, ...(cloneName ? { directoryName: cloneName } : {}) } : { repositoryIds: selected, concurrency }; preview = await command<Plan>(`repo.${clone ? 'clone' : verb}`, args, workspace.id, 'plan'); } catch (cause) { error = cause instanceof Error ? cause.message : 'Git work could not be planned.'; } finally { busy = false; } }
-  async function apply() { if (!preview) return; busy = true; error = ''; abort = new AbortController(); try { const result = await commandOutcome<Batch>('plan.apply', { planId: preview.plan.id }, workspace.id, 'execute', abort.signal); if (result.data?.id) batch = result.data; if (!result.ok) error = result.errors.map(e => e.message).join(' '); if (result.ok) { preview = null; await refresh(); } } catch (cause) { error = cause instanceof Error ? cause.message : 'Git execution stopped. Inspect Git operation history before retrying.'; } finally { abort = null; busy = false; } }
-  onMount(() => { void refresh(); return () => abort?.abort(); });
+  async function apply() { if (!preview) return; busy = true; error = ''; abort = new AbortController(); try { const result = await commandOutcome<Batch>('plan.apply', { planId: preview.plan.id }, workspace.id, 'execute', abort.signal); if (result.data?.id) batch = result.data; if (!result.ok) error = result.errors.map(e => e.message).join(' '); if (result.ok) preview = null; } catch (cause) { error = cause instanceof Error ? cause.message : 'Git execution stopped. Inspect Git operation history before retrying.'; } finally { abort = null; busy = false; } }
+  onMount(() => { void refresh(false, true); return () => abort?.abort(); });
   onMount(() => watchChanges(() => refresh(true), () => busy));
 </script>
 <section class="discovery-panel" aria-labelledby="git-title"><div class="section-heading"><div><p class="eyebrow">GIT WORK</p><h2 id="git-title">Branches and upstream commits</h2></div><button onclick={() => refresh()} disabled={busy}>Refresh Git status</button></div><p class="section-copy">Counts compare the current branch with its configured upstream. Refresh reads local tracking refs; Fetch checks the remote. Unknown counts are never zero. Pull requires a clean worktree and only fast-forwards.</p>

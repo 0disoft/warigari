@@ -11,6 +11,15 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
   page.on('pageerror', (e) => errors.push(e.message));
   try {
     const f = fixture(runtime);
+    const statusRequests: boolean[] = [];
+    page.on('request', request => {
+      if (!request.url().endsWith('/api/v1/commands')) return;
+      const body = request.postDataJSON();
+      if (body?.command === 'repo.status' && body.workspaceId === f.workspace) {
+        statusRequests.push(body.arguments.cached === true);
+      }
+    });
+    await page.clock.install();
     await page.goto(runtime.launchURL);
     await page.getByLabel('Workspace to manage').selectOption(f.workspace);
     const panel = page
@@ -23,8 +32,15 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     await panel.locator('.git-repository input[type=checkbox]').check();
     await panel.getByRole('button', { name: 'Preview selected Git work' }).click();
     await expect(panel.getByRole('heading', { name: 'Review Git work' })).toBeVisible();
+    expect(statusRequests).toEqual([true, false]);
+    statusRequests.length = 0;
     await panel.getByRole('button', { name: 'Apply Git plan' }).click();
     await expect(panel.getByRole('heading', { name: 'Git result: succeeded' })).toBeVisible();
+    await expect.poll(() => statusRequests.length).toBe(1);
+    await expect(panel.getByRole('button', { name: 'Refresh Git status' })).toBeEnabled();
+    // The debounced invalidation must not queue a second full refresh.
+    await page.clock.runFor(360);
+    expect(statusRequests).toEqual([false]);
     await panel.getByRole('button', { name: 'Refresh Git status' }).click();
     await expect(panel.locator('.git-repository').getByText(/· fresh$/)).toBeVisible();
     writeFileSync(path.join(f.directory, 'untracked'), 'preserved');
