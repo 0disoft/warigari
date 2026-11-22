@@ -27,6 +27,9 @@ type Store struct {
 
 	gitValidationMu sync.Mutex
 	gitValidated    map[string][32]byte
+
+	syncValidationMu sync.Mutex
+	syncValidated    map[string][32]byte
 }
 type Pending struct {
 	Format  string  `json:"format"`

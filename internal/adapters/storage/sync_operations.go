@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"github.com/gofrs/flock"
@@ -26,32 +27,60 @@ func (s *Store) syncOperations(root *os.Root) ([]SyncOperation, error) {
 	if e != nil {
 		return nil, e
 	}
+	s.syncValidationMu.Lock()
+	defer s.syncValidationMu.Unlock()
+	validated := make(map[string][32]byte)
 	for _, entry := range entries {
-		if !operationFile.MatchString(entry.Name()) {
+		name := entry.Name()
+		if !operationFile.MatchString(name) {
 			continue
 		}
-		raw, e := read(root, "sync-operations/"+entry.Name())
-		if e != nil {
-			return nil, e
+		raw, err := read(root, "sync-operations/"+name)
+		if err != nil {
+			return nil, err
 		}
-		if e = s.checkDocument("sync-operation", raw); e != nil {
-			return nil, e
+		digest := sha256.Sum256(raw)
+		id := strings.TrimSuffix(name, ".json")
+		previous, known := s.syncValidated[id]
+		op, err := s.decodeSyncOperation(raw, id, known && previous == digest)
+		if err != nil {
+			return nil, err
 		}
-		var op SyncOperation
-		_ = json.Unmarshal(raw, &op)
-		if op.ID+".json" != entry.Name() {
-			return nil, domain.Fail("SCHEMA_INVALID", "Sync operation identity does not match its filename.")
-		}
-		if e = s.validateSyncPlan(op.Plan); e != nil {
-			return nil, e
-		}
-		if op.State == "succeeded" && !op.Accepted {
-			return nil, domain.Fail("SCHEMA_INVALID", "Successful catalog transfer is missing its acceptance evidence.")
+		if op.State != "running" && op.State != "interrupted" {
+			validated[id] = digest
 		}
 		out = append(out, op)
 	}
+	s.syncValidated = validated
 	return out, nil
 }
+
+// decodeSyncOperation may reuse validation only for identical journal bytes and identity.
+func (s *Store) decodeSyncOperation(raw []byte, id string, validated bool) (SyncOperation, error) {
+	var op SyncOperation
+	if !validated {
+		if err := s.checkDocument("sync-operation", raw); err != nil {
+			return op, err
+		}
+	}
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return op, domain.Fail("SCHEMA_INVALID", "The sync operation could not be decoded.")
+	}
+	if validated {
+		return op, nil
+	}
+	if op.ID != id {
+		return op, domain.Fail("SCHEMA_INVALID", "Sync operation identity does not match its filename.")
+	}
+	if err := s.validateSyncPlan(op.Plan); err != nil {
+		return op, err
+	}
+	if op.State == "succeeded" && !op.Accepted {
+		return op, domain.Fail("SCHEMA_INVALID", "Successful catalog transfer is missing its acceptance evidence.")
+	}
+	return op, nil
+}
+
 func (s *Store) guardSync(root *os.Root) error {
 	ops, e := s.syncOperations(root)
 	if e != nil {
