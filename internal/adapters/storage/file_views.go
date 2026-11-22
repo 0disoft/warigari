@@ -150,6 +150,14 @@ func (s *Store) Resolve(ctx context.Context, planID, requestID, digest string, r
 					args["destination"] = destination
 					break
 				}
+				if command == "repo.bind" {
+					relativePath := argString(resolution, "relativePath")
+					if relativePath == "" {
+						return domain.Fail("INVALID_ARGUMENT", "Choose a relative path for the repository binding.")
+					}
+					args["relativePath"] = relativePath
+					break
+				}
 				if _, present := resolution["name"]; present {
 					if command == "repo.add" {
 						args["directoryName"] = resolution["name"]
@@ -206,6 +214,13 @@ func (s *Store) Resolve(ctx context.Context, planID, requestID, digest string, r
 				}
 			default:
 				return domain.Fail("INVALID_ARGUMENT", "The selected resolution is unavailable for local file plans.")
+			}
+			request := map[string]any{
+				"apiVersion": 1, "requestId": requestID, "command": command,
+				"mode": "plan", "workspaceId": plan.Plan.WorkspaceID, "arguments": args,
+			}
+			if err := s.Validator.CheckTyped("request", request, nil); err != nil {
+				return err
 			}
 			result, err = s.prepareFiles(ctx, root, view, Change{Command: command, WorkspaceID: plan.Plan.WorkspaceID, RequestID: requestID, RequestDigest: digest, Arguments: args}, persist, seed)
 			return err
