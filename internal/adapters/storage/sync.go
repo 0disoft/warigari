@@ -488,3 +488,77 @@ func (s *Store) SyncResolve(ctx context.Context, id, request, digest string, res
 	})
 	return result, e
 }
+
+// createSyncCommit writes the catalog object locally. The caller records its ID before pushing.
+func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op SyncOperation) (string, error) {
+	if _, e := s.gitClient().CatalogGit(ctx, cache, "read-tree", "--empty"); e != nil {
+		return "", e
+	}
+	if head != "" {
+		if _, e := s.gitClient().CatalogGit(ctx, cache, "read-tree", head); e != nil {
+			return "", e
+		}
+	}
+	temporary := filepath.Join(s.Directory, "sync-cache", "catalog-"+op.ID+".json")
+	raw, _ := domain.Encode(op.Plan.Target.Canonical())
+	e := s.locked(ctx, true, func(root *os.Root) error { return atomic(root, "sync-cache/catalog-"+op.ID+".json", raw) })
+	if e != nil {
+		return "", e
+	}
+	blob, e := s.gitClient().CatalogGit(ctx, cache, "hash-object", "-w", "--no-filters", "--", temporary)
+	if e != nil {
+		return "", e
+	}
+	if !objectID.Match(blob) {
+		return "", domain.Fail("GIT_FAILED", "Git returned an invalid catalog object identity.")
+	}
+	if _, e := s.gitClient().CatalogGit(ctx, cache, "update-index", "--add", "--cacheinfo", "100644,"+string(blob)+",catalog.json"); e != nil {
+		return "", e
+	}
+	tree, e := s.gitClient().CatalogGit(ctx, cache, "write-tree")
+	if e != nil || !objectID.Match(tree) {
+		if e == nil {
+			e = domain.Fail("GIT_FAILED", "Git returned an invalid tree identity.")
+		}
+		return "", e
+	}
+	args := []string{"commit-tree", string(tree), "-m", "Update Warigari catalog"}
+	if head != "" {
+		args = append(args, "-p", head)
+	}
+	commit, e := s.gitClient().CatalogGit(ctx, cache, args...)
+	if e != nil || !objectID.Match(commit) {
+		if e == nil {
+			e = domain.Fail("GIT_FAILED", "Git returned an invalid commit identity.")
+		}
+		return "", e
+	}
+	return string(commit), nil
+}
+
+// pushSyncCommit reports whether a failure may have left a remote commit.
+func (s *Store) pushSyncCommit(ctx context.Context, cache string, op SyncOperation) (bool, error) {
+	if _, e := s.gitClient().CatalogGit(ctx, cache, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", syncURL(op.Plan.Configuration), op.Commit+":refs/heads/"+op.Plan.Configuration.Branch); e != nil {
+		problem := gitProblem(e)
+		if problem.Code == "GIT_DIVERGED" {
+			return false, domain.Fail("PLAN_STALE", "The remote rejected this catalog commit. Fetch and compare again; nothing was forced.")
+		}
+		return true, e
+	}
+	if s.Fault != nil {
+		if e := s.Fault("after-sync-push"); e != nil {
+			return true, e
+		}
+	}
+	latest, _, _, e := s.observeCatalog(ctx, cache, op.Plan.Configuration)
+	if e != nil {
+		return true, e
+	}
+	if latest == "" {
+		return true, domain.Fail("INTERRUPTED", "The pushed commit could not be confirmed.")
+	}
+	if _, e := s.gitClient().CatalogGit(ctx, cache, "merge-base", "--is-ancestor", op.Commit, latest); e != nil {
+		return true, domain.Fail("INTERRUPTED", "Remote acceptance could not be confirmed. Inspect the operation before proceeding.")
+	}
+	return false, nil
+}

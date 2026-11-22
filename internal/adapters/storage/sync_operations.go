@@ -307,49 +307,11 @@ func (s *Store) runSync(ctx context.Context, op SyncOperation, resume bool) (Syn
 		return finish(domain.Fail("PLAN_STALE", "The remote catalog or branch changed. Create a fresh comparison."), false)
 	}
 	if op.Plan.Command == "sync.upload" && op.Commit == "" {
-		if _, e = s.gitClient().CatalogGit(work, cache, "read-tree", "--empty"); e != nil {
-			return finish(e, false)
-		}
-		if head != "" {
-			if _, e = s.gitClient().CatalogGit(work, cache, "read-tree", head); e != nil {
-				return finish(e, false)
-			}
-		}
-		temporary := filepath.Join(s.Directory, "sync-cache", "catalog-"+op.ID+".json")
-		raw, _ := domain.Encode(op.Plan.Target.Canonical())
-		e = s.locked(work, true, func(root *os.Root) error { return atomic(root, "sync-cache/catalog-"+op.ID+".json", raw) })
+		commit, e := s.createSyncCommit(work, cache, head, op)
 		if e != nil {
 			return finish(e, false)
 		}
-		blob, e := s.gitClient().CatalogGit(work, cache, "hash-object", "-w", "--no-filters", "--", temporary)
-		if e != nil {
-			return finish(e, false)
-		}
-		if !objectID.Match(blob) {
-			return finish(domain.Fail("GIT_FAILED", "Git returned an invalid catalog object identity."), false)
-		}
-		if _, e = s.gitClient().CatalogGit(work, cache, "update-index", "--add", "--cacheinfo", "100644,"+string(blob)+",catalog.json"); e != nil {
-			return finish(e, false)
-		}
-		tree, e := s.gitClient().CatalogGit(work, cache, "write-tree")
-		if e != nil || !objectID.Match(tree) {
-			if e == nil {
-				e = domain.Fail("GIT_FAILED", "Git returned an invalid tree identity.")
-			}
-			return finish(e, false)
-		}
-		args := []string{"commit-tree", string(tree), "-m", "Update Warigari catalog"}
-		if head != "" {
-			args = append(args, "-p", head)
-		}
-		commit, e := s.gitClient().CatalogGit(work, cache, args...)
-		if e != nil || !objectID.Match(commit) {
-			if e == nil {
-				e = domain.Fail("GIT_FAILED", "Git returned an invalid commit identity.")
-			}
-			return finish(e, false)
-		}
-		op, e = s.syncUpdate(work, op.ID, func(v *SyncOperation) error { v.Commit = string(commit); return nil })
+		op, e = s.syncUpdate(work, op.ID, func(v *SyncOperation) error { v.Commit = commit; return nil })
 		if e != nil {
 			return finish(e, true)
 		}
@@ -358,27 +320,9 @@ func (s *Store) runSync(ctx context.Context, op SyncOperation, resume bool) (Syn
 				return finish(e, false)
 			}
 		}
-		if _, e = s.gitClient().CatalogGit(work, cache, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", syncURL(op.Plan.Configuration), op.Commit+":refs/heads/"+op.Plan.Configuration.Branch); e != nil {
-			problem := gitProblem(e)
-			if problem.Code == "GIT_DIVERGED" {
-				return finish(domain.Fail("PLAN_STALE", "The remote rejected this catalog commit. Fetch and compare again; nothing was forced."), false)
-			}
-			return finish(e, true)
-		}
-		if s.Fault != nil {
-			if e = s.Fault("after-sync-push"); e != nil {
-				return finish(e, true)
-			}
-		}
-		latest, _, _, e := s.observeCatalog(work, cache, op.Plan.Configuration)
-		if e != nil {
-			return finish(e, true)
-		}
-		if latest == "" {
-			return finish(domain.Fail("INTERRUPTED", "The pushed commit could not be confirmed."), true)
-		}
-		if _, e = s.gitClient().CatalogGit(work, cache, "merge-base", "--is-ancestor", op.Commit, latest); e != nil {
-			return finish(domain.Fail("INTERRUPTED", "Remote acceptance could not be confirmed. Inspect the operation before proceeding."), true)
+		uncertain, err := s.pushSyncCommit(work, cache, op)
+		if err != nil {
+			return finish(err, uncertain)
 		}
 	}
 	if s.Fault != nil {
@@ -386,7 +330,22 @@ func (s *Store) runSync(ctx context.Context, op SyncOperation, resume bool) (Syn
 			return finish(e, op.Commit != "")
 		}
 	}
-	e = s.locked(work, true, func(root *os.Root) error {
+	e = s.acceptSyncCatalog(work, op)
+	if e != nil {
+		return finish(e, op.Commit != "")
+	}
+	return s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
+		v.State = "succeeded"
+		v.Accepted = true
+		v.Error = nil
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		v.Finished = &now
+		return nil
+	})
+}
+
+func (s *Store) acceptSyncCatalog(ctx context.Context, op SyncOperation) error {
+	return s.locked(ctx, true, func(root *os.Root) error {
 		view, e := s.syncView(root, true)
 		if e != nil {
 			return e
@@ -434,18 +393,8 @@ func (s *Store) runSync(ctx context.Context, op SyncOperation, resume bool) (Syn
 		target.Receipts = append(target.Receipts, receipt)
 		return s.commit(root, view, target)
 	})
-	if e != nil {
-		return finish(e, op.Commit != "")
-	}
-	return s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
-		v.State = "succeeded"
-		v.Accepted = true
-		v.Error = nil
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		v.Finished = &now
-		return nil
-	})
 }
+
 func (s *Store) acceptPlacements(target *domain.Snapshot, before domain.Catalog) {
 	identities := map[string]string{}
 	for _, w := range before.Workspaces {
