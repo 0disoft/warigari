@@ -210,6 +210,15 @@ func (s *Store) saveGit(root *os.Root, b GitBatch) error {
 	}
 	return atomic(root, "git-operations/"+b.ID+".json", raw)
 }
+func openGitCloneRoot(batch GitBatch) (*os.Root, error) {
+	root, err := os.OpenRoot(batch.Plan.Root)
+	if errors.Is(err, os.ErrNotExist) && batch.State != "running" && batch.State != "interrupted" {
+		// A completed batch cannot reconcile against a root that has been moved.
+		return nil, nil
+	}
+	return root, err
+}
+
 func (s *Store) guardGit(root *os.Root) error {
 	batches, e := s.gitBatches(root)
 	if e != nil {
@@ -219,9 +228,12 @@ func (s *Store) guardGit(root *os.Root) error {
 		if b.Plan.Command == "repo.clone" {
 			for i, item := range b.Items {
 				if item.StageIdentity != "" && !item.Published {
-					workspace, e := os.OpenRoot(b.Plan.Root)
+					workspace, e := openGitCloneRoot(b)
 					if e != nil {
 						return e
+					}
+					if workspace == nil {
+						continue
 					}
 					actual, err := fileops.ID(workspace, b.Plan.Targets[i].Path)
 					_ = workspace.Close()
@@ -1095,9 +1107,12 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) error {
 	if !needsReconciliation {
 		return nil
 	}
-	root, e := os.OpenRoot(b.Plan.Root)
+	root, e := openGitCloneRoot(*b)
 	if e != nil {
 		return e
+	}
+	if root == nil {
+		return nil
 	}
 	defer root.Close()
 	rootID, e := fileops.ID(root, ".")
