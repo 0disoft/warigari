@@ -32,6 +32,54 @@ func TestDoctorReportsMissingToolsWithoutWriting(t *testing.T) {
 	}
 }
 
+func TestStateStoreUsesResolvedPathWithoutDoctorChecks(t *testing.T) {
+	root := t.TempDir()
+	base := filepath.Join(root, "data")
+	override := filepath.Join(root, "override")
+	for _, tc := range []struct {
+		name, platformPath, override, want string
+	}{
+		{"platform data", base, "", filepath.Join(base, "warigari")},
+		{"explicit override", base, override, override},
+		{"override without platform data", "", override, override},
+		{"relative override", base, "relative", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New()
+			s.OS = "linux"
+			s.HomeDir = func() (string, error) { return "", errors.New("unavailable") }
+			s.Env = func(name string) string {
+				switch name {
+				case "XDG_DATA_HOME":
+					return tc.platformPath
+				case "WARIGARI_DATA_DIR":
+					return tc.override
+				}
+				return ""
+			}
+			checks := 0
+			s.Lookup = func(name string) (string, error) {
+				checks++
+				return filepath.Join(root, name), nil
+			}
+			store, err := s.stateStore()
+			if checks != 0 {
+				t.Fatal("initializing the store ran diagnostic tool checks")
+			}
+			if tc.want == "" {
+				if err == nil {
+					t.Fatal("relative data override was accepted")
+				}
+			} else if err != nil || store.Directory != tc.want {
+				t.Fatalf("expected store at %q, got %v (%v)", tc.want, store, err)
+			}
+			if got := s.Doctor()["directories"].(map[string]string)["data"]; got != tc.want {
+				t.Fatalf("doctor reported %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMetadataAndUnavailableCommands(t *testing.T) {
 	s := New()
 	version := s.Execute(ID("req"), "version")

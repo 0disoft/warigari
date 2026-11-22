@@ -98,6 +98,43 @@ type Check struct {
 	Message string `json:"message"`
 }
 
+type dataDirectory struct {
+	path            string
+	baseAvailable   bool
+	invalidOverride bool
+}
+
+func (s *Service) resolveDataDirectory() dataDirectory {
+	home, homeErr := s.HomeDir()
+	var base string
+	switch s.OS {
+	case "windows":
+		base = s.Env("LOCALAPPDATA")
+	case "darwin":
+		if homeErr == nil {
+			base = filepath.Join(home, "Library", "Application Support")
+		}
+	default:
+		base = s.Env("XDG_DATA_HOME")
+		if base == "" && homeErr == nil {
+			base = filepath.Join(home, ".local", "share")
+		}
+	}
+	resolved := dataDirectory{baseAvailable: filepath.IsAbs(base)}
+	if resolved.baseAvailable {
+		resolved.path = filepath.Join(base, "warigari")
+	}
+	if override := s.Env("WARIGARI_DATA_DIR"); override != "" {
+		resolved.invalidOverride = !filepath.IsAbs(override)
+		if resolved.invalidOverride {
+			resolved.path = ""
+		} else {
+			resolved.path = filepath.Clean(override)
+		}
+	}
+	return resolved
+}
+
 func (s *Service) Doctor() map[string]any {
 	checks := []Check{}
 	ready := true
@@ -113,51 +150,29 @@ func (s *Service) Doctor() map[string]any {
 	locations := map[string]string{}
 	config, configErr := s.ConfigDir()
 	cache, cacheErr := s.CacheDir()
-	home, homeErr := s.HomeDir()
-	data := ""
-	var dataErr error
-	switch s.OS {
-	case "windows":
-		data = s.Env("LOCALAPPDATA")
-		if data == "" {
-			dataErr = fmt.Errorf("LOCALAPPDATA is unavailable")
-		}
-	case "darwin":
-		if homeErr == nil {
-			data = filepath.Join(home, "Library", "Application Support")
-		} else {
-			dataErr = homeErr
-		}
-	default:
-		data = s.Env("XDG_DATA_HOME")
-		if data == "" {
-			if homeErr == nil {
-				data = filepath.Join(home, ".local", "share")
-			} else {
-				dataErr = homeErr
-			}
-		}
-	}
+	data := s.resolveDataDirectory()
 	for _, location := range []struct {
-		name, value string
-		err         error
-	}{{"config", config, configErr}, {"data", data, dataErr}, {"cache", cache, cacheErr}} {
-		if location.err != nil || !filepath.IsAbs(location.value) {
+		name, path string
+		available  bool
+	}{
+		{"config", filepath.Join(config, "warigari"), configErr == nil && filepath.IsAbs(config)},
+		{"data", data.path, data.baseAvailable},
+		{"cache", filepath.Join(cache, "warigari"), cacheErr == nil && filepath.IsAbs(cache)},
+	} {
+		if !location.available {
 			checks = append(checks, Check{location.name, "unavailable", "", "An absolute platform directory could not be resolved."})
 			ready = false
 		} else {
-			locations[location.name] = filepath.Join(location.value, "warigari")
+			locations[location.name] = location.path
 		}
 	}
 	supported := (s.OS == "windows" || s.OS == "linux" || s.OS == "darwin") && (s.Arch == "amd64" || s.Arch == "arm64")
-	if override := s.Env("WARIGARI_DATA_DIR"); override != "" {
-		if filepath.IsAbs(override) {
-			locations["data"] = filepath.Clean(override)
-		} else {
-			delete(locations, "data")
-			ready = false
-			checks = append(checks, Check{"data", "unavailable", "", "WARIGARI_DATA_DIR must be absolute."})
-		}
+	if data.invalidOverride {
+		delete(locations, "data")
+		ready = false
+		checks = append(checks, Check{"data", "unavailable", "", "WARIGARI_DATA_DIR must be absolute."})
+	} else if data.path != "" {
+		locations["data"] = data.path
 	}
 	if !supported {
 		ready = false

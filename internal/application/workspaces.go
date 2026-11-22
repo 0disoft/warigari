@@ -25,8 +25,7 @@ func (s *Service) stateStore() (*storage.Store, error) {
 	if s.Store != nil {
 		return s.Store, nil
 	}
-	locations := s.Doctor()["directories"].(map[string]string)
-	directory := locations["data"]
+	directory := s.resolveDataDirectory().path
 	if directory == "" {
 		return nil, domain.Fail("PATH_INVALID", "The application data directory cannot be resolved.")
 	}
