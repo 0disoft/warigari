@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
@@ -23,6 +24,9 @@ type Store struct {
 	Validator *domain.Validator
 	// Fault is used only by interruption tests. Production leaves it nil.
 	Fault func(string) error
+
+	gitValidationMu sync.Mutex
+	gitValidated    map[string][32]byte
 }
 type Pending struct {
 	Format  string  `json:"format"`

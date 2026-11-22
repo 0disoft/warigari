@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -180,26 +181,34 @@ func (s *Store) gitBatches(root *os.Root) ([]GitBatch, error) {
 		if e != nil {
 			return nil, e
 		}
-		if e = s.checkDocument("git-batch", raw); e != nil {
+		b, e := s.decodeGitBatch(raw, strings.TrimSuffix(entry.Name(), ".json"))
+		if e != nil {
 			return nil, e
-		}
-		var b GitBatch
-		_ = json.Unmarshal(raw, &b)
-		if b.ID+".json" != entry.Name() || b.DeviceID != b.Plan.Plan.DeviceID || len(b.Items) != len(b.Plan.Targets) {
-			return nil, domain.Fail("SCHEMA_INVALID", "Invalid Git operation associations.")
-		}
-		if e = s.validateGitPlan(b.Plan); e != nil {
-			return nil, e
-		}
-		for i, item := range b.Items {
-			if item.EntityID != b.Plan.Targets[i].Repository.ID {
-				return nil, domain.Fail("SCHEMA_INVALID", "Git selection identity changed.")
-			}
 		}
 		result = append(result, b)
 	}
 	return result, nil
 }
+func (s *Store) decodeGitBatch(raw []byte, id string) (GitBatch, error) {
+	if err := s.checkDocument("git-batch", raw); err != nil {
+		return GitBatch{}, err
+	}
+	var b GitBatch
+	_ = json.Unmarshal(raw, &b)
+	if b.ID != id || b.DeviceID != b.Plan.Plan.DeviceID || len(b.Items) != len(b.Plan.Targets) {
+		return GitBatch{}, domain.Fail("SCHEMA_INVALID", "Invalid Git operation associations.")
+	}
+	if err := s.validateGitPlan(b.Plan); err != nil {
+		return GitBatch{}, err
+	}
+	for i, item := range b.Items {
+		if item.EntityID != b.Plan.Targets[i].Repository.ID {
+			return GitBatch{}, domain.Fail("SCHEMA_INVALID", "Git selection identity changed.")
+		}
+	}
+	return b, nil
+}
+
 func (s *Store) saveGit(root *os.Root, b GitBatch) error {
 	raw, _ := domain.Encode(b)
 	if e := s.checkDocument("git-batch", raw); e != nil {
@@ -591,17 +600,80 @@ func (s *Store) batchLock(id string) *flock.Flock {
 	return flock.New(filepath.Join(s.Directory, "git-operations", id+".lock"), flock.SetPermissions(0600))
 }
 func (s *Store) readGitBatch(root *os.Root, id string) (GitBatch, error) {
-	batches, e := s.gitBatches(root)
-	if e != nil {
-		return GitBatch{}, e
+	var current GitBatch
+	missing := domain.Fail("RESOURCE_NOT_FOUND", "The Git operation was not found.")
+	if root == nil {
+		return current, missing
 	}
-	for _, b := range batches {
-		if b.ID == id {
-			return b, nil
+	entries, err := list(root, "git-operations")
+	if errors.Is(err, os.ErrNotExist) {
+		return current, missing
+	}
+	if err != nil {
+		return current, err
+	}
+	s.gitValidationMu.Lock()
+	defer s.gitValidationMu.Unlock()
+	validated := make(map[string][32]byte)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !operationFile.MatchString(name) {
+			continue
+		}
+		operationID := strings.TrimSuffix(name, ".json")
+		raw, err := read(root, "git-operations/"+name)
+		if err != nil {
+			return GitBatch{}, err
+		}
+		digest := sha256.Sum256(raw)
+		if previous, ok := s.gitValidated[operationID]; operationID != id && ok && previous == digest {
+			validated[operationID] = digest
+			continue
+		}
+		batch, err := s.decodeGitBatch(raw, operationID)
+		if err != nil {
+			return GitBatch{}, err
+		}
+		validated[operationID] = digest
+		if operationID == id {
+			current = batch
 		}
 	}
-	return GitBatch{}, domain.Fail("RESOURCE_NOT_FOUND", "The Git operation was not found.")
+	s.gitValidated = validated
+	if current.ID == "" {
+		return current, missing
+	}
+	return current, nil
 }
+
+func (s *Store) gitCancellationRequested(ctx context.Context, id string) (bool, error) {
+	var stop bool
+	err := s.locked(ctx, false, func(root *os.Root) error {
+		if root == nil {
+			return domain.Fail("RESOURCE_NOT_FOUND", "The Git operation was not found.")
+		}
+		dir, err := root.Lstat("git-operations")
+		if err != nil {
+			return err
+		}
+		if !dir.IsDir() {
+			return domain.Fail("IO_FAILED", "A private metadata directory cannot be a link.")
+		}
+		name := id + ".json"
+		if !operationFile.MatchString(name) {
+			return domain.Fail("SCHEMA_INVALID", "Invalid Git operation identity.")
+		}
+		raw, err := read(root, "git-operations/"+name)
+		if err != nil {
+			return err
+		}
+		current, err := s.decodeGitBatch(raw, id)
+		stop = current.Cancel
+		return err
+	})
+	return stop, err
+}
+
 func (s *Store) updateGit(ctx context.Context, id string, f func(*GitBatch) error) (GitBatch, error) {
 	var b GitBatch
 	e := s.locked(ctx, true, func(root *os.Root) error {
@@ -644,8 +716,7 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 			case <-workCtx.Done():
 				return
 			case <-timer.C:
-				var stop bool
-				e := s.locked(workCtx, false, func(root *os.Root) error { fresh, e := s.readGitBatch(root, b.ID); stop = fresh.Cancel; return e })
+				stop, e := s.gitCancellationRequested(workCtx, b.ID)
 				if e != nil || stop {
 					cancel()
 					return
