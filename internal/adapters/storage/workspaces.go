@@ -239,6 +239,20 @@ func receiptByPlan(snapshot domain.Snapshot, id string) *domain.Receipt {
 	return nil
 }
 
+func (s *Store) recordPlanReplay(root *os.Root, view View, receipt domain.Receipt, requestID, digest, recoveryMessage string) (domain.Receipt, error) {
+	if receipt.Reverted {
+		return domain.Receipt{}, domain.Fail("PLAN_BLOCKED", recoveryMessage)
+	}
+	receipt.RequestID = requestID
+	receipt.RequestDigest = digest
+	target := domain.Clone(view.Snapshot)
+	target.Receipts = append(target.Receipts, receipt)
+	if err := s.commit(root, view, target); err != nil {
+		return domain.Receipt{}, err
+	}
+	return receipt, nil
+}
+
 func (s *Store) prepare(ctx context.Context, root *os.Root, view View, plans []WorkspacePlan, change Change, persist bool) (WorkspacePlan, error) {
 	if err := s.guardOperations(root); err != nil {
 		return WorkspacePlan{}, err
@@ -326,18 +340,7 @@ func (s *Store) apply(ctx context.Context, root *os.Root, view View, plan Worksp
 		return *r, nil
 	}
 	if r := receiptByPlan(view.Snapshot, plan.Plan.ID); r != nil {
-		if r.Reverted {
-			return domain.Receipt{}, domain.Fail("PLAN_BLOCKED", "This plan was superseded by recovery.")
-		}
-		alias := *r
-		alias.RequestID = requestID
-		alias.RequestDigest = digest
-		target := domain.Clone(view.Snapshot)
-		target.Receipts = append(target.Receipts, alias)
-		if err := s.commit(root, view, target); err != nil {
-			return domain.Receipt{}, err
-		}
-		return alias, nil
+		return s.recordPlanReplay(root, view, *r, requestID, digest, "This plan was superseded by recovery.")
 	}
 	if plan.Plan.State != "ready" {
 		return domain.Receipt{}, domain.Fail("PLAN_BLOCKED", "This plan cannot be applied.")

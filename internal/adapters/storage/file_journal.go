@@ -596,18 +596,7 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 		if err := s.guardOperations(root); err != nil {
 			return domain.Receipt{}, err
 		}
-		if r.Reverted {
-			return domain.Receipt{}, domain.Fail("PLAN_BLOCKED", "Recovery superseded this plan.")
-		}
-		alias := *r
-		alias.RequestID = requestID
-		alias.RequestDigest = digest
-		target := domain.Clone(view.Snapshot)
-		target.Receipts = append(target.Receipts, alias)
-		if err := s.commit(root, view, target); err != nil {
-			return domain.Receipt{}, err
-		}
-		return alias, nil
+		return s.recordPlanReplay(root, view, *r, requestID, digest, "Recovery superseded this plan.")
 	}
 	ops, err := s.operations(root)
 	if err != nil {
