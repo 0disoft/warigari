@@ -5,17 +5,13 @@ import (
 	"warigari/internal/application"
 )
 
-func addWorkspaceCommands(root *cobra.Command, app *application.Service, write func(application.Result), workspace, requestID *string, yes *bool) {
+func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *bool) {
 	run := func(cmd *cobra.Command, command, mode string, arguments map[string]any, confirm bool) {
-		id := *requestID
-		if id == "" {
-			id = application.ID("req")
-		}
 		if confirm && mode == "execute" && !*yes {
-			write(application.Failure(id, "USER_SELECTION_REQUIRED", "Review with --plan or --dry-run, or explicitly confirm this metadata change with --yes."))
+			dispatch.write(application.Failure(dispatch.effectiveRequestID(), "USER_SELECTION_REQUIRED", "Review with --plan or --dry-run, or explicitly confirm this metadata change with --yes."))
 			return
 		}
-		write(app.Dispatch(cmd.Context(), application.Request{APIVersion: 1, RequestID: id, Command: command, WorkspaceID: *workspace, Mode: mode, Arguments: arguments}))
+		dispatch.run(cmd, command, mode, arguments)
 	}
 	group := &cobra.Command{Use: "workspace", Short: "Configure workspaces and their device-local roots"}
 	group.AddCommand(&cobra.Command{Use: "list", Short: "List configured workspaces without initializing storage", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "workspace.list", "execute", map[string]any{}, false) }})

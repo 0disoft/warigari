@@ -16,6 +16,31 @@ import (
 	"warigari/internal/domain"
 )
 
+type commandDispatcher struct {
+	app       *application.Service
+	write     func(application.Result)
+	workspace *string
+	requestID *string
+}
+
+func (d commandDispatcher) effectiveRequestID() string {
+	if *d.requestID != "" {
+		return *d.requestID
+	}
+	return application.ID("req")
+}
+
+func (d commandDispatcher) run(cmd *cobra.Command, name, mode string, args map[string]any) {
+	d.write(d.app.Dispatch(cmd.Context(), application.Request{
+		APIVersion:  application.APIVersion,
+		RequestID:   d.effectiveRequestID(),
+		Command:     name,
+		WorkspaceID: *d.workspace,
+		Mode:        mode,
+		Arguments:   args,
+	}))
+}
+
 func jsonRequested(args []string) bool {
 	value := false
 	for _, arg := range args {
@@ -117,11 +142,12 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	}
 	addRequestCommand(root, app, write, &yes)
 	addUpgradeCommands(root, app, write, &yes)
-	addWorkspaceCommands(root, app, write, &workspace, &requestID, &yes)
-	addDiscoveryCommands(root, app, write, &workspace, &requestID, &yes)
-	addFileCommands(root, app, write, &workspace, &requestID, &yes, &nonInteractive)
-	addGitCommands(root, app, write, &workspace, &requestID, &yes, &nonInteractive, &jsonMode, diagnostics)
-	addSyncCommands(root, app, write, &workspace, &requestID, &yes, &nonInteractive)
+	dispatch := commandDispatcher{app: app, write: write, workspace: &workspace, requestID: &requestID}
+	addWorkspaceCommands(root, dispatch, &yes)
+	addDiscoveryCommands(root, dispatch, &yes)
+	addFileCommands(root, dispatch, &yes, &nonInteractive)
+	addGitCommands(root, dispatch, &yes, &nonInteractive, &jsonMode, diagnostics)
+	addSyncCommands(root, dispatch, &yes, &nonInteractive)
 	var port int
 	var noOpen bool
 	ui := &cobra.Command{Use: "ui", Short: "Open the bundled local web interface", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {

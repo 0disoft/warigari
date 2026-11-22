@@ -5,14 +5,7 @@ import (
 	"warigari/internal/application"
 )
 
-func addFileCommands(root *cobra.Command, app *application.Service, write func(application.Result), workspace, requestID *string, yes, nonInteractive *bool) {
-	run := func(cmd *cobra.Command, name, mode string, args map[string]any) {
-		id := *requestID
-		if id == "" {
-			id = application.ID("req")
-		}
-		write(app.Dispatch(cmd.Context(), application.Request{APIVersion: 1, RequestID: id, Command: name, WorkspaceID: *workspace, Mode: mode, Arguments: args}))
-	}
+func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInteractive *bool) {
 	group := func(name string) *cobra.Command {
 		for _, cmd := range root.Commands() {
 			if cmd.Name() == name {
@@ -31,7 +24,7 @@ func addFileCommands(root *cobra.Command, app *application.Service, write func(a
 	}
 	for _, kind := range []string{"category", "repo"} {
 		g := group(kind)
-		g.AddCommand(&cobra.Command{Use: "list", Short: "List desired and actual placements with stable IDs", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, kind+".list", "execute", map[string]any{}) }})
+		g.AddCommand(&cobra.Command{Use: "list", Short: "List desired and actual placements with stable IDs", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, kind+".list", "execute", map[string]any{}) }})
 		for _, verb := range []string{"add", "rename", "move", "edit", "remove", "bind"} {
 			if kind == "category" && verb == "bind" {
 				continue
@@ -112,7 +105,7 @@ func addFileCommands(root *cobra.Command, app *application.Service, write func(a
 				}
 				if verb == "remove" {
 					if *nonInteractive && !keep && !quarantine {
-						write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Choose --keep-files or --quarantine explicitly for removal."))
+						dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Choose --keep-files or --quarantine explicitly for removal."))
 						return
 					}
 					policy := "keep-files"
@@ -123,23 +116,23 @@ func addFileCommands(root *cobra.Command, app *application.Service, write func(a
 					args["acknowledgeRisk"] = risk
 				}
 				if mode == "execute" && !*yes {
-					write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review with --plan, or explicitly confirm this change with --yes."))
+					dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review with --plan, or explicitly confirm this change with --yes."))
 					return
 				}
-				run(cmd, kind+"."+verb, mode, args)
+				dispatch.run(cmd, kind+"."+verb, mode, args)
 			}
 			g.AddCommand(command)
 		}
 	}
 	operations := group("operation")
-	operations.AddCommand(&cobra.Command{Use: "list", Short: "Inspect durable file work and recovery receipts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "operation.list", "execute", map[string]any{}) }})
+	operations.AddCommand(&cobra.Command{Use: "list", Short: "Inspect durable file work and recovery receipts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "operation.list", "execute", map[string]any{}) }})
 	for _, verb := range []string{"show", "resume", "cancel"} {
 		operations.AddCommand(&cobra.Command{Use: verb + " OPERATION_ID", Short: "Inspect, resume, or stop recorded file work without rollback", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, values []string) {
-			run(cmd, "operation."+verb, "execute", map[string]any{"operationId": values[0]})
+			dispatch.run(cmd, "operation."+verb, "execute", map[string]any{"operationId": values[0]})
 		}})
 	}
 	trash := group("trash")
-	trash.AddCommand(&cobra.Command{Use: "list", Short: "List this workspace's local quarantine receipts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "trash.list", "execute", map[string]any{}) }})
+	trash.AddCommand(&cobra.Command{Use: "list", Short: "List this workspace's local quarantine receipts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "trash.list", "execute", map[string]any{}) }})
 	var destination string
 	var restorePlan, restoreDry bool
 	restore := &cobra.Command{Use: "restore OPERATION_ID ENTITY_ID", Short: "Plan restoration of a quarantined subtree to an absent destination", Args: cobra.ExactArgs(2), Run: func(cmd *cobra.Command, values []string) {
@@ -151,14 +144,14 @@ func addFileCommands(root *cobra.Command, app *application.Service, write func(a
 			mode = "dry-run"
 		}
 		if mode == "execute" && !*yes {
-			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review restoration with --plan or confirm with --yes."))
+			dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review restoration with --plan or confirm with --yes."))
 			return
 		}
 		args := map[string]any{"operationId": values[0], "entityId": values[1]}
 		if destination != "" {
 			args["destination"] = destination
 		}
-		run(cmd, "trash.restore", mode, args)
+		dispatch.run(cmd, "trash.restore", mode, args)
 	}}
 	restore.Flags().StringVar(&destination, "destination", "", "Restore beneath a registered category or root at this relative path")
 	restore.Flags().BoolVar(&restorePlan, "plan", false, "Save a restore plan")
@@ -182,7 +175,7 @@ func addFileCommands(root *cobra.Command, app *application.Service, write func(a
 		if resolveDry {
 			mode = "dry-run"
 		}
-		run(cmd, "plan.resolve", mode, map[string]any{"planId": values[0], "resolutions": []any{resolution}})
+		dispatch.run(cmd, "plan.resolve", mode, map[string]any{"planId": values[0], "resolutions": []any{resolution}})
 	}}
 	resolve.Flags().StringVar(&conflictID, "conflict", "", "Conflict ID from the blocked plan")
 	_ = resolve.MarkFlagRequired("conflict")
@@ -196,7 +189,7 @@ func addFileCommands(root *cobra.Command, app *application.Service, write func(a
 	var removeKeep, removeQuarantine, removeRisk, removePlan, removeDry bool
 	remove := &cobra.Command{Use: "remove", Short: "Remove this explicit workspace's list while preserving its root", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		if *nonInteractive && !removeKeep && !removeQuarantine {
-			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Choose --keep-files or --quarantine explicitly."))
+			dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Choose --keep-files or --quarantine explicitly."))
 			return
 		}
 		mode := "execute"
@@ -207,14 +200,14 @@ func addFileCommands(root *cobra.Command, app *application.Service, write func(a
 			mode = "dry-run"
 		}
 		if mode == "execute" && !*yes {
-			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review removal with --plan or confirm with --yes."))
+			dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review removal with --plan or confirm with --yes."))
 			return
 		}
 		policy := "keep-files"
 		if removeQuarantine {
 			policy = "quarantine"
 		}
-		run(cmd, "workspace.remove", mode, map[string]any{"removalPolicy": policy, "acknowledgeRisk": removeRisk})
+		dispatch.run(cmd, "workspace.remove", mode, map[string]any{"removalPolicy": policy, "acknowledgeRisk": removeRisk})
 	}}
 	remove.Flags().BoolVar(&removeKeep, "keep-files", false, "Keep every local folder")
 	remove.Flags().BoolVar(&removeQuarantine, "quarantine", false, "Quarantine bound subtrees while preserving the workspace root and unbound root files")

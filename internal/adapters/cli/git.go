@@ -7,7 +7,7 @@ import (
 	"warigari/internal/application"
 )
 
-func addGitCommands(root *cobra.Command, app *application.Service, write func(application.Result), workspace, requestID *string, yes, nonInteractive, jsonMode *bool, diagnostics io.Writer) {
+func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInteractive, jsonMode *bool, diagnostics io.Writer) {
 	group := func(name string) *cobra.Command {
 		for _, c := range root.Commands() {
 			if c.Name() == name {
@@ -17,13 +17,6 @@ func addGitCommands(root *cobra.Command, app *application.Service, write func(ap
 		c := &cobra.Command{Use: name}
 		root.AddCommand(c)
 		return c
-	}
-	run := func(cmd *cobra.Command, name, mode string, args map[string]any) {
-		id := *requestID
-		if id == "" {
-			id = application.ID("req")
-		}
-		write(app.Dispatch(cmd.Context(), application.Request{APIVersion: 1, RequestID: id, Command: name, Mode: mode, WorkspaceID: *workspace, Arguments: args}))
 	}
 	for _, verb := range []string{"status", "fetch", "pull", "push", "clone"} {
 		var ids []string
@@ -59,7 +52,7 @@ func addGitCommands(root *cobra.Command, app *application.Service, write func(ap
 				mode = "dry-run"
 			}
 			if verb != "status" && mode == "execute" && !*yes {
-				write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review Git work with --plan or explicitly confirm with --yes."))
+				dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review Git work with --plan or explicitly confirm with --yes."))
 				return
 			}
 			args := map[string]any{}
@@ -88,7 +81,7 @@ func addGitCommands(root *cobra.Command, app *application.Service, write func(ap
 					}
 				}
 			}
-			run(cmd, "repo."+verb, mode, args)
+			dispatch.run(cmd, "repo."+verb, mode, args)
 		}
 		group("repo").AddCommand(c)
 	}
@@ -99,28 +92,28 @@ func addGitCommands(root *cobra.Command, app *application.Service, write func(ap
 		if retryDry {
 			mode = "dry-run"
 		}
-		run(cmd, "operation.retry", mode, map[string]any{"operationId": args[0], "repositoryIds": retryIDs})
+		dispatch.run(cmd, "operation.retry", mode, map[string]any{"operationId": args[0], "repositoryIds": retryIDs})
 	}}
 	retry.Flags().StringArrayVar(&retryIDs, "repo", nil, "Explicit unsuccessful item ID")
 	_ = retry.MarkFlagRequired("repo")
 	retry.Flags().BoolVar(&retryDry, "dry-run", false, "Do not save a retry plan")
 	group("operation").AddCommand(retry)
 	auth := group("auth")
-	auth.AddCommand(&cobra.Command{Use: "status", Short: "Inspect accounts without printing credentials", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "auth.status", "execute", map[string]any{}) }})
+	auth.AddCommand(&cobra.Command{Use: "status", Short: "Inspect accounts without printing credentials", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "auth.status", "execute", map[string]any{}) }})
 	var account string
 	selectAccount := &cobra.Command{Use: "select", Short: "Explicitly switch gh's active account and record the selection", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		if !*yes {
-			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Use --yes to explicitly switch GitHub CLI's account."))
+			dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Use --yes to explicitly switch GitHub CLI's account."))
 			return
 		}
-		run(cmd, "auth.select", "execute", map[string]any{"account": account})
+		dispatch.run(cmd, "auth.select", "execute", map[string]any{"account": account})
 	}}
 	selectAccount.Flags().StringVar(&account, "account", "", "Previously authenticated GitHub login")
 	_ = selectAccount.MarkFlagRequired("account")
 	auth.AddCommand(selectAccount)
 	auth.AddCommand(&cobra.Command{Use: "login", Short: "Delegate a visible login to GitHub CLI in this terminal", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		if *nonInteractive || *jsonMode || !terminalInput(cmd.InOrStdin()) {
-			write(application.Failure(application.ID("req"), "AUTH_REQUIRED", "Run gh auth login --hostname github.com --web in an interactive terminal, then auth select --account LOGIN --yes."))
+			dispatch.write(application.Failure(application.ID("req"), "AUTH_REQUIRED", "Run gh auth login --hostname github.com --web in an interactive terminal, then auth select --account LOGIN --yes."))
 			return
 		}
 		login := exec.CommandContext(cmd.Context(), "gh", "auth", "login", "--hostname", "github.com", "--web")
@@ -128,10 +121,10 @@ func addGitCommands(root *cobra.Command, app *application.Service, write func(ap
 		login.Stdout = diagnostics
 		login.Stderr = diagnostics
 		if e := login.Run(); e != nil {
-			write(application.Failure(application.ID("req"), "AUTH_REQUIRED", "GitHub CLI login did not finish successfully."))
+			dispatch.write(application.Failure(application.ID("req"), "AUTH_REQUIRED", "GitHub CLI login did not finish successfully."))
 			return
 		}
-		run(cmd, "auth.status", "execute", map[string]any{})
+		dispatch.run(cmd, "auth.status", "execute", map[string]any{})
 	}})
 	github := group("github")
 	var owner string
@@ -140,7 +133,7 @@ func addGitCommands(root *cobra.Command, app *application.Service, write func(ap
 		if owner != "" {
 			args["owner"] = owner
 		}
-		run(cmd, "github.list", "execute", args)
+		dispatch.run(cmd, "github.list", "execute", args)
 	}}
 	list.Flags().StringVar(&owner, "owner", "", "Owner login, default selected account")
 	github.AddCommand(list)
@@ -152,10 +145,10 @@ func addGitCommands(root *cobra.Command, app *application.Service, write func(ap
 			mode = "plan"
 		}
 		if !createPlan && !*yes {
-			write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Preview with --plan or confirm private repository creation with --yes."))
+			dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Preview with --plan or confirm private repository creation with --yes."))
 			return
 		}
-		run(cmd, "github.create", mode, map[string]any{"owner": createOwner, "name": createName})
+		dispatch.run(cmd, "github.create", mode, map[string]any{"owner": createOwner, "name": createName})
 	}}
 	create.Flags().StringVar(&createOwner, "owner", "", "User or organization login")
 	create.Flags().StringVar(&createName, "name", "", "New private repository name")
