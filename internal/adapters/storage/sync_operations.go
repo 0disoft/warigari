@@ -125,6 +125,13 @@ func (s *Store) syncUpdate(ctx context.Context, id string, update func(*SyncOper
 }
 func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest string) (SyncOperation, error) {
 	var op SyncOperation
+	var lease *flock.Flock
+	var cache string
+	defer func() {
+		if lease != nil {
+			_ = lease.Close()
+		}
+	}()
 	e := s.locked(ctx, true, func(root *os.Root) error {
 		view, e := s.syncView(root, true)
 		if e != nil {
@@ -167,21 +174,20 @@ func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest strin
 		if view.Initialized != p.Initialized || view.Snapshot.CatalogRevision() != p.Before.CatalogRevision() || view.Snapshot.Local.Revision != p.Before.Local.Revision {
 			return domain.Fail("PLAN_STALE", "The catalog or local settings changed after this preview.")
 		}
+		lease, cache, e = s.syncCacheLocked(root)
+		if e != nil {
+			return e
+		}
 		op = SyncOperation{Format: "warigari.sync-operation", Version: 1, ID: domain.ID("op"), Plan: p, RequestID: request, Digest: digest, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano)}
 		return s.saveSyncOperation(root, op)
 	})
-	if e != nil || op.ID == "" || op.State != "running" {
+	if e != nil || lease == nil {
 		return op, e
 	}
-	return s.runSync(ctx, op, false)
+	return s.runSync(ctx, cache, op, false)
 }
-func (s *Store) runSync(ctx context.Context, op SyncOperation, resume bool) (SyncOperation, error) {
-	lock, cache, e := s.syncCache(ctx)
-	if e != nil {
-		return op, e
-	}
-	defer lock.Close()
-	e = s.locked(ctx, false, func(root *os.Root) error {
+func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, resume bool) (SyncOperation, error) {
+	e := s.locked(ctx, false, func(root *os.Root) error {
 		ops, e := s.syncOperations(root)
 		if e != nil {
 			return e
@@ -478,7 +484,12 @@ func (s *Store) SyncOperations(ctx context.Context, id, action string) ([]SyncOp
 		if out[0].Cancel {
 			return out, domain.Fail("PLAN_BLOCKED", "A stopped transfer requires a fresh comparison; it is not replayed.")
 		}
-		value, e := s.runSync(ctx, out[0], true)
+		lease, cache, e := s.syncCache(ctx)
+		if e != nil {
+			return out, e
+		}
+		defer lease.Close()
+		value, e := s.runSync(ctx, cache, out[0], true)
 		return []SyncOperation{value}, e
 	}
 	return out, nil

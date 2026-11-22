@@ -51,18 +51,29 @@ type SyncOperation struct {
 }
 
 func (s *Store) syncCache(ctx context.Context) (*flock.Flock, string, error) {
-	e := s.locked(ctx, true, func(root *os.Root) error { return directory(root, "sync-cache") })
-	if e != nil {
-		return nil, "", e
+	var lease *flock.Flock
+	var cache string
+	err := s.locked(ctx, true, func(root *os.Root) error {
+		var err error
+		lease, cache, err = s.syncCacheLocked(root)
+		return err
+	})
+	return lease, cache, err
+}
+
+// TryLock is nonblocking, so a lease owner waiting for the store lock cannot deadlock admission.
+func (s *Store) syncCacheLocked(root *os.Root) (*flock.Flock, string, error) {
+	if err := directory(root, "sync-cache"); err != nil {
+		return nil, "", err
 	}
-	root := filepath.Join(s.Directory, "sync-cache")
-	lock := flock.New(filepath.Join(root, ".lock"), flock.SetPermissions(0600))
+	path := filepath.Join(s.Directory, "sync-cache")
+	lock := flock.New(filepath.Join(path, ".lock"), flock.SetPermissions(0600))
 	ok, e := lock.TryLock()
 	if e != nil || !ok {
 		_ = lock.Close()
 		return nil, "", domain.Fail("STATE_LOCKED", "Another catalog transport operation owns the private object cache.")
 	}
-	return lock, filepath.Join(root, "objects.git"), nil
+	return lock, filepath.Join(path, "objects.git"), nil
 }
 func syncURL(c domain.Sync) string {
 	if c.Transport == "ssh" {
