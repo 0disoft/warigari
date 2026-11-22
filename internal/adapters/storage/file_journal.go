@@ -261,13 +261,109 @@ func (s *Store) inferStep(root *os.Root, op *FileOperation) error {
 	return domain.Fail("PRECONDITION_FAILED", "The interrupted source/destination evidence is ambiguous. Preserve both locations and inspect manually.")
 }
 
+// applyQuarantineCheckpoint handles independent quarantine roots in one pass.
+func applyQuarantineCheckpoint(local, baseLocal *domain.LocalWorkspace, removed []string, steps []FileStep) bool {
+	if len(steps) == 0 {
+		return true
+	}
+	for _, step := range steps {
+		if step.Kind != "quarantine" {
+			return false
+		}
+	}
+	roots := make(map[string]bool, len(steps))
+	for _, step := range steps {
+		roots[step.From] = roots[step.From] || step.Done
+	}
+	kept := local.Bindings[:0]
+	for _, b := range local.Bindings {
+		if _, moved := quarantinePathState(b.ActualPath, roots); !moved {
+			kept = append(kept, b)
+		}
+	}
+	local.Bindings = kept
+	if baseLocal != nil {
+		selected := make(map[string]bool, len(removed))
+		for _, id := range removed {
+			selected[id] = true
+		}
+		for _, b := range baseLocal.Bindings {
+			if !selected[b.EntityID] {
+				continue
+			}
+			if covered, moved := quarantinePathState(b.ActualPath, roots); covered && !moved {
+				b.Orphaned = true
+				b.AppliedRevision = nil
+				local.Bindings = append(local.Bindings, b)
+			}
+		}
+	}
+	return true
+}
+
+func quarantinePathState(actual string, roots map[string]bool) (covered, moved bool) {
+	for {
+		if done, exists := roots[actual]; exists {
+			covered = true
+			if done {
+				return true, true
+			}
+		}
+		separator := strings.LastIndexByte(actual, '/')
+		if separator < 0 {
+			return covered, false
+		}
+		actual = actual[:separator]
+	}
+}
+
+func applyFileCheckpointSteps(local, baseLocal *domain.LocalWorkspace, removed []string, steps []FileStep) {
+	if baseLocal != nil {
+		for _, old := range baseLocal.Bindings {
+			if !hasID(removed, old.EntityID) {
+				continue
+			}
+			for _, step := range steps {
+				if step.Kind == "quarantine" && under(old.ActualPath, step.From) {
+					copy := old
+					copy.Orphaned = true
+					copy.AppliedRevision = nil
+					local.Bindings = append(local.Bindings, copy)
+					break
+				}
+			}
+		}
+	}
+	for _, step := range steps {
+		if !step.Done {
+			continue
+		}
+		if step.Kind == "quarantine" {
+			kept := []domain.Binding{}
+			for _, b := range local.Bindings {
+				if !under(b.ActualPath, step.From) {
+					kept = append(kept, b)
+				}
+			}
+			local.Bindings = kept
+		} else {
+			for i := range local.Bindings {
+				b := &local.Bindings[i]
+				if under(b.ActualPath, step.From) {
+					b.ActualPath = step.To + strings.TrimPrefix(b.ActualPath, step.From)
+				}
+			}
+		}
+	}
+}
+
 func checkpoint(op FileOperation) domain.Snapshot {
 	target := domain.Clone(op.Plan.Draft)
 	target.Receipts = domain.Clone(op.Base.Receipts)
 	_, baseLocal := op.Base.Find(op.Operation.WorkspaceID)
 	w, local := target.Find(op.Operation.WorkspaceID)
 	if local == nil && baseLocal != nil {
-		retained := domain.Clone(*baseLocal)
+		retained := *baseLocal
 		retained.Bindings = []domain.Binding{}
 		retained.Diagnostics = []domain.Diagnostic{}
 		target.Local.Workspaces = append(target.Local.Workspaces, retained)
@@ -307,42 +403,8 @@ func checkpoint(op FileOperation) domain.Snapshot {
 			}
 		}
 	}
-	if baseLocal != nil {
-		for _, old := range baseLocal.Bindings {
-			if !hasID(op.Plan.File.Removed, old.EntityID) {
-				continue
-			}
-			for _, step := range op.Steps {
-				if step.Kind == "quarantine" && under(old.ActualPath, step.From) {
-					copy := old
-					copy.Orphaned = true
-					copy.AppliedRevision = nil
-					local.Bindings = append(local.Bindings, copy)
-					break
-				}
-			}
-		}
-	}
-	for _, step := range op.Steps {
-		if !step.Done {
-			continue
-		}
-		if step.Kind == "quarantine" {
-			kept := []domain.Binding{}
-			for _, b := range local.Bindings {
-				if !under(b.ActualPath, step.From) {
-					kept = append(kept, b)
-				}
-			}
-			local.Bindings = kept
-		} else {
-			for i := range local.Bindings {
-				b := &local.Bindings[i]
-				if under(b.ActualPath, step.From) {
-					b.ActualPath = step.To + strings.TrimPrefix(b.ActualPath, step.From)
-				}
-			}
-		}
+	if !applyQuarantineCheckpoint(local, baseLocal, op.Plan.File.Removed, op.Steps) {
+		applyFileCheckpointSteps(local, baseLocal, op.Plan.File.Removed, op.Steps)
 	}
 	revision := target.CatalogRevision()
 	local.TargetRevision = &revision
