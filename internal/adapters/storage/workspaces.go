@@ -239,7 +239,7 @@ func receiptByPlan(snapshot domain.Snapshot, id string) *domain.Receipt {
 	return nil
 }
 
-func (s *Store) prepare(ctx context.Context, root *os.Root, view View, change Change, persist bool) (WorkspacePlan, error) {
+func (s *Store) prepare(ctx context.Context, root *os.Root, view View, plans []WorkspacePlan, change Change, persist bool) (WorkspacePlan, error) {
 	if err := s.guardOperations(root); err != nil {
 		return WorkspacePlan{}, err
 	}
@@ -247,10 +247,6 @@ func (s *Store) prepare(ctx context.Context, root *os.Root, view View, change Ch
 		return WorkspacePlan{}, err
 	} else if receipt != nil {
 		return WorkspacePlan{}, domain.Fail("REQUEST_ID_REUSED", "This request has already committed. Query the workspace list or reuse the execution request.")
-	}
-	plans, err := s.plans(root)
-	if err != nil {
-		return WorkspacePlan{}, err
 	}
 	for _, plan := range plans {
 		if plan.RequestID == change.RequestID {
@@ -307,10 +303,11 @@ func (s *Store) Prepare(ctx context.Context, change Change, persist bool) (Works
 		if err != nil {
 			return err
 		}
-		if _, err := s.plans(root); err != nil {
+		plans, err := s.plans(root)
+		if err != nil {
 			return err
 		}
-		result, err = s.prepare(ctx, root, view, change, persist)
+		result, err = s.prepare(ctx, root, view, plans, change, persist)
 		return err
 	})
 	return result, err
@@ -403,10 +400,11 @@ func (s *Store) Execute(ctx context.Context, change Change) (domain.Receipt, err
 				return operationError(op, domain.Fail("INTERRUPTED", "This execution already has a journal. Inspect and resume its recorded operation explicitly."))
 			}
 		}
-		if _, err := s.plans(root); err != nil {
+		plans, err := s.plans(root)
+		if err != nil {
 			return err
 		}
-		plan, err := s.prepare(ctx, root, view, change, true)
+		plan, err := s.prepare(ctx, root, view, plans, change, true)
 		if err != nil {
 			return err
 		}
