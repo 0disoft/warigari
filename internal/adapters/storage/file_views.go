@@ -37,8 +37,16 @@ func (s *Store) Catalog(ctx context.Context, workspaceID string) (map[string]any
 	categories := []any{}
 	repositories := []any{}
 	orphans := []domain.Binding{}
+	bindings := make(map[string]*domain.Binding, len(local.Bindings))
+	for i := range local.Bindings {
+		b := &local.Bindings[i]
+		bindings[b.EntityID] = b
+		if b.Orphaned {
+			orphans = append(orphans, *b)
+		}
+	}
 	data := func(id string) map[string]any {
-		b := binding(local, id)
+		b := bindings[id]
 		var actual *string
 		verified := placementIdentityVerified(workspaceRoot, b)
 		unapplied := true
@@ -62,11 +70,6 @@ func (s *Store) Catalog(ctx context.Context, workspaceID string) (map[string]any
 		row["categoryId"] = r.CategoryID
 		row["github"] = r.GitHub
 		repositories = append(repositories, row)
-	}
-	for _, b := range local.Bindings {
-		if b.Orphaned {
-			orphans = append(orphans, b)
-		}
 	}
 	return map[string]any{"workspaceId": w.ID, "name": w.Name, "root": local.Root, "catalogRevision": view.Snapshot.CatalogRevision(), "localRevision": view.Snapshot.Local.Revision, "categories": categories, "repositories": repositories, "orphanBindings": orphans}, nil
 }
