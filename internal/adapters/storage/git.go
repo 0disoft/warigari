@@ -276,12 +276,12 @@ func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (g
 	if target.Evidence != "" && observed.Evidence != target.Evidence {
 		return gitclient.Status{}, domain.Fail("PLAN_STALE", "Repository configuration or HEAD evidence changed.")
 	}
-	for _, marker := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "worktrees", "modules", "commondir", "objects/info/alternates"} {
-		if _, e := root.Lstat(filepath.FromSlash(path.Join(target.Path, ".git", marker))); e == nil {
-			return gitclient.Status{}, domain.Fail("GIT_IN_PROGRESS", "Git locks, in-progress work, or special administration block this operation.")
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return gitclient.Status{}, e
-		}
+	marker, e := fileops.FirstGitMarker(root, target.Path)
+	if e != nil {
+		return gitclient.Status{}, e
+	}
+	if marker != fileops.NoGitMarker {
+		return gitclient.Status{}, domain.Fail("GIT_IN_PROGRESS", "Git locks, in-progress work, or special administration block this operation.")
 	}
 	for _, area := range []string{"objects", "refs", "logs"} {
 		p := path.Join(target.Path, ".git", area)

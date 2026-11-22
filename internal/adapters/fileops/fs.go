@@ -130,19 +130,18 @@ func Inspect(ctx context.Context, root *os.Root, start string) (Observation, err
 			}
 			repositories++
 			facts = append(facts, observed.Evidence)
-			for _, name := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
-				if _, e := root.Lstat(filepath.FromSlash(path.Join(p, ".git", name))); e == nil {
-					return Observation{}, domain.Fail("GIT_IN_PROGRESS", "Known Git locks or an in-progress Git operation block relocation.")
-				} else if !errors.Is(e, os.ErrNotExist) {
+			marker, err := FirstGitMarker(root, p)
+			switch marker {
+			case GitOperationMarker:
+				if err != nil {
 					return Observation{}, domain.Fail("IO_FAILED", "Git operation markers cannot be inspected.")
 				}
-			}
-			for _, name := range []string{"worktrees", "modules", "commondir", "objects/info/alternates"} {
-				if _, e := root.Lstat(filepath.FromSlash(path.Join(p, ".git", name))); e == nil {
-					return Observation{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Worktrees, submodule administration, or external object directories block automatic relocation.")
-				} else if !errors.Is(e, os.ErrNotExist) {
-					return Observation{}, e
+				return Observation{}, domain.Fail("GIT_IN_PROGRESS", "Known Git locks or an in-progress Git operation block relocation.")
+			case GitLayoutMarker:
+				if err != nil {
+					return Observation{}, err
 				}
+				return Observation{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Worktrees, submodule administration, or external object directories block automatic relocation.")
 			}
 			// Ref locks may be below refs/heads or refs/remotes.
 			refs := []string{path.Join(p, ".git/refs")}
