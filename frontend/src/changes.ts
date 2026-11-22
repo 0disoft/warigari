@@ -3,6 +3,25 @@ const changes = new EventTarget();
 export function refreshWorkbench() {
   changes.dispatchEvent(new Event('change'));
 }
+
+export function latestRead<T>(load: () => Promise<T>, publish: (data: T) => void) {
+  let generation = 0;
+  return {
+    async refresh() {
+      const request = ++generation;
+      try {
+        const data = await load();
+        if (request === generation) publish(data);
+      } catch (cause) {
+        if (request === generation) throw cause;
+      }
+    },
+    invalidate() {
+      generation++;
+    }
+  };
+}
+
 export function watchChanges(
   refresh: () => void | Promise<void>,
   busy: () => boolean = () => false

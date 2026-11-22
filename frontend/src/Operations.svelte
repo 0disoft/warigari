@@ -1,12 +1,18 @@
 <script lang="ts">
-  import { watchChanges } from './changes';
+  import { latestRead, watchChanges } from './changes';
   import { onMount } from 'svelte';
   import { command } from './api';
   interface Receipt { operationId: string; workspaceId: string; entityId: string; originalRelativePath: string; state: string }
   interface Row { operation: { id: string; workspaceId: string; state: string; errors: { message: string }[] }; command: string; completedSteps: number; totalSteps: number; quarantine: Receipt[] }
   interface Plan { plan: { id: string; state: string; conflicts: { message: string }[] } }
   let rows = $state<Row[]>([]); let busy = $state(false); let error = $state(''); let destinations = $state<Record<string, string>>({}); let preview = $state<Plan | null>(null); let restoreWorkspace = $state('');
-  export async function refresh(silent = false) { if (!silent) { busy = true; error = ''; } try { rows = (await command<{ operations: Row[] }>('operation.list')).operations; } catch (cause) { error = cause instanceof Error ? cause.message : 'Operation history is unavailable.'; } finally { if (!silent) busy = false; } }
+  const historyRead = latestRead(() => command<{ operations: Row[] }>('operation.list'), data => { rows = data.operations; });
+  export async function refresh(silent = false) {
+    if (!silent) { busy = true; error = ''; }
+    try { await historyRead.refresh(); }
+    catch (cause) { if (!silent || !busy) error = cause instanceof Error ? cause.message : 'Operation history is unavailable.'; }
+    finally { if (!silent) busy = false; }
+  }
   async function operate(id: string, action: string) { busy = true; error = ''; try { await command(`operation.${action}`, { operationId: id }); await refresh(); } catch (cause) { error = cause instanceof Error ? cause.message : 'The recorded operation could not continue.'; } finally { busy = false; } }
   async function restore(receipt: Receipt) { busy = true; error = ''; preview = null; const args: Record<string, unknown> = { operationId: receipt.operationId, entityId: receipt.entityId }; const destination = destinations[receipt.operationId + ':' + receipt.entityId]; if (destination) args.destination = destination; try { preview = await command<Plan>('trash.restore', args, receipt.workspaceId, 'plan'); restoreWorkspace = receipt.workspaceId; } catch (cause) { error = cause instanceof Error ? cause.message : 'Restoration could not be planned.'; } finally { busy = false; } }
   async function apply() { if (!preview) return; busy = true; error = ''; try { await command('plan.apply', { planId: preview.plan.id }, restoreWorkspace); preview = null; await refresh(); } catch (cause) { error = cause instanceof Error ? cause.message : 'Restoration stopped; inspect the recorded operation.'; } finally { busy = false; } }
