@@ -5,6 +5,7 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Search from '@lucide/svelte/icons/search';
   import GitHub from './GitHub.svelte';
+  import SyncRepositoryPicker from './SyncRepositoryPicker.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace } from './api';
   import { watchChanges } from './changes';
@@ -87,12 +88,13 @@
   } as const;
   type PlacementType = keyof typeof placementTypes;
   const toasts = useToasts();
-  let { status = $bindable(null), autoSync, targetWorkspaceId, targetTask, restoring }: {
+  let { status = $bindable(null), autoSync, targetWorkspaceId, targetTask, restoring, active }: {
     status: SyncStatus | null;
     autoSync: AutoSyncActivity | null;
     targetWorkspaceId: string | null;
     targetTask: 'root' | 'placement' | null;
     restoring: boolean;
+    active: boolean;
   } = $props();
   let connected = $derived(status?.connected ? status.configuration : null);
   let hasLocalWork = $derived(status && (
@@ -569,10 +571,19 @@
 {#snippet connectionForm(guided: boolean)}
   <form class="sync-connection-form" aria-label={$i18n.t('ui:sync.connection')} onsubmit={e => { e.preventDefault(); void connect(guided); }}>
     {#if !guided}
-    <label class="sync-choice">
-      <input type="checkbox" bind:checked={creating} onchange={() => clearReview('connection')} disabled={busy} />
-      {$i18n.t('ui:sync.createPrivate')}
-    </label>
+      <label class="sync-choice">
+        <input type="checkbox" bind:checked={creating} onchange={() => clearReview('connection')} disabled={busy} />
+        {$i18n.t('ui:sync.createPrivate')}
+      </label>
+    {/if}
+    {#if active && (guided || !creating)}
+      <SyncRepositoryPicker {owner} {repository} disabled={busy}
+        onrepository={(nextOwner, nextRepository) => {
+          if (owner !== nextOwner || repository !== nextRepository) branch = 'main';
+          owner = nextOwner;
+          repository = nextRepository;
+          clearReview('connection');
+        }} />
     {/if}
     <label class="form-field">
       <span>{$i18n.t('ui:sync.owner')}</span>
@@ -585,7 +596,8 @@
     <div class="sync-fields">
       <label class="form-field">
         <span>{$i18n.t('ui:sync.branch')}</span>
-        <input bind:value={branch} oninput={() => clearReview('connection')} required disabled={busy} />
+        <input bind:value={branch} list={active && (guided || !creating) ? 'catalog-branch-options' : undefined}
+          oninput={() => clearReview('connection')} required disabled={busy} />
       </label>
       <label class="form-field">
         <span>{$i18n.t('ui:sync.transport')}</span>

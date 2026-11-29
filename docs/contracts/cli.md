@@ -6,7 +6,7 @@
 `scan register`, category/repository list/add/rename/move/edit/remove, `repo bind`,
 `workspace remove`, `plan resolve`, `operation list/show/resume/cancel`, and
 `trash list/restore`, `repo status/clone/fetch/pull/push`, `operation retry`,
-`auth status/login/select`, `github list/create`, `sync connect/create/status/upload/download`,
+`auth status/login/select`, `github list/branches/create`, `sync connect/create/status/upload/download`,
 `workspace attach/reconcile`, `category place`, `repo place`, `orphan remove`, and
 `request --file FILE|-`, `update-status`, and `upgrade`. The broader
 surface below includes future specifications; use `implementedCommands` from
@@ -300,7 +300,11 @@ operation first. Reusing a completed request/plan returns its durable outcome.
 `auth login` runs only in a visible interactive terminal; JSON/non-interactive
 invocation returns `AUTH_REQUIRED` with the terminal login instruction.
 `auth select --account LOGIN --yes` explicitly switches gh's account and records
-it locally. `github list [--owner LOGIN]` is bounded to 100 private repositories.
+it locally. Selecting the active account leaves the GitHub CLI account unchanged.
+`github list [--owner LOGIN | --accessible]` is bounded to 100 private
+repositories. `--accessible` includes repositories shared with the selected
+account. `github branches --owner LOGIN --name NAME` lists up to 100 branches
+in an accessible private repository.
 `github create --owner LOGIN --name NAME --plan` previews an API creation request;
 execute separately with `--yes` and a new request ID. This creation preview is
 not a saved `plan apply` document. A pending creation request is never replayed

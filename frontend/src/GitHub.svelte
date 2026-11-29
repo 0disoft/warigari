@@ -164,8 +164,11 @@
               <div class="github-account-actions">
                 {#if selected}<span class="github-selected">{$i18n.t('ui:gitHub.selected')}</span>{/if}
                 {#if item.state === 'authenticated' && (!selected || !item.active)}
-                  <button onclick={() => switchAccount(item.login)} disabled={pending !== null} aria-label={$i18n.t('ui:gitHub.useAccount', { login: item.login })}>
-                    {$i18n.t('ui:gitHub.select')}
+                  <button onclick={() => switchAccount(item.login)} disabled={pending !== null}
+                    aria-label={$i18n.t(accountsOnly && item.active ? 'ui:restore.continueAs' : 'ui:gitHub.useAccount', { login: item.login })}>
+                    {accountsOnly && item.active
+                      ? $i18n.t('ui:restore.continueAs', { login: item.login })
+                      : $i18n.t('ui:gitHub.select')}
                   </button>
                 {/if}
               </div>
@@ -173,7 +176,9 @@
           {/each}
         </ul>
       {/if}
-      {#if hasAuthenticatedAccount}<p class="section-copy">{$i18n.t('ui:gitHub.switchHint')}</p>{/if}
+      {#if hasAuthenticatedAccount && (!accountsOnly || profile?.accounts.some(item => item.state === 'authenticated' && !item.active))}
+        <p class="section-copy">{$i18n.t('ui:gitHub.switchHint')}</p>
+      {/if}
     </section>
 
     {#if !accountsOnly}

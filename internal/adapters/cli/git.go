@@ -128,15 +128,30 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 	}})
 	github := group("github")
 	var owner string
+	var accessible bool
 	list := &cobra.Command{Use: "list", Short: "List up to 100 accessible private repositories", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		args := map[string]any{}
 		if owner != "" {
 			args["owner"] = owner
 		}
+		if accessible {
+			args["accessible"] = true
+		}
 		dispatch.run(cmd, "github.list", "execute", args)
 	}}
 	list.Flags().StringVar(&owner, "owner", "", "Owner login, default selected account")
+	list.Flags().BoolVar(&accessible, "accessible", false, "Include private repositories shared with the selected account")
+	list.MarkFlagsMutuallyExclusive("owner", "accessible")
 	github.AddCommand(list)
+	var branchOwner, branchRepo string
+	branches := &cobra.Command{Use: "branches", Short: "List branches in an accessible private repository", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		dispatch.run(cmd, "github.branches", "execute", map[string]any{"owner": branchOwner, "name": branchRepo})
+	}}
+	branches.Flags().StringVar(&branchOwner, "owner", "", "User or organization login")
+	branches.Flags().StringVar(&branchRepo, "name", "", "Private repository name")
+	_ = branches.MarkFlagRequired("owner")
+	_ = branches.MarkFlagRequired("name")
+	github.AddCommand(branches)
 	var createOwner, createName string
 	var createPlan bool
 	create := &cobra.Command{Use: "create", Short: "Explicitly create one private GitHub repository", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {

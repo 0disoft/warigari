@@ -12,13 +12,14 @@ func TestGitHubSelectionPrivacyAndCreationReplay(t *testing.T) {
 	s, _ := fixtureStore(t)
 	ctx := context.Background()
 	active := "developer"
-	creates := 0
+	switches, creates := 0, 0
 	s.Git = &gitclient.Client{Run: func(_ context.Context, tool, dir string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.HasPrefix(joined, "auth status"):
 			return []byte(`{"hosts":{"github.com":[{"login":"developer","active":true,"state":"success","tokenSource":"keyring","token":"SECRET_TOKEN"}]}}`), nil
 		case strings.HasPrefix(joined, "auth switch"):
+			switches++
 			active = args[len(args)-1]
 			return nil, nil
 		case strings.HasPrefix(joined, "repo list"):
@@ -34,8 +35,8 @@ func TestGitHubSelectionPrivacyAndCreationReplay(t *testing.T) {
 		return nil, nil
 	}}
 	_, e := s.GitHub(ctx, "auth.select", map[string]any{"account": "developer"}, true)
-	if e != nil || active != "developer" {
-		t.Fatal(e)
+	if e != nil || active != "developer" || switches != 0 {
+		t.Fatalf("reusing the active account should not run gh auth switch: %v, %d switches", e, switches)
 	}
 	data, e := s.GitHub(ctx, "github.list", map[string]any{}, true)
 	if e != nil {

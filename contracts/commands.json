@@ -2321,12 +2321,48 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "accessible": {
+            "type": "boolean"
+          },
           "owner": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
           }
         },
         "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "github.branches",
+      "words": "github branches",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{1,100}$"
+          }
+        },
+        "required": [
+          "owner",
+          "name"
+        ]
       },
       "executionConfirmation": "none",
       "requestModes": [

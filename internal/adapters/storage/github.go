@@ -133,7 +133,8 @@ func (s *Store) GitHub(ctx context.Context, command string, args map[string]any,
 			return nil, domain.Fail("INVALID_ARGUMENT", "Select a valid GitHub login.")
 		}
 		if !execute {
-			return map[string]any{"account": account, "willSwitchGitHubCLIAccount": true}, nil
+			_, activeErr := client.Active(ctx, account)
+			return map[string]any{"account": account, "willSwitchGitHubCLIAccount": activeErr != nil}, nil
 		}
 		if e = s.locked(ctx, false, func(root *os.Root) error { return s.guardOperations(root) }); e != nil {
 			return nil, e
@@ -142,17 +143,16 @@ func (s *Store) GitHub(ctx context.Context, command string, args map[string]any,
 		if e != nil {
 			return nil, e
 		}
-		found := false
-		for _, a := range accounts {
-			if a.Login == account && a.State == "authenticated" {
-				found = true
-			}
-		}
-		if !found {
+		index := slices.IndexFunc(accounts, func(a gitclient.Account) bool {
+			return a.Login == account && a.State == "authenticated"
+		})
+		if index == -1 {
 			return nil, domain.Fail("AUTH_REQUIRED", "Authenticate this account through gh before selecting it.")
 		}
-		if _, e = client.Run(ctx, "gh", "", "auth", "switch", "--hostname", "github.com", "--user", account); e != nil {
-			return nil, e
+		if !accounts[index].Active {
+			if _, e = client.Run(ctx, "gh", "", "auth", "switch", "--hostname", "github.com", "--user", account); e != nil {
+				return nil, e
+			}
 		}
 		if _, e = client.Active(ctx, account); e != nil {
 			return nil, e
@@ -173,16 +173,28 @@ func (s *Store) GitHub(ctx context.Context, command string, args map[string]any,
 	if e != nil {
 		return nil, e
 	}
-	owner := argString(args, "owner")
+	owner, name := argString(args, "owner"), argString(args, "name")
+	if command == "github.list" {
+		var repositories []gitclient.RemoteRepository
+		if all, _ := args["accessible"].(bool); all && owner == "" {
+			repositories, e = client.ListAccessible(ctx)
+		} else {
+			if owner == "" {
+				owner = active.Login
+			}
+			repositories, e = client.List(ctx, owner)
+		}
+		return map[string]any{"repositories": repositories, "limit": gitclient.GitHubListLimit, "mayHaveMore": len(repositories) == gitclient.GitHubListLimit}, e
+	}
+	if command == "github.branches" {
+		repository := domain.GitHub{Host: "github.com", Owner: owner, Name: name}
+		branches, e := client.ListBranches(ctx, repository)
+		return map[string]any{"branches": branches, "limit": gitclient.GitHubListLimit, "mayHaveMore": len(branches) == gitclient.GitHubListLimit}, e
+	}
 	if owner == "" {
 		owner = active.Login
 	}
-	if command == "github.list" {
-		repositories, e := client.List(ctx, owner)
-		return map[string]any{"repositories": repositories, "limit": 100, "mayHaveMore": len(repositories) == 100}, e
-	}
 	if command == "github.create" {
-		name := argString(args, "name")
 		if !execute {
 			return map[string]any{"owner": owner, "name": name, "visibility": "private", "account": selected}, nil
 		}

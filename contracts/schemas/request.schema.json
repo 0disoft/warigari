@@ -64,6 +64,7 @@
         "operation.resume",
         "auth.select",
         "github.list",
+        "github.branches",
         "github.create",
         "operation.retry",
         "workspace.attach",
@@ -2288,12 +2289,55 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "accessible": {
+              "type": "boolean"
+            },
             "owner": {
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
             }
           },
           "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "github.branches"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,100}$"
+            }
+          },
+          "required": [
+            "owner",
+            "name"
+          ]
         },
         "mode": {
           "enum": [

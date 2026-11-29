@@ -8,7 +8,7 @@ import (
 )
 
 func (c *Client) PrivateRepository(ctx context.Context, repository domain.GitHub) (RemoteRepository, error) {
-	if repository.Host != "github.com" || !LoginName.MatchString(repository.Owner) || !RepoName.MatchString(repository.Name) {
+	if repository.Host != "github.com" || !LoginName.MatchString(repository.Owner) || !RepoName.MatchString(repository.Name) || repository.Name == "." || repository.Name == ".." {
 		return RemoteRepository{}, domain.Fail("INVALID_ARGUMENT", "Select a canonical github.com repository.")
 	}
 	raw, e := c.Run(ctx, "gh", "", "repo", "view", repository.Owner+"/"+repository.Name, "--json", "nameWithOwner,isPrivate,viewerPermission")

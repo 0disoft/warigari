@@ -84,17 +84,42 @@ type RemoteRepository struct {
 	Permission string `json:"viewerPermission"`
 }
 
+const GitHubListLimit = 100
+
+func (c *Client) ListAccessible(ctx context.Context) ([]RemoteRepository, error) {
+	const fields = `map({
+		nameWithOwner: .full_name,
+		isPrivate: .private,
+		viewerPermission: (if .permissions.admin then "ADMIN"
+			elif .permissions.maintain then "MAINTAIN" elif .permissions.push then "WRITE"
+			elif .permissions.triage then "TRIAGE" else "READ" end)
+	})`
+	raw, err := c.Run(ctx, "gh", "", "api", "--method", "GET", "user/repos",
+		"-f", "visibility=private", "-f", "sort=updated", "-F", "per_page="+strconv.Itoa(GitHubListLimit), "--jq", fields)
+	if err != nil {
+		return nil, err
+	}
+	return privateRepositories(raw)
+}
+
 func (c *Client) List(ctx context.Context, owner string) ([]RemoteRepository, error) {
 	if !LoginName.MatchString(owner) {
 		return nil, domain.Fail("INVALID_ARGUMENT", "Use a GitHub owner login.")
 	}
-	raw, e := c.Run(ctx, "gh", "", "repo", "list", owner, "--visibility", "private", "--limit", "100", "--json", "nameWithOwner,isPrivate,viewerPermission")
+	raw, e := c.Run(ctx, "gh", "", "repo", "list", owner, "--visibility", "private", "--limit", strconv.Itoa(GitHubListLimit), "--json", "nameWithOwner,isPrivate,viewerPermission")
 	if e != nil {
 		return nil, e
 	}
+	return privateRepositories(raw)
+}
+
+func privateRepositories(raw []byte) ([]RemoteRepository, error) {
 	var result []RemoteRepository
 	if json.Unmarshal(raw, &result) != nil {
 		return nil, domain.Fail("GIT_FAILED", "GitHub repository listing could not be parsed.")
+	}
+	if len(result) > GitHubListLimit {
+		return nil, domain.Fail("GIT_FAILED", "GitHub returned more repositories than requested.")
 	}
 	if result == nil {
 		result = []RemoteRepository{}
@@ -106,6 +131,23 @@ func (c *Client) List(ctx context.Context, owner string) ([]RemoteRepository, er
 		}
 	}
 	return result, nil
+}
+
+func (c *Client) ListBranches(ctx context.Context, repository domain.GitHub) ([]string, error) {
+	if _, err := c.PrivateRepository(ctx, repository); err != nil {
+		return nil, err
+	}
+	endpoint := "repos/" + repository.Owner + "/" + repository.Name + "/branches"
+	raw, err := c.Run(ctx, "gh", "", "api", "--method", "GET", endpoint,
+		"-F", "per_page="+strconv.Itoa(GitHubListLimit), "--jq", "map(.name)")
+	if err != nil {
+		return nil, err
+	}
+	branches := []string{}
+	if json.Unmarshal(raw, &branches) != nil || branches == nil || len(branches) > GitHubListLimit {
+		return nil, domain.Fail("GIT_FAILED", "GitHub branch listing could not be parsed.")
+	}
+	return branches, nil
 }
 
 func (c *Client) ListArchived(ctx context.Context, owner string) ([]string, bool, error) {

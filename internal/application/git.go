@@ -75,7 +75,7 @@ func (s *Service) dispatchGit(ctx context.Context, request Request, store *stora
 		return result
 	}
 	switch request.Command {
-	case "auth.status", "auth.login", "auth.select", "github.list", "github.create":
+	case "auth.status", "auth.login", "auth.select", "github.list", "github.branches", "github.create":
 		data, e := store.GitHub(ctx, request.Command, request.Arguments, request.Mode == "execute", request.RequestID, digest)
 		if e != nil {
 			return failResult(request.RequestID, e), true
