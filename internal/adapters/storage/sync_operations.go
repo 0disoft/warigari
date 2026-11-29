@@ -605,7 +605,7 @@ func (s *Store) SyncStatus(ctx context.Context) (map[string]any, error) {
 		for _, c := range w.Categories {
 			b := bindings[c.ID]
 			if isPending(b, paths[c.ID]) {
-				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": c.ID, "kind": "category", "desiredPath": paths[c.ID]})
+				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": c.ID, "kind": "category", "desiredPath": paths[c.ID], "hasBinding": b != nil})
 			}
 		}
 		for _, r := range w.Repositories {

@@ -45,7 +45,7 @@
   }
   interface Preview {
     command: string;
-    plan?: { id: string; state: string; conflicts: Conflict[]; actions?: unknown[] };
+    plan?: { id: string; state: string; conflicts: Conflict[]; actions?: { kind: string; path?: string }[] };
     configuration?: Configuration;
     root?: string;
     targets?: CloneTarget[];
@@ -60,7 +60,7 @@
     error: Problem | null;
   }
   interface ClonePlacement {
-    repositoryId: string;
+    repositoryIds: string[];
     path: string;
     kind: 'verify' | 'alternate';
   }
@@ -192,7 +192,15 @@
   let placementFilter = $state<PlacementType | ''>('');
   const placementPageSize = 20;
   let placementPage = $state(1);
+  const placementBatchSlot = 'placement-batch';
+  const placementBatchLimit = 128;
+  let selectedPlacements = $state<string[]>([]);
   const pendingPlacements = $derived(status?.pendingPlacements ?? []);
+  const selectedItems = $derived(pendingPlacements.filter(item => batchPlacementType(item) && selectedPlacements.includes(item.entityId)));
+  const batchWorkspace = $derived(selectedItems[0]?.workspaceId);
+  const selectedCategories = $derived(selectedItems.filter(item => batchPlacementType(item) === 'category.place'));
+  const selectedClones = $derived(selectedItems.filter(item => batchPlacementType(item) === 'repo.clone'));
+
   const matchingPlacements = $derived(pendingPlacements.filter(item =>
     (!placementFilter || placementType(item) === placementFilter) &&
     item.desiredPath.toLocaleLowerCase().includes(placementQuery)
@@ -203,6 +211,12 @@
 
   $effect(() => {
     if (placementPage > placementPageCount) placementPage = placementPageCount;
+  });
+
+  $effect(() => {
+    if (status && selectedItems.length < selectedPlacements.length) {
+      selectedPlacements = selectedItems.map(item => item.entityId);
+    }
   });
 
   function commandTitle(name: string) {
@@ -322,6 +336,25 @@
     return item.clonable ? 'repo.clone' : 'local-binding';
   }
 
+  function batchPlacementType(item: PendingPlacement) {
+    if (item.kind === 'category') return item.hasBinding ? null : 'category.place';
+    return !item.hasBinding && item.clonable ? 'repo.clone' : null;
+  }
+
+  function selectPlacement(item: PendingPlacement, checked: boolean) {
+    if (checked) selectedPlacements = [...selectedPlacements, item.entityId];
+    else selectedPlacements = selectedPlacements.filter(id => id !== item.entityId);
+    clearReview(placementBatchSlot);
+  }
+
+  function planBatch(kind: 'category.place' | 'repo.clone') {
+    if (busy || !batchWorkspace) return;
+    const args = kind === 'category.place'
+      ? { categoryIds: selectedCategories.map(item => item.entityId) }
+      : { repositoryIds: selectedClones.map(item => item.entityId) };
+    void plan(kind, args, placementBatchSlot, batchWorkspace);
+  }
+
   function planPlacement(item: PendingPlacement, slot: string) {
     switch (placementType(item)) {
       case 'category.place':
@@ -354,7 +387,8 @@
   function verifyCloneParent(current: Review, target: CloneTarget, parent: PendingPlacement) {
     if (busy || !current.workspaceId) return;
     void plan('category.place', { categoryId: parent.entityId, useExisting: true }, current.slot, current.workspaceId,
-      { repositoryId: target.repository.id, path: parent.desiredPath, kind: 'verify' });
+      { repositoryIds: current.preview.targets?.map(item => item.repository.id) ?? [target.repository.id],
+        path: parent.desiredPath, kind: 'verify' });
   }
 
   async function chooseClonePlacement(current: Review, target: CloneTarget) {
@@ -382,7 +416,8 @@
     const path = category ? category.desiredPath + '/' + name : name;
     void plan('repo.edit', { repositoryId: placement.repositoryId, directoryName: name,
       categoryId: category?.id ?? null, unplacedOnly: true }, current.slot, current.workspaceId,
-      { repositoryId: placement.repositoryId, path, kind: 'alternate' });
+      { repositoryIds: current.preview.targets?.map(item => item.repository.id) ?? [placement.repositoryId],
+        path, kind: 'alternate' });
   }
 
   function cloneCanApply(preview: Preview) {
@@ -431,13 +466,13 @@
       busy = false;
     }
     if (succeeded && current.clonePlacement) {
-      if (current.clonePlacement.kind === 'alternate') {
+      if (current.clonePlacement.kind === 'alternate' && current.slot !== placementBatchSlot) {
         placementInput = current.clonePlacement.path;
         placementQuery = placementInput.toLocaleLowerCase();
         placementFilter = 'repo.clone';
         placementPage = 1;
       }
-      await plan('repo.clone', { repositoryIds: [current.clonePlacement.repositoryId] }, current.slot, current.workspaceId);
+      await plan('repo.clone', { repositoryIds: current.clonePlacement.repositoryIds }, current.slot, current.workspaceId);
     }
   }
 
@@ -574,6 +609,9 @@
     {@const current = review}
     {@const preview = current.preview}
     {@const conflicts = preview.plan?.conflicts ?? []}
+    {@const batchParents = slot === placementBatchSlot
+      ? [...new Set(preview.targets?.flatMap(target => target.createParents ?? []) ?? [])]
+      : []}
     <section class="plan-preview sync-preview" aria-label={$i18n.t('ui:sync.reviewPlan')}>
       <h4>{current.clonePlacement?.kind === 'verify'
         ? $i18n.t('ui:sync.verifyCloneParent')
@@ -653,7 +691,7 @@
                     </form>
                   {/if}
                 {/if}
-              {:else if target.createParents?.length}
+              {:else if slot !== placementBatchSlot && target.createParents?.length}
                 <p>{$i18n.t('ui:git.createParents')}</p>
                 <ul>
                   {#each target.createParents as folder (folder)}<li class="root-path">{folder}</li>{/each}
@@ -661,6 +699,12 @@
               {/if}
             </li>
           {/each}
+        </ul>
+      {/if}
+      {#if batchParents.length}
+        <h5>{$i18n.t('ui:git.createParents')}</h5>
+        <ul class="preview-list">
+          {#each batchParents as folder (folder)}<li class="root-path">{folder}</li>{/each}
         </ul>
       {/if}
       {#if preview.plan?.state === 'blocked'}
@@ -705,7 +749,14 @@
           <h5>{$i18n.t('ui:sync.reviewCatalog')}</h5>
           {@render transferCatalog(preview.workspaces, slot === 'sync.upload')}
         {/if}
-        {#if preview.plan?.actions?.length}
+        {#if preview.command === 'category.place' && slot === placementBatchSlot && !current.clonePlacement}
+          <h5>{$i18n.t('ui:sync.batchFoldersToCreate')}</h5>
+          <ul class="preview-list">
+            {#each preview.plan?.actions?.filter(action => action.kind === 'mkdir') ?? [] as action (action.path)}
+              <li class="root-path">{action.path}</li>
+            {/each}
+          </ul>
+        {:else if preview.plan?.actions?.length && slot !== placementBatchSlot}
           <h5>{$i18n.t('ui:sync.reviewActions')}</h5>
           {@render reviewData(preview.plan.actions, $i18n.t('ui:sync.reviewActions'))}
         {/if}
@@ -995,6 +1046,27 @@
               <Pagination page={placementPage} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
                 onpage={page => placementPage = page} disabled={busy} />
             </div>
+            {#if selectedItems.length}
+              <div class="placement-batch">
+                <p role="status">{$i18n.t('ui:sync.placementBatchSize', { folders: selectedCategories.length, repositories: selectedClones.length })}</p>
+                <div class="sync-actions">
+                  {#if selectedCategories.length}
+                    <button type="button" onclick={() => planBatch('category.place')} disabled={busy}>
+                      {$i18n.t('ui:sync.previewFolderBatch')}
+                    </button>
+                  {/if}
+                  {#if selectedClones.length}
+                    <button type="button" onclick={() => planBatch('repo.clone')} disabled={busy}>
+                      {$i18n.t('ui:sync.previewCloneBatch')}
+                    </button>
+                  {/if}
+                  <button type="button" onclick={() => { selectedPlacements = []; clearReview(placementBatchSlot); }} disabled={busy}>
+                    {$i18n.t('ui:sync.clearPlacementSelection')}
+                  </button>
+                </div>
+              </div>
+              {@render reviewAt(placementBatchSlot)}
+            {/if}
             {#if visiblePlacements.length}
               <ul class="sync-list sync-placements">
                 {#each visiblePlacements as item (`${item.workspaceId}:${item.entityId}`)}
@@ -1004,10 +1076,19 @@
                   {@const previewLabel = placementTypes[type].preview}
                   <li class="sync-row" id={`sync-placement-${item.workspaceId}-${item.entityId}`} tabindex="-1">
                     <div class="sync-placement">
-                      <span class="sync-icon">
-                        {#if isRepository}<GitBranch size={21} strokeWidth={1.7} aria-hidden="true" />
-                        {:else}<Folder size={21} strokeWidth={1.7} aria-hidden="true" />{/if}
-                    </span>
+                      {#if batchPlacementType(item)}
+                        <input type="checkbox" class="placement-checkbox" checked={selectedPlacements.includes(item.entityId)}
+                          aria-label={$i18n.t(isRepository ? 'ui:sync.selectPendingRepository' : 'ui:sync.selectPendingFolder', { path: item.desiredPath })}
+                          title={batchWorkspace && batchWorkspace !== item.workspaceId ? $i18n.t('ui:sync.batchOneWorkspace') : undefined}
+                          disabled={busy || (!!batchWorkspace && batchWorkspace !== item.workspaceId) ||
+                            (selectedPlacements.length >= placementBatchLimit && !selectedPlacements.includes(item.entityId))}
+                          onchange={event => selectPlacement(item, event.currentTarget.checked)} />
+                      {:else}
+                        <span class="sync-icon">
+                          {#if isRepository}<GitBranch size={21} strokeWidth={1.7} aria-hidden="true" />
+                          {:else}<Folder size={21} strokeWidth={1.7} aria-hidden="true" />{/if}
+                        </span>
+                      {/if}
                     <div>
                       <strong>{item.desiredPath}</strong>
                       <p>{$i18n.t(isRepository ? 'ui:sync.repositoryKind' : 'ui:sync.folderKind')}</p>
@@ -1205,6 +1286,9 @@
   .placement-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
   .placement-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .placement-controls .placement-filters select { width: auto; max-inline-size: 100%; }
+  .placement-batch { margin-block: 0.75rem; padding: 0.75rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.375rem; }
+  .placement-batch p { margin: 0; font-weight: 600; }
+  .placement-checkbox { margin-inline: 0.375rem; }
   .placement-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-block: 0.375rem; }
   .placement-count { margin: 0.625rem 0 0.5rem; color: var(--text-muted); font-size: var(--text-secondary); }
   .sync-placement-hint { margin-block: 0.125rem 0; }
