@@ -57,9 +57,9 @@
 {/if}
 
 <style>
-  dl { display: grid; gap: .4rem; margin: .65rem 0; }
+  dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; margin: .65rem 0; }
   dl div, dd, li { display: flex; flex-wrap: wrap; column-gap: .6rem; align-items: baseline; }
-  dt { font-weight: 600; }
+  dt { font-weight: 600; overflow-wrap: anywhere; }
   dd { margin: 0; }
   details { margin-bottom: .65rem; }
   summary { cursor: pointer; }

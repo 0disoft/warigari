@@ -179,6 +179,7 @@
   let busy = $state(false);
   let cloneCompletion = $state<{ workspaceId: string; result: CloneResult } | null>(null);
   let error = $state<Feedback>('');
+  let errorPanel = $state<HTMLElement>();
   let message = $state<Feedback>('');
   let editing = $state(false);
   let owner = $state('');
@@ -525,6 +526,10 @@
         placementPage = 1;
       }
       await plan('repo.clone', { repositoryIds: current.clonePlacement.repositoryIds }, current.slot, current.workspaceId);
+    } else if (!succeeded && error) {
+      reviewOrigin = null;
+      await tick();
+      errorPanel?.focus();
     } else {
       await restoreReviewFocus(current.slot);
     }
@@ -955,7 +960,7 @@
       <p>{$i18n.t('ui:sync.stopHint')}</p>
     </div>
   {/if}
-  {#if error}<p class="sync-notice error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
+  {#if error}<p class="sync-notice error" role="alert" bind:this={errorPanel} tabindex="-1">{renderFeedback($i18n, error)}</p>{/if}
   {#if message}<p class="sync-notice success-message" role="status">{renderFeedback($i18n, message)}</p>{/if}
 
   {#if restoring}

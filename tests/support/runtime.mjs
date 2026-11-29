@@ -93,9 +93,10 @@ export async function startRuntime(options = {}) {
         })
       ]);
       clearTimeout(timer);
-      if (process.platform === 'win32')
-        rmSync(path.dirname(result.data.launchFile), { recursive: true, force: true });
-      if (!keepDirectory) rmSync(directory, { recursive: true, force: true });
+      // Git subprocesses can briefly retain a fixture handle after the UI process exits.
+      const cleanup = { recursive: true, force: true, maxRetries: 8, retryDelay: 125 };
+      if (process.platform === 'win32') rmSync(path.dirname(result.data.launchFile), cleanup);
+      if (!keepDirectory) rmSync(directory, cleanup);
       return outcome;
     }
   };

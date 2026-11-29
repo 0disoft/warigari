@@ -330,6 +330,7 @@
         </div>
       </div>
     </header>
+    {#if connected}<Toasts />{/if}
     <main bind:this={main} class="workbench-content" tabindex="-1" aria-labelledby="view-title">
       {#if ended}
         <section class="notice" role="status"><h2>{$i18n.t('ui:app.sessionEnded')}</h2><p>{$i18n.t('ui:app.restartPrefix')} <code>wrgr ui</code> {$i18n.t('ui:app.restartSuffix')}</p></section>
@@ -352,7 +353,6 @@
         <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing active={section === 'workspaces'} /></div>
         <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} {requestedRepository} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
         <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} active={section === 'catalog-sync'} /></div>
-        <Toasts />
         <div id="history" hidden={section !== 'history'}><Recovery active={section === 'history'} requestedOperation={section === 'history' ? routeParams.get('operation') : null}
           showBackups={section === 'history' && routeParams.has('backups')} /></div>
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>

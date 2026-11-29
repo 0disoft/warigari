@@ -60,4 +60,10 @@
   .toast[data-status='completed'] .toast-message :global(svg) { color: var(--success); }
   .toast[data-status='failed'] .toast-message :global(svg) { color: var(--danger); }
   .toast button { flex: none; min-block-size: 2rem; padding: 0.375rem; }
+  @media (max-width: 48rem) {
+    .toast-stack { position: static; display: block; max-inline-size: none; max-block-size: none; overflow: visible; }
+    .toast { margin: .5rem 1rem 0; }
+    .toast:not(:last-child) { display: none; }
+    .toast-message { flex: 1; overflow-wrap: anywhere; }
+  }
 </style>

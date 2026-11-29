@@ -74,11 +74,12 @@ function createToasts() {
       const id = publish(action, 'working');
       return (outcome: Outcome | Finished) => {
         const status = typeof outcome === 'string' ? outcome : statusOf(outcome);
-        notices.update(items => items.map(item => {
-          if (item.id !== id || item.status !== 'working') return item;
+        notices.update(items => {
+          const current = items.find(item => item.id === id && item.status === 'working');
+          if (!current) return items;
           if (status === 'completed') expire(id);
-          return { ...item, status };
-        }));
+          return [...items.filter(item => item.id !== id), { ...current, status }];
+        });
       };
     },
     completed(action: ToastAction) {

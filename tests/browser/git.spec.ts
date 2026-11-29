@@ -75,6 +75,10 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     await panel.getByRole('button', { name: 'Preview selected Git work' }).click();
     await panel.getByRole('button', { name: 'Apply Git plan' }).click();
     await expect(panel.getByRole('heading', { name: 'Git result: failed' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Git pull failed.' })).toBeVisible();
+    await expect(panel.getByRole('alert')).toBeVisible();
+    await page.getByRole('button', { name: 'Dismiss Git pull notification' }).click();
+    await expect(panel.getByRole('alert')).toBeVisible();
     await expect(panel.getByText('Succeeded: 0 · Failed: 1 · Cancelled: 0')).toBeVisible();
     await panel.getByRole('button', { name: 'Preview failed items retry' }).click();
     await expect(panel.getByRole('heading', { name: 'Preview failed items retry' })).toBeVisible();
@@ -87,7 +91,6 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     const finished = page.getByRole('region', { name: 'Finished operations' });
     const failed = history.locator('[data-operation]').filter({ has: page.getByRole('heading', { name: 'Git Pull', exact: true }) });
     await expect(failed).toHaveCount(1);
-    await expect(page.getByRole('status').filter({ hasText: 'Git pull failed.' })).toBeVisible();
     await expect(failed.getByRole('checkbox')).not.toBeChecked();
     await expect(failed.getByRole('button', { name: 'Preview selected retry' })).toBeDisabled();
     await expect(finished.getByRole('heading', { name: 'Git Fetch', exact: true })).toBeVisible();

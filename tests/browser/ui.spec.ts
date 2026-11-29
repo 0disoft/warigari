@@ -100,6 +100,41 @@ test('a direct visit requires a session and the connected UI fits a narrow scree
   }
 });
 
+test('mobile notifications occupy one in-flow row and leave form controls usable', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.install();
+    let applied = 0;
+    await page.route('**/api/v1/auto-sync', async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.data.appliedDownloads = applied;
+      await route.fulfill({ response, json: body });
+    });
+    const first = page.waitForResponse(response => response.url().endsWith('/api/v1/auto-sync') && response.ok());
+    await page.goto(runtime.launchURL);
+    await first;
+    const notices = page.locator('.toast-stack');
+    applied = 1;
+    await page.clock.runFor(5100);
+    await expect(notices.locator('.toast')).toHaveCount(1);
+    applied = 2;
+    await page.clock.runFor(5100);
+    await expect(notices.locator('.toast')).toHaveCount(2);
+    await expect(notices.locator('.toast:visible')).toHaveCount(1);
+    await expect(notices).toHaveCSS('position', 'static');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('link', { name: 'Set up a workspace', exact: true }).click();
+    const root = page.getByLabel('Workspace root', { exact: true });
+    await root.fill(runtime.workspaceRoot);
+    await expect(root).toBeFocused();
+    await expect(root).toHaveValue(runtime.workspaceRoot);
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('an existing tab restores the same view after a local server restart', async ({
   page,
   context
