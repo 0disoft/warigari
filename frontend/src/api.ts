@@ -65,10 +65,21 @@ export interface SyncStatus {
   }[];
 }
 
+export interface AutoSyncCheck {
+  startedAt: string;
+  finishedAt: string;
+  state: 'unconfigured' | 'no-catalog' | 'current' | 'applied' | 'conflict' | 'failed';
+  commit?: string;
+  instanceId: string;
+}
+
 export interface AutoSyncActivity {
-  state: 'disabled' | 'waiting' | 'current' | 'applied' | 'conflict' | 'failed';
+  state: 'disabled' | 'waiting' | AutoSyncCheck['state'];
   appliedDownloads: number;
   instanceId: string;
+  checking?: boolean;
+  nextCheckAt?: string;
+  checks?: AutoSyncCheck[];
 }
 
 let csrf = '';

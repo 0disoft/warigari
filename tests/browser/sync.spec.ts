@@ -70,6 +70,12 @@ test('startup downloads the catalog and presents placement for separate review',
     await openView(page, 'Catalog sync');
     const sync = page.locator('#catalog-sync');
     await expect(sync.getByText('Catalog updates were downloaded and applied.', { exact: false })).toBeVisible();
+    await expect(sync.getByText('Last automatic check')).toBeVisible();
+    await expect(sync.getByText('Next automatic check')).toBeVisible();
+    await sync.getByText('Recent automatic checks').click();
+    const completed = sync.locator('details li').filter({ hasText: 'Changes applied' });
+    await expect(completed.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+    await expect(completed.locator('code')).toHaveAttribute('title', /^[a-f0-9]{40}$/);
     await expect(page.getByRole('status').filter({ hasText: 'Automatic catalog download complete.' })).toBeVisible();
     const placement = sync.getByRole('region', { name: 'Local folder placement' });
     await expect(placement.getByRole('textbox', { name: 'Local root for Shared development' })).toHaveValue('');

@@ -7,6 +7,7 @@
   import GitHub from './GitHub.svelte';
   import SyncRepositoryPicker from './SyncRepositoryPicker.svelte';
   import WorkspaceFolderField from './WorkspaceFolderField.svelte';
+  import CatalogCheckHistory from './CatalogCheckHistory.svelte';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace } from './api';
@@ -971,6 +972,7 @@
             {:else if autoSync.state === 'applied'}
               <p class="sync-notice success-message" role="status">{$i18n.t('ui:sync.autoApplied')}</p>
             {/if}
+            <CatalogCheckHistory activity={autoSync} />
           {/if}
         {:else if status}
           <p class="sync-copy">{$i18n.t('ui:sync.noRemote')}</p>

@@ -32,10 +32,10 @@ func syncResult(id string, op storage.SyncOperation) Result {
 }
 
 // AutoDownloadCatalog is used by the local UI process for one scheduled check.
-func (s *Service) AutoDownloadCatalog(ctx context.Context) (string, error) {
+func (s *Service) AutoDownloadCatalog(ctx context.Context) (storage.AutomaticCatalogCheck, error) {
 	store, err := s.stateStore()
 	if err != nil {
-		return "", err
+		return storage.AutomaticCatalogCheck{}, err
 	}
 	return store.AutoDownload(ctx)
 }

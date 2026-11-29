@@ -51,8 +51,12 @@ workspace where required, closed command IDs from `commands.json`, and the
 same [result envelope](../../contracts/schemas/result.schema.json) as CLI.
 The session and automatic sync activity responses include a process-specific
 `instanceId`, which lets the UI detect a restart. The activity endpoint reads
-the worker's latest state and successful download count. Reading it does not
-start a check.
+the worker's latest state and successful download count, whether a check is
+running, the next scheduled check time and up to 12 recent check results for
+the UI port. Each result includes start and finish times, a process instance
+ID and the observed commit when available. The private UI cache retains the
+history across restarts on the same port. Reading activity does not start a
+check.
 
 The archive lookup returns `archivedIds` (repository IDs from the requested
 workspace) and `partial` (whether a GitHub owner lookup failed or reached its

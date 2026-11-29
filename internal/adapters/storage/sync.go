@@ -302,8 +302,13 @@ func (s *Store) SyncPrepare(ctx context.Context, c Change, persist bool) (SyncPl
 	return s.prepareSync(ctx, c, persist, false)
 }
 
+type AutomaticCatalogCheck struct {
+	State  string
+	Commit string
+}
+
 // AutoDownload accepts catalog metadata through the same guarded transfer as a manual download.
-func (s *Store) AutoDownload(ctx context.Context) (string, error) {
+func (s *Store) AutoDownload(ctx context.Context) (AutomaticCatalogCheck, error) {
 	change := Change{
 		Command:       "sync.download",
 		RequestID:     domain.ID("req"),
@@ -311,26 +316,38 @@ func (s *Store) AutoDownload(ctx context.Context) (string, error) {
 		Arguments:     map[string]any{},
 	}
 	plan, err := s.prepareSync(ctx, change, false, true)
+	outcome := AutomaticCatalogCheck{State: "failed", Commit: plan.RemoteHead}
 	if err != nil {
-		return "", err
+		return outcome, err
 	}
 	if plan.ID == "" {
-		return "current", nil
+		switch {
+		case plan.Configuration.Branch == "":
+			outcome.State = "unconfigured"
+		case !plan.RemotePresent:
+			outcome.State = "no-catalog"
+		default:
+			outcome.State = "current"
+		}
+		return outcome, nil
 	}
 	if plan.State == "blocked" {
-		return "conflict", nil
+		outcome.State = "conflict"
+		return outcome, nil
 	}
+
 	op, err := s.SyncApply(ctx, plan, change.RequestID, change.RequestDigest)
 	if err != nil {
-		return "", err
+		return outcome, err
 	}
 	if op.Error != nil {
-		return "", domain.Fail(op.Error.Code, op.Error.Message)
+		return outcome, domain.Fail(op.Error.Code, op.Error.Message)
 	}
 	if !op.Accepted || op.State != "succeeded" {
-		return "", domain.Fail("INTERRUPTED", "The automatic catalog download was not accepted.")
+		return outcome, domain.Fail("INTERRUPTED", "The automatic catalog download was not accepted.")
 	}
-	return "applied", nil
+	outcome.State = "applied"
+	return outcome, nil
 }
 
 func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bool) (SyncPlan, error) {
@@ -427,6 +444,7 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 		return p, e
 	}
 	if automatic && ((head != "" && head == acceptedHead) || (!present && view.Snapshot.SyncBase == nil)) {
+		p.Configuration, p.RemoteHead, p.RemotePresent = configuration, head, present || head == acceptedHead && head != ""
 		return p, nil
 	}
 	if c.Command != "sync.connect" && view.Snapshot.SyncBase != nil && !present {

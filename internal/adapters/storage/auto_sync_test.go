@@ -22,8 +22,8 @@ func TestAutomaticCatalogDownload(t *testing.T) {
 	check := func(want string) {
 		t.Helper()
 		got, err := b.AutoDownload(ctx)
-		if err != nil || got != want {
-			t.Fatalf("automatic download = %q, %v; want %q", got, err, want)
+		if err != nil || got.State != want {
+			t.Fatalf("automatic download = %+v, %v; want %q", got, err, want)
 		}
 	}
 	edit := func(store *Store, fields map[string]any) {
@@ -41,7 +41,7 @@ func TestAutomaticCatalogDownload(t *testing.T) {
 		}
 		return view
 	}
-	check("current") // The first upload has not happened.
+	check("no-catalog") // The first upload has not happened.
 	syncChange(t, a, "sync.upload", map[string]any{})
 	check("applied")
 	if _, err := b.Execute(ctx, change("workspace.attach", ws, map[string]any{"root": broot})); err != nil {

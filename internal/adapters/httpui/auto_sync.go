@@ -2,15 +2,37 @@ package httpui
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"time"
 )
 
-const autoSyncInterval = 5 * time.Minute
+const (
+	autoSyncInterval     = 5 * time.Minute
+	autoSyncHistoryLimit = 12
+)
+
+type autoSyncCheck struct {
+	StartedAt  time.Time `json:"startedAt"`
+	FinishedAt time.Time `json:"finishedAt"`
+	State      string    `json:"state"`
+	Commit     string    `json:"commit,omitempty"`
+	InstanceID string    `json:"instanceId"`
+}
 
 type autoSyncActivity struct {
-	State            string `json:"state"`
-	AppliedDownloads int    `json:"appliedDownloads"`
-	InstanceID       string `json:"instanceId"`
+	State            string          `json:"state"`
+	AppliedDownloads int             `json:"appliedDownloads"`
+	InstanceID       string          `json:"instanceId"`
+	Checking         bool            `json:"checking"`
+	NextCheckAt      *time.Time      `json:"nextCheckAt,omitempty"`
+	Checks           []autoSyncCheck `json:"checks,omitempty"`
+}
+
+type autoSyncHistory struct {
+	Version int             `json:"version"`
+	Checks  []autoSyncCheck `json:"checks"`
 }
 
 func (s *Server) autoSyncStatus() autoSyncActivity {
@@ -26,19 +48,66 @@ func (s *Server) autoSyncStatus() autoSyncActivity {
 	return status
 }
 
+func (s *Server) loadAutoSyncHistory(name string) ([]autoSyncCheck, bool) {
+	if s.sessionCache == nil {
+		return nil, false
+	}
+	raw, err := readSessionFile(s.sessionCache, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, true
+	}
+	var history autoSyncHistory
+	if err != nil || json.Unmarshal(raw, &history) != nil || history.Version != 1 || len(history.Checks) > autoSyncHistoryLimit {
+		return nil, false
+	}
+	return history.Checks, true
+}
+
+func (s *Server) saveAutoSyncHistory(name string, history []autoSyncCheck) {
+	raw, err := json.Marshal(autoSyncHistory{Version: 1, Checks: history})
+	if err != nil {
+		return
+	}
+	temporary := ".catalog-checks-" + secret()
+	if err := createSessionFile(s.sessionCache, temporary, raw); err != nil {
+		return
+	}
+	defer s.sessionCache.Remove(temporary)
+	_ = s.sessionCache.Rename(temporary, name)
+}
+
 func (s *Server) runAutoSync(ctx context.Context, interval time.Duration) {
+	historyFile := "catalog-checks-" + s.port + ".json"
+	history, save := s.loadAutoSyncHistory(historyFile)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	scheduled := time.Now()
 	for ctx.Err() == nil {
+		started := time.Now().UTC()
+		next := scheduled.Add(interval).UTC()
+		s.mu.Lock()
+		s.autoSync.Checks = history
+		s.autoSync.Checking = true
+		s.autoSync.NextCheckAt = &next
+		s.mu.Unlock()
+
 		attempt, cancel := context.WithTimeout(ctx, time.Minute)
-		state, err := s.app.AutoDownloadCatalog(attempt)
+		outcome, err := s.app.AutoDownloadCatalog(attempt)
 		cancel()
 		if err != nil {
-			state = "failed"
+			outcome.State = "failed"
+		}
+		check := autoSyncCheck{StartedAt: started, FinishedAt: time.Now().UTC(), State: outcome.State, Commit: outcome.Commit, InstanceID: s.instance}
+		// Publish a replacement slice so concurrent HTTP responses can encode their snapshot safely.
+		history = append([]autoSyncCheck{check}, history[:min(len(history), autoSyncHistoryLimit-1)]...)
+		if save {
+			s.saveAutoSyncHistory(historyFile, history)
 		}
 		s.mu.Lock()
-		s.autoSync.State = state
-		if state == "applied" {
+		s.autoSync.Checking = false
+		s.autoSync.Checks = history
+		s.autoSync.State = outcome.State
+		if outcome.State == "applied" {
 			s.autoSync.AppliedDownloads++
 		}
 		s.mu.Unlock()
@@ -46,7 +115,7 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case scheduled = <-ticker.C:
 		}
 	}
 }

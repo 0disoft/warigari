@@ -61,6 +61,12 @@ func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 	}}
 	server := fixture(t)
 	server.app.Store = store
+	cache, err := openSessionCache(filepath.Join(base, "ui-cache"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	server.sessionCache = cache
 	cookie, csrf := login(t, server)
 	call := func(id, command, mode string, args map[string]any) application.Result {
 		t.Helper()
@@ -137,6 +143,33 @@ func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("the worker did not check again")
 		}
+	}
+	var activity autoSyncActivity
+	for {
+		activity = server.autoSyncStatus()
+		if len(activity.Checks) >= 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("two completed checks did not appear in history")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	first, second := activity.Checks[1], activity.Checks[0]
+	if activity.NextCheckAt == nil || !first.StartedAt.Before(second.StartedAt) ||
+		first.FinishedAt.Before(first.StartedAt) || second.FinishedAt.Before(second.StartedAt) ||
+		first.State != "current" || second.State != "current" || first.Commit == "" || first.Commit != second.Commit ||
+		first.InstanceID != activity.InstanceID || second.InstanceID != activity.InstanceID {
+		t.Fatalf("unexpected activity: %+v", activity)
+	}
+	cancel()
+	<-stopped
+	saved, readable := server.loadAutoSyncHistory("catalog-checks-" + server.port + ".json")
+	if !readable || len(saved) < 2 || !slices.ContainsFunc(saved, func(check autoSyncCheck) bool {
+		return check.StartedAt.Equal(first.StartedAt) && check.Commit == first.Commit && check.InstanceID == first.InstanceID
+	}) {
+		t.Fatalf("completed check was not saved: %+v", saved)
 	}
 	status = call(domain.ID("req"), "sync.status", "execute", map[string]any{})
 	if status.Data.(map[string]any)["automaticSync"] != true {
