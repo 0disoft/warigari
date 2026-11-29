@@ -48,6 +48,11 @@
   let error = $state<Feedback>('');
   let statusError = $state<Feedback>('');
   let totals = $state<Totals | null>(null);
+  const latestGitObservation = $derived(statuses.reduce((latest, status) => {
+    const at = status.observedAt ?? '';
+    return at && (!latest || Date.parse(at) > Date.parse(latest)) ? at : latest;
+  }, ''));
+  const observationTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
   let preview = $state<Plan | null>(null);
   let batch = $state<Batch | null>(null);
   let progress = $state<Batch | null>(null);
@@ -271,7 +276,7 @@
     void refresh(false, true);
     return () => abort?.abort();
   });
-  onMount(() => watchChanges(() => refresh(true), () => busy));
+  onMount(() => watchChanges(() => refresh(true), () => busy, () => { request++; }));
 </script>
 
 {#snippet batchItems(result: Batch)}
@@ -433,7 +438,7 @@
     </form>
     <div class="project-actions">
       {#if repositories.length}
-        <button onclick={() => refresh()} disabled={busy || paused}>{$i18n.t('ui:git.refreshStatus')}</button>
+        <button onclick={() => refresh()} disabled={busy || paused} title={$i18n.t('ui:git.refreshStatusHint')}>{$i18n.t('ui:git.refreshStatus')}</button>
       {/if}
       {@render actions()}
     </div>
@@ -446,6 +451,11 @@
   {@render children(selection, select, prepareRepositoryClone)}
   <div class="project-meta">
     <div>
+      {#if latestGitObservation}
+        <p class="directory-note">{$i18n.t('ui:git.statusObserved')}
+          <time datetime={latestGitObservation}>{observationTime.format(new Date(latestGitObservation))}</time>
+        </p>
+      {/if}
       {#if totals?.repositoryCount}
         <p>{$i18n.t('ui:git.statusSummary', {
           length: totals.repositoryCount,

@@ -63,6 +63,10 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     // The debounced invalidation must not queue a second full refresh.
     await page.clock.runFor(360);
     expect(statusRequests).toEqual([false]);
+    await expect(panel.getByText('Git status checked', { exact: false }).locator('time')).toHaveAttribute('datetime', /^\d{4}-/);
+    await expect(panel.getByText('Project paths checked', { exact: false }).locator('time')).toHaveAttribute('datetime', /^\d{4}-/);
+    await expect(panel.getByRole('button', { name: 'Refresh Git status' })).toHaveAttribute('title', /local Git status/);
+    await expect(panel.getByRole('button', { name: 'Refresh project paths' })).toHaveAttribute('title', /local folder bindings/);
     await panel.getByRole('button', { name: 'Refresh Git status' }).click();
     await expect(panel.locator('.git-repository').getByText('Clean', { exact: true })).toBeVisible();
     writeFileSync(path.join(f.directory, 'untracked'), 'preserved');

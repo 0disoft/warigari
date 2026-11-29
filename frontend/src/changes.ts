@@ -24,7 +24,8 @@ export function latestRead<T>(load: () => Promise<T>, publish: (data: T) => void
 
 export function watchChanges(
   refresh: () => void | Promise<void>,
-  busy: () => boolean = () => false
+  busy: () => boolean = () => false,
+  invalidate: () => void = () => {}
 ) {
   let timer: ReturnType<typeof setTimeout>;
   let disposed = false;
@@ -37,6 +38,7 @@ export function watchChanges(
     void refresh();
   };
   const changed = () => {
+    invalidate();
     clearTimeout(timer);
     timer = setTimeout(run, 120);
   };

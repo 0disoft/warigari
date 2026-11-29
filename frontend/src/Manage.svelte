@@ -55,6 +55,8 @@
   let resolutionChoice = $state('choose-placement');
   let refreshRequest = 0;
   let archiveRefresh = $state(0);
+  let pathsObservedAt = $state('');
+  const pathsObservationTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
   const editingRepository = $derived(selected && 'directoryName' in selected ? selected : null);
   const tags = $derived([...new Set(tagsInput.split(',').map(tag => tag.trim()).filter(Boolean))]);
   const tagsChanged = $derived(tags.length !== (editingRepository?.tags?.length ?? 0) ||
@@ -79,6 +81,7 @@
       if (request === refreshRequest) {
         catalog = next;
         catalogError = '';
+        pathsObservedAt = new Date().toISOString();
         if (!silent) archiveRefresh++;
       }
     } catch (cause) {
@@ -247,7 +250,7 @@
   }
 
   onMount(() => { void refresh(true); });
-  onMount(() => watchChanges(() => refresh(true), () => busy));
+  onMount(() => watchChanges(() => refresh(true), () => busy, () => { refreshRequest++; }));
 </script>
 
 <div class="project-workbench">
@@ -424,7 +427,11 @@
       </button>
     {/snippet}
     {#snippet refreshPaths()}
-      <button onclick={() => refresh()} disabled={busy}>{$i18n.t('ui:manage.refresh')}</button>
+      <button onclick={() => refresh()} disabled={busy} title={$i18n.t('ui:manage.refreshHint')}>{$i18n.t('ui:manage.refresh')}</button>
+      {#if pathsObservedAt}
+        <span class="directory-note">{$i18n.t('ui:manage.pathsObserved')}
+          <time datetime={pathsObservedAt}>{pathsObservationTime.format(new Date(pathsObservedAt))}</time></span>
+      {/if}
     {/snippet}
     {#snippet children(selection, onselection, onclone)}
       {#if catalog}
