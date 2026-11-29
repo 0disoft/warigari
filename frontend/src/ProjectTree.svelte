@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Folder from '@lucide/svelte/icons/folder';
@@ -41,7 +42,7 @@
   type GitFilter = '' | 'outgoing' | 'incoming' | 'dirty';
 
   let {
-    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, onedit, onselection
+    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onselection
   }: {
     workspaceId: string;
     archiveRefresh: number;
@@ -50,10 +51,13 @@
     statuses: GitStatus[];
     selected: string[];
     busy: boolean;
+    requestedRepository: string | null;
     onedit: (kind: Row['kind'], item: Category | Repository, trigger: HTMLButtonElement) => void;
     onselection: (ids: string[]) => void;
   } = $props();
 
+  let tree: HTMLTableElement;
+  let focusedRepository: string | null = null;
   let query = $state('');
   let attention = $state(false);
   let tag = $state('');
@@ -191,6 +195,30 @@
   const selectedVisibleCount = $derived(visibleIds.filter(id => selectedIds.has(id)).length);
   const selectedHiddenCount = $derived(selected.length - selectedVisibleCount);
 
+  $effect(() => {
+    const requested = requestedRepository;
+    if (!requested) {
+      focusedRepository = null;
+      return;
+    }
+    if (focusedRepository === requested) return;
+    const repository = repositories.find(repo => repo.id === requested);
+    if (!repository) return;
+    const parents = new Map(categories.map(category => [category.id, category.parentId]));
+    focusedRepository = requested;
+    query = '';
+    attention = false;
+    tag = '';
+    gitFilter = '';
+    hideArchived = false;
+    const next = new Set(untrack(() => collapsed));
+    for (let parent = repository.categoryId; parent; parent = parents.get(parent) ?? null) next.delete(parent);
+    collapsed = next;
+    void tick().then(() => {
+      if (requested === requestedRepository) tree?.querySelector<HTMLElement>('[data-entity="' + CSS.escape(requested) + '"]')?.focus();
+    });
+  });
+
   function selectVisible(checked: boolean) {
     const visible = new Set(visibleIds);
     onselection(checked ? [...new Set([...selected, ...visibleIds])] : selected.filter(id => !visible.has(id)));
@@ -317,7 +345,7 @@
 {/if}
 
 <!-- svelte-ignore a11y_no_redundant_roles (Preserve table semantics when the rows stack on narrow screens.) -->
-<table role="table" aria-label={$i18n.t('ui:projectTree.hierarchy')}>
+<table role="table" bind:this={tree} aria-label={$i18n.t('ui:projectTree.hierarchy')}>
   <colgroup>
     <col class="select-column" />
     <col />
@@ -364,7 +392,7 @@
       <!-- svelte-ignore a11y_no_redundant_roles -->
       <tr role="row" class="project-entry" class:category-row={row.kind === 'category'}
         class:git-repository={row.kind === 'repo'} class:checked
-        data-entity={item.id} data-path={item.desiredPath}>
+        data-entity={item.id} data-path={item.desiredPath} tabindex={row.kind === 'repo' ? -1 : undefined}>
         <td role="cell" class="row-select">
           {#if row.kind === 'repo'}
             <span class="row-leading">

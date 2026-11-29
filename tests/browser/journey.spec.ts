@@ -525,9 +525,19 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
       second.locator('#catalog-sync').getByRole('button', { name: 'Preview clone' })
     ).toHaveCount(1);
     expect(existsSync(path.join(b.workspaceRoot, 'Personal/other'))).toBe(false);
-    await openView(second, 'Projects');
-    await second.getByLabel('Workspace to manage').selectOption(ws.id);
+    const completion = localPlacement.getByRole('region', { name: 'Clone complete' });
+    await expect(completion.getByText(path.join(b.workspaceRoot, 'Personal', 'project'), { exact: true })).toBeVisible();
+    await second.route('**/api/v1/repository-folder', route => route.fulfill({
+      json: { ok: true, data: { opened: true } }
+    }));
+    const opened = second.waitForRequest(request => request.url().endsWith('/api/v1/repository-folder'));
+    await completion.getByRole('button', { name: 'Open cloned folder' }).click();
+    expect((await opened).postDataJSON()).toEqual({ workspaceId: ws.id, repositoryId: repository.id });
+    await second.unroute('**/api/v1/repository-folder');
+    await completion.getByRole('link', { name: 'View in Projects' }).click();
     const git = second.locator('#git-work');
+    await expect(second).toHaveURL(/repository=repo_/);
+    await expect(git.locator('.git-repository[data-path="Personal/project"]')).toBeFocused();
     await expect(git.locator('.git-repository')).toHaveCount(2);
     await expect(git.locator('.project-entry[data-path="Personal/project"]')
       .getByText('Developer workspace tool', { exact: true })).toBeVisible();

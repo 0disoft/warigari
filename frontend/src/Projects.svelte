@@ -3,10 +3,11 @@
   import type { WorkspaceListing } from './api';
   import Manage from './Manage.svelte';
 
-  let { active, listing, requestedWorkspaceId, onchanged }: {
+  let { active, listing, requestedWorkspaceId, requestedRepository, onchanged }: {
     active: boolean;
     listing: WorkspaceListing | null;
     requestedWorkspaceId: string | null;
+    requestedRepository: string | null;
     onchanged: () => Promise<void>;
   } = $props();
 
@@ -47,7 +48,7 @@
     <a class="button-link primary-button" href="#/workspaces">{$i18n.t('ui:overview.setupWorkspace')}</a>
   {:else if workspace.root}
     {#key workspace.id}
-      <Manage {workspace} {workspacePicker} {onchanged} />
+      <Manage {workspace} requestedRepository={workspace.id === requestedWorkspaceId ? requestedRepository : null} {workspacePicker} {onchanged} />
     {/key}
   {:else}
     {@render workspacePicker(false)}

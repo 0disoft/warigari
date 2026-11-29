@@ -73,6 +73,7 @@
   let section = $state<View>('overview');
   let routeParams = $state(new URLSearchParams());
   const requestedWorkspaceId = $derived(section === 'projects' ? routeParams.get('workspace') : null);
+  const requestedRepository = $derived(section === 'projects' ? routeParams.get('repository') : null);
   const syncWorkspaceId = $derived(section === 'catalog-sync' ? routeParams.get('workspace') : null);
   const syncTask = $derived.by(() => {
     const task = section === 'catalog-sync' ? routeParams.get('task') : null;
@@ -349,7 +350,7 @@
         {/if}
         <div id="overview" hidden={section !== 'overview'}><Overview {listing} {syncStatus} /></div>
         <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing /></div>
-        <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
+        <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} {requestedRepository} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
         <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} active={section === 'catalog-sync'} /></div>
         <Toasts />
         <div id="history" hidden={section !== 'history'}><Recovery requestedOperation={section === 'history' ? routeParams.get('operation') : null} /></div>

@@ -23,8 +23,9 @@
     };
   }
 
-  let { workspace, workspacePicker, onchanged }: {
+  let { workspace, workspacePicker, requestedRepository, onchanged }: {
     workspace: Workspace;
+    requestedRepository: string | null;
     workspacePicker: Snippet<[boolean]>;
     onchanged: () => Promise<void>;
   } = $props();
@@ -420,7 +421,7 @@
     {#snippet children(selection, onselection)}
       {#if catalog}
         <ProjectTree workspaceId={workspace.id} {archiveRefresh} categories={catalog.categories} repositories={catalog.repositories} {statuses}
-          selected={selection} {busy} onedit={edit} {onselection} />
+          selected={selection} {busy} {requestedRepository} onedit={edit} {onselection} />
       {/if}
     {/snippet}
   </Git>

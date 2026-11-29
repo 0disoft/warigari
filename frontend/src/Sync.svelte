@@ -8,6 +8,8 @@
   import SyncRepositoryPicker from './SyncRepositoryPicker.svelte';
   import WorkspaceFolderField from './WorkspaceFolderField.svelte';
   import CatalogCheckHistory from './CatalogCheckHistory.svelte';
+  import CloneCompletion from './CloneCompletion.svelte';
+  import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace } from './api';
@@ -171,6 +173,7 @@
   });
 
   let busy = $state(false);
+  let cloneCompletion = $state<{ workspaceId: string; result: CloneResult } | null>(null);
   let error = $state<Feedback>('');
   let message = $state<Feedback>('');
   let editing = $state(false);
@@ -425,11 +428,6 @@
     return preview.command !== 'repo.clone' || !!preview.targets?.some(target => !target.error);
   }
 
-  function localPath(root: string, relative: string) {
-    const separator = root.includes('\\') ? '\\' : '/';
-    return root.replace(/[\\/]+$/, '') + separator + relative.replaceAll('/', separator);
-  }
-
   async function apply(current: Review) {
     if (busy || current !== review || !cloneCanApply(current.preview)) return;
     busy = true;
@@ -443,10 +441,13 @@
     let succeeded = false;
     try {
       const outcome = current.createArgs
-        ? await commandOutcome('sync.create', current.createArgs, undefined, 'execute', controller.signal)
-        : await commandOutcome('plan.apply', { planId: current.preview.plan?.id }, current.workspaceId, 'execute', controller.signal);
+        ? await commandOutcome<CloneResult>('sync.create', current.createArgs, undefined, 'execute', controller.signal)
+        : await commandOutcome<CloneResult>('plan.apply', { planId: current.preview.plan?.id }, current.workspaceId, 'execute', controller.signal);
       finish?.(outcome);
       succeeded = outcome.ok;
+      if (action === 'repo.clone' && current.workspaceId && outcome.data) {
+        cloneCompletion = { workspaceId: current.workspaceId, result: outcome.data };
+      }
       if (!outcome.ok) {
         error = feedback('ui:status.commandFailed', outcome.errors.map(e => e.message).join(' '));
       } else if (current.slot === 'connection') {
@@ -1008,6 +1009,12 @@
           {$i18n.t('ui:sync.localHint')}
           <strong>{$i18n.t('ui:sync.separateReview')}</strong>
         </p>
+        {#if cloneCompletion}
+          {#key cloneCompletion}
+            <CloneCompletion result={cloneCompletion.result} workspaceId={cloneCompletion.workspaceId}
+              dismiss={() => cloneCompletion = null} />
+          {/key}
+        {/if}
         {#if status}
           {#if status.unconfiguredWorkspaces.length}
             {@render rootAssignments(status.unconfiguredWorkspaces)}

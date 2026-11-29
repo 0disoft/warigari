@@ -5,6 +5,8 @@
   import { watchChanges } from './changes';
   import { command, commandOutcome } from './api';
   import { useToasts } from './toasts';
+  import CloneCompletion from './CloneCompletion.svelte';
+  import type { CloneResult } from './project-paths';
   import type { Category, Repository, GitStatus } from './ProjectTree.svelte';
 
   interface Plan {
@@ -14,11 +16,11 @@
     targets: { repository: { id: string; directoryName: string }; path: string; createParents?: string[]; error: { message: string } | null }[];
   }
   interface Totals { repositoryCount: number; incomingKnown: number; outgoingKnown: number; unknownCount: number }
-  interface Batch {
+  interface Batch extends CloneResult {
     id: string;
     state: string;
     items: { entityId: string; status: string; error: { message: string } | null }[];
-    plan?: { plan: { id: string }; targets: Plan["targets"] };
+    plan?: NonNullable<CloneResult["plan"]> & { plan: { id: string }; targets: Plan["targets"] };
   }
   let {
     workspaceId, repositories, categories, cloning, paused, busy = $bindable(false),
@@ -289,6 +291,7 @@
         cancelled: batch.items.filter(item => item.status === 'cancelled').length
       })}</p>
       {@render batchItems(batch)}
+      {#key batch.id}<CloneCompletion result={batch} {workspaceId} />{/key}
       <div class="workspace-actions">
         {#if failedIds.length > 0 && batch.state !== 'running' && batch.state !== 'interrupted'}
           <button onclick={prepareFailedRetry} disabled={busy}>{$i18n.t('ui:git.retryFailed')}</button>
