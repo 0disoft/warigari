@@ -6,7 +6,7 @@
   import { command, commandOutcome } from './api';
   import { useToasts } from './toasts';
   import CloneCompletion from './CloneCompletion.svelte';
-  import type { CloneResult } from './project-paths';
+  import { githubCloneIdentity, localPath, type CloneResult } from './project-paths';
   import type { Category, Repository, GitStatus } from './ProjectTree.svelte';
 
   interface Plan {
@@ -23,10 +23,12 @@
     plan?: NonNullable<CloneResult["plan"]> & { plan: { id: string }; targets: Plan["targets"] };
   }
   let {
-    workspaceId, repositories, categories, cloning, paused, busy = $bindable(false),
+    workspaceId, workspaceRoot, repositories, categories, cloning, paused, onlink, busy = $bindable(false),
     statuses = $bindable([]), onclose, actions, refreshPaths, children
   }: {
     workspaceId: string;
+    workspaceRoot: string | null;
+    onlink: (id: string, trigger: HTMLButtonElement) => void;
     repositories: Repository[];
     categories: Category[];
     cloning: boolean;
@@ -55,6 +57,20 @@
   const completedCount = $derived(progress?.items.filter(item => ended.has(item.status)).length ?? 0);
   let verb = $state('fetch');
   let source = $state('');
+  let separateClone = $state(false);
+  let existingId = $state('');
+  const githubSource = $derived(githubCloneIdentity(source));
+  const matchingRepositories = $derived(repositories.filter(repo => githubSource && repo.github?.host.toLowerCase() === 'github.com' &&
+    (repo.github.owner + '/' + repo.github.name).toLowerCase() === githubSource.identity.toLowerCase()));
+  const canCreateClone = $derived(!!githubSource && (!matchingRepositories.length || separateClone));
+  const reusable = $derived(matchingRepositories.filter(repo => repo.actualPath === null));
+  const existing = $derived(reusable.find(repo => repo.id === existingId) ?? reusable[0]);
+  const cloneDestination = $derived.by(() => {
+    if (!workspaceRoot || !githubSource) return '';
+    if (!canCreateClone) return existing ? localPath(workspaceRoot, existing.desiredPath) : '';
+    const parent = categories.find(item => item.id === category)?.desiredPath;
+    return localPath(workspaceRoot, [parent, cloneName.trim() || githubSource.name].filter(Boolean).join('/'));
+  });
   let cloneName = $state('');
   let category = $state('root');
   let transport = $state('https');
@@ -114,20 +130,22 @@
 
   async function prepare(event: SubmitEvent, clone = false) {
     event.preventDefault();
-    if (busy || (!clone && !canPreview)) return;
+    if (busy || (clone ? !githubSource || (!canCreateClone && !existing) : !canPreview)) return;
     busy = true;
     error = '';
     preview = null;
     batch = null;
     try {
-      const args = clone
-        ? {
-            github: source,
-            categoryId: category === 'root' ? null : category,
-            transport,
-            ...(cloneName ? { directoryName: cloneName } : {})
-          }
-        : { repositoryIds: selection, concurrency };
+      const args = !clone
+        ? { repositoryIds: selection, concurrency }
+        : canCreateClone
+          ? {
+              github: githubSource?.identity,
+              categoryId: category === 'root' ? null : category,
+              transport,
+              ...(cloneName.trim() ? { directoryName: cloneName.trim() } : {})
+            }
+          : { repositoryIds: [existing?.id], transport };
       preview = await command<Plan>(`repo.${clone ? 'clone' : verb}`, args, workspaceId, 'plan');
     } catch (cause) {
       error = feedback('ui:git.planError', cause);
@@ -338,8 +356,35 @@
     <form class="project-git-form" onsubmit={event => prepare(event, true)}>
       <label class="form-field">
         <span>{$i18n.t('ui:git.githubRepo')}</span>
-        <input bind:value={source} oninput={() => preview = null} required disabled={busy} placeholder="owner/repository" />
+        <input bind:value={source} oninput={() => { preview = null; separateClone = false; existingId = ''; }}
+          required disabled={busy} placeholder="owner/repository" />
       </label>
+      {#if matchingRepositories.length}
+        <fieldset class="matching-repositories">
+          <legend>{$i18n.t('ui:git.matchingRepositories')}</legend>
+          <ul>
+            {#each matchingRepositories as repo (repo.id)}
+              <li>
+                {#if repo.actualPath === null && !separateClone}
+                  <label>
+                    <input type="radio" name="existing-clone" value={repo.id} checked={existing?.id === repo.id}
+                      disabled={busy} onchange={() => { existingId = repo.id; preview = null; }} />
+                    <code>{repo.desiredPath}</code>
+                  </label>
+                  <button type="button" disabled={busy} onclick={event => onlink(repo.id, event.currentTarget)}>{$i18n.t('ui:git.linkExistingFolder')}</button>
+                {:else}
+                  <code>{repo.desiredPath}</code>
+                  {#if repo.actualPath !== null}
+                    <a href={'#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: repo.id })}>{$i18n.t('ui:git.viewClonedProject')}</a>
+                  {/if}
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          <label><input type="checkbox" bind:checked={separateClone} disabled={busy} onchange={() => preview = null} /> {$i18n.t('ui:git.separateClone')}</label>
+        </fieldset>
+      {/if}
+      {#if canCreateClone}
       <label class="form-field">
         <span>{$i18n.t('ui:git.optionalName')}</span>
         <input bind:value={cloneName} oninput={() => preview = null} disabled={busy} />
@@ -351,6 +396,7 @@
           {#each categories as item (item.id)}<option value={item.id}>{item.desiredPath}</option>{/each}
         </select>
       </label>
+      {/if}
       <label class="form-field">
         <span>{$i18n.t('ui:git.cloneTransport')}</span>
         <select bind:value={transport} onchange={() => preview = null} disabled={busy}>
@@ -358,7 +404,10 @@
           <option value="ssh">{$i18n.t('ui:git.sshAgent')}</option>
         </select>
       </label>
-      <button class="primary-button" disabled={busy}>{$i18n.t('ui:git.previewClone')}</button>
+      {#if cloneDestination}<p class="clone-destination">{$i18n.t('ui:git.destination')} <code class="root-path">{cloneDestination}</code></p>{/if}
+      <button class="primary-button" disabled={busy || (!canCreateClone && !existing)}>
+        {$i18n.t(!canCreateClone && existing ? 'ui:git.previewExistingClone' : 'ui:git.previewClone')}
+      </button>
     </form>
     {@render outcome()}
   </section>
@@ -419,6 +468,12 @@
 </section>
 
 <style>
+  .matching-repositories, .clone-destination { grid-column: 1 / -1; min-width: 0; }
+  .matching-repositories { border: 1px solid var(--line); border-radius: .45rem; padding: .6rem .8rem; }
+  .project-git-form .matching-repositories label { display: flex; align-items: baseline; }
+  .matching-repositories ul { padding-inline-start: .75rem; }
+  .matching-repositories li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .35rem; }
+  .clone-destination code { display: block; overflow-wrap: anywhere; }
   .project-action-row, .project-actions, .batch-actions, .operation-select, .project-meta, .project-git-settings {
     display: flex;
     flex-wrap: wrap;

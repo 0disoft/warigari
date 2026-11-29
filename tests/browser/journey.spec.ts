@@ -581,6 +581,27 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await expect(unboundEditor.getByText(/업스트림/)).toHaveCount(0);
     await unboundEditor.getByRole('button', { name: '닫기', exact: true }).click();
     await second.getByRole('combobox', { name: '언어', exact: true }).selectOption('en');
+    await second.getByRole('button', { name: 'Clone from GitHub', exact: true }).click();
+    const cloneForm = second.getByRole('region', { name: 'Clone from GitHub', exact: true });
+    await cloneForm.getByLabel('GitHub owner/repository').fill('https://github.com/Developer/Project.git');
+    await expect(cloneForm.getByText('Already registered in this workspace')).toBeVisible();
+    await expect(cloneForm.getByRole('radio', { name: 'Personal/other' })).toBeChecked();
+    await expect(cloneForm.getByRole('link', { name: 'View in Projects' })).toBeVisible();
+    await expect(cloneForm.getByText(path.join(b.workspaceRoot, 'Personal', 'other'), { exact: true })).toBeVisible();
+    await cloneForm.getByRole('checkbox', { name: 'Create a separate catalog entry' }).check();
+    await cloneForm.getByLabel('Optional directory name').fill('another-copy');
+    await expect(cloneForm.getByText(path.join(b.workspaceRoot, 'another-copy'), { exact: true })).toBeVisible();
+    await cloneForm.getByRole('checkbox', { name: 'Create a separate catalog entry' }).uncheck();
+    const existingCloneRequest = second.waitForRequest(request =>
+      request.url().endsWith('/api/v1/commands') && request.postDataJSON()?.command === 'repo.clone');
+    await cloneForm.getByRole('button', { name: 'Preview clone using existing entry' }).click();
+    expect((await existingCloneRequest).postDataJSON().arguments.repositoryIds).toEqual([await unbound.getAttribute('data-entity')]);
+    await expect(cloneForm.getByRole('heading', { name: 'Review Git work' })).toBeVisible();
+    expect(existsSync(path.join(b.workspaceRoot, 'Personal', 'other'))).toBe(false);
+    await cloneForm.getByRole('button', { name: 'Close preview' }).click();
+    await cloneForm.getByRole('button', { name: 'Link an existing folder' }).click();
+    await expect(second.locator('#project-file-title')).toBeFocused();
+    await second.locator('section[aria-labelledby="project-file-title"]').getByRole('button', { name: 'Close', exact: true }).click();
     await unbound.getByRole('button', { name: 'Preview clone for other' }).click();
     await expect(git.getByRole('region', { name: 'Review Git work' })).toBeFocused();
     await expect(git.getByRole('region', { name: 'Review Git work' }).getByText('Personal/other', { exact: true })).toBeVisible();

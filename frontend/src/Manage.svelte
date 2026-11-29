@@ -134,6 +134,14 @@
     void open('file', button);
   }
 
+  function linkExisting(id: string, button: HTMLButtonElement) {
+    const repository = catalog?.repositories.find(repo => repo.id === id && repo.actualPath === null);
+    if (!repository) return;
+    selected = repository;
+    configure('repo.bind');
+    void open('file', button);
+  }
+
   function add(button: HTMLButtonElement) {
     selected = null;
     configure('category.add');
@@ -406,7 +414,7 @@
     </section>
   {/if}
 
-  <Git workspaceId={workspace.id} repositories={catalog?.repositories ?? []}
+  <Git workspaceId={workspace.id} workspaceRoot={workspace.root} onlink={linkExisting} repositories={catalog?.repositories ?? []}
     categories={catalog?.categories ?? []} cloning={panel === 'clone'} paused={panel !== null}
     onclose={close} bind:busy={gitBusy} bind:statuses>
     {#snippet actions()}
