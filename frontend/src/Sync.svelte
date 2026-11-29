@@ -77,6 +77,16 @@
     'repo.clone': 'ui:sync.clone',
     'orphan.remove': 'ui:sync.orphanPolicy'
   } as const;
+  const applyLabels = {
+    'sync.create': 'ui:sync.applyCreate',
+    'sync.connect': 'ui:sync.applyConnection',
+    'sync.upload': 'ui:sync.applyUpload',
+    'sync.download': 'ui:sync.applyDownload',
+    'workspace.attach': 'ui:sync.applyRoot',
+    'category.place': 'ui:sync.applyFolder',
+    'repo.place': 'ui:sync.applyRepository',
+    'orphan.remove': 'ui:sync.applyOrphan'
+  } as const;
   const transfers = [
     { command: 'sync.upload', title: 'ui:sync.upload', direction: 'ui:sync.uploadDirection', button: 'ui:sync.previewUpload' },
     { command: 'sync.download', title: 'ui:sync.download', direction: 'ui:sync.downloadDirection', button: 'ui:sync.previewDownload' }
@@ -572,7 +582,9 @@
           ? $i18n.t(current.createArgs ? 'ui:sync.confirmCreate' : 'ui:sync.confirmConnection')
           : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
         <button class="primary-button" onclick={() => apply(current)} disabled={busy || (!preview.plan?.id && !current.createArgs)}>
-          {$i18n.t('ui:sync.apply')}
+          {preview.command === 'repo.clone'
+            ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
+            : $i18n.t(applyLabels[preview.command as keyof typeof applyLabels] ?? 'ui:sync.apply')}
         </button>
         {#if preview.command === 'sync.download' && preview.workspaces}
           <details class="catalog-details">
