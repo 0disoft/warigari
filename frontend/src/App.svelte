@@ -77,6 +77,7 @@
     const task = section === 'catalog-sync' ? routeParams.get('task') : null;
     return task === 'root' || task === 'placement' ? task : null;
   });
+  const restoring = $derived(section === 'catalog-sync' && routeParams.has('restore'));
   const currentPage = $derived(navigation.find(item => item.id === section) ?? navigation[0]);
   const diagnosticTools = new Map([
     ['git', { label: 'Git', icon: GitBranch }],
@@ -348,7 +349,7 @@
         <div id="overview" hidden={section !== 'overview'}><Overview {listing} {syncStatus} /></div>
         <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing /></div>
         <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
-        <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} /></div>
+        <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} /></div>
         <Toasts />
         <div id="history" hidden={section !== 'history'}><Recovery /></div>
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>

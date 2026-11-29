@@ -47,7 +47,7 @@
           {$i18n.t('ui:overview.setupWorkspace')}
           <ArrowRight size={17} strokeWidth={1.8} aria-hidden="true" />
         </a>
-        <a class="button-link" href="#/catalog-sync">{$i18n.t('ui:workspaces.restoreLayout')}</a>
+        <a class="button-link" href="#/catalog-sync?restore">{$i18n.t('ui:workspaces.restoreLayout')}</a>
       </div>
     </section>
   {:else}

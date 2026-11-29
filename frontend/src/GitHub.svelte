@@ -12,7 +12,13 @@
   interface CreatePreview { owner: string; name: string; account: string }
   type Action = 'inspect' | 'switch' | 'list' | 'preview' | 'create';
 
-  let { active }: { active: boolean } = $props();
+  let { active, accountsOnly = false, onready }: {
+    active: boolean;
+    accountsOnly?: boolean;
+    onready?: (ready: boolean) => void;
+  } = $props();
+  const accountHeadingId = $derived(accountsOnly ? 'restore-accounts-title' : 'github-accounts-title');
+  const loginHeadingId = $derived(accountsOnly ? 'restore-login-title' : 'github-login-title');
   let profile = $state<Profile | null>(null);
   let pending = $state<Action | null>(null);
   let accountError = $state<Feedback>('');
@@ -106,6 +112,7 @@
     });
   }
 
+  $effect(() => { onready?.(canManageRepositories); });
   $effect(() => {
     if (active) untrack(() => void perform('inspect', readProfile));
   });
@@ -117,18 +124,18 @@
 </script>
 
 {#snippet loginInstructions()}
-  <section class="github-login" aria-labelledby="github-login-title">
-    <h2 id="github-login-title">{$i18n.t('ui:gitHub.signInHeading')}</h2>
+  <section class="github-login" aria-labelledby={loginHeadingId}>
+    <h2 id={loginHeadingId}>{$i18n.t('ui:gitHub.signInHeading')}</h2>
     <p>{$i18n.t('ui:gitHub.signInHint')}</p>
     <code>gh auth login --hostname github.com --web</code>
   </section>
 {/snippet}
 
-<div class="workspace-section">
-  <div class="github-columns">
-    <section aria-labelledby="github-accounts-title">
+<div class:workspace-section={!accountsOnly}>
+  <div class="github-columns" class:accounts-only={accountsOnly}>
+    <section aria-labelledby={accountHeadingId}>
       <div class="section-heading github-heading">
-        <h2 id="github-accounts-title">{$i18n.t('ui:gitHub.heading')}</h2>
+        <h2 id={accountHeadingId}>{$i18n.t('ui:gitHub.heading')}</h2>
         <button onclick={() => perform('inspect', readProfile)} disabled={pending !== null}>
           {pending === 'inspect' ? $i18n.t('ui:app.checking') : $i18n.t('ui:gitHub.inspect')}
         </button>
@@ -169,59 +176,61 @@
       {#if hasAuthenticatedAccount}<p class="section-copy">{$i18n.t('ui:gitHub.switchHint')}</p>{/if}
     </section>
 
-    <section class="github-repositories" aria-labelledby="github-repositories-title">
-      <div class="section-heading github-heading">
-        <h2 id="github-repositories-title">{$i18n.t('ui:gitHub.privateRepos')}</h2>
-      </div>
-      <p class="section-copy">{$i18n.t('ui:gitHub.repositoriesHint')}</p>
-      {#if !canManageRepositories}<p class="section-copy">{$i18n.t('ui:gitHub.selectFirst')}</p>{/if}
-      <form class="github-form" onsubmit={listRepositories}>
-        <div class="form-field">
-          <label for="github-owner">{$i18n.t('ui:gitHub.owner')}</label>
-          <input id="github-owner" aria-describedby="github-owner-hint" bind:value={owner} oninput={clearRepositoryResults} disabled={pending !== null} maxlength="39" spellcheck="false" />
-          <p id="github-owner-hint" class="directory-note">{$i18n.t('ui:gitHub.ownerHint')}</p>
+    {#if !accountsOnly}
+      <section class="github-repositories" aria-labelledby="github-repositories-title">
+        <div class="section-heading github-heading">
+          <h2 id="github-repositories-title">{$i18n.t('ui:gitHub.privateRepos')}</h2>
         </div>
-        <button class="primary-button" type="submit" disabled={pending !== null || !canManageRepositories}>
-          {pending === 'list' ? $i18n.t('ui:app.checking') : $i18n.t('ui:gitHub.listPrivate')}
-        </button>
-      </form>
-      <form class="github-form github-create" onsubmit={previewCreation}>
-        <div class="form-field">
-          <label for="github-name">{$i18n.t('ui:gitHub.newRepoName')}</label>
-          <input id="github-name" bind:value={name} oninput={() => preview = null} disabled={pending !== null} maxlength="100" spellcheck="false" />
-        </div>
-        <button type="submit" disabled={pending !== null || !canManageRepositories || !owner || !name}>
-          {pending === 'preview' ? $i18n.t('ui:app.checking') : $i18n.t('ui:gitHub.previewCreate')}
-        </button>
-      </form>
-      {#if preview && canManageRepositories && preview.account === profile?.selected}
-        <div class="plan-preview">
-          <p>{$i18n.t('ui:gitHub.confirmCreate', { owner: preview.owner, name: preview.name })}</p>
-          <button onclick={createRepository} disabled={pending !== null}>{$i18n.t('ui:gitHub.create')}</button>
-        </div>
-      {/if}
-      {#if repositoryError}<p class="error" role="alert">{renderFeedback($i18n, repositoryError)}</p>{/if}
-      {#if repositoryMessage}<p class="success-message" role="status">{renderFeedback($i18n, repositoryMessage)}</p>{/if}
-      {#if repositoryListing}
-        {@const repositories = repositoryListing.repositories}
-        <section class="github-results" aria-labelledby="github-results-title">
-          <h3 id="github-results-title">{$i18n.t('ui:gitHub.results')}</h3>
-          {#if repositories.length}
-            <p class="directory-note" role="status">{$i18n.t('ui:gitHub.resultCount', { count: repositories.length })}</p>
-            <ul class="github-repository-list">
-              {#each repositories as repository (repository.nameWithOwner)}
-                <li>{$i18n.t('ui:gitHub.repository', { nameWithOwner: repository.nameWithOwner, viewerPermission: label($i18n.t, repository.viewerPermission) })}</li>
-              {/each}
-            </ul>
-            {#if repositoryListing.mayHaveMore}<p class="directory-note">{$i18n.t('ui:gitHub.listLimit')}</p>{/if}
-          {:else}
-            <p class="section-copy" role="status">{$i18n.t('ui:gitHub.noRepositories')}</p>
-          {/if}
-        </section>
-      {/if}
-    </section>
+        <p class="section-copy">{$i18n.t('ui:gitHub.repositoriesHint')}</p>
+        {#if !canManageRepositories}<p class="section-copy">{$i18n.t('ui:gitHub.selectFirst')}</p>{/if}
+        <form class="github-form" onsubmit={listRepositories}>
+          <div class="form-field">
+            <label for="github-owner">{$i18n.t('ui:gitHub.owner')}</label>
+            <input id="github-owner" aria-describedby="github-owner-hint" bind:value={owner} oninput={clearRepositoryResults} disabled={pending !== null} maxlength="39" spellcheck="false" />
+            <p id="github-owner-hint" class="directory-note">{$i18n.t('ui:gitHub.ownerHint')}</p>
+          </div>
+          <button class="primary-button" type="submit" disabled={pending !== null || !canManageRepositories}>
+            {pending === 'list' ? $i18n.t('ui:app.checking') : $i18n.t('ui:gitHub.listPrivate')}
+          </button>
+        </form>
+        <form class="github-form github-create" onsubmit={previewCreation}>
+          <div class="form-field">
+            <label for="github-name">{$i18n.t('ui:gitHub.newRepoName')}</label>
+            <input id="github-name" bind:value={name} oninput={() => preview = null} disabled={pending !== null} maxlength="100" spellcheck="false" />
+          </div>
+          <button type="submit" disabled={pending !== null || !canManageRepositories || !owner || !name}>
+            {pending === 'preview' ? $i18n.t('ui:app.checking') : $i18n.t('ui:gitHub.previewCreate')}
+          </button>
+        </form>
+        {#if preview && canManageRepositories && preview.account === profile?.selected}
+          <div class="plan-preview">
+            <p>{$i18n.t('ui:gitHub.confirmCreate', { owner: preview.owner, name: preview.name })}</p>
+            <button onclick={createRepository} disabled={pending !== null}>{$i18n.t('ui:gitHub.create')}</button>
+          </div>
+        {/if}
+        {#if repositoryError}<p class="error" role="alert">{renderFeedback($i18n, repositoryError)}</p>{/if}
+        {#if repositoryMessage}<p class="success-message" role="status">{renderFeedback($i18n, repositoryMessage)}</p>{/if}
+        {#if repositoryListing}
+          {@const repositories = repositoryListing.repositories}
+          <section class="github-results" aria-labelledby="github-results-title">
+            <h3 id="github-results-title">{$i18n.t('ui:gitHub.results')}</h3>
+            {#if repositories.length}
+              <p class="directory-note" role="status">{$i18n.t('ui:gitHub.resultCount', { count: repositories.length })}</p>
+              <ul class="github-repository-list">
+                {#each repositories as repository (repository.nameWithOwner)}
+                  <li>{$i18n.t('ui:gitHub.repository', { nameWithOwner: repository.nameWithOwner, viewerPermission: label($i18n.t, repository.viewerPermission) })}</li>
+                {/each}
+              </ul>
+              {#if repositoryListing.mayHaveMore}<p class="directory-note">{$i18n.t('ui:gitHub.listLimit')}</p>{/if}
+            {:else}
+              <p class="section-copy" role="status">{$i18n.t('ui:gitHub.noRepositories')}</p>
+            {/if}
+          </section>
+        {/if}
+      </section>
+    {/if}
   </div>
-  {#if hasAuthenticatedAccount}
+  {#if hasAuthenticatedAccount && !accountsOnly}
     <div class="github-login-footer">{@render loginInstructions()}</div>
   {/if}
 </div>
@@ -234,6 +243,7 @@
     gap: var(--column-gap);
     padding-block-start: 1rem;
   }
+  .github-columns.accounts-only { grid-template-columns: minmax(0, 1fr); padding-block-start: 0; }
   .github-heading { min-height: 2.75rem; }
   h2 { font-size: 1.375rem; }
   .github-columns .section-copy, .github-login p { font-size: 1rem; }

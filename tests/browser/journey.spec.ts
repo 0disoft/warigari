@@ -331,22 +331,35 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     );
     await second.goto(b.launchURL);
     await second.getByRole('link', { name: 'Restore from another computer', exact: true }).click();
-    await expect(second.getByRole('heading', { name: 'GitHub catalog repository', exact: true })).toBeVisible();
-    await selectAccount(second);
-    await connectCatalog(second);
-    await transfer(second, 'download', async (review) => {
-      const personal = review.locator('.catalog-group').filter({
-        has: second.getByText('Personal', { exact: true })
-      });
-      const project = personal.getByRole('listitem').filter({
-        has: second.getByText('project', { exact: true })
-      });
-      await expect(project.getByText('github.com/developer/project', { exact: true })).toBeVisible();
-      await expect(project.getByText('Developer workspace tool', { exact: true })).toBeVisible();
-      await expect(project.getByText('oss', { exact: true })).toBeVisible();
-      await expect(review.getByText('Empty', { exact: true })).toBeVisible();
-      await expect(review.locator('pre')).toHaveCount(0);
+    const restore = second.getByRole('region', { name: 'Restore from another computer' });
+    await expect(restore.getByRole('heading', { name: 'Sign in to GitHub', exact: true })).toBeVisible();
+    await restore.getByRole('button', { name: 'Use this account (developer)' }).click();
+    await expect(restore.getByRole('heading', { name: 'Connect a catalog' })).toBeFocused();
+    await restore.getByLabel('Catalog GitHub owner').fill('developer');
+    await restore.getByLabel('Catalog repository name', { exact: true }).fill('catalog');
+    await restore.getByRole('button', { name: 'Preview catalog connection' }).click();
+    await restore.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await expect(restore.getByRole('heading', { name: 'Download the project catalog' })).toBeVisible();
+    await restore.getByRole('link', { name: 'Open catalog sync' }).click();
+    await openView(second, 'Workspaces');
+    await second.getByRole('link', { name: 'Restore from another computer' }).click();
+    await expect(restore.getByRole('heading', { name: 'Download the project catalog' })).toBeVisible();
+    await restore.getByRole('button', { name: 'Preview download', exact: true }).click();
+    const review = restore.getByRole('region', { name: 'Review planned changes' });
+    await expect(review.getByRole('heading', { name: 'Catalog download', exact: true })).toBeVisible();
+    const personal = review.locator('.catalog-group').filter({
+      has: second.getByText('Personal', { exact: true })
     });
+    const project = personal.getByRole('listitem').filter({
+      has: second.getByText('project', { exact: true })
+    });
+    await expect(project.getByText('github.com/developer/project', { exact: true })).toBeVisible();
+    await expect(project.getByText('Developer workspace tool', { exact: true })).toBeVisible();
+    await expect(project.getByText('oss', { exact: true })).toBeVisible();
+    await expect(review.getByText('Empty', { exact: true })).toBeVisible();
+    await expect(review.locator('pre')).toHaveCount(0);
+    await review.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await expect(restore.getByRole('heading', { name: 'Connect local folders' })).toBeFocused();
     await openView(second, 'Workspaces');
     const downloaded = second.getByRole('region', { name: 'Registered workspaces' });
     await expect(downloaded.getByText('Root unassigned')).toBeVisible();
@@ -360,9 +373,14 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await overview.getByRole('link', { name: 'Assign local root' }).click();
     await expect(second.getByLabel('Local root for Default')).toBeFocused();
     expect(existsSync(path.join(b.workspaceRoot, 'Personal'))).toBe(false);
-    await second.getByLabel('Local root for Default').fill(b.workspaceRoot);
-    await second.getByRole('button', { name: 'Preview local root assignment' }).click();
-    await second.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await openView(second, 'Workspaces');
+    await second.getByRole('link', { name: 'Restore from another computer' }).click();
+    await restore.getByLabel('Local root for Default').fill(b.workspaceRoot);
+    await restore.getByRole('button', { name: 'Preview local root assignment' }).click();
+    await restore.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await expect(restore.getByRole('heading', { name: 'Catalog restored' })).toBeVisible();
+    await second.reload();
+    await expect(restore.getByRole('heading', { name: 'Catalog restored' })).toBeVisible();
     await openView(second, 'Overview');
     await expect(overview.getByText('4 awaiting placement', { exact: true })).toBeVisible();
     await overview.getByRole('link', { name: 'Review placement' }).click();

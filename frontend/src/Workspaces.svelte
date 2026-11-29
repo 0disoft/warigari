@@ -238,7 +238,7 @@
 </script>
 
 {#snippet restoreLink()}
-  <a class="restore-link" href="#/catalog-sync">
+  <a class="restore-link" href="#/catalog-sync?restore">
     <FolderDown size={18} strokeWidth={1.7} aria-hidden="true" />
     {$i18n.t('ui:workspaces.restoreLayout')}
   </a>

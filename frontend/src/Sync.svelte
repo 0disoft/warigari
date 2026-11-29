@@ -4,6 +4,7 @@
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Search from '@lucide/svelte/icons/search';
+  import GitHub from './GitHub.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace } from './api';
   import { watchChanges } from './changes';
@@ -86,16 +87,53 @@
   } as const;
   type PlacementType = keyof typeof placementTypes;
   const toasts = useToasts();
-  let { status = $bindable(null), autoSync, targetWorkspaceId, targetTask }: {
+  let { status = $bindable(null), autoSync, targetWorkspaceId, targetTask, restoring }: {
     status: SyncStatus | null;
     autoSync: AutoSyncActivity | null;
     targetWorkspaceId: string | null;
     targetTask: 'root' | 'placement' | null;
+    restoring: boolean;
   } = $props();
   let connected = $derived(status?.connected ? status.configuration : null);
   let hasLocalWork = $derived(status && (
     status.pendingPlacements.length || status.unconfiguredWorkspaces.length || status.orphanBindings.length
   ));
+  const restoreStages = ['account', 'connection', 'download', 'roots'] as const;
+  const restoreStageLabels = {
+    account: 'ui:restore.account',
+    connection: 'ui:restore.connection',
+    download: 'ui:restore.download',
+    roots: 'ui:restore.roots'
+  } as const;
+  let restoreAccountReady = $state(false);
+  const restoreStage = $derived(
+    !restoreAccountReady ? 'account'
+      : !status ? null
+      : !connected ? 'connection'
+      : !connected.remoteRevision ? 'download'
+      : status.unconfiguredWorkspaces.length ? 'roots'
+      : 'done'
+  );
+  const restoreStageIndex = $derived(restoreStage === 'done' ? restoreStages.length
+    : restoreStage === null ? 1 : restoreStages.indexOf(restoreStage));
+  let lastRestoreStage: typeof restoreStage = null;
+
+  $effect(() => {
+    if (!restoring) {
+      lastRestoreStage = null;
+      restoreAccountReady = false;
+      return;
+    }
+    if (!restoreStage || restoreStage === lastRestoreStage) return;
+    const previous = lastRestoreStage;
+    lastRestoreStage = restoreStage;
+    if (previous === null) return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById('restore-step-title')?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   let busy = $state(false);
   let error = $state<Feedback>('');
   let message = $state<Feedback>('');
@@ -226,9 +264,9 @@
     }
   }
 
-  async function connect() {
+  async function connect(guided: boolean) {
     const args = { owner, name: repository, branch, transport };
-    if (creating) {
+    if (creating && !guided) {
       await plan('sync.create', args, 'connection');
       if (review?.slot === 'connection') review.createArgs = args;
     } else {
@@ -346,7 +384,7 @@
 
   let focusedTarget = '';
   $effect(() => {
-    if (!targetWorkspaceId || !targetTask) {
+    if (restoring || !targetWorkspaceId || !targetTask) {
       focusedTarget = '';
       return;
     }
@@ -528,13 +566,80 @@
   {/if}
 {/snippet}
 
-<section class="workspace-section sync-page" id="catalog-sync" aria-label={$i18n.t('ui:app.catalogSync')}>
-  <div class="sync-toolbar">
-    <button onclick={() => refresh()} disabled={busy}>
-      <RefreshCw size={17} strokeWidth={1.8} aria-hidden="true" />
-      {$i18n.t('ui:sync.refresh')}
-    </button>
+{#snippet connectionForm(guided: boolean)}
+  <form class="sync-connection-form" aria-label={$i18n.t('ui:sync.connection')} onsubmit={e => { e.preventDefault(); void connect(guided); }}>
+    {#if !guided}
+    <label class="sync-choice">
+      <input type="checkbox" bind:checked={creating} onchange={() => clearReview('connection')} disabled={busy} />
+      {$i18n.t('ui:sync.createPrivate')}
+    </label>
+    {/if}
+    <label class="form-field">
+      <span>{$i18n.t('ui:sync.owner')}</span>
+      <input bind:value={owner} oninput={() => clearReview('connection')} required disabled={busy} />
+    </label>
+    <label class="form-field">
+      <span>{$i18n.t('ui:sync.name')}</span>
+      <input bind:value={repository} oninput={() => clearReview('connection')} required disabled={busy} />
+    </label>
+    <div class="sync-fields">
+      <label class="form-field">
+        <span>{$i18n.t('ui:sync.branch')}</span>
+        <input bind:value={branch} oninput={() => clearReview('connection')} required disabled={busy} />
+      </label>
+      <label class="form-field">
+        <span>{$i18n.t('ui:sync.transport')}</span>
+        <select bind:value={transport} onchange={() => clearReview('connection')} disabled={busy}>
+          <option value="https">HTTPS</option>
+          <option value="ssh">{$i18n.t('ui:sync.sshAgent')}</option>
+        </select>
+      </label>
+    </div>
+    <div class="sync-actions">
+      <button disabled={busy}>{$i18n.t('ui:sync.previewConnection')}</button>
+      {#if connected}
+        <button type="button" onclick={() => { clearReview('connection'); editing = false; }} disabled={busy}>
+          {$i18n.t('ui:sync.cancelEdit')}
+        </button>
+      {/if}
+    </div>
+  </form>
+  {@render reviewAt('connection')}
+{/snippet}
+
+{#snippet rootAssignments(workspaces: SyncStatus['unconfiguredWorkspaces'])}
+  <div class="sync-group">
+    <h3>{$i18n.t('ui:sync.assignRoots')}</h3>
+    <p class="sync-copy">{$i18n.t('ui:sync.assignHint')}</p>
+    <ul class="sync-list">
+      {#each workspaces as workspace (workspace.id)}
+        {@const slot = `root:${workspace.id}`}
+        <li class="sync-row">
+          <label class="form-field">
+            <span>{$i18n.t('ui:sync.rootFor', { name: workspace.name })}</span>
+            <input id={`sync-root-${workspace.id}`} bind:value={roots[workspace.id]} oninput={() => clearReview(slot)} disabled={busy} placeholder={$i18n.t('ui:sync.rootPlaceholder')} />
+          </label>
+          <div class="sync-actions">
+            <button onclick={() => plan('workspace.attach', { root: roots[workspace.id] }, slot, workspace.id)} disabled={busy || !roots[workspace.id]}>
+              {$i18n.t('ui:sync.previewRoot')}
+            </button>
+          </div>
+          {@render reviewAt(slot)}
+        </li>
+      {/each}
+    </ul>
   </div>
+{/snippet}
+
+<section class="workspace-section sync-page" id="catalog-sync" aria-label={$i18n.t('ui:app.catalogSync')}>
+  {#if !restoring}
+    <div class="sync-toolbar">
+      <button onclick={() => refresh()} disabled={busy}>
+        <RefreshCw size={17} strokeWidth={1.8} aria-hidden="true" />
+        {$i18n.t('ui:sync.refresh')}
+      </button>
+    </div>
+  {/if}
   {#if abort}
     <div class="sync-notice">
       <button onclick={() => abort?.abort()}>{$i18n.t('ui:sync.stopCurrent')}</button>
@@ -544,294 +649,304 @@
   {#if error}<p class="sync-notice error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
   {#if message}<p class="sync-notice success-message" role="status">{renderFeedback($i18n, message)}</p>{/if}
 
-  <div class="sync-columns">
-    <section aria-labelledby="sync-title">
-      <h2 id="sync-title">{$i18n.t('ui:sync.repository')}</h2>
-      {#if connected}
-        <p class="sync-copy">{$i18n.t('ui:sync.repositoryHint')}</p>
-        <div class="sync-connection">
-          <dl>
-            <div>
-              <dt>{$i18n.t('ui:sync.repositoryLabel')}</dt>
-              <dd>
-                <strong>{connected.repository.owner}/{connected.repository.name}</strong>
-                <span class="sync-badge">{$i18n.t('ui:sync.connected')}</span>
-              </dd>
-            </div>
-            <div>
-              <dt>{$i18n.t('ui:sync.branchLabel')}</dt>
-              <dd>{connected.branch}</dd>
-            </div>
-            <div>
-              <dt>{$i18n.t('ui:sync.commitLabel')}</dt>
-              <dd>
-                {#if connected.remoteRevision}
-                  <code title={connected.remoteRevision}>{connected.remoteRevision.slice(0, 7)}</code>
-                {:else}
-                  {$i18n.t('ui:sync.noAcceptedTransfer')}
-                {/if}
-              </dd>
-            </div>
-          </dl>
-          {#if !editing}
-            <button onclick={editConnection} disabled={busy}>{$i18n.t('ui:sync.changeConnection')}</button>
-          {/if}
-        </div>
-        {#if autoSync?.state === 'disabled'}
-          <p class="sync-copy">{$i18n.t('ui:sync.autoDisabled')}</p>
-        {:else if autoSync}
-          <p class="sync-copy">{$i18n.t('ui:sync.autoEnabled')}</p>
-          {#if autoSync.state === 'conflict'}
-            <p class="sync-notice error" role="status">{$i18n.t('ui:sync.autoConflict')}</p>
-          {:else if autoSync.state === 'failed'}
-            <p class="sync-notice error" role="status">{$i18n.t('ui:sync.autoFailed')}</p>
-          {:else if autoSync.state === 'applied'}
-            <p class="sync-notice success-message" role="status">{$i18n.t('ui:sync.autoApplied')}</p>
-          {/if}
+  {#if restoring}
+    <section class="restore-flow" aria-labelledby="restore-title">
+      <div class="section-heading">
+        <h2 id="restore-title">{$i18n.t('ui:workspaces.restoreLayout')}</h2>
+        <a href="#/catalog-sync">{$i18n.t('ui:restore.exit')}</a>
+      </div>
+      <ol class="restore-steps">
+        {#each restoreStages as step, index (step)}
+          <li aria-current={index === restoreStageIndex ? 'step' : undefined} class:done={index < restoreStageIndex}>
+            {$i18n.t(restoreStageLabels[step])}
+          </li>
+        {/each}
+      </ol>
+      <div class="restore-step">
+        {#if restoreStage}
+          <h3 id="restore-step-title" tabindex="-1">
+            {$i18n.t(restoreStage === 'done' ? 'ui:restore.done' : restoreStageLabels[restoreStage])}
+          </h3>
         {/if}
-      {:else if status}
-        <p class="sync-copy">{$i18n.t('ui:sync.noRemote')}</p>
-        <a href="#/github">{$i18n.t('ui:app.github')}</a>
-      {/if}
-
-      {#if status && (!connected || editing)}
-        <form class="sync-connection-form" aria-label={$i18n.t('ui:sync.connection')} onsubmit={e => { e.preventDefault(); void connect(); }}>
-          <label class="sync-choice">
-            <input type="checkbox" bind:checked={creating} onchange={() => clearReview('connection')} disabled={busy} />
-            {$i18n.t('ui:sync.createPrivate')}
-          </label>
-          <label class="form-field">
-            <span>{$i18n.t('ui:sync.owner')}</span>
-            <input bind:value={owner} oninput={() => clearReview('connection')} required disabled={busy} />
-          </label>
-          <label class="form-field">
-            <span>{$i18n.t('ui:sync.name')}</span>
-            <input bind:value={repository} oninput={() => clearReview('connection')} required disabled={busy} />
-          </label>
-          <div class="sync-fields">
-            <label class="form-field">
-              <span>{$i18n.t('ui:sync.branch')}</span>
-              <input bind:value={branch} oninput={() => clearReview('connection')} required disabled={busy} />
-            </label>
-            <label class="form-field">
-              <span>{$i18n.t('ui:sync.transport')}</span>
-              <select bind:value={transport} onchange={() => clearReview('connection')} disabled={busy}>
-                <option value="https">HTTPS</option>
-                <option value="ssh">{$i18n.t('ui:sync.sshAgent')}</option>
-              </select>
-            </label>
-          </div>
+        <div hidden={restoreStage !== 'account'}>
+          <GitHub active={true} accountsOnly onready={value => restoreAccountReady = value} />
+        </div>
+        {#if restoreStage === 'connection'}
+          {@render connectionForm(true)}
+        {:else if restoreStage === 'download' && connected}
+          <p><strong>{connected.repository.owner}/{connected.repository.name}</strong> · {connected.branch}</p>
+          <p>{$i18n.t('ui:restore.downloadHint')}</p>
+          <button class="primary-button" onclick={() => plan('sync.download', {})} disabled={busy}>
+            {$i18n.t('ui:sync.previewDownload')}
+          </button>
+          {@render reviewAt('sync.download')}
+        {:else if restoreStage === 'roots' && status}
+          {@render rootAssignments(status.unconfiguredWorkspaces)}
+        {:else if restoreStage === 'done'}
+          <p>{$i18n.t('ui:restore.doneHint')}</p>
           <div class="sync-actions">
-            <button disabled={busy}>{$i18n.t('ui:sync.previewConnection')}</button>
-            {#if connected}
-              <button type="button" onclick={() => { clearReview('connection'); editing = false; }} disabled={busy}>
-                {$i18n.t('ui:sync.cancelEdit')}
-              </button>
+            <a class="button-link primary-button" href="#/projects">{$i18n.t('ui:overview.openProjects')}</a>
+            {#if pendingPlacements.length}
+              <a href="#/catalog-sync">{$i18n.t('ui:overview.reviewPlacement')}</a>
             {/if}
           </div>
-        </form>
-        {@render reviewAt('connection')}
-      {/if}
-
-      {#if connected}
-        <ul class="sync-list sync-transfers">
-          {#each transfers as transfer (transfer.command)}
-            <li class="sync-row">
-              <div class="sync-transfer">
-                <h3>{$i18n.t(transfer.title)}</h3>
-                <div>
-                  <p>{$i18n.t(transfer.direction)}</p>
-                  <p>{$i18n.t('ui:sync.catalogOnly')}</p>
-                </div>
-                <button onclick={() => plan(transfer.command, {})} disabled={busy}>{$i18n.t(transfer.button)}</button>
-              </div>
-              {@render reviewAt(transfer.command)}
-            </li>
-          {/each}
-        </ul>
-      {/if}
+        {:else if restoreStage === null}
+          {#if !error}
+            <p role="status">{$i18n.t('ui:app.checking')}</p>
+          {:else}
+            <button onclick={() => refresh()} disabled={busy}>{$i18n.t('ui:sync.refresh')}</button>
+          {/if}
+        {/if}
+      </div>
     </section>
-
-    <section class="sync-local" aria-labelledby="sync-local-title">
-      <h2 id="sync-local-title" tabindex="-1">{$i18n.t('ui:sync.applyStructure')}</h2>
-      <p class="sync-copy">
-        {$i18n.t('ui:sync.localHint')}
-        <strong>{$i18n.t('ui:sync.separateReview')}</strong>
-      </p>
-      {#if status}
-        {#if status.unconfiguredWorkspaces.length}
-          <div class="sync-group">
-            <h3>{$i18n.t('ui:sync.assignRoots')}</h3>
-            <p class="sync-copy">{$i18n.t('ui:sync.assignHint')}</p>
-            <ul class="sync-list">
-              {#each status.unconfiguredWorkspaces as workspace (workspace.id)}
-                {@const slot = `root:${workspace.id}`}
-                <li class="sync-row">
-                  <label class="form-field">
-                    <span>{$i18n.t('ui:sync.rootFor', { name: workspace.name })}</span>
-                    <input id={`sync-root-${workspace.id}`} bind:value={roots[workspace.id]} oninput={() => clearReview(slot)} disabled={busy} placeholder={$i18n.t('ui:sync.rootPlaceholder')} />
-                  </label>
-                  <div class="sync-actions">
-                    <button onclick={() => plan('workspace.attach', { root: roots[workspace.id] }, slot, workspace.id)} disabled={busy || !roots[workspace.id]}>
-                      {$i18n.t('ui:sync.previewRoot')}
-                    </button>
-                  </div>
-                  {@render reviewAt(slot)}
-                </li>
-              {/each}
-            </ul>
+  {:else}
+    <div class="sync-columns">
+      <section aria-labelledby="sync-title">
+        <h2 id="sync-title">{$i18n.t('ui:sync.repository')}</h2>
+        {#if connected}
+          <p class="sync-copy">{$i18n.t('ui:sync.repositoryHint')}</p>
+          <div class="sync-connection">
+            <dl>
+              <div>
+                <dt>{$i18n.t('ui:sync.repositoryLabel')}</dt>
+                <dd>
+                  <strong>{connected.repository.owner}/{connected.repository.name}</strong>
+                  <span class="sync-badge">{$i18n.t('ui:sync.connected')}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>{$i18n.t('ui:sync.branchLabel')}</dt>
+                <dd>{connected.branch}</dd>
+              </div>
+              <div>
+                <dt>{$i18n.t('ui:sync.commitLabel')}</dt>
+                <dd>
+                  {#if connected.remoteRevision}
+                    <code title={connected.remoteRevision}>{connected.remoteRevision.slice(0, 7)}</code>
+                  {:else}
+                    {$i18n.t('ui:sync.noAcceptedTransfer')}
+                  {/if}
+                </dd>
+              </div>
+            </dl>
+            {#if !editing}
+              <button onclick={editConnection} disabled={busy}>{$i18n.t('ui:sync.changeConnection')}</button>
+            {/if}
           </div>
+          {#if autoSync?.state === 'disabled'}
+            <p class="sync-copy">{$i18n.t('ui:sync.autoDisabled')}</p>
+          {:else if autoSync}
+            <p class="sync-copy">{$i18n.t('ui:sync.autoEnabled')}</p>
+            {#if autoSync.state === 'conflict'}
+              <p class="sync-notice error" role="status">{$i18n.t('ui:sync.autoConflict')}</p>
+            {:else if autoSync.state === 'failed'}
+              <p class="sync-notice error" role="status">{$i18n.t('ui:sync.autoFailed')}</p>
+            {:else if autoSync.state === 'applied'}
+              <p class="sync-notice success-message" role="status">{$i18n.t('ui:sync.autoApplied')}</p>
+            {/if}
+          {/if}
+        {:else if status}
+          <p class="sync-copy">{$i18n.t('ui:sync.noRemote')}</p>
+          <a href="#/github">{$i18n.t('ui:app.github')}</a>
         {/if}
 
-        {#if pendingPlacements.length}
-          <form class="placement-controls" role="search" aria-label={$i18n.t('ui:sync.searchPlacements')} onsubmit={searchPlacements}>
-            <div class="placement-search">
-              <input type="search" bind:value={placementInput} aria-label={$i18n.t('ui:sync.searchPlacements')}
-                placeholder={$i18n.t('ui:sync.placementSearchPlaceholder')}
-                oninput={event => {
-                  if (!event.currentTarget.value.trim()) { placementQuery = ''; placementPage = 1; }
-                }} />
-              <button type="submit">
-                <Search size={17} aria-hidden="true" />
-                {$i18n.t('ui:sync.placementSearchButton')}
-              </button>
-            </div>
-            <div class="placement-filters">
-              <select bind:value={placementFilter} onchange={() => placementPage = 1} aria-label={$i18n.t('ui:sync.placementType')}>
-                <option value="">{$i18n.t('ui:sync.allPlacementTypes')}</option>
-                {#each Object.entries(placementTypes) as [value, { label }] (value)}
-                  <option {value}>{$i18n.t(label)}</option>
-                {/each}
-              </select>
-              {#if placementInput || placementQuery || placementFilter}
-                <button type="button" onclick={clearPlacementFilters}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>
-              {/if}
-            </div>
-          </form>
-          <div class="placement-summary">
-            <p class="placement-count" role="status">{placementPageCount > 1
-              ? $i18n.t('ui:sync.placementRange', {
-                  start: placementStart + 1, end: placementStart + visiblePlacements.length, total: matchingPlacements.length
-                })
-              : $i18n.t('ui:sync.placementCount', { shown: matchingPlacements.length, total: pendingPlacements.length })}
-            </p>
-            <Pagination page={placementPage} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
-              onpage={page => placementPage = page} disabled={busy} />
-          </div>
-          {#if visiblePlacements.length}
-            <ul class="sync-list sync-placements">
-              {#each visiblePlacements as item (`${item.workspaceId}:${item.entityId}`)}
-                {@const slot = `place:${item.workspaceId}:${item.entityId}`}
-                {@const isRepository = item.kind === 'repository'}
-                {@const type = placementType(item)}
-                {@const previewLabel = placementTypes[type].preview}
-                <li class="sync-row" id={`sync-placement-${item.workspaceId}-${item.entityId}`} tabindex="-1">
-                  <div class="sync-placement">
-                    <span class="sync-icon">
-                      {#if isRepository}<GitBranch size={21} strokeWidth={1.7} aria-hidden="true" />
-                      {:else}<Folder size={21} strokeWidth={1.7} aria-hidden="true" />{/if}
-                  </span>
+        {#if status && (!connected || editing)}
+          {@render connectionForm(false)}
+        {/if}
+
+        {#if connected}
+          <ul class="sync-list sync-transfers">
+            {#each transfers as transfer (transfer.command)}
+              <li class="sync-row">
+                <div class="sync-transfer">
+                  <h3>{$i18n.t(transfer.title)}</h3>
                   <div>
-                    <strong>{item.desiredPath}</strong>
-                    <p>{$i18n.t(isRepository ? 'ui:sync.repositoryKind' : 'ui:sync.folderKind')}</p>
-                    {#if type === 'local-binding'}
-                      <p>{$i18n.t('ui:sync.localOnly')}</p>
-                    {/if}
+                    <p>{$i18n.t(transfer.direction)}</p>
+                    <p>{$i18n.t('ui:sync.catalogOnly')}</p>
                   </div>
-                  {#if previewLabel}
-                    <button onclick={() => planPlacement(item, slot)} disabled={busy}>
-                      {$i18n.t(previewLabel)}
-                    </button>
-                  {/if}
+                  <button onclick={() => plan(transfer.command, {})} disabled={busy}>{$i18n.t(transfer.button)}</button>
                 </div>
-                {@render reviewAt(slot)}
+                {@render reviewAt(transfer.command)}
               </li>
             {/each}
           </ul>
-          {:else}
-            <p class="sync-empty">{$i18n.t('ui:sync.noPlacementMatches')}</p>
-          {/if}
-          {#if visiblePlacements.length && pendingPlacements.length > 1 && pendingPlacements.some(item => item.kind === 'category')}
-            <p class="sync-copy sync-placement-hint">{$i18n.t('ui:sync.placementHint')}</p>
-          {/if}
         {/if}
+      </section>
 
-        {#if status.orphanBindings.length}
-          <div class="sync-group">
-            <h3>{$i18n.t('ui:sync.retainedFolders')}</h3>
-            <p class="sync-copy">{$i18n.t('ui:sync.orphanHint')}</p>
-            <ul class="sync-list">
-              {#each status.orphanBindings as item (`${item.workspaceId}:${item.binding.entityId}`)}
-                {@const slot = `orphan:${item.workspaceId}:${item.binding.entityId}`}
-                <li class="sync-row">
-                  <h4>{item.binding.actualRelativePath}</h4>
-                  <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: item.root })}</p>
-                  <label class="form-field">
-                    <span>{$i18n.t('ui:sync.orphanPolicy')}</span>
-                    <select bind:value={orphanPolicies[slot]} onchange={() => { clearReview(slot); orphanRisk[slot] = false; }} disabled={busy}>
-                      <option value="">{$i18n.t('ui:sync.choose')}</option>
-                      <option value="keep-files">{$i18n.t('ui:sync.unlink')}</option>
-                      <option value="quarantine">{$i18n.t('ui:sync.quarantine')}</option>
-                    </select>
-                  </label>
-                  {#if orphanPolicies[slot] === 'quarantine'}
-                    <label class="sync-choice">
-                      <input type="checkbox" bind:checked={orphanRisk[slot]} onchange={() => clearReview(slot)} disabled={busy} />
-                      {$i18n.t('ui:sync.orphanRisk')}
-                    </label>
-                  {/if}
-                  <div class="sync-actions">
-                    <button onclick={() => plan('orphan.remove', {
-                      entityId: item.binding.entityId,
-                      removalPolicy: orphanPolicies[slot],
-                      acknowledgeRisk: orphanRisk[slot] ?? false
-                    }, slot, item.workspaceId)} disabled={busy || !orphanPolicies[slot]}>
-                      {$i18n.t('ui:sync.previewOrphan')}
-                    </button>
+      <section class="sync-local" aria-labelledby="sync-local-title">
+        <h2 id="sync-local-title" tabindex="-1">{$i18n.t('ui:sync.applyStructure')}</h2>
+        <p class="sync-copy">
+          {$i18n.t('ui:sync.localHint')}
+          <strong>{$i18n.t('ui:sync.separateReview')}</strong>
+        </p>
+        {#if status}
+          {#if status.unconfiguredWorkspaces.length}
+            {@render rootAssignments(status.unconfiguredWorkspaces)}
+          {/if}
+
+          {#if pendingPlacements.length}
+            <form class="placement-controls" role="search" aria-label={$i18n.t('ui:sync.searchPlacements')} onsubmit={searchPlacements}>
+              <div class="placement-search">
+                <input type="search" bind:value={placementInput} aria-label={$i18n.t('ui:sync.searchPlacements')}
+                  placeholder={$i18n.t('ui:sync.placementSearchPlaceholder')}
+                  oninput={event => {
+                    if (!event.currentTarget.value.trim()) { placementQuery = ''; placementPage = 1; }
+                  }} />
+                <button type="submit">
+                  <Search size={17} aria-hidden="true" />
+                  {$i18n.t('ui:sync.placementSearchButton')}
+                </button>
+              </div>
+              <div class="placement-filters">
+                <select bind:value={placementFilter} onchange={() => placementPage = 1} aria-label={$i18n.t('ui:sync.placementType')}>
+                  <option value="">{$i18n.t('ui:sync.allPlacementTypes')}</option>
+                  {#each Object.entries(placementTypes) as [value, { label }] (value)}
+                    <option {value}>{$i18n.t(label)}</option>
+                  {/each}
+                </select>
+                {#if placementInput || placementQuery || placementFilter}
+                  <button type="button" onclick={clearPlacementFilters}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>
+                {/if}
+              </div>
+            </form>
+            <div class="placement-summary">
+              <p class="placement-count" role="status">{placementPageCount > 1
+                ? $i18n.t('ui:sync.placementRange', {
+                    start: placementStart + 1, end: placementStart + visiblePlacements.length, total: matchingPlacements.length
+                  })
+                : $i18n.t('ui:sync.placementCount', { shown: matchingPlacements.length, total: pendingPlacements.length })}
+              </p>
+              <Pagination page={placementPage} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
+                onpage={page => placementPage = page} disabled={busy} />
+            </div>
+            {#if visiblePlacements.length}
+              <ul class="sync-list sync-placements">
+                {#each visiblePlacements as item (`${item.workspaceId}:${item.entityId}`)}
+                  {@const slot = `place:${item.workspaceId}:${item.entityId}`}
+                  {@const isRepository = item.kind === 'repository'}
+                  {@const type = placementType(item)}
+                  {@const previewLabel = placementTypes[type].preview}
+                  <li class="sync-row" id={`sync-placement-${item.workspaceId}-${item.entityId}`} tabindex="-1">
+                    <div class="sync-placement">
+                      <span class="sync-icon">
+                        {#if isRepository}<GitBranch size={21} strokeWidth={1.7} aria-hidden="true" />
+                        {:else}<Folder size={21} strokeWidth={1.7} aria-hidden="true" />{/if}
+                    </span>
+                    <div>
+                      <strong>{item.desiredPath}</strong>
+                      <p>{$i18n.t(isRepository ? 'ui:sync.repositoryKind' : 'ui:sync.folderKind')}</p>
+                      {#if type === 'local-binding'}
+                        <p>{$i18n.t('ui:sync.localOnly')}</p>
+                      {/if}
+                    </div>
+                    {#if previewLabel}
+                      <button onclick={() => planPlacement(item, slot)} disabled={busy}>
+                        {$i18n.t(previewLabel)}
+                      </button>
+                    {/if}
                   </div>
                   {@render reviewAt(slot)}
                 </li>
               {/each}
             </ul>
-          </div>
+            {:else}
+              <p class="sync-empty">{$i18n.t('ui:sync.noPlacementMatches')}</p>
+            {/if}
+            {#if visiblePlacements.length && pendingPlacements.length > 1 && pendingPlacements.some(item => item.kind === 'category')}
+              <p class="sync-copy sync-placement-hint">{$i18n.t('ui:sync.placementHint')}</p>
+            {/if}
+          {/if}
+
+          {#if status.orphanBindings.length}
+            <div class="sync-group">
+              <h3>{$i18n.t('ui:sync.retainedFolders')}</h3>
+              <p class="sync-copy">{$i18n.t('ui:sync.orphanHint')}</p>
+              <ul class="sync-list">
+                {#each status.orphanBindings as item (`${item.workspaceId}:${item.binding.entityId}`)}
+                  {@const slot = `orphan:${item.workspaceId}:${item.binding.entityId}`}
+                  <li class="sync-row">
+                    <h4>{item.binding.actualRelativePath}</h4>
+                    <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: item.root })}</p>
+                    <label class="form-field">
+                      <span>{$i18n.t('ui:sync.orphanPolicy')}</span>
+                      <select bind:value={orphanPolicies[slot]} onchange={() => { clearReview(slot); orphanRisk[slot] = false; }} disabled={busy}>
+                        <option value="">{$i18n.t('ui:sync.choose')}</option>
+                        <option value="keep-files">{$i18n.t('ui:sync.unlink')}</option>
+                        <option value="quarantine">{$i18n.t('ui:sync.quarantine')}</option>
+                      </select>
+                    </label>
+                    {#if orphanPolicies[slot] === 'quarantine'}
+                      <label class="sync-choice">
+                        <input type="checkbox" bind:checked={orphanRisk[slot]} onchange={() => clearReview(slot)} disabled={busy} />
+                        {$i18n.t('ui:sync.orphanRisk')}
+                      </label>
+                    {/if}
+                    <div class="sync-actions">
+                      <button onclick={() => plan('orphan.remove', {
+                        entityId: item.binding.entityId,
+                        removalPolicy: orphanPolicies[slot],
+                        acknowledgeRisk: orphanRisk[slot] ?? false
+                      }, slot, item.workspaceId)} disabled={busy || !orphanPolicies[slot]}>
+                        {$i18n.t('ui:sync.previewOrphan')}
+                      </button>
+                    </div>
+                    {@render reviewAt(slot)}
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+          {#if !hasLocalWork}<p class="sync-empty">{$i18n.t('ui:sync.noLocalWork')}</p>{/if}
         {/if}
-        {#if !hasLocalWork}<p class="sync-empty">{$i18n.t('ui:sync.noLocalWork')}</p>{/if}
+      </section>
+    </div>
+
+    <section class="sync-history" aria-labelledby="sync-history-title">
+      <h2 id="sync-history-title">{$i18n.t('ui:sync.transferHistory')}</h2>
+      {#if history?.length}
+        <ul class="sync-list">
+          {#each history as item (item.id)}
+            {@const canInspect = item.state === 'running' || item.state === 'interrupted'}
+            <li>
+              <div class="sync-history-row">
+                <strong>{commandTitle(item.plan.command)}</strong>
+                <span>{item.metadataAccepted ? $i18n.t('ui:sync.metadataAccepted') : label($i18n.t, item.state)}</span>
+                {#if item.commit}<code title={item.commit}>{item.commit.slice(0, 7)}</code>{/if}
+              </div>
+              {#if item.error || canInspect}
+                <p class="root-path">{item.id}</p>
+              {/if}
+              {#if item.error}<p class="error">{item.error.message}</p>{/if}
+              {#if canInspect}
+                <div class="sync-actions">
+                  <button onclick={() => operate(item.id, 'resume')} disabled={busy}>{$i18n.t('ui:sync.verifyTransfer')}</button>
+                  <button onclick={() => operate(item.id, 'cancel')} disabled={busy}>{$i18n.t('ui:sync.stopTransfer')}</button>
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {:else if history}
+        <p class="sync-empty">{$i18n.t('ui:sync.noHistory')}</p>
       {/if}
     </section>
-  </div>
-
-  <section class="sync-history" aria-labelledby="sync-history-title">
-    <h2 id="sync-history-title">{$i18n.t('ui:sync.transferHistory')}</h2>
-    {#if history?.length}
-      <ul class="sync-list">
-        {#each history as item (item.id)}
-          {@const canInspect = item.state === 'running' || item.state === 'interrupted'}
-          <li>
-            <div class="sync-history-row">
-              <strong>{commandTitle(item.plan.command)}</strong>
-              <span>{item.metadataAccepted ? $i18n.t('ui:sync.metadataAccepted') : label($i18n.t, item.state)}</span>
-              {#if item.commit}<code title={item.commit}>{item.commit.slice(0, 7)}</code>{/if}
-            </div>
-            {#if item.error || canInspect}
-              <p class="root-path">{item.id}</p>
-            {/if}
-            {#if item.error}<p class="error">{item.error.message}</p>{/if}
-            {#if canInspect}
-              <div class="sync-actions">
-                <button onclick={() => operate(item.id, 'resume')} disabled={busy}>{$i18n.t('ui:sync.verifyTransfer')}</button>
-                <button onclick={() => operate(item.id, 'cancel')} disabled={busy}>{$i18n.t('ui:sync.stopTransfer')}</button>
-              </div>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {:else if history}
-      <p class="sync-empty">{$i18n.t('ui:sync.noHistory')}</p>
-    {/if}
-  </section>
+  {/if}
 </section>
 
 <style>
+  .restore-flow { max-inline-size: 48rem; }
+  .restore-steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    margin-block: 1rem 1.5rem;
+    padding-inline-start: 1.5rem;
+    color: var(--text-muted);
+  }
+  .restore-steps [aria-current="step"] { font-weight: 700; color: var(--text); }
+  .restore-steps .done::marker { content: '✓  '; color: var(--success); }
+  .restore-step h3 { margin-block: 0 0.75rem; }
+  .restore-step > p { margin-block: 0.5rem 1rem; }
   .sync-page { font-size: 1rem; }
   .sync-page button { min-height: 2.625rem; font-size: var(--text-body); }
   .sync-toolbar { display: flex; justify-content: flex-end; margin-block-end: 1.125rem; }
