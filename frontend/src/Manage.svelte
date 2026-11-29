@@ -269,7 +269,7 @@
   {#if message}<p class="success-message" role="status">{renderFeedback($i18n, message)}</p>{/if}
   {#if panel === 'scan'}
     <div id="discovery">
-      <Discovery workspaceId={workspace.id} workspaceName={workspace.name} onregistered={onchanged}
+      <Discovery workspaceId={workspace.id} workspaceName={workspace.name} workspaceRoot={workspace.root} onregistered={onchanged}
         onclose={close} bind:busy={scanBusy} />
     </div>
   {:else if panel === 'file' && catalog}

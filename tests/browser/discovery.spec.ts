@@ -38,7 +38,11 @@ test('the browser previews and registers selected discoveries while retaining pr
     await openView(page, 'Projects');
     await page.getByLabel('Workspace to manage').selectOption(created.data.receipt.workspaceId);
     await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await expect(page.getByRole('region', { name: /Discover projects in/ }).getByText(runtime.workspaceRoot, { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Additional ignore patterns, one per line')).toBeHidden();
+    await page.getByText('Scan exclusions', { exact: true }).click();
     await expect(page.getByLabel('Additional ignore patterns, one per line')).toBeVisible();
+    await page.getByText('Scan exclusions', { exact: true }).click();
     await page.getByRole('button', { name: 'Start scan', exact: true }).click();
     await expect(page.getByText(/Discovery complete/)).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: 'Folder scan complete.' })).toBeVisible();
@@ -49,7 +53,14 @@ test('the browser previews and registers selected discoveries while retaining pr
     const repository = page
       .locator('.scan-candidate')
       .filter({ has: page.getByText('personal/project', { exact: true }) });
-    await repository.getByRole('checkbox').check();
+    await page.getByLabel('Result type').selectOption('repository');
+    await expect(page.locator('.scan-candidate')).toHaveCount(1);
+    await page.getByRole('searchbox', { name: 'Search scan results' }).fill('example/project');
+    await expect(repository).toBeVisible();
+    await page.getByRole('checkbox', { name: 'Select visible items ready to register' }).check();
+    await expect(repository.getByRole('checkbox')).toBeChecked();
+    await page.getByRole('searchbox', { name: 'Search scan results' }).fill('missing');
+    await expect(page.getByText('No results match these filters.')).toBeVisible();
     await page.getByRole('button', { name: 'Preview registration (1)', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Review selected registration' })).toBeVisible();
     await expect(page.getByText('Resulting registered paths (2)')).toBeVisible();
@@ -67,9 +78,12 @@ test('the browser previews and registers selected discoveries while retaining pr
     expect(readFileSync(marker, 'utf8')).toBe('preserved content');
     await openView(page, 'Projects');
     await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
-    await expect(page.getByLabel('Additional ignore patterns, one per line')).toBeVisible();
+    await expect(page.getByLabel('Additional ignore patterns, one per line')).toBeHidden();
     await page.getByRole('button', { name: 'Start scan', exact: true }).click();
-    await expect(page.getByText(/Already registered/)).toHaveCount(2);
+    await page.getByLabel('Registration status').selectOption('existing');
+    await expect(page.getByText('Already registered', { exact: true })).toHaveCount(2);
+    await expect(page.getByRole('checkbox', { name: 'Select visible items ready to register' })).toBeDisabled();
+    await expect(page.locator('.scan-candidate input:disabled')).toHaveCount(2);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true

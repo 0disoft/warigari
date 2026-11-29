@@ -8,9 +8,10 @@
   interface Candidate { id: string; relativePath: string; kind: string; structure: string; github: { owner: string; name: string } | null; existingEntityId: string | null; registerable: boolean; diagnostics: Diagnostic[] }
   interface Scan { id: string; complete: boolean; visitedEntries: number; omittedDiagnostics: number; candidates: Candidate[]; diagnostics: Diagnostic[] }
   interface Plan { plan: { id: string; state: string }; resultingPaths: string[] }
-  let { workspaceId, workspaceName, onregistered, onclose, busy = $bindable(false) }: {
+  let { workspaceId, workspaceName, workspaceRoot, onregistered, onclose, busy = $bindable(false) }: {
     workspaceId: string;
     workspaceName: string;
+    workspaceRoot: string | null;
     onregistered: () => Promise<void>;
     onclose: () => void;
     busy?: boolean;
@@ -23,6 +24,35 @@
   let exclude = $state('');
   let includeDefaults = $state('');
   let preview = $state<Plan | null>(null);
+  let query = $state('');
+  let kind = $state('');
+  let registration = $state('');
+  const selectionLimit = 128;
+  const canRegister = (candidate: Candidate) => candidate.registerable && !candidate.existingEntityId;
+  const visible = $derived.by(() => {
+    const search = query.trim().toLocaleLowerCase().replaceAll('\\', '/');
+    return (report?.candidates ?? []).filter(candidate =>
+      (!kind || candidate.kind === kind) &&
+      (!registration || (registration === 'existing' ? candidate.existingEntityId
+        : registration === 'ready' ? canRegister(candidate) : !candidate.existingEntityId && !candidate.registerable)) &&
+      (!search || candidate.relativePath.toLocaleLowerCase().includes(search) ||
+        (candidate.github && (candidate.github.owner + '/' + candidate.github.name).toLocaleLowerCase().includes(search)))
+    );
+  });
+  const visibleIds = $derived(visible.filter(canRegister).map(candidate => candidate.id));
+  const selectedVisible = $derived(visibleIds.filter(id => selected.includes(id)).length);
+  const allVisible = $derived(visibleIds.length > 0 && selectedVisible === visibleIds.length);
+
+  function chooseVisible(checked: boolean) {
+    preview = null;
+    if (checked) selected = [...new Set([...selected, ...visibleIds])].slice(0, selectionLimit);
+    else selected = selected.filter(id => !visibleIds.includes(id));
+  }
+
+  function choose(id: string, checked: boolean) {
+    preview = null;
+    selected = checked ? [...selected, id].slice(0, selectionLimit) : selected.filter(value => value !== id);
+  }
   let controller = $state<AbortController | null>(null);
   onDestroy(() => controller?.abort());
   function invalidate() { report = null; preview = null; selected = []; }
@@ -32,6 +62,7 @@
   async function scan() {
     const id = workspaceId;
     busy = true; error = ''; message = ''; preview = null; report = null; selected = [];
+    query = ''; kind = ''; registration = '';
     controller = new AbortController();
     const signal = controller.signal;
     const finish = toasts.start('scan');
@@ -95,25 +126,74 @@
   </div>
   <p class="section-copy">{$i18n.t('ui:discovery.scanHint')}</p>
   <form class="scan-form" onsubmit={event => { event.preventDefault(); void scan(); }}>
-    <label class="form-field">
-      <span>{$i18n.t('ui:discovery.ignorePatterns')}</span>
-      <textarea bind:value={exclude} oninput={invalidate} disabled={busy} rows="2" placeholder="temporary/**"></textarea>
-    </label>
-    <label class="form-field">
-      <span>{$i18n.t('ui:discovery.includeDefaults')}</span>
-      <input bind:value={includeDefaults} oninput={invalidate} disabled={busy} placeholder="node_modules, vendor" />
-    </label>
-    <p class="directory-note">{$i18n.t('ui:discovery.ignoreHint')}</p>
+    {#if workspaceRoot}
+      <p><strong>{$i18n.t('ui:discovery.scanRoot')}</strong> <code class="root-path">{workspaceRoot}</code></p>
+    {/if}
     <button class="primary-button" disabled={busy}>{busy ? $i18n.t('ui:discovery.working') : $i18n.t('ui:projects.startScan')}</button>
+    <details>
+      <summary>{$i18n.t('ui:discovery.exclusions')}</summary>
+      <label class="form-field">
+        <span>{$i18n.t('ui:discovery.ignorePatterns')}</span>
+        <textarea bind:value={exclude} oninput={invalidate} disabled={busy} rows="2" placeholder="temporary/**"></textarea>
+      </label>
+      <label class="form-field">
+        <span>{$i18n.t('ui:discovery.includeDefaults')}</span>
+        <input bind:value={includeDefaults} oninput={invalidate} disabled={busy} placeholder="node_modules, vendor" />
+      </label>
+      <p class="directory-note">{$i18n.t('ui:discovery.ignoreHint')}</p>
+    </details>
   </form>
   {#if busy && controller}<button onclick={() => controller?.abort()}>{$i18n.t('ui:discovery.cancelScan')}</button>{/if}
   {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
   {#if message}<p class="success-message" role="status">{renderFeedback($i18n, message)}</p>{/if}
   {#if report}
     <p role="status">{$i18n.t('ui:discovery.scanSummary', { value: report.complete ? $i18n.t('ui:discovery.complete') : $i18n.t('ui:discovery.incomplete'), visitedEntries: report.visitedEntries, candidates_length: report.candidates.length })}</p>
-    <div class="scan-candidates">{#each report.candidates as candidate (candidate.id)}
-      <div class="scan-candidate"><label><input type="checkbox" value={candidate.id} bind:group={selected} onchange={() => preview = null} disabled={busy || !candidate.registerable || (!selected.includes(candidate.id) && selected.length >= 128)} /><span><strong class="root-path">{candidate.relativePath}</strong><small>{label($i18n.t, candidate.kind)} · {label($i18n.t, candidate.structure)}{candidate.existingEntityId ? $i18n.t('ui:discovery.alreadyRegistered') : ''}{candidate.github ? ` · ${candidate.github.owner}/${candidate.github.name}` : ''}</small></span></label>{#each candidate.diagnostics as diagnostic}<p class="directory-note">{diagnostic.message}</p>{/each}</div>
-    {/each}</div>
+    {#if report.candidates.length}
+      <div class="scan-filters" role="search" aria-label={$i18n.t('ui:discovery.searchResults')}>
+        <label class="form-field">
+          <span>{$i18n.t('ui:discovery.searchResults')}</span>
+          <input type="search" bind:value={query} />
+        </label>
+        <label class="form-field">
+          <span>{$i18n.t('ui:discovery.resultType')}</span>
+          <select bind:value={kind}>
+            <option value="">{$i18n.t('ui:discovery.allTypes')}</option>
+            <option value="category">{$i18n.t('ui:discovery.foldersOnly')}</option>
+            <option value="repository">{$i18n.t('ui:discovery.repositoriesOnly')}</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span>{$i18n.t('ui:discovery.resultStatus')}</span>
+          <select bind:value={registration}>
+            <option value="">{$i18n.t('ui:discovery.allStatuses')}</option>
+            <option value="ready">{$i18n.t('ui:discovery.readyOnly')}</option>
+            <option value="existing">{$i18n.t('ui:discovery.existingOnly')}</option>
+            <option value="blocked">{$i18n.t('ui:discovery.blockedOnly')}</option>
+          </select>
+        </label>
+      </div>
+      <label class="scan-select"><input type="checkbox" checked={allVisible}
+        indeterminate={selectedVisible > 0 && !allVisible} disabled={busy || !visibleIds.length || (!selectedVisible && selected.length >= selectionLimit)}
+        onchange={event => chooseVisible(event.currentTarget.checked)} /> {$i18n.t('ui:discovery.selectVisible')}</label>
+      {#if !visible.length}<p role="status">{$i18n.t('ui:discovery.noFilteredResults')}</p>{/if}
+    {/if}
+    <div class="scan-candidates">
+      {#each visible as candidate (candidate.id)}
+        <div class="scan-candidate">
+          <label>
+            <input type="checkbox" value={candidate.id} checked={selected.includes(candidate.id)}
+              onchange={event => choose(candidate.id, event.currentTarget.checked)}
+              disabled={busy || !canRegister(candidate) || (!selected.includes(candidate.id) && selected.length >= selectionLimit)} />
+            <span>
+              <strong class="root-path">{candidate.relativePath}</strong>
+              <small>{label($i18n.t, candidate.kind)} · {label($i18n.t, candidate.structure)}{candidate.github ? ` · ${candidate.github.owner}/${candidate.github.name}` : ''}</small>
+              {#if candidate.existingEntityId}<small class="scan-existing">{$i18n.t('ui:discovery.alreadyRegistered')}</small>{/if}
+            </span>
+          </label>
+          {#each candidate.diagnostics as diagnostic}<p class="directory-note">{diagnostic.message}</p>{/each}
+        </div>
+      {/each}
+    </div>
     {#if !report.candidates.length}<p>{$i18n.t('ui:discovery.noCandidates')}</p>{/if}
     {#if report.diagnostics.length}<section class="scan-notes"><h3>{$i18n.t('ui:discovery.scanDiagnostics', { diagnostics_length: report.diagnostics.length })}</h3><ul class="scan-diagnostics">{#each report.diagnostics as diagnostic}<li><span class="root-path">{diagnostic.path}</span> · {diagnostic.message}</li>{/each}</ul>{#if report.omittedDiagnostics}<p>{$i18n.t('ui:discovery.omittedDiagnostics', { omittedDiagnostics: report.omittedDiagnostics })}</p>{/if}</section>{/if}
     <button onclick={prepare} disabled={busy || !selected.length}>{$i18n.t('ui:discovery.previewRegistration', { length: selected.length })}</button>
@@ -128,4 +208,9 @@
   .scan-form textarea, .scan-form p { margin: 0; }
   .scan-form button { justify-self: start; }
   .scan-notes { margin-block: 1rem; }
+  details summary { cursor: pointer; }
+  details .form-field, details .directory-note { margin-block-start: .65rem; }
+  .scan-filters { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
+  .scan-select { display: inline-flex; align-items: center; gap: .45rem; margin-block: .25rem; }
+  .scan-existing { display: block; color: var(--text-muted); }
 </style>
