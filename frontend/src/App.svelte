@@ -349,11 +349,12 @@
           </div>
         {/if}
         <div id="overview" hidden={section !== 'overview'}><Overview {listing} {syncStatus} /></div>
-        <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing /></div>
+        <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing active={section === 'workspaces'} /></div>
         <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} {requestedRepository} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
         <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} active={section === 'catalog-sync'} /></div>
         <Toasts />
-        <div id="history" hidden={section !== 'history'}><Recovery requestedOperation={section === 'history' ? routeParams.get('operation') : null} /></div>
+        <div id="history" hidden={section !== 'history'}><Recovery active={section === 'history'} requestedOperation={section === 'history' ? routeParams.get('operation') : null}
+          showBackups={section === 'history' && routeParams.has('backups')} /></div>
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>
         <div id="environment" hidden={section !== 'environment'}>
           <Updates installed={version.version} packaged={version.packaged ?? false} archiveUpdates={version.archiveUpdates ?? false} bind:availableVersion />

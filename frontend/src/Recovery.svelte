@@ -5,6 +5,7 @@
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Pagination from './Pagination.svelte';
+  import MetadataBackups from './MetadataBackups.svelte';
   import { command, commandOutcome } from './api';
   import { latestRead, watchChanges } from './changes';
   import { i18n } from './i18n';
@@ -34,7 +35,11 @@
     | { kind: 'restore'; key: string; workspaceId: string; destination: string; data: RestorePlan }
     | { kind: 'retry'; key: string; workspaceId: string; repositoryIds: string[]; data: RetryPlan };
 
-  let { requestedOperation = null }: { requestedOperation?: string | null } = $props();
+  let { active = false, requestedOperation = null, showBackups = false }: {
+    active?: boolean;
+    requestedOperation?: string | null;
+    showBackups?: boolean;
+  } = $props();
   let recoveryPanel: HTMLDivElement;
   let focusedOperation: string | null = null;
   const toasts = useToasts();
@@ -46,6 +51,12 @@
   let error = $state<Feedback>('');
   const finishedPageSize = 20;
   let finishedPage = $state(1);
+  let query = $state('');
+  let from = $state('');
+  let through = $state('');
+  const invalidDates = $derived(!!(from && through && through < from));
+  const hasFilters = $derived(!!(query.trim() || from || through));
+  const timeFormat = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'medium', timeStyle: 'short' }));
 
   const files = $derived(history?.operations ?? []);
   const batches = $derived(history?.gitOperations ?? []);
@@ -56,8 +67,33 @@
     ...files.filter(fileEnded).map(row => ({ kind: 'file' as const, row, id: row.operation.id, time: row.operation.finishedAt ?? row.operation.startedAt })),
     ...batches.filter(batch => batch.state === 'succeeded').map(row => ({ kind: 'git' as const, row, id: row.id, time: row.finishedAt ?? row.startedAt }))
   ].sort((left, right) => (Date.parse(right.time) || 0) - (Date.parse(left.time) || 0)));
-  const finishedPageCount = $derived(Math.max(1, Math.ceil(finished.length / finishedPageSize)));
-  const shownFinished = $derived(finished.slice((finishedPage - 1) * finishedPageSize, finishedPage * finishedPageSize));
+  const filteredFinished = $derived.by(() => {
+    if (invalidDates) return [];
+    const search = query.trim().toLocaleLowerCase();
+    const first = from ? new Date(from + 'T00:00:00').getTime() : -Infinity;
+    const last = through ? new Date(through + 'T00:00:00') : null;
+    if (last) last.setDate(last.getDate() + 1);
+    return finished.filter(item => {
+      const at = Date.parse(item.time);
+      if ((from || through) && (!Number.isFinite(at) || at < first || (last && at >= last.getTime()))) return false;
+      const command = item.kind === 'git' ? item.row.plan.command : item.row.command;
+      const state = item.kind === 'git' ? item.row.state : item.row.operation.state;
+      const paths = item.kind === 'git'
+        ? (item.row.plan.targets ?? []).map(target => target.path)
+        : item.row.quarantine.flatMap(receipt => [receipt.originalRelativePath, receipt.restoredRelativePath || '']);
+      return !search || [item.id, command, state, label($i18n.t, command), label($i18n.t, state), ...paths]
+        .some(value => value.toLocaleLowerCase().includes(search));
+    });
+  });
+  const finishedPageCount = $derived(Math.max(1, Math.ceil(filteredFinished.length / finishedPageSize)));
+  const shownFinished = $derived(filteredFinished.slice((finishedPage - 1) * finishedPageSize, finishedPage * finishedPageSize));
+
+  function clearFilters() {
+    query = '';
+    from = '';
+    through = '';
+    finishedPage = 1;
+  }
 
   $effect(() => {
     if (finishedPage > finishedPageCount) finishedPage = finishedPageCount;
@@ -74,7 +110,10 @@
     if (index === -1 && !unresolvedFiles.some(row => row.operation.id === requested) &&
       !unresolvedBatches.some(batch => batch.id === requested)) return;
     focusedOperation = requested;
-    if (index >= 0) finishedPage = Math.floor(index / finishedPageSize) + 1;
+    if (index >= 0) {
+      clearFilters();
+      finishedPage = Math.floor(index / finishedPageSize) + 1;
+    }
     void tick().then(() => {
       if (requested === requestedOperation) recoveryPanel.querySelector<HTMLElement>('[data-operation="' + CSS.escape(requested) + '"]')?.focus();
     });
@@ -252,7 +291,10 @@
   <section aria-labelledby="recovery-attention-title">
     <div class="section-heading">
       <h2 id="recovery-attention-title">{$i18n.t('ui:operations.attention')}</h2>
-      <button onclick={() => refresh()} disabled={busy}><RefreshCw size={17} aria-hidden="true" />{$i18n.t('ui:operations.refresh')}</button>
+      <div class="workspace-actions">
+        <a href="#/history?backups">{$i18n.t('ui:operations.metadataBackups')}</a>
+        <button onclick={() => refresh()} disabled={busy}><RefreshCw size={17} aria-hidden="true" />{$i18n.t('ui:operations.refresh')}</button>
+      </div>
     </div>
     {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
     {#if history?.recoveryIssue}<p class="error" role="alert">{history.recoveryIssue.message}</p>{/if}
@@ -349,9 +391,30 @@
         onpage={page => finishedPage = page} />
     </div>
     {#if finished.length}
+      <div class="history-filters" role="search" aria-label={$i18n.t('ui:operations.searchHistory')}>
+        <label class="form-field">
+          <span>{$i18n.t('ui:operations.searchHistory')}</span>
+          <input type="search" bind:value={query} oninput={() => finishedPage = 1} />
+        </label>
+        <label class="form-field">
+          <span>{$i18n.t('ui:operations.startDate')}</span>
+          <input type="date" bind:value={from} onchange={() => finishedPage = 1} />
+        </label>
+        <label class="form-field">
+          <span>{$i18n.t('ui:operations.endDate')}</span>
+          <input type="date" bind:value={through} onchange={() => finishedPage = 1} />
+        </label>
+        {#if hasFilters}<button onclick={clearFilters}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>{/if}
+      </div>
+      {#if invalidDates}
+        <p class="error" role="alert">{$i18n.t('ui:operations.invalidDates')}</p>
+      {:else if !filteredFinished.length}
+        <p role="status">{$i18n.t('ui:operations.noHistoryMatches')}</p>
+      {/if}
       <ul class="recovery-list">
         {#each shownFinished as item (item.id)}
           <li class="recovery-entry" data-operation={item.id} tabindex="-1">
+            <time datetime={item.time}>{timeFormat.format(new Date(item.time))}</time>
             <div class="recovery-row">
               {#if item.kind === 'file'}
                 {@render fileDescription(item.row, false)}
@@ -373,9 +436,12 @@
       <p class="section-copy">{$i18n.t('ui:operations.finishedEmpty')}</p>
     {/if}
   </section>
+  {#if active}<MetadataBackups focused={showBackups} />{/if}
 </div>
 
 <style>
+  .history-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; margin-block: .9rem; }
+  .recovery-entry > time { display: block; margin-block: 0 .45rem; color: var(--text-muted); }
   .recovery-page { padding-block-start: 0.375rem; }
   h2 { font-size: 1.5rem; }
   h3 { font-size: 1.125rem; }

@@ -276,6 +276,15 @@ test('workspace previews, CLI refresh, root reassociation, and recovery work in 
     const overview = page.locator('#overview');
     await expect(overview.getByRole('region', { name: 'Default workspace' }).getByText('Second', { exact: true })).toBeVisible();
     await expect(overview.getByRole('heading', { name: 'Items to review' })).toHaveCount(0);
+    await openView(page, 'Recovery & history');
+    await page.getByRole('link', { name: 'Local metadata backups' }).click();
+    const backups = page.getByRole('region', { name: 'Local metadata backups' });
+    await expect(backups.getByRole('heading', { name: 'Local metadata backups' })).toBeFocused();
+    await backups.getByRole('combobox', { name: 'Metadata backup', exact: true }).selectOption({ index: 1 });
+    await backups.getByRole('button', { name: 'Preview recovery' }).click();
+    await expect(backups.getByRole('heading', { name: 'Confirm metadata recovery' })).toBeVisible();
+    await backups.getByRole('button', { name: 'Close preview' }).click();
+    await openView(page, 'Overview');
     await overview.getByRole('link', { name: 'Open projects' }).click();
     await expect(page.getByLabel('Workspace to manage').locator('option:checked')).toHaveText('Second');
     await openView(page, 'Workspaces');
@@ -283,8 +292,8 @@ test('workspace previews, CLI refresh, root reassociation, and recovery work in 
     await page.screenshot({ path: 'test-results/phase-3-workspaces.png', fullPage: true });
     writeFileSync(path.join(runtime.dataDirectory, 'state.json'), '{broken');
     await page.getByRole('button', { name: 'Refresh workspaces', exact: true }).click();
-    await expect(page.getByLabel('Metadata backup')).toBeVisible();
-    await page.getByLabel('Metadata backup').selectOption({ index: 1 });
+    await expect(page.getByRole('combobox', { name: 'Metadata backup', exact: true })).toBeVisible();
+    await page.getByRole('combobox', { name: 'Metadata backup', exact: true }).selectOption({ index: 1 });
     await page.getByRole('button', { name: 'Preview recovery' }).click();
     await expect(page.getByRole('heading', { name: 'Confirm metadata recovery' })).toBeVisible();
     await page.getByRole('button', { name: 'Restore metadata' }).click();

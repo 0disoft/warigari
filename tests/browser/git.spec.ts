@@ -87,6 +87,17 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     await expect(failed.getByRole('button', { name: 'Preview selected retry' })).toBeDisabled();
     await expect(finished.getByRole('heading', { name: 'Git Fetch', exact: true })).toBeVisible();
     await expect(finished.getByRole('checkbox')).toHaveCount(0);
+    const historySearch = finished.getByRole('searchbox', { name: 'Search finished operations' });
+    await historySearch.fill('no-such-operation');
+    await expect(finished.getByText('No finished operations match these filters.')).toBeVisible();
+    await historySearch.fill('proje');
+    await expect(finished.getByRole('heading', { name: 'Git Fetch', exact: true })).toBeVisible();
+    await finished.getByLabel('From date').fill('2999-01-01');
+    await expect(finished.getByText('No finished operations match these filters.')).toBeVisible();
+    await finished.getByLabel('Through date').fill('2000-01-01');
+    await expect(finished.getByRole('alert')).toContainText('The through date must be on or after');
+    await finished.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(finished.getByRole('heading', { name: 'Git Fetch', exact: true })).toBeVisible();
     await failed.getByRole('checkbox').check();
     await failed.getByRole('button', { name: 'Preview selected retry' }).click();
     await expect(history.locator('.plan-preview .root-path')).toContainText('project');

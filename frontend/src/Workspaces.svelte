@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MetadataBackups from './MetadataBackups.svelte';
   import { onMount, tick } from 'svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import FolderDown from '@lucide/svelte/icons/folder-down';
@@ -18,10 +19,8 @@
     plan: { id: string; state: string; workspaceId: string };
   }
   interface Review { action: Action; data: Preview }
-  interface Backup { id: string; workspaces: number; savedAt: string }
-  interface Recovery { backupId: string; currentDigest: string | null; workspaceCount: number }
 
-  let { listing = $bindable(null) }: { listing: WorkspaceListing | null } = $props();
+  let { listing = $bindable(null), active = false }: { listing: WorkspaceListing | null; active?: boolean } = $props();
   const primary = $derived(listing?.workspaces.find(workspace => workspace.id === listing?.activeWorkspaceId));
   const others = $derived(listing?.workspaces.filter(workspace => workspace.id !== primary?.id) ?? []);
   let busy = $state(false);
@@ -37,9 +36,6 @@
   let rootInput = $state<HTMLInputElement>();
   let trigger: HTMLButtonElement | undefined;
   let review = $state<Review | null>(null);
-  let backups = $state<Backup[]>([]);
-  let backupId = $state('');
-  let recovery = $state<Recovery | null>(null);
   let refreshRequest = 0;
   const describe = (cause: unknown) => feedback('ui:workspaces.error', cause);
 
@@ -57,25 +53,10 @@
       }
       listing = next;
       readError = '';
-      backups = [];
-      backupId = '';
-      recovery = null;
     } catch (cause) {
       if (request !== refreshRequest) return;
       listing = null;
       readError = describe(cause);
-      let available: Backup[] = [];
-      try {
-        available = (await command<{ backups: Backup[] }>('storage.backups')).backups;
-      } catch {
-        // The original read error remains visible when no backup can be read.
-      }
-      if (request !== refreshRequest) return;
-      backups = available;
-      if (!available.some(backup => backup.id === backupId)) {
-        backupId = '';
-        recovery = null;
-      }
     }
   }
 
@@ -85,7 +66,6 @@
     busy = true;
     actionError = '';
     review = null;
-    recovery = null;
     try {
       await readListing();
     } finally {
@@ -201,37 +181,9 @@
     }
   }
 
-  async function previewRecovery() {
-    busy = true;
-    actionError = '';
-    recovery = null;
-    try {
-      recovery = await command<Recovery>('storage.restore', { backupId }, undefined, 'dry-run');
-    } catch (cause) {
-      actionError = describe(cause);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function restore() {
-    if (!recovery) return;
-    busy = true;
-    actionError = '';
-    try {
-      await command('storage.restore', {
-        backupId: recovery.backupId,
-        expectedCurrentDigest: recovery.currentDigest
-      });
-      recovery = null;
-      await readListing();
-      message = feedback('ui:workspaces.restored');
-    } catch (cause) {
-      recovery = null;
-      actionError = describe(cause);
-    } finally {
-      busy = false;
-    }
+  async function metadataRestored() {
+    message = feedback('ui:workspaces.restored');
+    await readListing();
   }
 
   onMount(() => { void refresh(); });
@@ -412,37 +364,14 @@
         <div class="workspace-restore">{@render restoreLink()}</div>
       </section>
     {/if}
-  {:else if busy && !backups.length}
+  {:else if busy && !readError}
     <p role="status">{$i18n.t('ui:workspaces.reading')}</p>
   {:else}
     <section aria-labelledby="workspace-recovery-title">
       <h2 id="workspace-recovery-title">{$i18n.t('ui:workspaces.settings')}</h2>
       <p class="section-copy">{$i18n.t('ui:workspaces.readFailed')}</p>
       {@render actionAlert()}
-      {#if backups.length}
-        <div class="workspace-form">
-          <div class="form-field">
-            <label for="recovery-backup">{$i18n.t('ui:workspaces.backup')}</label>
-            <select id="recovery-backup" bind:value={backupId} onchange={() => recovery = null} disabled={busy}>
-              <option value="">{$i18n.t('ui:workspaces.chooseBackup')}</option>
-              {#each backups as backup (backup.id)}
-                <option value={backup.id}>{$i18n.t('ui:workspaces.backupSummary', {
-                  savedAt: backup.savedAt, workspaces: backup.workspaces, id: backup.id
-                })}</option>
-              {/each}
-            </select>
-          </div>
-          <button onclick={previewRecovery} disabled={busy || !backupId}>{$i18n.t('ui:workspaces.previewRecovery')}</button>
-        </div>
-        {#if recovery}
-          <div class="plan-preview">
-            <h3>{$i18n.t('ui:workspaces.confirmRecovery')}</h3>
-            <p>{$i18n.t('ui:workspaces.recoveryHint', { workspaceCount: recovery.workspaceCount })}</p>
-            <p class="root-path">{recovery.backupId}</p>
-            <button class="primary-button" onclick={restore} disabled={busy}>{$i18n.t('ui:workspaces.restore')}</button>
-          </div>
-        {/if}
-      {/if}
+      {#if active}<MetadataBackups onrestored={metadataRestored} />{/if}
     </section>
   {/if}
 </section>
