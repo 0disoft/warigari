@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -435,6 +436,15 @@ func checkpoint(op FileOperation) domain.Snapshot {
 		if old != nil && !(op.Plan.Command == "repo.bind" && b.EntityID == op.Plan.File.SelectedID) {
 			b.ActualPath = old.ActualPath
 		} else {
+			// Separately staged child folders have their own identities, even when a parent
+			// folder is also part of this plan.
+			at := slices.IndexFunc(op.Steps, func(step FileStep) bool {
+				return step.Kind == "mkdir" && step.EntityID == b.EntityID
+			})
+			if at >= 0 {
+				b.ActualPath = op.Steps[at].From
+				continue
+			}
 			for _, step := range op.Steps {
 				if step.Kind == "stage" {
 					continue
@@ -667,8 +677,12 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 			}
 		}
 	}
+	plannedParents := make(map[string]bool)
 	for _, step := range op.Steps {
 		for _, p := range []string{path.Dir(step.From), path.Dir(step.To)} {
+			if plannedParents[p] {
+				continue
+			}
 			actual, e := fileops.ID(workspace, p)
 			if e != nil {
 				return domain.Receipt{}, e
@@ -677,6 +691,9 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 				return domain.Receipt{}, domain.Fail("PLAN_STALE", "A file parent changed during execution setup.")
 			}
 			op.Parents[p] = actual
+		}
+		if step.Kind == "mkdir" {
+			plannedParents[step.To] = true
 		}
 	}
 
@@ -738,15 +755,19 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 	}
 	op.Operation.State = "running"
 	op.Operation.Finished = nil
+	parents := maps.Clone(op.Parents)
 	for index := range op.Steps {
 		step := &op.Steps[index]
 		if step.Done {
+			if step.Kind == "mkdir" {
+				parents[step.To] = step.Identity
+			}
 			continue
 		}
 		if ctx.Err() != nil {
 			return stop(domain.Fail("CANCELLED", "File work was cancelled; completed actions remain recorded."))
 		}
-		for p, identity := range op.Parents {
+		for p, identity := range parents {
 			actual, e := fileops.ID(workspace, p)
 			if e != nil || actual != identity {
 				return stop(domain.Fail("PLAN_STALE", "A recorded parent directory changed or became linked."))
@@ -769,7 +790,7 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 				return stop(err)
 			}
 		}
-		if err = fileops.Move(workspace, step.From, step.To, step.Identity, op.Parents); err != nil {
+		if err = fileops.Move(workspace, step.From, step.To, step.Identity, parents); err != nil {
 			return stop(err)
 		}
 		if s.Fault != nil {
@@ -778,6 +799,9 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 			}
 		}
 		step.Done = true
+		if step.Kind == "mkdir" {
+			parents[step.To] = step.Identity
+		}
 		op.Pending = -1
 		s.event(op, index, "succeeded", step.To)
 		if err = s.saveOperation(root, *op); err != nil {

@@ -98,6 +98,7 @@
   ],
   "oneOf": [
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "workspace.list"
@@ -114,18 +115,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "workspace.create"
@@ -156,18 +157,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "workspace.select"
@@ -189,10 +190,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "workspace.set-root"
@@ -223,10 +224,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "workspace.remove"
@@ -260,10 +261,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "scan"
@@ -332,10 +333,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "scan.register"
@@ -373,10 +374,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "category.list"
@@ -396,10 +397,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "category.add"
@@ -438,10 +439,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "category.rename"
@@ -473,10 +474,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "category.move"
@@ -515,10 +516,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "category.remove"
@@ -556,10 +557,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "repo.list"
@@ -579,10 +580,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "repo.status"
@@ -617,10 +618,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "repo.bind"
@@ -652,10 +653,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "repo.remove"
@@ -693,10 +694,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "repo.clone"
@@ -855,10 +856,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "repo.fetch"
@@ -937,10 +938,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "repo.pull"
@@ -1019,10 +1020,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "repo.push"
@@ -1101,10 +1102,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "sync.connect"
@@ -1140,18 +1141,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "sync.create"
@@ -1193,18 +1194,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "sync.status"
@@ -1221,18 +1222,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "sync.upload"
@@ -1251,18 +1252,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "sync.download"
@@ -1281,18 +1282,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "plan.list"
@@ -1309,18 +1310,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "plan.show"
@@ -1342,10 +1343,10 @@
             "execute"
           ]
         }
-      },
-      "type": "object"
+      }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "plan.resolve"
@@ -1493,10 +1494,10 @@
             "dry-run"
           ]
         }
-      },
-      "type": "object"
+      }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "plan.apply"
@@ -1518,10 +1519,10 @@
             "execute"
           ]
         }
-      },
-      "type": "object"
+      }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "plan.cancel"
@@ -1543,10 +1544,10 @@
             "execute"
           ]
         }
-      },
-      "type": "object"
+      }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "operation.list"
@@ -1563,18 +1564,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "operation.show"
@@ -1597,18 +1598,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "operation.cancel"
@@ -1631,18 +1632,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "trash.list"
@@ -1662,10 +1663,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "trash.restore"
@@ -1700,10 +1701,10 @@
       },
       "required": [
         "workspaceId"
-      ],
-      "type": "object"
+      ]
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "auth.status"
@@ -1720,18 +1721,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "auth.login"
@@ -1753,18 +1754,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "doctor"
@@ -1781,18 +1782,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "schema"
@@ -1809,18 +1810,18 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
+      "type": "object",
       "properties": {
         "command": {
           "const": "version"
@@ -1837,15 +1838,14 @@
           ]
         }
       },
-      "type": "object",
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -1867,13 +1867,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -1895,13 +1895,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -1941,13 +1941,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -2236,13 +2236,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -2273,13 +2273,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -2309,13 +2309,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -2349,13 +2349,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -2391,13 +2391,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -2436,13 +2436,13 @@
         }
       },
       "not": {
-        "required": [
-          "workspaceId"
-        ],
         "type": "object",
         "properties": {
           "workspaceId": {}
-        }
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {
@@ -2514,10 +2514,68 @@
             },
             "categoryId": {
               "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+            },
+            "categoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              "minItems": 1,
+              "maxItems": 128,
+              "uniqueItems": true
             }
           },
-          "required": [
-            "categoryId"
+          "required": [],
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "categoryId": {}
+              },
+              "required": [
+                "categoryId"
+              ],
+              "not": {
+                "type": "object",
+                "properties": {
+                  "categoryIds": {}
+                },
+                "required": [
+                  "categoryIds"
+                ]
+              }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "categoryIds": {}
+              },
+              "required": [
+                "categoryIds"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "categoryId": {}
+                    },
+                    "required": [
+                      "categoryId"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "useExisting": {}
+                    },
+                    "required": [
+                      "useExisting"
+                    ]
+                  }
+                ]
+              }
+            }
           ]
         },
         "mode": {

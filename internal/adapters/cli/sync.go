@@ -117,6 +117,9 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				key = "repositoryId"
 			}
 			arguments := map[string]any{key: args[0]}
+			if len(args) > 1 {
+				arguments = map[string]any{"categoryIds": args}
+			}
 			if useExisting {
 				arguments["useExisting"] = true
 			}
@@ -126,6 +129,8 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 		c.Flags().BoolVar(&dry, "dry-run", false, "Do not save the plan")
 		c.MarkFlagsMutuallyExclusive("plan", "dry-run")
 		if kind == "category" {
+			c.Use += " [ENTITY_ID...]"
+			c.Args = cobra.RangeArgs(1, 128)
 			c.Flags().BoolVar(&useExisting, "use-existing", false, "Verify and bind an ordinary directory at the desired path")
 		}
 		group(kind).AddCommand(c)

@@ -347,7 +347,9 @@ toward the repository. Applying the plan creates and binds those folders along
 with the selected clone. Existing parent folders require matching verified
 bindings.
 Use `category place ID --use-existing` to review binding an existing ordinary
-directory at its desired path. The plan preserves directory contents.
+directory at its desired path. The plan preserves directory contents. Multiple category IDs can
+be passed to `category place` to prepare missing folders and their shared
+ancestors in one plan. Relocations and adoption remain individual reviews.
 
 `orphan remove ID --workspace ID --keep-files|--quarantine` is device-local,
 requires an explicit non-interactive policy, and supports preview/direct

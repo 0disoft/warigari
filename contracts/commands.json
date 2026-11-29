@@ -2533,10 +2533,68 @@
           },
           "categoryId": {
             "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+          },
+          "categoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+            },
+            "minItems": 1,
+            "maxItems": 128,
+            "uniqueItems": true
           }
         },
-        "required": [
-          "categoryId"
+        "required": [],
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "categoryId": {}
+            },
+            "required": [
+              "categoryId"
+            ],
+            "not": {
+              "type": "object",
+              "properties": {
+                "categoryIds": {}
+              },
+              "required": [
+                "categoryIds"
+              ]
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "categoryIds": {}
+            },
+            "required": [
+              "categoryIds"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "categoryId": {}
+                  },
+                  "required": [
+                    "categoryId"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "useExisting": {}
+                  },
+                  "required": [
+                    "useExisting"
+                  ]
+                }
+              ]
+            }
+          }
         ]
       },
       "executionConfirmation": "required",

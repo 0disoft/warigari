@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path"
@@ -277,6 +278,16 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	if !draft.Skip {
 		switch change.Command {
 		case "category.place":
+			if raw, isBatch := change.Arguments["categoryIds"]; isBatch {
+				var selectedIDs []string
+				payload, _ := json.Marshal(raw)
+				if err := json.Unmarshal(payload, &selectedIDs); err != nil || len(selectedIDs) < 1 || len(selectedIDs) > 128 {
+					return WorkspacePlan{}, domain.Fail("INVALID_ARGUMENT", "Select between one and 128 categories.")
+				}
+				draft.SelectedID = selectedIDs[0]
+				conflict = s.prepareCategoryBatch(ctx, fsRoot, &draft, w, local, tl, desired, selectedIDs)
+				break
+			}
 			if editCategory(tw, selected) == nil {
 				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The category was not found in the accepted catalog.")
 			}
