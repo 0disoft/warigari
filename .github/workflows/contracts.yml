@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   native:
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 20 }}
     strategy:
       fail-fast: false
       matrix:
