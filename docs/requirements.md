@@ -68,7 +68,7 @@ document is not a claim that the features already exist.
 | --- | --- |
 | R-050 | UI and CLI call the same Go application services and observe the same state and validation rules. |
 | R-051 | Bind the UI server to loopback by default, authenticate local sessions, and verify Host/Origin and mutation requests. |
-| R-052 | Notify about updates without automatic installation; provide `wrgr upgrade` through the identified installation manager. |
+| R-052 | Provide explicit `wrgr upgrade` through the identified package manager. Official ZIP installs automatically check for and install compatible GitHub releases and can disable this behavior. |
 | R-053 | Update CLI, embedded UI, and platform binary together. Back up local data before migrations and check schema compatibility. |
 | R-054 | Keep JSON command output free of logs, prompts, and update banners. |
 

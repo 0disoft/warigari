@@ -10,6 +10,11 @@ import (
 //go:embed package.json contracts/commands.json contracts/errors.json contracts/schemas/*.json
 var metadata embed.FS
 
+// Set by scripts/build.mjs for the binaries that go into release archives.
+var releaseBinary string
+
+func ReleaseBinary() bool { return releaseBinary == "true" }
+
 func Version() string {
 	var manifest struct {
 		Version string `json:"version"`

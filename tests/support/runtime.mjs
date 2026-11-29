@@ -23,7 +23,7 @@ export async function startRuntime(options = {}) {
       throw error;
     }
   }
-  const child = spawn(options.executable ?? binary, ['ui', '--no-open', '--non-interactive', '--json', ...(options.uiArgs ?? [])], {
+  const child = spawn(options.executable ?? binary, ['ui', '--no-open', '--non-interactive', '--json', '--no-auto-update', ...(options.uiArgs ?? [])], {
     cwd: root,
     env: { ...process.env, ...options.environment, WARIGARI_DATA_DIR: dataDirectory },
     stdio: ['ignore', 'pipe', 'pipe']

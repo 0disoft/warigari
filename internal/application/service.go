@@ -91,7 +91,11 @@ func New() *Service {
 }
 
 func (s *Service) Version() map[string]any {
-	return map[string]any{"version": warigari.Version(), "apiVersion": APIVersion, "schemaVersion": 1, "phase": 10, "platform": s.OS, "architecture": s.Arch, "implementedCommands": Implemented, "packaged": filepath.IsAbs(s.Env("WARIGARI_PACKAGE_LAUNCH"))}
+	version := map[string]any{"version": warigari.Version(), "apiVersion": APIVersion, "schemaVersion": 1, "phase": 10, "platform": s.OS, "architecture": s.Arch, "implementedCommands": Implemented, "packaged": filepath.IsAbs(s.Env("WARIGARI_PACKAGE_LAUNCH"))}
+	if s.SupportsArchiveUpdates() {
+		version["archiveUpdates"] = true
+	}
+	return version
 }
 
 type Check struct {

@@ -37,6 +37,9 @@
     },
     "packaged": {
       "type": "boolean"
+    },
+    "archiveUpdates": {
+      "type": "boolean"
     }
   },
   "required": [

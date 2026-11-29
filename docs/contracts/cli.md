@@ -46,6 +46,7 @@ With `ui --port 0`, it chooses a temporary port for that run. `--host` is
 deliberately not supported.
 `ui --non-interactive` requires `--no-open`.
 `ui --no-auto-sync` disables background catalog downloads for that process.
+`ui --no-auto-update` disables automatic executable updates for that process.
 
 The foreground UI writes exactly one `status: accepted` JSON readiness envelope
 under `--json`, with a redacted `url`, a private `launchFile` path, and the build
@@ -391,8 +392,10 @@ the typed update observation. The latter is also the `update.status` request
 command. Only the global package
 launcher can delegate installation with `upgrade --yes`. Add `--target VERSION`
 to require the latest version observed previously. The direct executable returns
-manual replacement instructions for upgrade execution. The installed UI can
-notify and check, and delegates installation to the terminal.
+manual replacement instructions for explicit upgrade execution. Official ZIP
+builds report `archiveUpdates: true` in version metadata and check GitHub
+Releases for compatible updates. While their UI process runs, they install a
+verified update for the next launch.
 
 On Windows, a pnpm upgrade launched by `cmd.exe` returns
 `USER_SELECTION_REQUIRED` before changing the installation. Use the pnpm

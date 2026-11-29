@@ -187,9 +187,10 @@ workspace management still requires an explicit selection.
 cache paths directly on the page. On narrow windows, the paths appear below
 the tool list. The installed version and available updates appear below both
 sections. Package-installed sessions check once on entry. Select
-**Check for updates** to refresh availability. If an update is available, stop
-the UI in its terminal and run the upgrade from the installed launcher. Follow
-the [installation guide](install.md) for direct executables.
+**Check for updates** to refresh availability. Package installs use the installed
+launcher to apply a reviewed update after the UI stops. Official ZIP builds
+check and install updates in the background. The next launch uses the updated
+executable. See the [installation guide](install.md) for both workflows.
 
 If metadata cannot be read, use the workspace recovery panel to preview a selected
 backup before restoring it. Metadata recovery does not undo physical folder moves.

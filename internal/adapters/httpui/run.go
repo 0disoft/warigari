@@ -24,7 +24,7 @@ type Ready struct {
 	Version    string `json:"version"`
 }
 
-func Run(ctx context.Context, app *application.Service, port int, useRememberedPort, noOpen bool, ready func(Ready), diagnostics io.Writer) error {
+func Run(ctx context.Context, app *application.Service, port int, useRememberedPort, noOpen, autoUpdate bool, ready func(Ready), diagnostics io.Writer) error {
 	cacheDirectory, err := app.UISessionCache()
 	if err != nil {
 		return err
@@ -97,6 +97,18 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 			_, _ = fmt.Fprintln(diagnostics, "The browser could not be opened. Open the private launch file shown above.")
 		}
 		cancel()
+	}
+	if autoUpdate && app.SupportsArchiveUpdates() {
+		updateCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runArchiveUpdates(updateCtx, app, diagnostics)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
 	}
 	select {
 	case <-ctx.Done():

@@ -67,9 +67,28 @@ installation. Warigari blocks that invocation before replacement. If PowerShell
 scripts are restricted, use `pnpm add --global warigari@VERSION` from your
 original installation environment after checking the release version.
 
-For a direct binary, download and verify the new archive. Stop Warigari and
-replace the executable at its original location. Keep a copy of the prior
-executable and your metadata backup until you have opened the updated UI.
+### Automatic updates for official ZIP installs
+
+Warigari checks GitHub Releases when the local UI process starts and every 15
+minutes while it runs. Stable installs follow stable releases. Preview installs
+can also receive newer previews. The updater verifies the matching ZIP against
+GitHub's SHA-256 digest, checks the executable and embedded UI for the expected
+version, OS, CPU, and supported contracts, and backs up readable device state.
+
+Place the executable at a user-writable installation path. Warigari replaces
+that executable at the same path, so existing login startup entries still
+work. The running UI continues serving its current version. The next launch,
+including the next login launch, uses the new version. An update waits for
+active or interrupted operations to be resolved and retries on the next check.
+Use `ui --no-auto-update` to disable application updates for a session. Catalog
+sync has its own setting.
+
+Windows keeps the previous executable beside the installation as
+`warigari.exe.previous-<version>.exe`. If replacement is interrupted and the
+installation path is missing, restore the previous executable to the original
+path. The first preview, `v0.1.0-dev.0`, needs one manual replacement with a
+build that supports automatic updates. Download and verify that ZIP, stop
+Warigari, and replace the executable at its original location.
 
 Current releases use metadata schema 1. The updater checks advertised API and
 schema compatibility. If the registry advertises a newer schema, follow that

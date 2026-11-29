@@ -9,9 +9,10 @@
     latestVersion: string | null;
     state: 'available' | 'current' | 'ahead' | 'unpublished' | 'prerelease-only';
   };
-  let { installed, packaged, availableVersion = $bindable(null) }: {
+  let { installed, packaged, archiveUpdates, availableVersion = $bindable(null) }: {
     installed: string;
     packaged: boolean;
+    archiveUpdates: boolean;
     availableVersion: string | null;
   } = $props();
   let observation = $state<Status | null>(null);
@@ -59,6 +60,8 @@
     <p class="section-copy" role="status">{$i18n.t('ui:updates.available', { latestVersion: observation.latestVersion })}</p>
     {#if packaged}
       <p class="section-copy">{$i18n.t('ui:updates.upgradePrefix')} <code>wrgr upgrade --yes</code> {$i18n.t('ui:updates.upgradeSuffix')}</p>
+    {:else if archiveUpdates}
+      <p class="section-copy">{$i18n.t('ui:updates.archiveUpgrade')}</p>
     {:else}
       <p class="section-copy">{$i18n.t('ui:updates.directUpgrade')}</p>
     {/if}

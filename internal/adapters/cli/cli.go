@@ -149,7 +149,7 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	addGitCommands(root, dispatch, &yes, &nonInteractive, &jsonMode, diagnostics)
 	addSyncCommands(root, dispatch, &yes, &nonInteractive)
 	var port int
-	var noOpen, noAutoSync bool
+	var noOpen, noAutoSync, noAutoUpdate bool
 	ui := &cobra.Command{Use: "ui", Short: "Open the bundled local web interface", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		if port < 0 || port > 65535 {
 			write(application.Failure(application.ID("req"), "INVALID_ARGUMENT", "The port must be between 0 and 65535."))
@@ -162,7 +162,7 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 		foreground = true
 		app.AutoSyncEnabled = !noAutoSync
 		runErr := app.WithLifecycle(false, func() error {
-			return httpui.Run(ctx, app, port, !cmd.Flags().Changed("port"), noOpen, func(ready httpui.Ready) {
+			return httpui.Run(ctx, app, port, !cmd.Flags().Changed("port"), noOpen, !noAutoUpdate, func(ready httpui.Ready) {
 				if jsonMode {
 					result := application.Success(application.ID("req"), ready)
 					result.Status = "accepted"
@@ -197,6 +197,7 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	ui.Flags().IntVar(&port, "port", 0, "Loopback port (omit to reuse the remembered port, 0 to select a temporary port)")
 	ui.Flags().BoolVar(&noOpen, "no-open", false, "Keep the browser closed; open the private launch file manually")
 	ui.Flags().BoolVar(&noAutoSync, "no-auto-sync", false, "Disable periodic catalog downloads for this UI process")
+	ui.Flags().BoolVar(&noAutoUpdate, "no-auto-update", false, "Disable automatic executable updates for this UI process")
 	root.AddCommand(ui)
 	root.AddCommand(&cobra.Command{Use: "completion [bash|zsh|fish|powershell]", Short: "Generate shell completion", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		var script bytes.Buffer

@@ -61,7 +61,7 @@ jobs:
         if: inputs.go_only != true
       - run: bun run test
         if: inputs.go_only != true
-      - run: bun run build:all
+      - run: bun run build:all --release
         if: inputs.go_only != true
       - run: bun run pack:local
         if: inputs.go_only != true

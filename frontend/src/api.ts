@@ -12,6 +12,7 @@ export interface Version {
   version: string;
   phase: number;
   packaged?: boolean;
+  archiveUpdates?: boolean;
   platform: string;
   architecture: string;
   implementedCommands: string[];

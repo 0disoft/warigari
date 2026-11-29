@@ -353,7 +353,7 @@
         <div id="history" hidden={section !== 'history'}><Recovery /></div>
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>
         <div id="environment" hidden={section !== 'environment'}>
-          <Updates installed={version.version} packaged={version.packaged ?? false} bind:availableVersion />
+          <Updates installed={version.version} packaged={version.packaged ?? false} archiveUpdates={version.archiveUpdates ?? false} bind:availableVersion />
           <div class="diagnostics-overview">
             <section aria-labelledby="environment-title">
               <div class="section-heading diagnostics-heading">

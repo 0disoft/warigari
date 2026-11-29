@@ -1,6 +1,6 @@
 {
   "name": "warigari",
-  "version": "0.1.0-dev.0",
+  "version": "0.1.0-dev.1",
   "description": "Portable project layouts across laptops",
   "private": true,
   "license": "MIT",
@@ -25,7 +25,7 @@
     "cli": "node scripts/run-cli.mjs",
     "verify": "bun run build && bun run check && bun run test && bun run test:e2e",
     "test:automation": "node --test tests/automation.test.mjs",
-    "release:local": "bun run build:all && bun run pack:local && go run ./scripts/release"
+    "release:local": "bun run build:all --release && bun run pack:local && go run ./scripts/release"
   },
   "devDependencies": {
     "@0disoft/saylo-core": "0.1.4",
