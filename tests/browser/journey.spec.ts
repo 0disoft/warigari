@@ -397,7 +397,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await placementType.selectOption('repo.clone');
     await placementSearch.fill('PERSONAL\\PROJECT');
     await localPlacement.getByRole('button', { name: 'Search', exact: true }).click();
-    await expect(localPlacement.getByText('1 of 2 pending items', { exact: true })).toBeVisible();
+    await expect(localPlacement.getByText('1 of 3 pending items', { exact: true })).toBeVisible();
     await expect(localPlacement.getByText('Personal/other', { exact: true })).toHaveCount(0);
     await second
       .locator('#catalog-sync .sync-row')
