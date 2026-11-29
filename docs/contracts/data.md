@@ -39,7 +39,16 @@ regular-file reads before schema validation; see the [phase record](../phase-3.m
 - Categories: ID, parent category ID or null, and portable directory name.
 - Repositories: ID, category ID or null, directory name, and GitHub identity or
   null for local-only repositories.
+- Optional repository tags and a one-line description. Tags have up to 12
+  distinct, case-sensitive labels of up to 32 characters each. Descriptions
+  have up to 160 characters. Empty metadata is omitted from canonical output.
 - Workspace scan exclusions/overrides, with ordered Git-style ignore patterns.
+
+Older version-1 catalogs without repository metadata keep their canonical bytes.
+Update clients on all devices before uploading tags or descriptions. Clients
+released before these fields were added reject catalogs containing them. Three-way
+merge compares the description and the tag list as separate fields. Tags are
+sorted before comparison, and concurrent edits to the same field require a choice.
 
 Repository GitHub identity is `{host: "github.com", owner, name}`. Host is fixed
 for the first release. No credentials, clone protocol, host aliases, full local

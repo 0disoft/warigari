@@ -61,6 +61,27 @@
       "type": "string",
       "format": "date-time"
     },
+    "repositoryTags": {
+      "type": "array",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "pattern": "^\\S(?:.*\\S)?$",
+        "not": {
+          "pattern": "[,\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"
+        }
+      }
+    },
+    "repositoryDescription": {
+      "type": "string",
+      "maxLength": 160,
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"
+      }
+    },
     "portableName": {
       "type": "string",
       "minLength": 1,

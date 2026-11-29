@@ -71,6 +71,39 @@ func TestSharedContractCorpus(t *testing.T) {
 	}
 }
 
+func TestLocalBindingCannotReferenceAnotherWorkspace(t *testing.T) {
+	v, err := DefaultValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := func(name string) any {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("..", "..", "contracts", "examples", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := Parse(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	catalog := fixture("catalog-two-workspaces.json")
+	local := fixture("local-device-a.json")
+	workspace := object(array(object(local)["workspaces"])[0])
+	binding := object(array(workspace["bindings"])[0])
+	binding["entityId"] = "repo_00000000-0000-4000-8000-000000000004"
+
+	want := Issue{"semantic", "CATALOG_INVALID", "A non-orphan binding is missing from its workspace."}
+	if issues := v.Validate("local-state", local, catalog); len(issues) != 1 || issues[0] != want {
+		t.Fatalf("expected a workspace membership error, got %+v", issues)
+	}
+	binding["orphaned"] = true
+	if err := v.Check("local-state", local, catalog); err != nil {
+		t.Fatalf("retained orphan was rejected: %v", err)
+	}
+}
+
 func TestLosslessJSONBoundary(t *testing.T) {
 	for _, raw := range []string{`{"id":1,"\u0069d":2}`, `{"x":{"x":1,"x":2}}`, `"\ud800"`, `"\udc00"`, `{} {}`, strings.Repeat("[", MaxJSONDepth+1) + "0" + strings.Repeat("]", MaxJSONDepth+1), string([]byte{'"', 0xff, '"'})} {
 		if _, err := Parse([]byte(raw)); err == nil {

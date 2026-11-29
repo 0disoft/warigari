@@ -170,13 +170,17 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 			return domain.Fail("IO_FAILED", "The current file cannot be preserved safely.")
 		}
 		var observed *string
+		var currentReceipts []domain.Receipt
 		if exists {
 			hash := domain.Digest(current)
 			observed = &hash
-			_, currentValidation := s.snapshot(current)
+			snapshot, currentValidation := s.snapshot(current)
 			var fault *domain.Fault
 			if errors.As(currentValidation, &fault) && (fault.Code == "SCHEMA_UNSUPPORTED" || fault.Code == "UNKNOWN_FIELD") {
 				return currentValidation
+			}
+			if currentValidation == nil {
+				currentReceipts = snapshot.Receipts
 			}
 		}
 		result = map[string]any{"backupId": backupID, "currentDigest": observed, "workspaceCount": len(target.Catalog.Workspaces), "requiresConfirmation": true, "restored": false}
@@ -192,6 +196,15 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 		for _, r := range target.Receipts {
 			known[r.RequestID] = r
 		}
+		rememberReverted := func(receipts []domain.Receipt) {
+			for _, r := range receipts {
+				if _, exists := known[r.RequestID]; !exists {
+					r.Reverted = true
+					known[r.RequestID] = r
+				}
+			}
+		}
+		rememberReverted(currentReceipts)
 		entries, err := list(root, "backups")
 		if err != nil {
 			return err
@@ -208,12 +221,7 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 			if err != nil {
 				continue
 			}
-			for _, r := range old.Receipts {
-				if _, exists := known[r.RequestID]; !exists {
-					r.Reverted = true
-					known[r.RequestID] = r
-				}
-			}
+			rememberReverted(old.Receipts)
 		}
 		target.Receipts = []domain.Receipt{}
 		for _, r := range known {

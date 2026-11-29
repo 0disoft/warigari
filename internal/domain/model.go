@@ -44,10 +44,12 @@ type Category struct {
 	Name     string  `json:"name"`
 }
 type Repository struct {
-	ID            string  `json:"id"`
-	CategoryID    *string `json:"categoryId"`
-	DirectoryName string  `json:"directoryName"`
-	GitHub        *GitHub `json:"github"`
+	ID            string   `json:"id"`
+	CategoryID    *string  `json:"categoryId"`
+	DirectoryName string   `json:"directoryName"`
+	GitHub        *GitHub  `json:"github"`
+	Tags          []string `json:"tags,omitempty"`
+	Description   string   `json:"description,omitempty"`
 }
 type Workspace struct {
 	ID           string       `json:"id"`
@@ -164,6 +166,9 @@ func (c Catalog) Canonical() Catalog {
 		w := &c.Workspaces[i]
 		sort.Slice(w.Categories, func(i, j int) bool { return w.Categories[i].ID < w.Categories[j].ID })
 		sort.Slice(w.Repositories, func(i, j int) bool { return w.Repositories[i].ID < w.Repositories[j].ID })
+		for i := range w.Repositories {
+			sort.Strings(w.Repositories[i].Tags)
+		}
 		sort.Strings(w.Scan.Disabled)
 	}
 	return c

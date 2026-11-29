@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"warigari/internal/adapters/discovery"
@@ -65,6 +66,13 @@ func operationError(op FileOperation, err error) error {
 		fault = &domain.Fault{Code: "IO_FAILED", Message: "The file operation stopped. Inspect its journal and resume or cancel explicitly."}
 	}
 	return &OperationError{Fault: fault, OperationID: op.Operation.ID, Partial: op.Published}
+}
+
+func cancelledFileOperation(op FileOperation) error {
+	return &OperationError{
+		Fault:       &domain.Fault{Code: "PLAN_BLOCKED", Message: "This file operation was cancelled. Review a fresh plan to continue."},
+		OperationID: op.Operation.ID,
+	}
 }
 
 var operationFile = regexp.MustCompile(`^op_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$`)
@@ -413,6 +421,7 @@ func checkpoint(op FileOperation) domain.Snapshot {
 	if w != nil {
 		finalPaths = domain.WorkspacePaths(*w)
 	}
+	previous := bindingsByID(baseLocal)
 	for i := range local.Bindings {
 		b := &local.Bindings[i]
 		for _, step := range op.Steps {
@@ -422,10 +431,7 @@ func checkpoint(op FileOperation) domain.Snapshot {
 				break
 			}
 		}
-		var old *domain.Binding
-		if baseLocal != nil {
-			old = binding(baseLocal, b.EntityID)
-		}
+		old := previous[b.EntityID]
 		if old != nil && !(op.Plan.Command == "repo.bind" && b.EntityID == op.Plan.File.SelectedID) {
 			b.ActualPath = old.ActualPath
 		} else {
@@ -449,7 +455,7 @@ func checkpoint(op FileOperation) domain.Snapshot {
 	for i := range local.Bindings {
 		b := &local.Bindings[i]
 		b.AppliedRevision = nil
-		if !b.Orphaned && finalPaths[b.EntityID] == b.ActualPath {
+		if filePlacementApplied(b, finalPaths[b.EntityID], previous[b.EntityID], op.Plan.File, op.Plan.Command) {
 			b.AppliedRevision = &revision
 		} else {
 			local.Diagnostics = append(local.Diagnostics, domain.Diagnostic{Code: "INTERRUPTED", Message: "A planned placement is not yet applied.", EntityID: b.EntityID})
@@ -504,11 +510,7 @@ func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (
 	}
 	return view, nil
 }
-func (s *Store) reconcileFiles(root *os.Root, view View) (View, error) {
-	ops, err := s.fileOperations(root, true)
-	if err != nil {
-		return view, err
-	}
+func (s *Store) reconcileFiles(root *os.Root, view View, ops []FileOperation) (View, error) {
 	for _, op := range ops {
 		if !active(op) {
 			continue
@@ -526,7 +528,7 @@ func (s *Store) reconcileFiles(root *os.Root, view View) (View, error) {
 			op.Operation.State = "succeeded"
 			op.Operation.Finished = &now
 			op.Operation.Errors = []domain.Diagnostic{}
-			if err = s.saveOperation(root, op); err != nil {
+			if err := s.saveOperation(root, op); err != nil {
 				return view, err
 			}
 			continue
@@ -535,6 +537,7 @@ func (s *Store) reconcileFiles(root *os.Root, view View) (View, error) {
 		if err != nil {
 			return view, operationError(op, err)
 		}
+		pending := op.Pending
 		err = s.inferStep(workspace, &op)
 		workspace.Close()
 		if err != nil {
@@ -544,22 +547,19 @@ func (s *Store) reconcileFiles(root *os.Root, view View) (View, error) {
 		for _, step := range op.Steps {
 			done = done || step.Done
 		}
-		if !op.Published && !done {
+		if op.Published || done {
+			view, err = s.publishCheckpoint(root, view, &op)
+			if err != nil {
+				return view, operationError(op, err)
+			}
+		}
+		if op.Operation.State != "interrupted" || op.Operation.Finished == nil {
 			op.Operation.State = "interrupted"
 			now := time.Now().UTC().Format(time.RFC3339Nano)
 			op.Operation.Finished = &now
-			if err = s.saveOperation(root, op); err != nil {
-				return view, err
-			}
+		} else if op.Pending == pending {
 			continue
 		}
-		view, err = s.publishCheckpoint(root, view, &op)
-		if err != nil {
-			return view, operationError(op, err)
-		}
-		op.Operation.State = "interrupted"
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		op.Operation.Finished = &now
 		if err = s.saveOperation(root, op); err != nil {
 			return view, err
 		}
@@ -606,6 +606,9 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 		if op.Operation.PlanID == plan.Plan.ID || op.RequestID == requestID {
 			if op.RequestID == requestID && op.RequestDigest != digest {
 				return domain.Receipt{}, domain.Fail("REQUEST_ID_REUSED", "This request belongs to another file operation.")
+			}
+			if op.Operation.State == "cancelled" {
+				return domain.Receipt{}, cancelledFileOperation(op)
 			}
 			return domain.Receipt{}, operationError(op, domain.Fail("INTERRUPTED", "Inspect the recorded operation and resume it explicitly."))
 		}
@@ -689,6 +692,9 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 }
 
 func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *FileOperation) (domain.Receipt, error) {
+	if op.Operation.State == "cancelled" {
+		return domain.Receipt{}, cancelledFileOperation(*op)
+	}
 	if op.Operation.DeviceID != view.Snapshot.Local.DeviceID {
 		return domain.Receipt{}, domain.Fail("PLAN_DEVICE_MISMATCH", "This operation belongs to another device.")
 	}
@@ -824,88 +830,96 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 
 func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any, error) {
 	result := map[string]any{}
-	err := s.locked(ctx, action != "show" && action != "list", func(root *os.Root) error {
+	inspecting := action == "show" || action == "list"
+	err := s.locked(ctx, !inspecting, func(root *os.Root) error {
 		view, err := s.loadBase(root, true)
 		if err != nil {
 			return err
-		}
-		if action == "list" || action == "show" {
-			if reconciled, e := s.reconcileFiles(root, view); e == nil {
-				view = reconciled
-			} else {
-				result["recoveryIssue"] = map[string]any{"message": e.Error()}
-			}
-		} else {
-			if action == "cancel" {
-				ops, e := s.operations(root)
-				if e != nil {
-					return e
-				}
-				for _, op := range ops {
-					if op.Operation.ID != id || op.Published || op.Pending >= 0 {
-						continue
-					}
-					done := false
-					for _, step := range op.Steps {
-						done = done || step.Done
-					}
-					if !done {
-						now := time.Now().UTC().Format(time.RFC3339Nano)
-						op.Operation.State = "cancelled"
-						op.Operation.Finished = &now
-						if e = s.saveOperation(root, op); e != nil {
-							return e
-						}
-						result = s.operationData(root, op)
-						return nil
-					}
-				}
-			}
-			view, err = s.reconcileFiles(root, view)
-			if err != nil {
-				return err
-			}
 		}
 		ops, err := s.operations(root)
 		if err != nil {
 			return err
 		}
+		if action == "cancel" {
+			for i := range ops {
+				op := &ops[i]
+				if op.Operation.ID != id {
+					continue
+				}
+				if op.Operation.State == "cancelled" || op.Operation.State == "succeeded" {
+					result = operationData(*op, ops)
+					return nil
+				}
+				if op.Published || op.Pending >= 0 {
+					continue
+				}
+				done := false
+				for _, step := range op.Steps {
+					done = done || step.Done
+				}
+				if !done {
+					now := time.Now().UTC().Format(time.RFC3339Nano)
+					op.Operation.State = "cancelled"
+					op.Operation.Finished = &now
+					if err = s.saveOperation(root, *op); err != nil {
+						return err
+					}
+					result = operationData(*op, ops)
+					return nil
+				}
+			}
+		}
+		if slices.ContainsFunc(ops, active) {
+			view, err = s.reconcileFiles(root, view, ops)
+			if err != nil {
+				if !inspecting {
+					return err
+				}
+				result["recoveryIssue"] = map[string]any{"message": err.Error()}
+			}
+			// Revalidate the journal records saved during recovery before displaying or reusing them.
+			ops, err = s.operations(root)
+			if err != nil {
+				return err
+			}
+		}
 		if action == "list" {
 			rows := []any{}
 			for _, op := range ops {
-				rows = append(rows, s.operationData(root, op))
+				rows = append(rows, operationData(op, ops))
 			}
 			result["operations"] = rows
 			return nil
 		}
-		for _, op := range ops {
+		for i := range ops {
+			op := &ops[i]
 			if op.Operation.ID != id {
 				continue
 			}
 			if action == "show" {
-				result = s.operationData(root, op)
+				result = operationData(*op, ops)
 				return nil
 			}
 			if op.Operation.State == "succeeded" {
-				result = s.operationData(root, op)
+				result = operationData(*op, ops)
 				return nil
 			}
 			if action == "cancel" {
 				now := time.Now().UTC().Format(time.RFC3339Nano)
 				op.Operation.State = "cancelled"
 				op.Operation.Finished = &now
-				if err = s.saveOperation(root, op); err != nil {
+				if err = s.saveOperation(root, *op); err != nil {
 					return err
 				}
-				result = s.operationData(root, op)
+				result = operationData(*op, ops)
 				return nil
 			}
 			if action == "resume" {
-				_, err = s.runOperation(ctx, root, view, &op)
+				_, err = s.runOperation(ctx, root, view, op)
 				if err != nil {
 					return err
 				}
-				result = s.operationData(root, op)
+				result = operationData(*op, ops)
 				return nil
 			}
 		}
@@ -913,12 +927,12 @@ func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any,
 	})
 	return result, err
 }
-func (s *Store) operationData(root *os.Root, op FileOperation) map[string]any {
+func operationData(op FileOperation, ops []FileOperation) map[string]any {
 	done := 0
 	for _, step := range op.Steps {
 		if step.Done {
 			done++
 		}
 	}
-	return map[string]any{"operation": op.Operation, "command": op.Plan.Command, "completedSteps": done, "totalSteps": len(op.Steps), "projectFilesChanged": done > 0, "quarantine": s.receipts(root, op)}
+	return map[string]any{"operation": op.Operation, "command": op.Plan.Command, "completedSteps": done, "totalSteps": len(op.Steps), "projectFilesChanged": done > 0, "quarantine": quarantineReceipts(op, ops)}
 }

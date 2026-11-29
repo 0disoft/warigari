@@ -23,6 +23,53 @@ export interface Doctor {
   directories: Record<string, string>;
 }
 
+export interface Workspace {
+  id: string;
+  name: string;
+  root: string;
+  categoryCount: number;
+  repositoryCount: number;
+  bindingCount: number;
+  hasUnapplied: boolean;
+}
+
+export interface WorkspaceListing {
+  activeWorkspaceId: string | null;
+  workspaces: Workspace[];
+}
+
+export interface PendingPlacement {
+  workspaceId: string;
+  entityId: string;
+  kind: 'category' | 'repository';
+  desiredPath: string;
+  clonable?: boolean;
+  hasBinding?: boolean;
+}
+
+export interface SyncStatus {
+  connected: boolean;
+  configuration: {
+    repository: { owner: string; name: string };
+    branch: string;
+    transport: string;
+    remoteRevision: string | null;
+  } | null;
+  pendingPlacements: PendingPlacement[];
+  unconfiguredWorkspaces: { id: string; name: string }[];
+  orphanBindings: {
+    workspaceId: string;
+    root: string;
+    binding: { entityId: string; actualRelativePath: string };
+  }[];
+}
+
+export interface AutoSyncActivity {
+  state: 'disabled' | 'waiting' | 'current' | 'applied' | 'conflict' | 'failed';
+  appliedDownloads: number;
+  instanceId: string;
+}
+
 let csrf = '';
 
 async function read<T>(response: Response): Promise<T> {
@@ -34,11 +81,43 @@ async function read<T>(response: Response): Promise<T> {
   return result.data;
 }
 
-export async function connect(): Promise<void> {
+export async function readRepositoryArchives(workspaceId: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ workspaceId });
+  const response = await fetch(`/api/v1/repository-archives?${query}`, { credentials: 'same-origin', signal });
+  return read<{ archivedIds: string[]; partial: boolean }>(response);
+}
+
+export async function openRepositoryFolder(workspaceId: string, repositoryId: string) {
+  const response = await fetch('/api/v1/repository-folder', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify({ workspaceId, repositoryId })
+  });
+  await read<{ opened: boolean }>(response);
+}
+
+export async function readAutoSync(signal: AbortSignal): Promise<AutoSyncActivity | null> {
+  const response = await fetch('/api/v1/auto-sync', { credentials: 'same-origin', signal });
+  return response.status === 401 ? null : read(response);
+}
+
+export async function renewSession(signal: AbortSignal): Promise<boolean> {
+  const response = await fetch('/api/v1/session/activity', {
+    method: 'POST', credentials: 'same-origin', headers: { 'X-Warigari-CSRF': csrf }, signal
+  });
+  if (response.status === 401) return false;
+  await read(response);
+  return true;
+}
+
+interface SessionDetails { csrfToken: string; instanceId: string }
+
+export async function connect(): Promise<string> {
   const token = new URLSearchParams(location.hash.slice(1)).get('bootstrap');
   if (token) history.replaceState(null, '', location.pathname);
   const session = token
-    ? await read<{ csrfToken: string }>(
+    ? await read<SessionDetails>(
         await fetch('/api/v1/session/bootstrap', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -46,10 +125,11 @@ export async function connect(): Promise<void> {
           credentials: 'same-origin'
         })
       )
-    : await read<{ csrfToken: string }>(
+    : await read<SessionDetails>(
         await fetch('/api/v1/session', { credentials: 'same-origin' })
       );
   csrf = session.csrfToken;
+  return session.instanceId;
 }
 
 export async function command<T>(

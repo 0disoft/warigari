@@ -11,11 +11,19 @@ export const binary = path.join(
 );
 
 export async function startRuntime(options = {}) {
-  const directory = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'warigari-runtime-')));
+  const directory = options.directory ?? realpathSync.native(mkdtempSync(path.join(tmpdir(), 'warigari-runtime-')));
   const dataDirectory = path.join(directory, 'data');
   const workspaceRoot = path.join(directory, 'projects');
-  mkdirSync(workspaceRoot);
-  const child = spawn(options.executable ?? binary, ['ui', '--no-open', '--non-interactive', '--json'], {
+  mkdirSync(workspaceRoot, { recursive: true });
+  if (options.prepare) {
+    try {
+      await options.prepare({ dataDirectory, workspaceRoot });
+    } catch (error) {
+      rmSync(directory, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  const child = spawn(options.executable ?? binary, ['ui', '--no-open', '--non-interactive', '--json', ...(options.uiArgs ?? [])], {
     cwd: root,
     env: { ...process.env, ...options.environment, WARIGARI_DATA_DIR: dataDirectory },
     stdio: ['ignore', 'pipe', 'pipe']
@@ -72,7 +80,7 @@ export async function startRuntime(options = {}) {
     child,
     launchURL: JSON.parse(match[1]),
     stdout: () => output,
-    stop: async () => {
+    stop: async ({ keepDirectory = false } = {}) => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
       let timer;
       const outcome = await Promise.race([
@@ -87,7 +95,7 @@ export async function startRuntime(options = {}) {
       clearTimeout(timer);
       if (process.platform === 'win32')
         rmSync(path.dirname(result.data.launchFile), { recursive: true, force: true });
-      rmSync(directory, { recursive: true, force: true });
+      if (!keepDirectory) rmSync(directory, { recursive: true, force: true });
       return outcome;
     }
   };

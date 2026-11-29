@@ -104,7 +104,7 @@ func (s *Store) syncAccess(ctx context.Context, c domain.Sync, write bool) error
 	}
 	return nil
 }
-func (s *Store) observeCatalog(ctx context.Context, cache string, c domain.Sync) (string, domain.Catalog, bool, error) {
+func (s *Store) observeCatalog(ctx context.Context, cache string, c domain.Sync, acceptedHead string) (string, domain.Catalog, bool, error) {
 	empty := domain.EmptyCatalog()
 	client := s.gitClient()
 	if _, e := client.CatalogGit(ctx, "", "check-ref-format", "refs/heads/"+c.Branch); e != nil {
@@ -146,6 +146,9 @@ func (s *Store) observeCatalog(ctx context.Context, cache string, c domain.Sync)
 	}
 	if !objectID.MatchString(head) {
 		return "", empty, false, domain.Fail("GIT_FAILED", "The remote branch observation is malformed.")
+	}
+	if head == acceptedHead {
+		return head, empty, false, nil
 	}
 	if _, e = client.CatalogGit(ctx, cache, "fetch", "--no-tags", "--no-recurse-submodules", "--", syncURL(c), "refs/heads/"+c.Branch); e != nil {
 		return "", empty, false, e
@@ -296,6 +299,41 @@ func (s *Store) saveSyncPlan(root *os.Root, p SyncPlan) error {
 	return atomic(root, "sync-plans/"+p.ID+".json", raw)
 }
 func (s *Store) SyncPrepare(ctx context.Context, c Change, persist bool) (SyncPlan, error) {
+	return s.prepareSync(ctx, c, persist, false)
+}
+
+// AutoDownload accepts catalog metadata through the same guarded transfer as a manual download.
+func (s *Store) AutoDownload(ctx context.Context) (string, error) {
+	change := Change{
+		Command:       "sync.download",
+		RequestID:     domain.ID("req"),
+		RequestDigest: domain.Hash("automatic catalog download"),
+		Arguments:     map[string]any{},
+	}
+	plan, err := s.prepareSync(ctx, change, false, true)
+	if err != nil {
+		return "", err
+	}
+	if plan.ID == "" {
+		return "current", nil
+	}
+	if plan.State == "blocked" {
+		return "conflict", nil
+	}
+	op, err := s.SyncApply(ctx, plan, change.RequestID, change.RequestDigest)
+	if err != nil {
+		return "", err
+	}
+	if op.Error != nil {
+		return "", domain.Fail(op.Error.Code, op.Error.Message)
+	}
+	if !op.Accepted || op.State != "succeeded" {
+		return "", domain.Fail("INTERRUPTED", "The automatic catalog download was not accepted.")
+	}
+	return "applied", nil
+}
+
+func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bool) (SyncPlan, error) {
 	var p SyncPlan
 	var view View
 	e := s.locked(ctx, persist, func(root *os.Root) error {
@@ -304,8 +342,15 @@ func (s *Store) SyncPrepare(ctx context.Context, c Change, persist bool) (SyncPl
 		if e != nil {
 			return e
 		}
+		if automatic && view.Snapshot.Local.Sync == nil {
+			return nil
+		}
 		if e = s.guardOperations(root); e != nil {
 			return e
+		}
+		if automatic {
+			// The background check uses a fresh request and keeps no preview.
+			return nil
 		}
 		if r, e := receiptByRequest(view.Snapshot, c.RequestID, c.RequestDigest); e != nil {
 			return e
@@ -355,6 +400,9 @@ func (s *Store) SyncPrepare(ctx context.Context, c Change, persist bool) (SyncPl
 		}
 	} else {
 		if view.Snapshot.Local.Sync == nil {
+			if automatic {
+				return p, nil
+			}
 			return p, domain.Fail("USER_SELECTION_REQUIRED", "Connect a private catalog repository first.")
 		}
 		if view.Snapshot.Local.Sync.AcceptedRevision != nil && view.Snapshot.SyncBase == nil {
@@ -370,9 +418,16 @@ func (s *Store) SyncPrepare(ctx context.Context, c Change, persist bool) (SyncPl
 		return p, e
 	}
 	defer lock.Close()
-	head, remote, present, e := s.observeCatalog(ctx, cache, configuration)
+	acceptedHead := ""
+	if automatic && view.Snapshot.SyncBase != nil && configuration.RemoteRevision != nil {
+		acceptedHead = strings.TrimPrefix(*configuration.RemoteRevision, "git:")
+	}
+	head, remote, present, e := s.observeCatalog(ctx, cache, configuration, acceptedHead)
 	if e != nil {
 		return p, e
+	}
+	if automatic && ((head != "" && head == acceptedHead) || (!present && view.Snapshot.SyncBase == nil)) {
+		return p, nil
 	}
 	if c.Command != "sync.connect" && view.Snapshot.SyncBase != nil && !present {
 		return p, domain.Fail("SCHEMA_INVALID", "The previously accepted catalog file or branch is missing. Existing baselines and remote content were preserved.")
@@ -561,7 +616,7 @@ func (s *Store) pushSyncCommit(ctx context.Context, cache string, op SyncOperati
 			return true, e
 		}
 	}
-	latest, _, _, e := s.observeCatalog(ctx, cache, op.Plan.Configuration)
+	latest, _, _, e := s.observeCatalog(ctx, cache, op.Plan.Configuration, "")
 	if e != nil {
 		return true, e
 	}

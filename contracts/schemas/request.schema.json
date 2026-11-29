@@ -2020,6 +2020,12 @@
                   "type": "null"
                 }
               ]
+            },
+            "tags": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryTags"
+            },
+            "description": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryDescription"
             }
           },
           "required": [
@@ -2142,12 +2148,50 @@
                   "type": "null"
                 }
               ]
+            },
+            "tags": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryTags"
+            },
+            "description": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryDescription"
             }
           },
           "required": [
-            "repositoryId",
-            "directoryName",
-            "categoryId"
+            "repositoryId"
+          ],
+          "dependentRequired": {
+            "directoryName": [
+              "categoryId"
+            ],
+            "categoryId": [
+              "directoryName"
+            ]
+          },
+          "anyOf": [
+            {
+              "required": [
+                "directoryName"
+              ],
+              "properties": {
+                "directoryName": {}
+              }
+            },
+            {
+              "required": [
+                "tags"
+              ],
+              "properties": {
+                "tags": {}
+              }
+            },
+            {
+              "required": [
+                "description"
+              ],
+              "properties": {
+                "description": {}
+              }
+            }
           ]
         },
         "mode": {

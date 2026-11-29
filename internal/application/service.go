@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"warigari"
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/storage"
+	"warigari/internal/domain"
 )
 
 const APIVersion = 1
@@ -72,15 +74,16 @@ func (r Result) ExitCode() int {
 
 // Service composes metadata and workspace operations; credentials remain external.
 type Service struct {
-	Lookup    func(string) (string, error)
-	ConfigDir func() (string, error)
-	CacheDir  func() (string, error)
-	HomeDir   func() (string, error)
-	Env       func(string) string
-	OS        string
-	Arch      string
-	Store     *storage.Store
-	storeMu   sync.Mutex
+	Lookup          func(string) (string, error)
+	ConfigDir       func() (string, error)
+	CacheDir        func() (string, error)
+	HomeDir         func() (string, error)
+	Env             func(string) string
+	OS              string
+	Arch            string
+	Store           *storage.Store
+	AutoSyncEnabled bool
+	storeMu         sync.Mutex
 }
 
 func New() *Service {
@@ -133,6 +136,24 @@ func (s *Service) resolveDataDirectory() dataDirectory {
 		}
 	}
 	return resolved
+}
+
+// UISessionCache keeps browser state private to this data profile and outside the catalog.
+func (s *Service) UISessionCache() (string, error) {
+	store, err := s.stateStore()
+	if err != nil {
+		return "", err
+	}
+	cache, err := s.CacheDir()
+	if err != nil || !filepath.IsAbs(cache) {
+		return "", domain.Fail("IO_FAILED", "The user cache directory could not be resolved.")
+	}
+	key := store.Directory
+	if s.OS == "windows" {
+		key = strings.ToLower(key)
+	}
+	key = strings.TrimPrefix(domain.Digest([]byte(key)), "sha256:")
+	return filepath.Join(cache, "warigari", "ui-sessions", key), nil
 }
 
 func (s *Service) Doctor() map[string]any {

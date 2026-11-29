@@ -49,6 +49,8 @@ func main() {
 				return nil, nil
 			case strings.HasPrefix(joined, "repo view"):
 				return []byte(`{"nameWithOwner":"developer/catalog","isPrivate":true,"viewerPermission":"ADMIN"}`), nil
+			case strings.HasPrefix(joined, "repo list developer --archived"):
+				return []byte(`[{"nameWithOwner":"Developer/Project","isArchived":true},{"nameWithOwner":"developer/other","isArchived":true}]`), nil
 			case strings.HasPrefix(joined, "repo list"):
 				return []byte(`[{"nameWithOwner":"developer/catalog","isPrivate":true,"viewerPermission":"ADMIN"}]`), nil
 			default:

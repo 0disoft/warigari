@@ -29,8 +29,11 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 			if kind == "category" && verb == "bind" {
 				continue
 			}
-			var name, placement, relative string
-			var plan, dry, keep, quarantine, risk bool
+			var name, placement, relative, description string
+			var tags []string
+			var plan, dry, keep, quarantine, risk, clearTags bool
+			repoEdit := kind == "repo" && verb == "edit"
+			repoMetadata := repoEdit || (kind == "repo" && verb == "add")
 			use := verb
 			if verb != "add" {
 				use += " ENTITY_ID"
@@ -44,7 +47,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 			command.MarkFlagsMutuallyExclusive("plan", "dry-run")
 			if verb == "add" || verb == "rename" || verb == "edit" {
 				command.Flags().StringVar(&name, "name", "", "Portable directory name")
-				if !(kind == "repo" && verb == "add") {
+				if !repoMetadata {
 					_ = command.MarkFlagRequired("name")
 				}
 			}
@@ -54,8 +57,16 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 					flag = "category"
 				}
 				command.Flags().StringVar(&placement, flag, "root", "Category ID or root")
-				if verb != "add" {
+				if verb != "add" && !repoEdit {
 					_ = command.MarkFlagRequired(flag)
+				}
+			}
+			if repoMetadata {
+				command.Flags().StringArrayVar(&tags, "tag", nil, "Project tag; repeat to replace the tag list")
+				command.Flags().StringVar(&description, "description", "", "One-line project description; use an empty string to clear it")
+				if repoEdit {
+					command.Flags().BoolVar(&clearTags, "clear-tags", false, "Remove all project tags")
+					command.MarkFlagsMutuallyExclusive("tag", "clear-tags")
 				}
 			}
 			if verb == "bind" || (kind == "repo" && verb == "add") {
@@ -85,7 +96,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 					args[key] = values[0]
 				}
 				if verb == "add" || verb == "rename" || verb == "edit" {
-					if name != "" {
+					if name != "" || (repoEdit && cmd.Flags().Changed("name")) {
 						key := "name"
 						if kind == "repo" {
 							key = "directoryName"
@@ -93,12 +104,23 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 						args[key] = name
 					}
 				}
-				if verb == "add" || verb == "move" || verb == "edit" {
+				if verb == "add" || verb == "move" || (verb == "edit" && (!repoEdit || cmd.Flags().Changed("category"))) {
 					key := "parentId"
 					if kind == "repo" {
 						key = "categoryId"
 					}
 					args[key] = parent(placement)
+				}
+				if repoMetadata {
+					if cmd.Flags().Changed("tag") {
+						args["tags"] = tags
+					}
+					if clearTags {
+						args["tags"] = []string{}
+					}
+					if cmd.Flags().Changed("description") {
+						args["description"] = description
+					}
 				}
 				if verb == "bind" || (kind == "repo" && verb == "add") {
 					args["relativePath"] = relative

@@ -24,6 +24,8 @@ Warigari stores account selection and redacted evidence, never tokens.
 `repo status` reports branch, configured upstream, HEAD, worktree dirtiness,
 incoming/outgoing counts, observation time, last successful fetch time, and
 freshness/error state. Counts compare HEAD with local upstream tracking refs.
+Omit repository IDs or use `--all` to inspect the entire workspace. An explicit
+list of repository IDs can contain up to 128 entries.
 Reading status does not contact the remote. Counts without a recent Warigari
 fetch are stale; a successful fetch establishes a five-minute freshness window.
 That window is a local observation age, not proof the remote has not changed.

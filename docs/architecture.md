@@ -6,7 +6,7 @@
 | ------------ | ------------------------------------------------------------------------------------- |
 | Runtime core | Go 1.27, current supported patch pinned during phase 2                                |
 | CLI          | Cobra; equivalent `wrgr` and `warigari` entrypoints                                   |
-| UI           | Svelte 5, TypeScript, Vite, static assets embedded with Go `embed`                    |
+| UI           | Svelte 5, TypeScript, Vite, and Saylo. Static assets are embedded with Go `embed`.    |
 | UI transport | Go `net/http`, JSON requests/results; streamed events planned                         |
 | Git          | System Git through argument arrays and bounded subprocesses                           |
 | GitHub       | `gh` for authenticated API operations; existing Git/SSH credentials for Git transport |
@@ -100,10 +100,10 @@ compilation alone does not establish support.
 
 ## Local UI boundary
 
-`wrgr ui` serves the embedded assets and application API on an available
-`127.0.0.1` port, opens the default browser, and prints the address and stop
-instructions. It remains a foreground process; closing a browser tab does not
-implicitly kill active work. `--no-open` supports terminals without a browser.
+`wrgr ui` serves the embedded assets and application API on `127.0.0.1`. It
+remembers the port for the local data profile, opens the default browser, and
+prints the address and stop instructions. It remains a foreground process when
+the browser tab closes. `--no-open` skips opening a browser tab.
 
 Use a one-time browser bootstrap secret followed by an HttpOnly SameSite session
 cookie and explicit CSRF protection. Validate Host and Origin, reject wildcard
@@ -196,6 +196,12 @@ remote ancestry rather than replaying upload. Baseline contents, merged catalog,
 local settings, and acceptance receipt share the existing snapshot WAL. Download
 baselines the observed remote while retaining unpublished local deltas.
 
+The local UI process checks the connected private branch at startup and every
+five minutes. It skips fetching an already accepted head and uses the same
+merge, revalidation, and journaled acceptance as manual download. Conflicts
+remain available for manual review. The browser reads worker activity from an
+authenticated loopback endpoint and refreshes the shared views after acceptance.
+
 Downloaded workspace IDs may lack roots until `workspace.attach`. Acceptance
 keeps actual bindings and turns removed ones into local orphans. Physical
 application uses reviewed `category.place`/`repo.place` plans and selected phase-6
@@ -208,12 +214,20 @@ local evidence versus live/native checks still pending.
 ## Phase-8 browser workbench
 
 Svelte presents shared Go views as a searchable category hierarchy, guided
-onboarding/restoration, reviewed edits, Git selection/results, manual sync,
+onboarding/restoration, reviewed edits, Git selection/results, catalog sync,
 recovery, and diagnostics. A UI-only invalidation signal rereads panels after
 executed mutation attempts; one explicit refresh observes CLI changes. It stores
 no domain catalog, infers no file identity, and starts no background Git/sync work.
 Quiet refresh preserves current forms and avoids disabling controls during clicks.
 Rootless shared workspaces require attachment before local management mounts.
+
+Saylo loads the English base catalog and Korean translation from
+`frontend/locales/`. Both are embedded with the UI. The Svelte store changes the
+locale without remounting the workbench. Browser preferences stay on loopback.
+Use `bun run check:ui` to check both catalogs and regenerate typed message keys.
+The Vite build requires complete translations, and the Vite dev server can
+refresh translation copy in mounted components. Go command IDs and response
+fields keep their existing values.
 
 Authenticated validated command responses clear the HTTP shell's short write
 deadline to accommodate core-bounded Git operations; other request/session/time

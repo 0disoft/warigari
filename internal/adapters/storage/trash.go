@@ -194,12 +194,8 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 	return target, draft, step.To, destination, nil
 }
 
-func (s *Store) receipts(root *os.Root, op FileOperation) []map[string]any {
+func quarantineReceipts(op FileOperation, ops []FileOperation) []map[string]any {
 	rows := []map[string]any{}
-	ops, err := s.operations(root)
-	if err != nil {
-		return rows
-	}
 	for _, step := range op.Steps {
 		if step.Kind != "quarantine" || !step.Done {
 			continue
@@ -239,7 +235,7 @@ func (s *Store) Trash(ctx context.Context, workspaceID string) ([]map[string]any
 		}
 		for _, op := range ops {
 			if op.Operation.WorkspaceID == workspaceID {
-				rows = append(rows, s.receipts(root, op)...)
+				rows = append(rows, quarantineReceipts(op, ops)...)
 			}
 		}
 		return nil

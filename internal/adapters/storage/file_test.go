@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -278,42 +279,87 @@ func TestKeepFilesConflictChoicesAndWorkspaceRootPreservation(t *testing.T) {
 	}
 }
 
-func TestStoppedCaseRenameCanBeReplannedFromOwnedStaging(t *testing.T) {
-	s, root, workspace := registeredFixture(t)
-	ctx := context.Background()
-	id := addCategory(t, s, workspace, "Case", nil)
-	_ = os.WriteFile(filepath.Join(root, "Case", "keep"), []byte("keep"), 0600)
-	plan, err := s.Prepare(ctx, change("category.rename", workspace, map[string]any{"categoryId": id, "name": "case"}), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Fault = func(stage string) error {
-		if stage == "after-file-checkpoint" {
-			return errors.New("stop after staging")
-		}
-		return nil
-	}
-	_, err = s.Apply(ctx, plan.Plan.ID, domain.ID("req"), domain.Hash("staging"))
-	if err == nil {
-		t.Fatal("interruption missing")
-	}
-	s.Fault = nil
-	if _, err = s.Operate(ctx, plan.File.OperationID, "cancel"); err != nil {
-		t.Fatal(err)
-	}
-	pending, err := s.Catalog(ctx, workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := pending["categories"].([]any)
-	if !rows[0].(map[string]any)["unapplied"].(bool) {
-		t.Fatal("staged folder was reported fully applied")
-	}
-	if _, err = s.Execute(ctx, change("category.edit", workspace, map[string]any{"categoryId": id, "name": "Recovered", "parentId": nil})); err != nil {
-		t.Fatal(err)
-	}
-	if raw, err := os.ReadFile(filepath.Join(root, "Recovered", "keep")); err != nil || string(raw) != "keep" {
-		t.Fatal("owned staging recovery lost content", err)
+func TestStoppedCaseRenameRequiresFreshPlan(t *testing.T) {
+	for _, test := range []struct {
+		point     string
+		completed int
+	}{{"file-intent", 0}, {"after-file-checkpoint", 1}} {
+		t.Run(test.point, func(t *testing.T) {
+			s, root, workspace := registeredFixture(t)
+			ctx := context.Background()
+			id := addCategory(t, s, workspace, "Case", nil)
+			if err := os.WriteFile(filepath.Join(root, "Case", "keep"), []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := s.Prepare(ctx, change("category.rename", workspace, map[string]any{"categoryId": id, "name": "case"}), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Fault = func(stage string) error {
+				if stage == test.point {
+					return errors.New("simulated interruption")
+				}
+				return nil
+			}
+			request, digest := domain.ID("req"), domain.Hash(test.point)
+			if _, err = s.Apply(ctx, plan.Plan.ID, request, digest); err == nil {
+				t.Fatal("interruption missing")
+			}
+			s.Fault = nil
+			opID := plan.File.OperationID
+			stopped, err := s.Operate(ctx, opID, "cancel")
+			if err != nil || stopped["completedSteps"] != test.completed || stopped["operation"].(Operation).State != "cancelled" {
+				t.Fatal("stop did not preserve completed steps", stopped, err)
+			}
+			before, err := s.Load(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resumed, err := s.Operate(ctx, opID, "resume")
+			if err == nil {
+				t.Fatalf("cancelled operation advanced from %v to %v completed moves", stopped["completedSteps"], resumed["completedSteps"])
+			}
+			requireCode(t, err, "PLAN_BLOCKED")
+			var rejection *OperationError
+			if !errors.As(err, &rejection) || rejection.OperationID != opID || rejection.Partial {
+				t.Fatalf("resume must report the operation ID without claiming new partial work: %+v", rejection)
+			}
+			_, err = s.Apply(ctx, plan.Plan.ID, request, digest)
+			requireCode(t, err, "PLAN_BLOCKED")
+			again, err := s.Operate(ctx, opID, "cancel")
+			if err != nil || domain.Hash(again) != domain.Hash(stopped) {
+				t.Fatal("repeated stop changed the terminal journal", err)
+			}
+			after, err := s.Load(ctx)
+			if err != nil || *after.Digest != *before.Digest {
+				t.Fatal("replay changed the snapshot", err)
+			}
+			_, local := after.Snapshot.Find(workspace)
+			actual := binding(local, id).ActualPath
+			wantPath := "Case"
+			if test.completed == 1 {
+				wantPath = plan.File.Steps[0].To
+				catalog, err := s.Catalog(ctx, workspace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !catalog["categories"].([]any)[0].(map[string]any)["unapplied"].(bool) {
+					t.Fatal("staged folder was reported fully applied")
+				}
+			}
+			if actual != wantPath {
+				t.Fatalf("cancelled rename moved from %q to %q", wantPath, actual)
+			}
+			if raw, err := os.ReadFile(filepath.Join(root, actual, "keep")); err != nil || string(raw) != "keep" {
+				t.Fatal("cancelled rename did not preserve the bound folder", err)
+			}
+			if _, err = s.Execute(ctx, change("category.edit", workspace, map[string]any{"categoryId": id, "name": "Recovered", "parentId": nil})); err != nil {
+				t.Fatal(err)
+			}
+			if raw, err := os.ReadFile(filepath.Join(root, "Recovered", "keep")); err != nil || string(raw) != "keep" {
+				t.Fatal("fresh plan lost content", err)
+			}
+		})
 	}
 }
 func TestCategoryFilePlansPreserveContentAndBlockOccupiedDestinations(t *testing.T) {
@@ -367,6 +413,46 @@ func TestCategoryFilePlansPreserveContentAndBlockOccupiedDestinations(t *testing
 	}
 	if _, err = os.Stat(filepath.Join(root, "new", "uncommitted.txt")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestQuarantineIncludesDetachedBindingsWithSimilarPaths(t *testing.T) {
+	s, root, workspace := registeredFixture(t)
+	ctx := context.Background()
+	group := addCategory(t, s, workspace, "Group", nil)
+	child := addCategory(t, s, workspace, "Child", &group)
+	view, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(filepath.Join(root, "Group", "Child"), filepath.Join(root, "Group-extra")); err != nil {
+		t.Fatal(err)
+	}
+	_, local := view.Snapshot.Find(workspace)
+	detached := binding(local, child)
+	detached.ActualPath = "Group-extra"
+	detached.AppliedRevision = nil
+	view.Snapshot.Refresh()
+
+	req := change("category.remove", workspace, map[string]any{"categoryId": group, "removalPolicy": "quarantine"})
+	plan, err := s.prepareFiles(ctx, nil, view, req, false, nil)
+	if err != nil || plan.Plan.State != "ready" {
+		t.Fatalf("quarantine preview: %s, %v", plan.Plan.State, err)
+	}
+	steps := plan.File.Steps
+	if len(steps) != 2 || steps[0].EntityID != group || steps[0].From != "Group" ||
+		steps[1].EntityID != child || steps[1].From != "Group-extra" {
+		t.Fatalf("wrong quarantine roots: %+v", steps)
+	}
+	evidence := domain.Hash(plan.File)
+	if plan.RootEvidence != evidence || len(plan.Plan.Preconditions) != len(steps) {
+		t.Fatalf("unexpected quarantine plan evidence or precondition count: %+v", plan.Plan.Preconditions)
+	}
+	for _, precondition := range plan.Plan.Preconditions {
+		guard := precondition.(map[string]any)
+		if guard["kind"] != "source-identity" || guard["evidence"] != evidence {
+			t.Fatalf("wrong quarantine precondition: %+v", guard)
+		}
 	}
 }
 
@@ -425,9 +511,23 @@ func TestSubtreeMovesQuarantineAndRestore(t *testing.T) {
 		t.Fatal("restore lost local content", err)
 	}
 	trash, err = s.Trash(ctx, workspace)
-	if err != nil || trash[0]["state"] != "restored" {
+	if err != nil || len(trash) != 1 || trash[0]["state"] != "restored" {
 		t.Fatal("restore receipt not updated", err)
 	}
+	history, err := s.Operate(ctx, "", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range history["operations"].([]any) {
+		row := entry.(map[string]any)
+		if row["operation"].(Operation).ID == receipt.OperationID {
+			if domain.Hash(row["quarantine"]) != domain.Hash(trash) {
+				t.Fatal("history did not show the restored receipt")
+			}
+			return
+		}
+	}
+	t.Fatal("history did not show the quarantine operation")
 }
 
 func TestInterruptedMoveReconcilesActualBindingsAndResumesOnce(t *testing.T) {
@@ -452,9 +552,45 @@ func TestInterruptedMoveReconcilesActualBindingsAndResumesOnce(t *testing.T) {
 				t.Fatal("interruption missing")
 			}
 			s.Fault = nil
+			history, err := s.Operate(ctx, plan.File.OperationID, "show")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCompleted := 0
+			if point == "after-file-move" || point == "after-file-checkpoint" {
+				wantCompleted = 1
+			}
+			if history["completedSteps"] != wantCompleted || history["operation"].(Operation).State != "interrupted" {
+				t.Fatalf("history missed the recovered checkpoint: state=%s completedSteps=%v",
+					history["operation"].(Operation).State, history["completedSteps"])
+			}
+			journal := filepath.Join(s.Directory, "operations", plan.File.OperationID+".json")
+			info, err := os.Stat(journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var interrupted FileOperation
+			if err = json.Unmarshal(before, &interrupted); err != nil || interrupted.Pending != -1 || interrupted.Operation.Finished == nil {
+				t.Fatalf("first inspection did not record the interruption and resolve the pending step: %v", err)
+			}
 			view, err := s.Load(ctx)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if _, err = s.Operate(ctx, "", "list"); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.ReadFile(journal)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("inspection changed the interrupted journal: %v", err)
+			}
+			current, err := os.Stat(journal)
+			if err != nil || !os.SameFile(info, current) {
+				t.Fatalf("inspection replaced the interrupted journal: %v", err)
 			}
 			_, local := view.Snapshot.Find(workspace)
 			actual := binding(local, id).ActualPath

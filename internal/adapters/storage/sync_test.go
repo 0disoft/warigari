@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
 )
@@ -155,8 +158,24 @@ func TestTwoDevicesCatalogPlacementCloneMoveAndOrphanQuarantine(t *testing.T) {
 	if bl != nil {
 		t.Fatal("download invented a device root")
 	}
+	status, e := b.SyncStatus(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if rows := status["unconfiguredWorkspaces"].([]domain.Workspace); len(rows) != 1 || rows[0].ID != ws {
+		t.Fatal("status did not list the downloaded workspace without a root")
+	}
 	if _, e = b.Execute(ctx, change("workspace.attach", ws, map[string]any{"root": broot})); e != nil {
 		t.Fatal(e)
+	}
+	status, e = b.SyncStatus(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	pending := status["pendingPlacements"].([]any)
+	if len(pending) != 2 || pending[0].(map[string]any)["entityId"] != category ||
+		pending[1].(map[string]any)["entityId"] != repo || pending[1].(map[string]any)["hasBinding"] != false {
+		t.Fatalf("unexpected pending placements after attaching a root: %+v", pending)
 	}
 	if _, e = b.Execute(ctx, change("category.place", ws, map[string]any{"categoryId": category})); e != nil {
 		t.Fatal(e)
@@ -169,6 +188,10 @@ func TestTwoDevicesCatalogPlacementCloneMoveAndOrphanQuarantine(t *testing.T) {
 	if e != nil || batch.State != "succeeded" {
 		reportCloneFailure(t, batch)
 		t.Fatal(batch.State, batch.Items, e)
+	}
+	status, e = b.SyncStatus(ctx)
+	if e != nil || len(status["pendingPlacements"].([]any)) != 0 {
+		t.Fatalf("verified placements were still pending: %v", e)
 	}
 	if _, e = os.Stat(filepath.Join(broot, "Work", "project", "local.txt")); !os.IsNotExist(e) {
 		t.Fatal("uncommitted files crossed devices")
@@ -225,6 +248,127 @@ func TestTwoDevicesCatalogPlacementCloneMoveAndOrphanQuarantine(t *testing.T) {
 		t.Fatal("orphan restore lost local files")
 	}
 }
+func TestAcceptPlacementsDistinguishesMissingAndLocalOnlyRepositories(t *testing.T) {
+	remote := domain.GitHub{Host: "github.com", Owner: "fixture", Name: "project"}
+	same := remote
+	for _, tc := range []struct {
+		name          string
+		before, after *domain.GitHub
+		hadRepository bool
+		applied       bool
+	}{
+		{"local-only", nil, nil, true, true},
+		{"new local-only identity", nil, nil, false, false},
+		{"remote added", nil, &remote, true, false},
+		{"remote removed", &remote, nil, true, false},
+		{"equal remotes at different addresses", &remote, &same, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, repo := domain.ID("ws"), domain.ID("repo")
+			before := domain.Catalog{Workspaces: []domain.Workspace{{ID: id}}}
+			if tc.hadRepository {
+				before.Workspaces[0].Repositories = []domain.Repository{{ID: repo, DirectoryName: "project", GitHub: tc.before}}
+			}
+			oldRevision := domain.Hash(before)
+			target := domain.Snapshot{
+				Catalog: domain.Catalog{Workspaces: []domain.Workspace{{
+					ID: id, Repositories: []domain.Repository{{ID: repo, DirectoryName: "project", GitHub: tc.after}},
+				}}},
+				Local: domain.LocalState{Workspaces: []domain.LocalWorkspace{{
+					WorkspaceID: id, Bindings: []domain.Binding{{
+						EntityID: repo, Kind: "repository", ActualPath: "project",
+						Orphaned: !tc.hadRepository, AppliedRevision: &oldRevision,
+					}},
+				}}},
+			}
+			(&Store{}).acceptPlacements(&target, before)
+			local := target.Local.Workspaces[0]
+			binding := local.Bindings[0]
+			if binding.Orphaned || (binding.AppliedRevision != nil) != tc.applied ||
+				(binding.AppliedRevision != nil && *binding.AppliedRevision != *local.TargetRevision) {
+				t.Fatalf("unexpected repository placement: orphaned=%t applied=%t", binding.Orphaned, binding.AppliedRevision != nil)
+			}
+		})
+	}
+}
+
+func TestUnrelatedFileEditPreservesPendingRepositoryIdentity(t *testing.T) {
+	ctx := context.Background()
+	f := syncRemotes(t)
+	s, root := syncDevice(t, f)
+	workspace, _, repo := sourceCatalog(t, s, root, f)
+	unrelated := addCategory(t, s, workspace, "Unrelated", nil)
+	connectSync(t, s)
+	syncChange(t, s, "sync.upload", map[string]any{})
+
+	seed := filepath.Join(t.TempDir(), "seed")
+	gitFixture(t, filepath.Dir(seed), "clone", f.Catalog, seed)
+	gitFixture(t, seed, "config", "user.name", "Fixture")
+	gitFixture(t, seed, "config", "user.email", "fixture@example.invalid")
+	catalogPath := filepath.Join(seed, "catalog.json")
+	raw, err := os.ReadFile(catalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog domain.Catalog
+	if err := json.Unmarshal(raw, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	catalog.Workspaces[0].Repositories[0].GitHub.Name = "replacement"
+	raw, err = domain.Encode(catalog.Canonical())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalogPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	gitFixture(t, seed, "add", "catalog.json")
+	gitFixture(t, seed, "commit", "-m", "Change repository identity")
+	gitFixture(t, seed, "push")
+	syncChange(t, s, "sync.download", map[string]any{})
+
+	pending := func() bool {
+		t.Helper()
+		status, err := s.SyncStatus(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range status["pendingPlacements"].([]any) {
+			if row.(map[string]any)["entityId"] == repo {
+				return true
+			}
+		}
+		return false
+	}
+	if !pending() {
+		t.Fatal("catalog download hid the repository identity change")
+	}
+	edit := change("category.rename", workspace, map[string]any{"categoryId": unrelated, "name": "Renamed"})
+	plan, err := s.Prepare(ctx, edit, true)
+	if err != nil || plan.Plan.State != "ready" {
+		t.Fatalf("unrelated rename was not ready: %v", err)
+	}
+	if _, err := s.Apply(ctx, plan.Plan.ID, domain.ID("req"), domain.Hash("unrelated rename")); err != nil {
+		t.Fatal(err)
+	}
+	if !pending() {
+		t.Fatal("unrelated rename cleared the pending repository identity")
+	}
+	_, draft := plan.Draft.Find(workspace)
+	if binding(draft, repo).AppliedRevision != nil {
+		t.Fatal("unrelated rename preview claimed the repository as applied")
+	}
+
+	project := filepath.Join(root, "Work", "project")
+	gitFixture(t, project, "remote", "set-url", "origin", "https://github.com/developer/replacement.git")
+	if _, err := s.Execute(ctx, change("repo.place", workspace, map[string]any{"repositoryId": repo})); err != nil {
+		t.Fatal(err)
+	}
+	if pending() {
+		t.Fatal("explicit validation of the new identity left the repository pending")
+	}
+}
+
 func TestSyncLostPushResponseReconcilesWithoutAnotherPush(t *testing.T) {
 	f := syncRemotes(t)
 	s, root := syncDevice(t, f)
@@ -260,6 +404,78 @@ func TestSyncLostPushResponseReconcilesWithoutAnotherPush(t *testing.T) {
 		t.Fatal("replay or failed recovery", result, e, f.Pushes, pushes)
 	}
 }
+func TestSyncPlanReplayOnlyReturnsRecordedUpload(t *testing.T) {
+	for _, tc := range []struct {
+		point  string
+		pushes int
+		state  string
+	}{
+		{"before-sync-push", 0, "interrupted"},
+		{"after-sync-push", 1, "succeeded"},
+	} {
+		t.Run(tc.point, func(t *testing.T) {
+			ctx := context.Background()
+			f := syncRemotes(t)
+			s, root := syncDevice(t, f)
+			sourceCatalog(t, s, root, f)
+			connectSync(t, s)
+			p, err := s.SyncPrepare(ctx, change("sync.upload", "", map[string]any{}), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Fault = func(stage string) error {
+				if stage == tc.point {
+					return errors.New("simulated interruption")
+				}
+				return nil
+			}
+			request, digest := domain.ID("req"), domain.Hash(tc.point)
+			op, err := s.SyncApply(ctx, p, request, digest)
+			if err != nil || op.Commit == "" || op.Accepted || f.Pushes != tc.pushes {
+				t.Fatalf("unexpected checkpoint: state=%s accepted=%t pushes=%d err=%v", op.State, op.Accepted, f.Pushes, err)
+			}
+			s.Fault = nil
+			// Restore the journal as it stood before the worker could save its final error.
+			op, err = s.syncUpdate(ctx, op.ID, func(v *SyncOperation) error {
+				v.State = "running"
+				v.Error = nil
+				v.Finished = nil
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.Load(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			run := s.Git.Run
+			calls := 0
+			s.Git.Run = func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+				calls++
+				return run(ctx, tool, dir, args...)
+			}
+			for _, id := range []string{request, domain.ID("req")} {
+				replayed, err := s.SyncApply(ctx, p, id, digest)
+				if err != nil || domain.Hash(replayed) != domain.Hash(op) || calls != 0 {
+					t.Fatalf("plan replay changed the recorded outcome: state=%s accepted=%t toolCalls=%d err=%v", replayed.State, replayed.Accepted, calls, err)
+				}
+			}
+			after, err := s.Load(ctx)
+			if err != nil || *after.Digest != *before.Digest {
+				t.Fatal("plan replay changed the accepted snapshot", err)
+			}
+
+			resumed, err := s.SyncOperations(ctx, op.ID, "resume")
+			if err != nil || len(resumed) != 1 || resumed[0].State != tc.state ||
+				resumed[0].Accepted != (tc.pushes == 1) || f.Pushes != tc.pushes {
+				t.Fatalf("recovery must verify the commit without pushing: result=%v pushes=%d err=%v", resumed, f.Pushes, err)
+			}
+		})
+	}
+}
+
 func TestSyncConflictsResolutionAndLocalBaseline(t *testing.T) {
 	f := syncRemotes(t)
 	a, aroot := syncDevice(t, f)
@@ -483,6 +699,29 @@ func TestDownloadedSelectiveClonesKeepPartialOutcomesAndRetrySelection(t *testin
 	if binding(local, repo) == nil || binding(local, other) != nil {
 		t.Fatal("partial clone fabricated a binding")
 	}
+	// Reproduce publication whose native and metadata writes outlived the item checkpoint.
+	if _, e = b.updateGit(ctx, batch.ID, func(v *GitBatch) error {
+		v.State = "failed"
+		item := &v.Items[0]
+		item.State = "failed"
+		item.Published = false
+		item.Status = nil
+		item.Error = gitProblem(domain.Fail("INTERRUPTED", "Fixture lost the clone publication result."))
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	b.Git = &gitclient.Client{Run: func(context.Context, string, string, ...string) ([]byte, error) {
+		t.Error("history recovery executed Git")
+		return nil, domain.Fail("GIT_FAILED", "Unexpected Git command during recovery.")
+	}}
+	for _, action := range []string{"show", "list"} {
+		rows, err := b.GitOperations(ctx, batch.ID, action)
+		if err != nil || len(rows) != 1 || rows[0].State != "partially-succeeded" ||
+			rows[0].Items[0].State != "succeeded" || !rows[0].Items[0].Published || rows[0].Items[1].State != "failed" {
+			t.Fatalf("%s did not recover the published clone and partial outcome: %v", action, err)
+		}
+	}
 	b.Git = original
 	retry, e := b.GitRetry(ctx, batch.ID, []string{other}, domain.ID("req"), domain.Hash("selected clone retry"), true)
 	if e != nil || len(retry.Targets) != 1 {
@@ -536,35 +775,179 @@ func TestRemovedWorkspaceOrphanQuarantineCanRestoreItsWorkspaceShell(t *testing.
 }
 
 func TestSyncAcceptanceWALRecoveryDoesNotRepeatPush(t *testing.T) {
-	for _, point := range []string{"after-intent", "after-publish"} {
-		t.Run(point, func(t *testing.T) {
+	for _, tc := range []struct {
+		point, action    string
+		alreadyCancelled bool
+	}{
+		{point: "after-intent", action: "resume"},
+		{point: "after-publish", action: "resume"},
+		{point: "after-intent", action: "cancel"},
+		{point: "after-publish", action: "cancel"},
+		{point: "after-publish", action: "resume", alreadyCancelled: true},
+	} {
+		t.Run(tc.point+"/"+tc.action+fmt.Sprint("/cancelled=", tc.alreadyCancelled), func(t *testing.T) {
+			ctx := context.Background()
 			f := syncRemotes(t)
 			s, root := syncDevice(t, f)
 			sourceCatalog(t, s, root, f)
 			connectSync(t, s)
-			p, e := s.SyncPrepare(context.Background(), change("sync.upload", "", map[string]any{}), true)
+			p, e := s.SyncPrepare(ctx, change("sync.upload", "", map[string]any{}), true)
 			if e != nil {
 				t.Fatal(e)
 			}
 			s.Fault = func(at string) error {
-				if at == point {
+				if at == tc.point {
 					return errors.New("lost metadata reply")
 				}
 				return nil
 			}
-			op, e := s.SyncApply(context.Background(), p, domain.ID("req"), domain.Hash(point))
+			op, e := s.SyncApply(ctx, p, domain.ID("req"), domain.Hash(tc.point))
 			if e != nil || op.State != "interrupted" {
 				t.Fatal(op.State, e)
 			}
 			s.Fault = nil
-			pushes := f.Pushes
-			resumed, e := s.SyncOperations(context.Background(), op.ID, "resume")
-			if e != nil || len(resumed) != 1 || !resumed[0].Accepted || pushes != f.Pushes {
-				t.Fatal(resumed, e, pushes, f.Pushes)
+			if tc.alreadyCancelled {
+				if _, e = s.syncUpdate(ctx, op.ID, func(v *SyncOperation) error {
+					v.State = "cancelled"
+					v.Cancel = true
+					return nil
+				}); e != nil {
+					t.Fatal(e)
+				}
 			}
-			v, e := s.Load(context.Background())
+			pushes := f.Pushes
+			run := s.Git.Run
+			calls := 0
+			s.Git.Run = func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+				calls++
+				return run(ctx, tool, dir, args...)
+			}
+			result, e := s.SyncOperations(ctx, op.ID, tc.action)
+			if e != nil || len(result) != 1 {
+				t.Fatalf("recovery after %s returned %d operations: %v", tc.action, len(result), e)
+			}
+			got := result[0]
+			if got.State != "succeeded" || !got.Accepted || got.Cancel || got.Error != nil || calls != 0 || pushes != f.Pushes {
+				t.Fatalf("recovered state=%s accepted=%t cancelled=%t error=%v transport calls=%d extra pushes=%d",
+					got.State, got.Accepted, got.Cancel, got.Error, calls, f.Pushes-pushes)
+			}
+			recorded, e := s.SyncOperations(ctx, op.ID, "show")
+			if e != nil || len(recorded) != 1 || domain.Hash(recorded[0]) != domain.Hash(got) {
+				t.Fatal("reconciled acceptance was not persisted", e)
+			}
+			v, e := s.Load(ctx)
 			if e != nil || v.Snapshot.SyncBase == nil || domain.Hash(v.Snapshot.SyncBase) != v.Snapshot.CatalogRevision() {
 				t.Fatal("baseline and catalog were not accepted atomically", e)
+			}
+		})
+	}
+}
+
+func TestSyncCancelledBeforePushAdmissionDoesNotPush(t *testing.T) {
+	ctx := context.Background()
+	f := syncRemotes(t)
+	s, root := syncDevice(t, f)
+	sourceCatalog(t, s, root, f)
+	connectSync(t, s)
+	p, err := s.SyncPrepare(ctx, change("sync.upload", "", map[string]any{}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := domain.ID("req")
+	var stoppedID string
+	run := s.Git.Run
+	s.Git.Run = func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		raw, err := run(ctx, tool, dir, args...)
+		if err != nil || !slices.Contains(args, "commit-tree") {
+			return raw, err
+		}
+		ops, err := s.SyncOperations(ctx, "", "list")
+		if err != nil {
+			return nil, err
+		}
+		for _, op := range ops {
+			if op.RequestID == request {
+				rows, err := s.SyncOperations(ctx, op.ID, "cancel")
+				if err != nil {
+					return nil, err
+				}
+				if len(rows) != 1 || !rows[0].Cancel || rows[0].Commit != "" {
+					t.Fatal("cancel was not recorded before the push checkpoint")
+				}
+				stoppedID = op.ID
+				return raw, nil
+			}
+		}
+		t.Fatal("the running upload journal was not found")
+		return nil, nil
+	}
+	op, err := s.SyncApply(ctx, p, request, domain.Hash("pre-push cancellation"))
+	if err != nil || stoppedID == "" || op.ID != stoppedID || op.State != "cancelled" || op.Accepted || op.Commit != "" || f.Pushes != 0 {
+		t.Fatalf("expected cancellation before push: state=%s accepted=%t pushes=%d err=%v", op.State, op.Accepted, f.Pushes, err)
+	}
+	if refs := gitFixture(t, f.Catalog, "for-each-ref", "--format=%(refname)", "refs/heads/main"); refs != "" {
+		t.Fatalf("cancelled upload left an unexpected remote branch: %s", refs)
+	}
+}
+
+func TestSyncCancellationPollStopsBlockedTransport(t *testing.T) {
+	for _, scenario := range []string{"cancel requested", "journal missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			f := syncRemotes(t)
+			s, _ := syncDevice(t, f)
+			connectSync(t, s)
+			p, err := s.SyncPrepare(ctx, change("sync.upload", "", map[string]any{}), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := domain.ID("req")
+			stopped := false
+			run := s.Git.Run
+			s.Git.Run = func(work context.Context, tool, dir string, args ...string) ([]byte, error) {
+				if !slices.Contains(args, "ls-remote") {
+					return run(work, tool, dir, args...)
+				}
+				ops, err := s.SyncOperations(ctx, "", "list")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var id string
+				for _, op := range ops {
+					if op.RequestID == request {
+						id = op.ID
+						break
+					}
+				}
+				if id == "" {
+					t.Fatal("missing running journal before transport")
+				}
+				if scenario == "journal missing" {
+					err = s.locked(ctx, true, func(root *os.Root) error {
+						return root.Remove("sync-operations/" + id + ".json")
+					})
+				} else {
+					_, err = s.SyncOperations(ctx, id, "cancel")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-work.Done():
+					stopped = true
+					return nil, work.Err()
+				case <-time.After(3 * time.Second):
+					return nil, domain.Fail("NETWORK_FAILED", "The cancellation poll did not stop transport.")
+				}
+			}
+			op, err := s.SyncApply(ctx, p, request, domain.Hash(scenario))
+			if !stopped || op.Accepted || f.Pushes != 0 {
+				t.Fatalf("transport stopped=%t accepted=%t pushes=%d err=%v", stopped, op.Accepted, f.Pushes, err)
+			}
+			if scenario == "journal missing" {
+				requireCode(t, err, "RESOURCE_NOT_FOUND")
+			} else if err != nil || op.State != "cancelled" {
+				t.Fatalf("expected a cancelled transfer, got %q: %v", op.State, err)
 			}
 		})
 	}

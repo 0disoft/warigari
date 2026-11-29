@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
+	"strings"
+	"time"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
 )
@@ -14,6 +18,65 @@ type githubProfile struct {
 	Format  string `json:"format"`
 	Version int    `json:"schemaVersion"`
 	Account string `json:"account"`
+}
+
+type RepositoryArchives struct {
+	ArchivedIDs []string `json:"archivedIds"`
+	Partial     bool     `json:"partial"`
+}
+
+func (s *Store) RepositoryArchives(ctx context.Context, workspaceID string) (RepositoryArchives, error) {
+	result := RepositoryArchives{ArchivedIDs: []string{}}
+	view, err := s.Load(ctx)
+	if err != nil {
+		return result, err
+	}
+	workspace, _ := view.Snapshot.Find(workspaceID)
+	if workspace == nil {
+		return result, domain.Fail("RESOURCE_NOT_FOUND", "The workspace was not found.")
+	}
+	owners := make(map[string]map[string][]string)
+	for _, repo := range workspace.Repositories {
+		if repo.GitHub == nil || !strings.EqualFold(repo.GitHub.Host, "github.com") {
+			continue
+		}
+		owner, name := strings.ToLower(repo.GitHub.Owner), strings.ToLower(repo.GitHub.Name)
+		if owners[owner] == nil {
+			owners[owner] = make(map[string][]string)
+		}
+		owners[owner][name] = append(owners[owner][name], repo.ID)
+	}
+	if len(owners) == 0 {
+		return result, nil
+	}
+	selected, err := s.selectedGitHub(ctx)
+	if err != nil {
+		return result, err
+	}
+	if selected == "" {
+		return result, domain.Fail("USER_SELECTION_REQUIRED", "Select a GitHub account before checking archive status.")
+	}
+	queryContext, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	client := s.gitClient()
+	if _, err := client.Active(queryContext, selected); err != nil {
+		return result, err
+	}
+	for _, owner := range slices.Sorted(maps.Keys(owners)) {
+		if queryContext.Err() != nil {
+			result.Partial = true
+			break
+		}
+		archived, truncated, err := client.ListArchived(queryContext, owner)
+		if err != nil || truncated {
+			result.Partial = true
+		}
+		for _, name := range archived {
+			result.ArchivedIDs = append(result.ArchivedIDs, owners[owner][name]...)
+		}
+	}
+	slices.Sort(result.ArchivedIDs)
+	return result, nil
 }
 
 func (s *Store) selectedGitHub(ctx context.Context) (string, error) {

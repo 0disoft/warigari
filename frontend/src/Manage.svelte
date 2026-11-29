@@ -1,76 +1,462 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick, type Snippet } from 'svelte';
+  import Folder from '@lucide/svelte/icons/folder';
+  import GitBranch from '@lucide/svelte/icons/git-branch';
+  import Plus from '@lucide/svelte/icons/plus';
+  import { command, type Workspace } from './api';
   import { watchChanges } from './changes';
-  import { command } from './api';
-  import ProjectTree from './ProjectTree.svelte';
-  interface Category { id: string; name: string; parentId: string | null; desiredPath: string; actualPath: string | null; identityVerified: boolean; unapplied: boolean }
-  interface Repository { id: string; directoryName: string; categoryId: string | null; desiredPath: string; actualPath: string | null; identityVerified: boolean; unapplied: boolean }
-  interface Catalog { name: string; categories: Category[]; repositories: Repository[] }
-  interface Conflict { id: string; code: string; message: string; choices: string[] }
-  interface Preview { command: string; willChangeProjectFiles: boolean; plan: { id: string; state: string; actions: { kind: string; from?: string; to?: string; path?: string }[]; conflicts: Conflict[] } }
-  let { workspaceId, onchanged }: { workspaceId: string; onchanged: () => Promise<void> } = $props();
+  import Discovery from './Discovery.svelte';
+  import Git from './Git.svelte';
+  import ProjectTree, { type Category, type Repository, type GitStatus } from './ProjectTree.svelte';
+  import { i18n } from './i18n';
+  import { feedback, label, renderFeedback, type Feedback } from './ui-text';
+
+  interface Catalog { categories: Category[]; repositories: Repository[] }
+  interface Conflict { id: string; message: string; choices: string[] }
+  interface Preview {
+    willChangeProjectFiles: boolean;
+    plan: {
+      id: string;
+      state: string;
+      actions: { kind: string; from?: string; to?: string; path?: string }[];
+      conflicts: Conflict[];
+    };
+  }
+
+  let { workspace, workspacePicker, onchanged }: {
+    workspace: Workspace;
+    workspacePicker: Snippet<[boolean]>;
+    onchanged: () => Promise<void>;
+  } = $props();
+
   let catalog = $state<Catalog | null>(null);
-  let busy = $state(false); let error = $state(''); let message = $state('');
-  let mode = $state('category.add'); let selected = $state(''); let name = $state(''); let parent = $state('root'); let relative = $state('');
-  let policy = $state('keep-files'); let risk = $state(false); let preview = $state<Preview | null>(null); let resolutionName = $state(''); let resolutionChoice = $state('choose-placement');
-  const describe = (cause: unknown) => cause instanceof Error ? cause.message : 'The file operation could not complete. Inspect operation history.';
-  async function refresh(resetPlans = true) { if (resetPlans) { busy = true; error = ''; } if (resetPlans) preview = null; try { catalog = await command<Catalog>('category.list', {}, workspaceId); } catch (cause) { error = describe(cause); } finally { if (resetPlans) busy = false; } }
-  function reset() { if (mode.endsWith('.add') || mode === 'workspace.remove') { selected = ''; name = ''; parent = 'root'; relative = ''; } risk = false; preview = null; message = ''; }
-  function edit(kind: string, item: Category | Repository) { mode = `${kind}.edit`; selected = item.id; name = 'name' in item ? item.name : item.directoryName; parent = ('parentId' in item ? item.parentId : item.categoryId) ?? 'root'; relative = item.actualPath ?? ''; preview = null; message = ''; }
-  function remove(kind: string, item: Category | Repository) { mode = `${kind}.remove`; selected = item.id; name = 'name' in item ? item.name : item.directoryName; policy = 'keep-files'; risk = false; preview = null; message = ''; }
-  function bind(item: Repository) { mode = 'repo.bind'; selected = item.id; relative = item.actualPath ?? item.desiredPath; preview = null; }
+  let statuses = $state<GitStatus[]>([]);
+  let fileBusy = $state(false);
+  let scanBusy = $state(false);
+  let gitBusy = $state(false);
+  const busy = $derived(fileBusy || scanBusy || gitBusy);
+  let panel = $state<'scan' | 'clone' | 'file' | null>(null);
+  let trigger: HTMLButtonElement | undefined;
+  let error = $state<Feedback>('');
+  let catalogError = $state<Feedback>('');
+  let message = $state<Feedback>('');
+  let mode = $state('category.add');
+  let selected = $state<Category | Repository | null>(null);
+  let name = $state('');
+  let parent = $state('root');
+  let tagsInput = $state('');
+  let description = $state('');
+  let relative = $state('');
+  let policy = $state('keep-files');
+  let risk = $state(false);
+  let preview = $state<Preview | null>(null);
+  let resolutionName = $state('');
+  let resolutionChoice = $state('choose-placement');
+  let refreshRequest = 0;
+  let archiveRefresh = $state(0);
+  const editingRepository = $derived(selected && 'directoryName' in selected ? selected : null);
+  const tags = $derived([...new Set(tagsInput.split(',').map(tag => tag.trim()).filter(Boolean))]);
+  const tagsChanged = $derived(tags.length !== (editingRepository?.tags?.length ?? 0) ||
+    tags.some(tag => !editingRepository?.tags?.includes(tag)));
+  const descriptionChanged = $derived(description.trim() !== (editingRepository?.description ?? '').trim());
+  const repositoryPlacementChanged = $derived(editingRepository !== null &&
+    (name !== editingRepository.directoryName || parent !== (editingRepository.categoryId ?? 'root')));
+  const canEditRepository = $derived(repositoryPlacementChanged || tagsChanged || descriptionChanged);
+  const metadataOnlyEdit = $derived(mode === 'repo.edit' && !repositoryPlacementChanged);
+  const editingStatus = $derived(statuses.find(item => item.repositoryId === editingRepository?.id));
+  const conflict = $derived(preview?.plan.conflicts[0]);
+  const describe = (cause: unknown) => feedback('ui:manage.error', cause);
+
+  async function refresh(silent = false) {
+    const request = ++refreshRequest;
+    if (!silent) {
+      fileBusy = true;
+      preview = null;
+    }
+    try {
+      const next = await command<Catalog>('category.list', {}, workspace.id);
+      if (request === refreshRequest) {
+        catalog = next;
+        catalogError = '';
+        if (!silent) archiveRefresh++;
+      }
+    } catch (cause) {
+      if (request === refreshRequest) catalogError = describe(cause);
+    } finally {
+      if (!silent) fileBusy = false;
+    }
+  }
+
+  async function open(next: 'scan' | 'clone' | 'file', button: HTMLButtonElement) {
+    trigger = button;
+    preview = null;
+    message = '';
+    error = '';
+    panel = next;
+    await tick();
+    document.getElementById(`project-${next}-title`)?.focus();
+  }
+
+  async function close() {
+    panel = null;
+    preview = null;
+    error = '';
+    await tick();
+    if (trigger?.isConnected) trigger.focus();
+    else document.getElementById('discovery-workspace')?.focus();
+  }
+
+  function configure(next: string) {
+    mode = next;
+    preview = null;
+    error = '';
+    policy = 'keep-files';
+    risk = false;
+    const item = selected;
+    const repository = next === 'repo.edit' && item && 'directoryName' in item ? item : null;
+    tagsInput = repository?.tags?.join(', ') ?? '';
+    description = repository?.description ?? '';
+    if (item && !next.endsWith('.add') && next !== 'workspace.remove') {
+      name = 'name' in item ? item.name : item.directoryName;
+      parent = ('parentId' in item ? item.parentId : item.categoryId) ?? 'root';
+      relative = item.actualPath ?? (next === 'repo.bind' ? item.desiredPath : '');
+    } else {
+      name = '';
+      parent = 'root';
+      relative = '';
+    }
+  }
+
+  function edit(kind: 'category' | 'repo', item: Category | Repository, button: HTMLButtonElement) {
+    selected = item;
+    configure(`${kind}.edit`);
+    void open('file', button);
+  }
+
+  function add(button: HTMLButtonElement) {
+    selected = null;
+    configure('category.add');
+    void open('file', button);
+  }
+
+  function showPlan(next: Preview) {
+    preview = next;
+    const choices = next.plan.conflicts[0]?.choices ?? [];
+    resolutionChoice = choices.includes('choose-placement') ? 'choose-placement' : choices[0] ?? '';
+  }
+
   async function prepare(event: SubmitEvent) {
-    event.preventDefault(); busy = true; error = ''; message = ''; preview = null;
+    event.preventDefault();
+    if (busy || (mode === 'repo.edit' && !canEditRepository)) return;
+    fileBusy = true;
+    error = '';
+    message = '';
+    preview = null;
     const args: Record<string, unknown> = {};
-    if (mode.startsWith('category.') && mode !== 'category.add') args.categoryId = selected;
-    if (mode.startsWith('repo.') && mode !== 'repo.add') args.repositoryId = selected;
-    if (mode.endsWith('.remove')) { args.removalPolicy = policy; args.acknowledgeRisk = risk; }
-    else if (mode === 'repo.bind') args.relativePath = relative;
-    else { args[mode.startsWith('category.') ? 'name' : 'directoryName'] = name; args[mode.startsWith('category.') ? 'parentId' : 'categoryId'] = parent === 'root' ? null : parent; if (mode === 'repo.add') { args.relativePath = relative; if (!name) delete args.directoryName; } }
-    try { preview = await command<Preview>(mode, args, workspaceId, 'plan'); resolutionName = name; }
-    catch (cause) { error = describe(cause); } finally { busy = false; }
+    if (mode.startsWith('category.') && mode !== 'category.add') args.categoryId = selected?.id;
+    if (mode.startsWith('repo.') && mode !== 'repo.add') args.repositoryId = selected?.id;
+    if (mode.endsWith('.remove')) {
+      args.removalPolicy = policy;
+      args.acknowledgeRisk = risk;
+    } else if (mode === 'repo.bind') {
+      args.relativePath = relative;
+    } else {
+      if (mode !== 'repo.edit' || repositoryPlacementChanged) {
+        args[mode.startsWith('category.') ? 'name' : 'directoryName'] = name;
+        args[mode.startsWith('category.') ? 'parentId' : 'categoryId'] = parent === 'root' ? null : parent;
+      }
+      if (mode === 'repo.edit' || mode === 'repo.add') {
+        if (mode === 'repo.edit' ? tagsChanged : tags.length > 0) args.tags = tags;
+        if (mode === 'repo.edit' ? descriptionChanged : description.trim() !== '') {
+          args.description = description.trim();
+        }
+      }
+      if (mode === 'repo.add') {
+        args.relativePath = relative;
+        if (!name) delete args.directoryName;
+      }
+    }
+    try {
+      showPlan(await command<Preview>(mode, args, workspace.id, 'plan'));
+      resolutionName = name;
+    } catch (cause) {
+      error = describe(cause);
+    } finally {
+      fileBusy = false;
+    }
   }
+
   async function resolve() {
-    if (!preview?.plan.conflicts[0]) return;
-    busy = true; error = '';
-    const decision: Record<string, unknown> = { conflictId: preview.plan.conflicts[0].id, choice: resolutionChoice };
-    if (resolutionChoice === 'choose-placement') { if (resolutionName) decision.name = resolutionName; decision.parentId = parent === 'root' ? null : parent; if (mode === 'repo.bind') decision.relativePath = relative; }
-    try { preview = await command<Preview>('plan.resolve', { planId: preview.plan.id, resolutions: [decision] }); }
-    catch (cause) { error = describe(cause); } finally { busy = false; }
+    if (!preview || !conflict || !resolutionChoice || busy) return;
+    fileBusy = true;
+    error = '';
+    const decision: Record<string, unknown> = { conflictId: conflict.id, choice: resolutionChoice };
+    if (resolutionChoice === 'choose-placement') {
+      if (resolutionName) decision.name = resolutionName;
+      decision.parentId = parent === 'root' ? null : parent;
+      if (mode === 'repo.bind') decision.relativePath = relative;
+    }
+    try {
+      showPlan(await command<Preview>('plan.resolve', { planId: preview.plan.id, resolutions: [decision] }));
+    } catch (cause) {
+      error = describe(cause);
+    } finally {
+      fileBusy = false;
+    }
   }
+
   async function apply() {
-    if (!preview) return;
-    busy = true; error = '';
-    try { await command('plan.apply', { planId: preview.plan.id }, workspaceId); preview = null; await refresh(); await onchanged(); message = 'Change applied. Review the updated actual paths below.'; }
-    catch (cause) { preview = null; error = describe(cause) + ' Check operation history if work was interrupted.'; } finally { busy = false; }
+    if (!preview || busy) return;
+    fileBusy = true;
+    error = '';
+    try {
+      await command('plan.apply', { planId: preview.plan.id }, workspace.id);
+      await refresh(true);
+      await onchanged();
+      message = feedback(metadataOnlyEdit ? 'ui:manage.detailsApplied' : 'ui:manage.applied');
+      fileBusy = false;
+      await close();
+    } catch (cause) {
+      error = snapshot => `${renderFeedback(snapshot, describe(cause))} ${snapshot.t('ui:manage.interruptedHint')}`;
+    } finally {
+      preview = null;
+      fileBusy = false;
+    }
   }
-  async function cancel() { if (!preview) return; busy = true; try { await command('plan.cancel', { planId: preview.plan.id }); preview = null; } catch (cause) { error = describe(cause); } finally { busy = false; } }
-  onMount(() => { void refresh(); });
-  onMount(() => watchChanges(() => refresh(false), () => busy));
+
+  async function cancel() {
+    if (!preview || busy) return;
+    fileBusy = true;
+    try {
+      await command('plan.cancel', { planId: preview.plan.id });
+      preview = null;
+    } catch (cause) {
+      error = describe(cause);
+    } finally {
+      fileBusy = false;
+    }
+  }
+
+  onMount(() => { void refresh(true); });
+  onMount(() => watchChanges(() => refresh(true), () => busy));
 </script>
 
-<section class="discovery-panel" aria-labelledby="manage-title">
-  <div class="section-heading"><div><p class="eyebrow">CLASSIFICATIONS AND FILES</p><h3 id="manage-title">Organize registered projects</h3></div><button onclick={() => refresh()} disabled={busy}>Refresh project paths</button></div>
-  <p class="section-copy">Renaming or moving a registered folder also moves its contents, including local uncommitted files. Review each plan before applying it. Occupied destinations are preserved.</p>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}{#if message}<p class="success-message" role="status">{message}</p>{/if}
-  {#if catalog}
-    <ProjectTree categories={catalog.categories} repositories={catalog.repositories} {busy} onedit={edit} onremove={remove} onbind={bind} />
-    <form class="workspace-form" onsubmit={prepare}>
-      <label for="file-command">Change to prepare</label><select id="file-command" bind:value={mode} onchange={reset} disabled={busy}><option value="category.add">Add category</option><option value="repo.add">Add an existing repository</option>{#if selected}<option value="category.edit" disabled={!selected.startsWith('cat_')}>Edit selected category</option><option value="category.remove" disabled={!selected.startsWith('cat_')}>Remove selected category</option><option value="repo.edit" disabled={!selected.startsWith('repo_')}>Edit selected repository</option><option value="repo.bind" disabled={!selected.startsWith('repo_')}>Verify selected repository binding</option><option value="repo.remove" disabled={!selected.startsWith('repo_')}>Remove selected repository</option>{/if}<option value="workspace.remove">Remove workspace from the list</option></select>
-      {#if mode.endsWith('.remove')}
-        <p>{mode === 'workspace.remove' ? 'Remove this workspace’s catalog entries. The workspace root is always preserved.' : `Remove ${name} and its catalog subtree.`}</p><label for="removal-policy">What happens to local folders?</label><select id="removal-policy" bind:value={policy} onchange={() => preview = null} disabled={busy}><option value="keep-files">Keep folders; remove from the list only</option><option value="quarantine">Move folders to recoverable quarantine</option></select>
-        {#if policy === 'quarantine'}<label class="risk-option"><input type="checkbox" bind:checked={risk} onchange={() => preview = null} disabled={busy} />I acknowledge that Git status may be unknown, including uncommitted or unpushed work. Files stay recoverable in quarantine.</label>{/if}
-      {:else}
-        {#if mode !== 'repo.bind'}<label for="file-name">Directory name</label><input id="file-name" bind:value={name} oninput={() => preview = null} required={mode !== 'repo.add'} disabled={busy} /><label for="file-parent">Parent category</label><select id="file-parent" bind:value={parent} onchange={() => preview = null} disabled={busy}><option value="root">Workspace root</option>{#each catalog.categories as item}<option value={item.id}>{item.desiredPath}</option>{/each}</select>{/if}
-        {#if mode === 'repo.add' || mode === 'repo.bind'}<label for="existing-repo">Existing repository path, relative to the workspace</label><input id="existing-repo" bind:value={relative} oninput={() => preview = null} required disabled={busy} />{/if}
-      {/if}
-      <button type="submit" disabled={busy}>Preview file change</button>
-    </form>
-  {/if}
-  {#if preview}
-    <div class="plan-preview"><h3>Review file change</h3>
-      {#if preview.plan.state === 'blocked'}<p>This plan is blocked. Choose an allowed resolution; no conflicting folder will be overwritten.</p>{#each preview.plan.conflicts as conflict}<p class="error">{conflict.message}</p>{/each}<label for="conflict-choice">Conflict decision</label><select id="conflict-choice" bind:value={resolutionChoice} disabled={busy}>{#each preview.plan.conflicts[0].choices as choice}<option value={choice}>{choice === 'skip' ? 'Skip this change' : choice === 'bind-existing' ? 'Explicitly adopt the existing category folder' : 'Choose another placement'}</option>{/each}</select>{#if resolutionChoice === 'choose-placement'}<label for="resolution-name">New directory name</label><input id="resolution-name" bind:value={resolutionName} disabled={busy} />{/if}<button onclick={resolve} disabled={busy}>Create resolved plan</button>
-      {:else}<p>{preview.willChangeProjectFiles ? 'This plan changes actual local folders.' : 'This plan updates the list and verified bindings.'}</p><ul>{#each preview.plan.actions as action}<li class="root-path">{action.kind}{action.from ? `: ${action.from}` : ''}{action.to ? ` → ${action.to}` : ''}{action.path ? `: ${action.path}` : ''}</li>{/each}</ul><div class="workspace-actions"><button class="primary-button" onclick={apply} disabled={busy}>Apply file change</button><button onclick={cancel} disabled={busy}>Cancel file plan</button></div>{/if}
+<div class="project-workbench">
+  <div class="project-toolbar">
+    {@render workspacePicker(busy)}
+    <div class="project-tools">
+      <button onclick={event => open('scan', event.currentTarget)} disabled={busy}>
+        <Folder size={18} strokeWidth={1.7} aria-hidden="true" />
+        {$i18n.t('ui:discovery.scanFolders')}
+      </button>
+      <button onclick={event => open('clone', event.currentTarget)} disabled={busy || !catalog}>
+        <GitBranch size={18} strokeWidth={1.7} aria-hidden="true" />
+        {$i18n.t('ui:git.cloneGitHub')}
+      </button>
     </div>
+  </div>
+
+  {#if catalogError}<p class="error" role="alert">{renderFeedback($i18n, catalogError)}</p>{/if}
+  {#if message}<p class="success-message" role="status">{renderFeedback($i18n, message)}</p>{/if}
+  {#if panel === 'scan'}
+    <div id="discovery">
+      <Discovery workspaceId={workspace.id} workspaceName={workspace.name} onregistered={onchanged}
+        onclose={close} bind:busy={scanBusy} />
+    </div>
+  {:else if panel === 'file' && catalog}
+    <section class="project-tool-panel" aria-labelledby="project-file-title">
+      <div class="section-heading">
+        <h2 id="project-file-title" tabindex="-1">{$i18n.t('ui:projects.fileChange')}</h2>
+        <button onclick={close} disabled={busy}>{$i18n.t('ui:projects.closePanel')}</button>
+      </div>
+      {#if selected}
+        <dl class="project-paths">
+          <div><dt>{$i18n.t('ui:projects.catalogPath')}</dt><dd>{selected.desiredPath}</dd></div>
+          <div>
+            <dt>{$i18n.t('ui:projects.localPath')}</dt>
+            <dd>{selected.actualPath ?? $i18n.t(editingRepository?.github
+              ? 'ui:projectTree.notCloned' : 'ui:projectTree.notBound')}</dd>
+          </div>
+        </dl>
+        {#if selected.actualPath !== null && editingStatus}
+          <p class="directory-note">{$i18n.t('ui:git.statusDates', {
+            value: editingStatus.observedAt ?? $i18n.t('ui:git.notRecorded'),
+            value_2: editingStatus.fetchedAt ?? $i18n.t('ui:git.notFetched')
+          })} · {label($i18n.t, editingStatus.state)}</p>
+          <p class="directory-note">{$i18n.t('ui:projects.upstream', {
+            upstream: editingStatus.upstream ?? $i18n.t('ui:git.noUpstream')
+          })}</p>
+          {#if editingStatus.error}<p class="error">{editingStatus.error.message}</p>{/if}
+        {/if}
+      {/if}
+      {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
+      <form class="project-file-form" onsubmit={prepare}>
+        <label class="form-field">
+          <span>{$i18n.t('ui:manage.chooseChange')}</span>
+          <select value={mode} onchange={event => configure(event.currentTarget.value)} disabled={busy}>
+            <option value="category.add">{$i18n.t('ui:manage.addCategory')}</option>
+            <option value="repo.add">{$i18n.t('ui:manage.addRepository')}</option>
+            {#if editingRepository}
+              <option value="repo.edit">{$i18n.t('ui:manage.editRepo')}</option>
+              <option value="repo.bind">{$i18n.t('ui:manage.verifyBinding')}</option>
+              <option value="repo.remove">{$i18n.t('ui:manage.removeRepo')}</option>
+            {:else if selected}
+              <option value="category.edit">{$i18n.t('ui:manage.editCategory')}</option>
+              <option value="category.remove">{$i18n.t('ui:manage.removeCategory')}</option>
+            {/if}
+            <option value="workspace.remove">{$i18n.t('ui:manage.removeWorkspace')}</option>
+          </select>
+        </label>
+        {#if mode.endsWith('.remove')}
+          <p>{mode === 'workspace.remove' ? $i18n.t('ui:manage.removeWorkspaceHint') : $i18n.t('ui:manage.removeTree', { name })}</p>
+          <label class="form-field">
+            <span>{$i18n.t('ui:manage.folderPolicy')}</span>
+            <select bind:value={policy} onchange={() => { risk = false; preview = null; }} disabled={busy}>
+              <option value="keep-files">{$i18n.t('ui:manage.keepFolders')}</option>
+              <option value="quarantine">{$i18n.t('ui:manage.quarantine')}</option>
+            </select>
+          </label>
+          {#if policy === 'quarantine'}
+            <label class="risk-option">
+              <input type="checkbox" bind:checked={risk} onchange={() => preview = null} disabled={busy} />
+              {$i18n.t('ui:manage.risk')}
+            </label>
+          {/if}
+        {:else}
+          {#if mode !== 'repo.bind'}
+            <label class="form-field">
+              <span>{$i18n.t('ui:manage.directoryName')}</span>
+              <input bind:value={name} oninput={() => preview = null} required={mode !== 'repo.add'} disabled={busy} />
+            </label>
+            <label class="form-field">
+              <span>{$i18n.t('ui:manage.parent')}</span>
+              <select bind:value={parent} onchange={() => preview = null} disabled={busy}>
+                <option value="root">{$i18n.t('ui:manage.root')}</option>
+                {#each catalog.categories as item (item.id)}
+                  <option value={item.id}>{item.desiredPath}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          {#if mode === 'repo.add' || mode === 'repo.bind'}
+            <label class="form-field">
+              <span>{$i18n.t('ui:manage.existingPath')}</span>
+              <input bind:value={relative} oninput={() => preview = null} required disabled={busy} />
+            </label>
+          {/if}
+          {#if mode === 'repo.add' || mode === 'repo.edit'}
+            <div class="form-field">
+              <label for="project-tags"><span>{$i18n.t('ui:manage.tags')}</span></label>
+              <input id="project-tags" bind:value={tagsInput} oninput={() => preview = null} aria-describedby="project-tag-hint" disabled={busy} />
+              <small id="project-tag-hint">{$i18n.t('ui:manage.tagsHint')}</small>
+            </div>
+            <div class="form-field">
+              <label for="project-description"><span>{$i18n.t('ui:manage.description')}</span></label>
+              <input id="project-description" bind:value={description} oninput={() => preview = null} aria-describedby="project-description-hint" disabled={busy} />
+              <small id="project-description-hint">{$i18n.t('ui:manage.descriptionHint')}</small>
+            </div>
+          {/if}
+          {#if mode.endsWith('.edit') && !metadataOnlyEdit}<p class="directory-note">{$i18n.t('ui:manage.moveHint')}</p>{/if}
+        {/if}
+        <button type="submit" disabled={busy || (mode === 'repo.edit' && !canEditRepository)}>
+          {$i18n.t(metadataOnlyEdit ? 'ui:manage.previewDetails' : 'ui:manage.preview')}
+        </button>
+      </form>
+      {#if preview}
+        <div class="plan-preview">
+          <h3>{$i18n.t(metadataOnlyEdit ? 'ui:manage.reviewDetails' : 'ui:manage.review')}</h3>
+          {#if preview.plan.state === 'blocked'}
+            <p>{$i18n.t('ui:manage.blocked')}</p>
+            {#each preview.plan.conflicts as item}<p class="error">{item.message}</p>{/each}
+            {#if conflict?.choices?.length}
+              <div class="project-file-form">
+                <label class="form-field">
+                  <span>{$i18n.t('ui:manage.conflict')}</span>
+                  <select bind:value={resolutionChoice} disabled={busy}>
+                    {#each conflict.choices as choice}
+                      <option value={choice}>{choice === 'skip' ? $i18n.t('ui:manage.skip') : choice === 'bind-existing' ? $i18n.t('ui:manage.adopt') : $i18n.t('ui:manage.differentPlacement')}</option>
+                    {/each}
+                  </select>
+                </label>
+                {#if resolutionChoice === 'choose-placement'}
+                  <label class="form-field">
+                    <span>{$i18n.t('ui:manage.newName')}</span>
+                    <input bind:value={resolutionName} disabled={busy} />
+                  </label>
+                {/if}
+                <button onclick={resolve} disabled={busy}>{$i18n.t('ui:manage.resolve')}</button>
+              </div>
+            {/if}
+          {:else}
+            <p>{$i18n.t(metadataOnlyEdit ? 'ui:manage.changesDetails' :
+              preview.willChangeProjectFiles ? 'ui:manage.changesFolders' : 'ui:manage.changesList')}</p>
+            <ul>{#each preview.plan.actions as action}
+              <li class="root-path">{label($i18n.t, action.kind)}{action.from ? `: ${action.from}` : ''}{action.to ? ` → ${action.to}` : ''}{action.path ? `: ${action.path}` : ''}</li>
+            {/each}</ul>
+            <div class="workspace-actions">
+              <button class="primary-button" onclick={apply} disabled={busy}>
+                {$i18n.t(metadataOnlyEdit ? 'ui:manage.applyDetails' : 'ui:manage.apply')}
+              </button>
+              <button onclick={cancel} disabled={busy}>{$i18n.t('ui:manage.cancel')}</button>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </section>
   {/if}
-</section>
+
+  <Git workspaceId={workspace.id} repositories={catalog?.repositories ?? []}
+    categories={catalog?.categories ?? []} cloning={panel === 'clone'} paused={panel !== null}
+    onclose={close} bind:busy={gitBusy} bind:statuses>
+    {#snippet actions()}
+      <button onclick={event => add(event.currentTarget)} disabled={busy || !catalog}>
+        <Plus size={18} strokeWidth={1.7} aria-hidden="true" />
+        {$i18n.t('ui:manage.addCategory')}
+      </button>
+    {/snippet}
+    {#snippet refreshPaths()}
+      <button onclick={() => refresh()} disabled={busy}>{$i18n.t('ui:manage.refresh')}</button>
+    {/snippet}
+    {#snippet children(selection, onselection)}
+      {#if catalog}
+        <ProjectTree workspaceId={workspace.id} {archiveRefresh} categories={catalog.categories} repositories={catalog.repositories} {statuses}
+          selected={selection} {busy} onedit={edit} {onselection} />
+      {/if}
+    {/snippet}
+  </Git>
+</div>
+
+<style>
+  .project-workbench { font-size: 1rem; }
+  .project-toolbar button, .project-workbench :global(.project-action-row button) { font-size: var(--text-body); }
+  .project-toolbar, .project-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+  }
+  .project-toolbar { justify-content: space-between; padding-block-end: 0.75rem; }
+  .project-workbench :global(.project-tool-panel) {
+    padding: clamp(1rem, 2vw, 1.5rem);
+    margin-block: 0.75rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .project-tool-panel h2 { font-size: 1.375rem; }
+  .project-file-form {
+    display: grid;
+    gap: 0.75rem;
+    max-width: 46rem;
+    margin-block-start: 1rem;
+  }
+  .project-file-form label { display: grid; gap: 0.375rem; }
+  .project-file-form label.risk-option { display: flex; }
+  .project-file-form p { margin: 0; }
+  .project-file-form button { justify-self: start; }
+  .project-paths { grid-template-columns: repeat(2, minmax(0, 1fr)); border-block-end: 1px solid var(--line); padding-block-end: 0.875rem; }
+  .project-paths dd { font-size: var(--text-secondary); margin-block-start: 0.25rem; }
+  @media (max-width: 42rem) {
+    .project-paths { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

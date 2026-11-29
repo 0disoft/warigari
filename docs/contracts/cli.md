@@ -40,9 +40,12 @@ shell text or raw Git execution arguments.
 Global options: `--workspace <id>`, `--json`, `--non-interactive`, `--yes`, and
 `--request-id req_<uuid>`.
 Phase 2 read-only commands accept no positional arguments except the shell for
-`completion`. `--version` is an alias for the version query. `ui --port 0`
-chooses an available loopback port; `--host` is deliberately not supported.
+`completion`. `--version` is an alias for the version query. `ui` chooses a
+loopback port on first launch and reuses it for the same local data profile.
+With `ui --port 0`, it chooses a temporary port for that run. `--host` is
+deliberately not supported.
 `ui --non-interactive` requires `--no-open`.
+`ui --no-auto-sync` disables background catalog downloads for that process.
 
 The foreground UI writes exactly one `status: accepted` JSON readiness envelope
 under `--json`, with a redacted `url`, a private `launchFile` path, and the build
@@ -220,6 +223,7 @@ wrgr category move cat_<uuid> --workspace ws_<uuid> --parent cat_<uuid> --plan -
 wrgr category edit cat_<uuid> --workspace ws_<uuid> --name Learning --parent root --plan --json
 wrgr repo add --workspace ws_<uuid> --path existing/repository --category cat_<uuid> --plan --json
 wrgr repo edit repo_<uuid> --workspace ws_<uuid> --name project --category root --plan --json
+wrgr repo edit repo_<uuid> --workspace ws_<uuid> --tag cli --tag oss --description "Developer workspace tool" --plan --json
 wrgr repo bind repo_<uuid> --workspace ws_<uuid> --path actual/repository --plan --json
 wrgr repo remove repo_<uuid> --workspace ws_<uuid> --keep-files --plan --json
 wrgr category remove cat_<uuid> --workspace ws_<uuid> --quarantine --acknowledge-risk --plan --json
@@ -235,11 +239,17 @@ wrgr trash restore op_<uuid> cat_<uuid> --workspace ws_<uuid> --destination Pers
 ```
 
 Replace every placeholder with an actual returned ID/path. `repo rename` takes
-`--name`, `repo move` takes `--category`; combined `edit` requires both flags
-(`--parent` for categories). `repo add` registers an existing ordinary repository;
-it does not clone or initialize one. `repo bind` explicitly verifies a matching
+`--name`, `repo move` takes `--category`. To change placement with `edit`, pass
+both the name and the placement flag (`--parent` for categories). `repo add`
+registers an existing ordinary repository. `repo bind` explicitly verifies a matching
 repository's current location and native identity; it refuses to abandon another
 existing bound directory.
+
+`repo add` and `repo edit` accept repeatable `--tag` and an optional
+`--description`. To edit only these catalog fields, omit the placement flags.
+Providing tags replaces the list. Omitted fields are preserved by `repo edit`.
+Clear tags with `--clear-tags` (`tags: []` in a JSON request) and clear the
+description with an empty string.
 
 The same preview flags apply throughout. Direct execution requires `--yes`, while
 explicit `plan apply` and `operation resume/cancel` execute directly. Operation
@@ -316,7 +326,9 @@ Structural invalidity requires an explicit complete-local/remote catalog choice.
 `--yes` never supplies missing conflict decisions or bypasses stale evidence.
 
 `sync status` reads local configuration, rootless workspaces, pending native
-placements, orphan bindings, and `automaticSync: false`; it never fetches.
+placements and orphan bindings. This command never fetches. `automaticSync`
+indicates whether the serving process is running automatic downloads for the
+connected catalog. A standalone CLI status command returns `false`.
 `workspace attach --workspace ID --root ABS` assigns an existing root to an
 accepted rootless ID. `workspace reconcile --workspace ID` reports the existing
 strict catalog view; it does not execute file changes. `category place ID`

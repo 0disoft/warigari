@@ -6,15 +6,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/adapters/storage"
 	"warigari/internal/application"
 	"warigari/internal/domain"
 )
 
-func TestHTTPManualCatalogSetupAndUploadUseDurableCore(t *testing.T) {
+func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
 	cmd := exec.Command("git", "init", "--bare", "--template=", "--initial-branch=main", remote)
@@ -104,5 +106,40 @@ func TestHTTPManualCatalogSetupAndUploadUseDurableCore(t *testing.T) {
 	raw, e := os.ReadFile(filepath.Join(base, "data", "state.json"))
 	if e != nil || !strings.Contains(string(raw), "syncBase") {
 		t.Fatal("baseline was not persisted", e)
+	}
+
+	// With an accepted head, each check makes just one branch observation.
+	observations := make(chan struct{}, 2)
+	run := store.Git.Run
+	store.Git.Run = func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		if tool == "git" && slices.Contains(args, "ls-remote") {
+			select {
+			case observations <- struct{}{}:
+			default:
+			}
+		}
+		return run(ctx, tool, dir, args...)
+	}
+	server.app.AutoSyncEnabled = true
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		server.runAutoSync(ctx, 100*time.Millisecond)
+	}()
+	defer func() {
+		cancel()
+		<-stopped
+	}()
+	for range 2 {
+		select {
+		case <-observations:
+		case <-ctx.Done():
+			t.Fatal("the worker did not check again")
+		}
+	}
+	status = call(domain.ID("req"), "sync.status", "execute", map[string]any{})
+	if status.Data.(map[string]any)["automaticSync"] != true {
+		t.Fatal(status)
 	}
 }

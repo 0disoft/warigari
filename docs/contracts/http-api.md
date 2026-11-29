@@ -11,12 +11,13 @@ Explicit file-operation execution can change project placements; preview does no
 
 ## Session and origin boundary
 
-1. Bind to an available `127.0.0.1` port, validate the exact Host, and print a
-   redacted address plus foreground stop instructions.
+1. Bind to `127.0.0.1` and reuse the remembered port for this local data profile
+   unless a port is specified. Validate the exact Host and print a redacted
+   address plus foreground stop instructions.
 2. Open a one-time bootstrap URL whose secret is in the fragment, not a logged
    query string. The UI consumes/removes it and exchanges it through the
    bootstrap endpoint for a local session.
-3. Use a per-run secret, HttpOnly SameSite=Strict session cookie, exact Origin
+3. Use a per-run bootstrap secret, HttpOnly SameSite=Strict session cookie, exact Origin
    checks, and a session-bound CSRF header for mutations. Loopback HTTP requires
    testing cookie behavior on all supported browsers; do not claim TLS/Secure
    semantics that are not actually used.
@@ -33,16 +34,32 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | Method/path                                   | Purpose                                                     |
 | --------------------------------------------- | ----------------------------------------------------------- |
 | `POST /api/v1/session/bootstrap`              | Exchange the one-time local bootstrap secret                |
+| `POST /api/v1/session/activity`               | Renew an unexpired session after foreground user input      |
 | `GET /api/v1/session`                         | Recover session-bound CSRF information after a page reload  |
 | `DELETE /api/v1/session`                      | End this browser session                                    |
 | `GET /api/v1/version`                         | Authenticated app/contract versions                         |
 | `GET /api/v1/schema`                          | Authenticated command and data schema discovery             |
+| `GET /api/v1/auto-sync`                       | Read the local catalog download worker's activity            |
+| `GET /api/v1/repository-archives?workspaceId=…`  | Look up archived GitHub repositories in one workspace        |
+| `POST /api/v1/repository-folder`               | Open a verified repository folder in the system file manager |
 | `POST /api/v1/commands`                       | Validated read, planning, or execution request              |
 | `GET /api/v1/operations/{operationId}/events` | Future authenticated SSE progress and outcomes; unavailable |
 
 Use the [request schema](../../contracts/schemas/request.schema.json), explicit
 workspace where required, closed command IDs from `commands.json`, and the
 same [result envelope](../../contracts/schemas/result.schema.json) as CLI.
+The session and automatic sync activity responses include a process-specific
+`instanceId`, which lets the UI detect a restart. The activity endpoint reads
+the worker's latest state and successful download count. Reading it does not
+start a check.
+
+The archive lookup returns `archivedIds` (repository IDs from the requested
+workspace) and `partial` (whether a GitHub owner lookup failed or reached its
+result limit). It uses the selected GitHub CLI account with a bounded lookup.
+
+The folder endpoint accepts `workspaceId` and `repositoryId`. It rechecks the
+recorded local binding and returns `opened: true` after handing off the folder to
+the operating system.
 After editing command modes, scope, or argument schemas in `contracts/commands.json`,
 run `node scripts/request-schema.mjs` to regenerate the published request schema.
 Arguments are JSON objects, never shell strings. Each command's adapter must
@@ -86,9 +103,20 @@ workspace switch cannot apply a late result to a different workspace.
 
 ## Phase 2 bounds
 
-The browser session expires after two hours and exists only in the running
-process. The launch file is created in a private temporary directory, with mode
-0600 on POSIX, and contains a fragment-based one-time URL. CLI stdout contains
+The browser session expires after two hours of inactivity. Foreground user input
+triggers an authenticated, CSRF-protected activity request. The browser combines
+closely spaced events and sends at most one renewal per 15 seconds per tab. A
+successful renewal updates both the saved deadline and the existing cookie.
+Background polls and automatic catalog sync leave the deadline alone.
+
+Within the idle window the session survives a restart at the same address and
+with the same local data profile. An OS user cache stores the hashed cookie
+reference, session-bound CSRF token, and expiration. Logging out revokes the
+saved session. Opening a launch link with a valid session reuses it with its
+current idle deadline.
+
+The launch file is created in a private temporary directory, with mode 0600 on
+POSIX, and contains a fragment-based one-time URL. CLI stdout contains
 only its path, never the token. An already-open unauthenticated page also handles
 the launch fragment without requiring a full reload. Normal foreground shutdown
 removes the file; a forced kill can leave a stale private file whose process-bound

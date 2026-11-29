@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startRuntime } from '../support/runtime.mjs';
 import { fixture } from '../support/git-fixture.mjs';
+import { openView } from '../support/browser-navigation';
 test('the UI previews Git fetch, reports counts, and preserves dirty work on pull', async ({
   page
 }) => {
@@ -21,14 +22,16 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     });
     await page.clock.install();
     await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
     await page.getByLabel('Workspace to manage').selectOption(f.workspace);
-    const panel = page
-      .locator('section')
-      .filter({
-        has: page.getByRole('heading', { name: 'Branches and upstream commits', exact: true })
-      })
-      .last();
-    await expect(panel.getByText(/Incoming 0 · Outgoing 0/)).toBeVisible();
+    const panel = page.locator('#git-work');
+    await expect(panel.getByText(/Incoming known: 0 · Outgoing known: 0/)).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Preview selected Git work' })).toBeDisabled();
+    await panel.getByRole('checkbox', { name: 'Select all visible repositories' }).check();
+    await expect(panel.getByRole('checkbox', { name: 'Select repository project' })).toBeChecked();
+    await panel.getByLabel('Search projects').fill('hidden-by-search');
+    await expect(panel.getByRole('button', { name: 'Preview selected Git work' })).toBeDisabled();
+    await panel.getByLabel('Search projects').clear();
     await panel.locator('.git-repository input[type=checkbox]').check();
     await panel.getByRole('button', { name: 'Preview selected Git work' }).click();
     await expect(panel.getByRole('heading', { name: 'Review Git work' })).toBeVisible();
@@ -36,31 +39,37 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     statusRequests.length = 0;
     await panel.getByRole('button', { name: 'Apply Git plan' }).click();
     await expect(panel.getByRole('heading', { name: 'Git result: succeeded' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Git fetch complete.' })).toBeVisible();
     await expect.poll(() => statusRequests.length).toBe(1);
     await expect(panel.getByRole('button', { name: 'Refresh Git status' })).toBeEnabled();
     // The debounced invalidation must not queue a second full refresh.
     await page.clock.runFor(360);
     expect(statusRequests).toEqual([false]);
     await panel.getByRole('button', { name: 'Refresh Git status' }).click();
-    await expect(panel.locator('.git-repository').getByText(/· fresh$/)).toBeVisible();
+    await expect(panel.locator('.git-repository').getByText('Clean', { exact: true })).toBeVisible();
     writeFileSync(path.join(f.directory, 'untracked'), 'preserved');
-    await panel.getByLabel('Selected Git operation').selectOption('pull');
+    await panel.getByLabel('Git operation').selectOption('pull');
     await panel.getByRole('button', { name: 'Preview selected Git work' }).click();
     await panel.getByRole('button', { name: 'Apply Git plan' }).click();
     await expect(panel.getByRole('heading', { name: 'Git result: failed' })).toBeVisible();
-    await page.getByRole('button', { name: 'Refresh Git history' }).click();
-    const history = page
-      .locator('section')
-      .filter({ has: page.getByRole('heading', { name: 'Git operation history', exact: true }) })
-      .last();
-    const failed = history.locator('.scan-candidate').filter({ hasText: 'repo.pull: failed' });
+    await openView(page, 'Recovery & history');
+    await page.getByRole('button', { name: 'Refresh operation history' }).click();
+    const history = page.getByRole('region', { name: 'Needs attention' });
+    const finished = page.getByRole('region', { name: 'Finished operations' });
+    const failed = history.locator('[data-operation]').filter({ has: page.getByRole('heading', { name: 'Git Pull', exact: true }) });
     await expect(failed).toHaveCount(1);
+    await expect(page.getByRole('status').filter({ hasText: 'Git pull failed.' })).toBeVisible();
+    await expect(failed.getByRole('checkbox')).not.toBeChecked();
+    await expect(failed.getByRole('button', { name: 'Preview selected retry' })).toBeDisabled();
+    await expect(finished.getByRole('heading', { name: 'Git Fetch', exact: true })).toBeVisible();
+    await expect(finished.getByRole('checkbox')).toHaveCount(0);
     await failed.getByRole('checkbox').check();
     await failed.getByRole('button', { name: 'Preview selected retry' }).click();
     await expect(history.locator('.plan-preview .root-path')).toContainText('project');
     await history.getByRole('button', { name: 'Apply Git retry plan' }).click();
     await expect(failed).toHaveCount(2);
-    await expect(history.locator('.scan-candidate input[type=checkbox]:checked')).toHaveCount(1);
+    await expect(page.getByRole('status').filter({ hasText: 'Git retry failed.' })).toBeVisible();
+    await expect(history.locator('input[type=checkbox]:checked')).toHaveCount(1);
 
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: 'test-results/phase-6-git-desktop.png', fullPage: true });
@@ -70,6 +79,71 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     );
     await page.screenshot({ path: 'test-results/phase-6-git-mobile.png', fullPage: true });
     expect(errors).toEqual([]);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('project status filters distinguish outgoing, incoming, and uncommitted work', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    const f = fixture(runtime);
+    const workspace = ['--workspace', f.workspace];
+    const remote = f.git(f.directory, ['remote', 'get-url', 'origin']);
+    const author = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
+    expect(f.cli(['category', 'add', '--name', 'Tools', ...workspace, '--yes']).ok).toBe(true);
+    const category = f.cli(['category', 'list', ...workspace]).data.categories[0].id;
+    const cloneProject = (name: string) => {
+      const relative = `Tools/${name}`;
+      f.git(runtime.workspaceRoot, ['clone', remote, relative]);
+      expect(f.cli(['repo', 'add', '--path', relative, '--category', category, ...workspace, '--yes']).ok).toBe(true);
+      return path.join(runtime.workspaceRoot, relative);
+    };
+    const outgoing = cloneProject('needs-push');
+    const incoming = cloneProject('needs-pull');
+    const dirty = cloneProject('local-edits');
+    f.git(outgoing, [...author, 'commit', '--allow-empty', '-m', 'local commit']);
+    f.git(dirty, ['branch', '--unset-upstream']);
+    writeFileSync(path.join(dirty, 'new-file'), 'uncommitted content');
+    f.git(runtime.directory, ['clone', remote, 'peer']);
+    const peer = path.join(runtime.directory, 'peer');
+    f.git(peer, [...author, 'commit', '--allow-empty', '-m', 'remote commit']);
+    f.git(peer, ['push', 'origin', 'main']);
+    f.git(incoming, ['fetch', 'origin']);
+
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    const panel = page.locator('#git-work');
+    const table = panel.getByRole('table', { name: 'Project hierarchy' });
+    const repoRows = table.locator('.git-repository');
+    const statuses = panel.getByRole('combobox', { name: 'Filter by Git status' });
+    await expect(panel.getByText(/Incoming known: 1 · Outgoing known: 1 · Unknown: 1/)).toBeVisible();
+    await expect(repoRows).toHaveCount(4);
+    await table.getByRole('button', { name: 'Collapse Tools', exact: true }).click();
+
+    await statuses.selectOption({ label: 'Has outgoing commits' });
+    await expect(repoRows).toHaveCount(1);
+    await expect(repoRows.first()).toHaveAttribute('data-path', 'Tools/needs-push');
+    await expect(table.getByRole('button', { name: 'Collapse Tools', exact: true })).toBeVisible();
+    await panel.getByRole('checkbox', { name: 'Select all visible repositories' }).check();
+    await expect(panel.getByRole('checkbox', { name: 'Select repository Tools/needs-push' })).toBeChecked();
+
+    await statuses.selectOption({ label: 'Has incoming commits' });
+    await expect(repoRows).toHaveCount(1);
+    await expect(repoRows.first()).toHaveAttribute('data-path', 'Tools/needs-pull');
+    await expect(panel.getByRole('checkbox', { name: 'Select repository Tools/needs-pull' })).not.toBeChecked();
+    const search = panel.getByLabel('Search projects');
+    await search.fill('needs-push');
+    await expect(table.locator('tbody tr')).toHaveCount(0);
+    await search.clear();
+
+    await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ko');
+    const koreanStatuses = panel.getByRole('combobox', { name: 'Git 상태로 필터링' });
+    await koreanStatuses.selectOption({ label: '커밋하지 않은 변경 있음' });
+    await expect(panel.locator('.git-repository')).toHaveCount(1);
+    await expect(panel.locator('.git-repository').first()).toHaveAttribute('data-path', 'Tools/local-edits');
+    await koreanStatuses.selectOption({ label: '모든 Git 상태' });
+    await expect(panel.getByRole('button', { name: 'Tools 펼치기', exact: true })).toBeVisible();
   } finally {
     await runtime.stop();
   }

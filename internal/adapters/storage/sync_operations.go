@@ -54,6 +54,19 @@ func (s *Store) syncOperations(root *os.Root) ([]SyncOperation, error) {
 	return out, nil
 }
 
+func (s *Store) readSyncOperation(root *os.Root, id string) (SyncOperation, error) {
+	var op SyncOperation
+	name := id + ".json"
+	if !operationFile.MatchString(name) {
+		return op, domain.Fail("SCHEMA_INVALID", "Invalid sync operation identity.")
+	}
+	raw, e := read(root, "sync-operations/"+name)
+	if e != nil {
+		return op, e
+	}
+	return s.decodeSyncOperation(raw, id, false)
+}
+
 // decodeSyncOperation may reuse validation only for identical journal bytes and identity.
 func (s *Store) decodeSyncOperation(raw []byte, id string, validated bool) (SyncOperation, error) {
 	var op SyncOperation
@@ -80,6 +93,26 @@ func (s *Store) decodeSyncOperation(raw []byte, id string, validated bool) (Sync
 	return op, nil
 }
 
+func (s *Store) syncCancellationRequested(ctx context.Context, id string) (bool, error) {
+	var stop bool
+	e := s.locked(ctx, false, func(root *os.Root) error {
+		if root == nil {
+			return domain.Fail("RESOURCE_NOT_FOUND", "The original sync operation is unavailable.")
+		}
+		info, e := root.Lstat("sync-operations")
+		if e != nil {
+			return e
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return domain.Fail("IO_FAILED", "A private metadata directory cannot be a link.")
+		}
+		op, e := s.readSyncOperation(root, id)
+		stop = op.Cancel
+		return e
+	})
+	return stop, e
+}
+
 func (s *Store) guardSync(root *os.Root) error {
 	ops, e := s.syncOperations(root)
 	if e != nil {
@@ -102,6 +135,16 @@ func (s *Store) saveSyncOperation(root *os.Root, op SyncOperation) error {
 	}
 	return atomic(root, "sync-operations/"+op.ID+".json", raw)
 }
+
+func (op *SyncOperation) markAccepted() {
+	op.State = "succeeded"
+	op.Accepted = true
+	op.Cancel = false
+	op.Error = nil
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	op.Finished = &now
+}
+
 func (s *Store) syncUpdate(ctx context.Context, id string, update func(*SyncOperation) error) (SyncOperation, error) {
 	var out SyncOperation
 	e := s.locked(ctx, true, func(root *os.Root) error {
@@ -132,6 +175,7 @@ func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest strin
 			_ = lease.Close()
 		}
 	}()
+	created := false
 	e := s.locked(ctx, true, func(root *os.Root) error {
 		view, e := s.syncView(root, true)
 		if e != nil {
@@ -179,9 +223,14 @@ func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest strin
 			return e
 		}
 		op = SyncOperation{Format: "warigari.sync-operation", Version: 1, ID: domain.ID("op"), Plan: p, RequestID: request, Digest: digest, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano)}
-		return s.saveSyncOperation(root, op)
+		if e = s.saveSyncOperation(root, op); e != nil {
+			return e
+		}
+		created = true
+		return nil
 	})
-	if e != nil || lease == nil {
+	// Only the caller that persisted a new journal starts the transfer.
+	if e != nil || !created {
 		return op, e
 	}
 	return s.runSync(ctx, cache, op, false)
@@ -209,7 +258,6 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 	if op.Cancel {
 		return op, domain.Fail("PLAN_BLOCKED", "This transfer was explicitly stopped. Review a fresh comparison.")
 	}
-	// Repeated active requests only inspect their journal; they cannot race the owner.
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})
@@ -224,19 +272,7 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 			case <-work.Done():
 				return
 			case <-timer.C:
-				stop := false
-				e := s.locked(work, false, func(root *os.Root) error {
-					ops, e := s.syncOperations(root)
-					if e != nil {
-						return e
-					}
-					for _, v := range ops {
-						if v.ID == op.ID {
-							stop = v.Cancel
-						}
-					}
-					return nil
-				})
+				stop, e := s.syncCancellationRequested(work, op.ID)
 				if e != nil || stop {
 					cancel()
 					return
@@ -283,25 +319,21 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 	}
 	if accepted {
 		return s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
-			v.State = "succeeded"
-			v.Accepted = true
-			v.Error = nil
-			now := time.Now().UTC().Format(time.RFC3339Nano)
-			v.Finished = &now
+			v.markAccepted()
 			return nil
 		})
 	}
 	if e = s.syncAccess(work, op.Plan.Configuration, op.Plan.Command == "sync.upload"); e != nil {
 		return finish(e, op.Commit != "")
 	}
-	head, remote, present, e := s.observeCatalog(work, cache, op.Plan.Configuration)
+	head, remote, present, e := s.observeCatalog(work, cache, op.Plan.Configuration, "")
 	if e != nil {
 		return finish(e, op.Commit != "")
 	}
 	if resume && op.Plan.Command == "sync.upload" && op.Commit == "" {
 		return finish(domain.Fail("PLAN_BLOCKED", "No remote commit intent was recorded. Stop this operation and review a fresh upload rather than replaying it."), false)
 	}
-	if resume && op.Commit != "" {
+	if op.Commit != "" {
 		if head == "" {
 			return finish(domain.Fail("INTERRUPTED", "The recorded commit is not confirmed on the selected branch."), true)
 		}
@@ -316,10 +348,18 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 		if e != nil {
 			return finish(e, false)
 		}
-		op, e = s.syncUpdate(work, op.ID, func(v *SyncOperation) error { v.Commit = commit; return nil })
+		commitID := string(commit)
+		_, e = s.syncUpdate(work, op.ID, func(v *SyncOperation) error {
+			if v.Cancel {
+				return domain.Fail("CANCELLED", "The upload was cancelled before the push was recorded.")
+			}
+			v.Commit = commitID
+			return nil
+		})
 		if e != nil {
-			return finish(e, true)
+			return finish(e, false)
 		}
+		op.Commit = commitID
 		if s.Fault != nil {
 			if e = s.Fault("before-sync-push"); e != nil {
 				return finish(e, false)
@@ -340,11 +380,7 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 		return finish(e, localIntent || op.Commit != "")
 	}
 	return s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
-		v.State = "succeeded"
-		v.Accepted = true
-		v.Error = nil
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		v.Finished = &now
+		v.markAccepted()
 		return nil
 	})
 }
@@ -404,31 +440,38 @@ func (s *Store) acceptSyncCatalog(ctx context.Context, op SyncOperation) (bool, 
 }
 
 func (s *Store) acceptPlacements(target *domain.Snapshot, before domain.Catalog) {
-	identities := map[string]string{}
+	previousRemotes := map[string]*domain.GitHub{}
 	for _, w := range before.Workspaces {
 		for _, r := range w.Repositories {
-			identities[r.ID] = domain.Hash(r.GitHub)
+			previousRemotes[r.ID] = r.GitHub
 		}
+	}
+	workspaces := make(map[string]*domain.Workspace, len(target.Catalog.Workspaces))
+	for i := range target.Catalog.Workspaces {
+		w := &target.Catalog.Workspaces[i]
+		workspaces[w.ID] = w
 	}
 	revision := target.CatalogRevision()
 	for i := range target.Local.Workspaces {
 		local := &target.Local.Workspaces[i]
-		w, _ := target.Find(local.WorkspaceID)
-		paths := map[string]string{}
-		if w != nil {
+		var paths map[string]string
+		var unchangedRepositories map[string]bool
+		if w := workspaces[local.WorkspaceID]; w != nil {
 			paths = domain.WorkspacePaths(*w)
+			unchangedRepositories = make(map[string]bool, len(w.Repositories))
+			for _, r := range w.Repositories {
+				previous, exists := previousRemotes[r.ID]
+				sameRemote := previous == r.GitHub || (previous != nil && r.GitHub != nil && *previous == *r.GitHub)
+				unchangedRepositories[r.ID] = exists && sameRemote
+			}
 		}
 		local.TargetRevision = &revision
 		for j := range local.Bindings {
 			b := &local.Bindings[j]
-			_, exists := paths[b.EntityID]
+			desired, exists := paths[b.EntityID]
 			b.Orphaned = !exists
-			identityMatches := true
-			if b.Kind == "repository" && w != nil {
-				repository := editRepo(w, b.EntityID)
-				identityMatches = repository != nil && identities[b.EntityID] == domain.Hash(repository.GitHub)
-			}
-			if exists && identityMatches && b.ActualPath == paths[b.EntityID] && b.AppliedRevision != nil {
+			identityMatches := b.Kind != "repository" || unchangedRepositories[b.EntityID]
+			if exists && identityMatches && b.ActualPath == desired && b.AppliedRevision != nil {
 				b.AppliedRevision = &revision
 			} else {
 				b.AppliedRevision = nil
@@ -446,6 +489,23 @@ func (s *Store) SyncOperations(ctx context.Context, id, action string) ([]SyncOp
 		for _, op := range ops {
 			if id != "" && op.ID != id {
 				continue
+			}
+			// Recover committed acceptance before cancelling, including journals
+			// marked cancelled before their acceptance receipt was checked.
+			if !op.Accepted && (action == "cancel" || (action == "resume" && op.Cancel)) {
+				view, err := s.loadBase(root, true)
+				if err != nil {
+					return err
+				}
+				receipt := receiptByPlan(view.Snapshot, op.Plan.ID)
+				if receipt != nil && !receipt.Reverted && view.Snapshot.Local.DeviceID == op.Plan.DeviceID &&
+					receipt.OperationID == op.ID && receipt.RequestID == op.RequestID &&
+					receipt.RequestDigest == op.Digest && receipt.Command == op.Plan.Command {
+					op.markAccepted()
+					if err = s.saveSyncOperation(root, op); err != nil {
+						return err
+					}
+				}
 			}
 			if action == "cancel" && !op.Accepted && op.State != "succeeded" {
 				op.Cancel = true
@@ -525,25 +585,31 @@ func (s *Store) SyncStatus(ctx context.Context) (map[string]any, error) {
 	}
 	pending := []any{}
 	unconfigured := []domain.Workspace{}
+	locals := make(map[string]*domain.LocalWorkspace, len(view.Snapshot.Local.Workspaces))
+	for i := range view.Snapshot.Local.Workspaces {
+		local := &view.Snapshot.Local.Workspaces[i]
+		locals[local.WorkspaceID] = local
+	}
 	for _, w := range view.Snapshot.Catalog.Workspaces {
-		_, local := view.Snapshot.Find(w.ID)
+		local := locals[w.ID]
 		if local == nil {
 			unconfigured = append(unconfigured, w)
 			continue
 		}
 		paths := domain.WorkspacePaths(w)
+		bindings := bindingsByID(local)
 		workspaceRoot, rootErr := os.OpenRoot(local.Root)
 		isPending := func(b *domain.Binding, p string) bool {
 			return !hasRecordedPlacement(b, p) || !placementIdentityVerified(workspaceRoot, b)
 		}
 		for _, c := range w.Categories {
-			b := binding(local, c.ID)
+			b := bindings[c.ID]
 			if isPending(b, paths[c.ID]) {
 				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": c.ID, "kind": "category", "desiredPath": paths[c.ID]})
 			}
 		}
 		for _, r := range w.Repositories {
-			b := binding(local, r.ID)
+			b := bindings[r.ID]
 			if isPending(b, paths[r.ID]) {
 				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": r.ID, "kind": "repository", "desiredPath": paths[r.ID], "clonable": r.GitHub != nil, "hasBinding": b != nil})
 			}

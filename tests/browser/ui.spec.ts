@@ -4,6 +4,7 @@ import { binary } from '../support/runtime.mjs';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { openView } from '../support/browser-navigation';
 
 test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser', async ({
   page,
@@ -18,7 +19,10 @@ test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser
   try {
     await page.goto(runtime.launchURL);
     await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
+    await openView(page, 'Diagnostics & updates');
     await expect(page.getByTestId('app-version')).toHaveText(runtime.result.data.version);
+    const paths = page.getByRole('region', { name: 'Application directory locations' });
+    await expect(paths.getByText(runtime.dataDirectory, { exact: true })).toBeVisible();
     await expect(page).not.toHaveURL(/bootstrap=/);
     const cookie = (await context.cookies()).find((cookie) => cookie.name === 'warigari_session');
     expect(cookie?.httpOnly).toBe(true);
@@ -26,6 +30,7 @@ test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser
     expect(cookie?.secure).toBe(false);
     await page.getByRole('button', { name: 'Refresh diagnostics' }).click();
     await expect(page.getByRole('button', { name: 'Refresh diagnostics' })).toBeEnabled();
+    await expect(paths.getByText(runtime.dataDirectory, { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
     await page.screenshot({ path: 'test-results/phase-3-desktop.png', fullPage: true });
@@ -53,13 +58,93 @@ test('a direct visit requires a session and the connected UI fits a narrow scree
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true
     );
-    await page.getByRole('link', { name: 'Diagnostics & updates', exact: true }).click();
+    await openView(page, 'Diagnostics & updates');
     await page.reload();
-    await expect(page).toHaveURL(/#environment$/);
-    await expect(
-      page.getByRole('link', { name: 'Diagnostics & updates', exact: true })
-    ).toHaveAttribute('aria-current', 'location');
+    await expect(page).toHaveURL(/#\/environment$/);
+    const menu = page.getByRole('combobox', { name: 'Main navigation', exact: true });
+    await expect(menu).toHaveValue('environment');
+    await expect(menu.locator('option')).toHaveCount(7);
+    await expect(page.getByRole('region', { name: 'Application directory locations' }).getByText(runtime.dataDirectory, { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: 'test-results/phase-3-mobile.png', fullPage: true });
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('an existing tab restores the same view after a local server restart', async ({
+  page,
+  context
+}) => {
+  const uiArgs = ['--no-auto-sync'];
+  let runtime = await startRuntime({ uiArgs });
+  try {
+    await page.goto(runtime.launchURL);
+    await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
+    const activity = page.waitForResponse(response => response.url().endsWith('/api/v1/session/activity'));
+    await openView(page, 'Diagnostics & updates');
+    expect((await activity).status()).toBe(200);
+    await expect(page.getByTestId('app-version')).toBeVisible();
+    const view = page.url();
+    const origin = runtime.result.data.url;
+    const getSession = async () => {
+      const response = await context.request.get(`${origin}/api/v1/session`);
+      expect(response.status()).toBe(200);
+      return (await response.json()).data;
+    };
+    const before = await getSession();
+    const reloaded = page.waitForEvent('framenavigated', {
+      predicate: (frame) => frame === page.mainFrame() && frame.url() === view,
+      timeout: 15_000
+    });
+    await Promise.all([
+      reloaded,
+      (async () => {
+        await runtime.stop({ keepDirectory: true });
+        runtime = await startRuntime({ directory: runtime.directory, uiArgs });
+        expect(runtime.result.data.url).toBe(origin);
+        const after = await getSession();
+        expect(after.instanceId).not.toBe(before.instanceId);
+        expect(after.expiresAt).toBe(before.expiresAt);
+      })()
+    ]);
+    await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('app-version')).toBeVisible();
+    await expect(page).toHaveURL(view);
+    await page.getByRole('button', { name: 'End local session' }).click();
+    await expect(page.getByRole('heading', { name: 'Local session ended' })).toBeVisible();
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('local sessions renew for user interaction and stay idle during background polls', async ({ page }) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  const activityPath = `${runtime.result.data.url}/api/v1/session/activity`;
+  let renewalRequests = 0;
+  page.on('request', request => {
+    if (request.url() === activityPath) renewalRequests++;
+  });
+  try {
+    await page.clock.install();
+    await page.goto(runtime.launchURL);
+    await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
+    const poll = page.waitForResponse(response => response.url().endsWith('/api/v1/auto-sync'));
+    await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' })));
+    await page.clock.runFor(6_000);
+    expect((await poll).status()).toBe(200);
+    expect(renewalRequests).toBe(0);
+
+    const renewal = page.waitForResponse(response => response.url() === activityPath);
+    await page.keyboard.press('Shift');
+    expect((await renewal).status()).toBe(200);
+    await page.keyboard.press('Shift');
+    expect(renewalRequests).toBe(1);
+    const queuedRenewal = page.waitForResponse(response => response.url() === activityPath);
+    await page.clock.runFor(16_000);
+    expect((await queuedRenewal).status()).toBe(200);
+    await page.clock.runFor(30_000);
+    expect(renewalRequests).toBe(2);
   } finally {
     await runtime.stop();
   }
@@ -74,14 +159,26 @@ test('workspace previews, CLI refresh, root reassociation, and recovery work in 
   page.on('pageerror', (error) => errors.push(error.message));
   try {
     await page.goto(runtime.launchURL);
+    await openView(page, 'Workspaces');
     await expect(page.getByRole('heading', { name: 'Set up your first workspace' })).toBeVisible();
     await page.getByLabel('Workspace root', { exact: true }).fill(runtime.workspaceRoot);
     await page.getByRole('button', { name: 'Preview workspace', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Apply plan', exact: true })).toBeVisible();
+    await openView(page, 'Projects');
+    await expect(page.getByRole('button', { name: 'Apply plan', exact: true })).toBeHidden();
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workspaces');
+    await expect(page.getByLabel('Workspace root', { exact: true })).toHaveValue(runtime.workspaceRoot);
     await expect(page.getByRole('button', { name: 'Apply plan', exact: true })).toBeVisible();
     expect(existsSync(path.join(runtime.dataDirectory, 'state.json'))).toBe(false);
     await page.getByRole('button', { name: 'Apply plan', exact: true }).click();
     await expect(page.getByText('Workspace settings saved.', { exact: true })).toBeVisible();
     await expect(page.locator('.workspace-list li')).toHaveCount(1);
+    await expect(page.getByLabel('Workspace root', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add workspace', exact: true }).click();
+    await expect(page.getByLabel('Workspace name', { exact: true })).toBeFocused();
+    await page.getByRole('button', { name: 'Cancel editing', exact: true }).click();
+    await expect(page.getByLabel('Workspace root', { exact: true })).toHaveCount(0);
     const nextRoot = path.join(runtime.directory, 'second');
     mkdirSync(nextRoot);
     execFileSync(
@@ -94,18 +191,44 @@ test('workspace previews, CLI refresh, root reassociation, and recovery work in 
     const second = page
       .locator('.workspace-list li')
       .filter({ has: page.getByText('Second', { exact: true }) });
-    await second.getByRole('button', { name: 'Use workspace' }).click();
+    await second.getByRole('link', { name: 'Open projects in Second' }).click();
+    await expect(page.getByLabel('Workspace to manage').locator('option:checked')).toHaveText('Second');
+    await openView(page, 'Workspaces');
+    await second.getByRole('button', { name: 'Use as default' }).click();
     await page.getByRole('button', { name: 'Apply plan', exact: true }).click();
-    await expect(second.getByText('Default', { exact: true })).toBeVisible();
+    const defaultWorkspace = page.getByRole('region', { name: 'Default workspace', exact: true });
+    await expect(defaultWorkspace.getByText('Second', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Other workspaces', exact: true })
+      .getByText('Default', { exact: true })).toBeVisible();
     const newRoot = path.join(runtime.directory, 'new-root');
     mkdirSync(newRoot);
     writeFileSync(path.join(nextRoot, 'keep.txt'), 'uncommitted content');
     await second.getByRole('button', { name: 'Change root' }).click();
-    await page.getByLabel('Workspace root', { exact: true }).fill(newRoot);
+    const editor = second.getByRole('region', { name: 'Change workspace root' });
+    await expect(editor.getByText(nextRoot, { exact: true })).toBeVisible();
+    const newRootInput = editor.getByLabel('New root path', { exact: true });
+    await expect(newRootInput).toBeFocused();
+    await newRootInput.fill(newRoot);
     await page.getByRole('button', { name: 'Preview workspace', exact: true }).click();
-    await page.getByRole('button', { name: 'Apply plan', exact: true }).click();
-    await expect(second.locator('.root-path')).toHaveText(newRoot);
+    const review = editor.getByRole('region', { name: 'Review workspace change' });
+    await expect(review.getByText(nextRoot, { exact: true })).toBeVisible();
+    await expect(review.getByText(newRoot, { exact: true })).toBeVisible();
+    await newRootInput.fill(nextRoot);
+    await expect(review).toHaveCount(0);
+    await newRootInput.fill(newRoot);
+    await editor.getByRole('button', { name: 'Preview workspace', exact: true }).click();
+    await review.getByRole('button', { name: 'Apply plan', exact: true }).click();
+    await expect(second.locator('.workspace-row .root-path')).toHaveText(newRoot);
     expect(readFileSync(path.join(nextRoot, 'keep.txt'), 'utf8')).toBe('uncommitted content');
+    await openView(page, 'Projects');
+    await page.getByLabel('Workspace to manage').selectOption({ label: 'Default' });
+    await openView(page, 'Overview');
+    const overview = page.locator('#overview');
+    await expect(overview.getByRole('region', { name: 'Default workspace' }).getByText('Second', { exact: true })).toBeVisible();
+    await expect(overview.getByRole('heading', { name: 'Items to review' })).toHaveCount(0);
+    await overview.getByRole('link', { name: 'Open projects' }).click();
+    await expect(page.getByLabel('Workspace to manage').locator('option:checked')).toHaveText('Second');
+    await openView(page, 'Workspaces');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: 'test-results/phase-3-workspaces.png', fullPage: true });
     writeFileSync(path.join(runtime.dataDirectory, 'state.json'), '{broken');

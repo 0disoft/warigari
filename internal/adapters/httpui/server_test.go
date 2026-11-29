@@ -1,10 +1,14 @@
 package httpui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -68,12 +72,19 @@ func TestSessionOriginAndCSRFBoundary(t *testing.T) {
 	if request(s, "GET", "/api/v1/version", "", "", nil, "").Code != 401 {
 		t.Fatal("unauthenticated version is accessible")
 	}
+	if request(s, "GET", "/api/v1/auto-sync", "", "", nil, "").Code != 401 {
+		t.Fatal("unauthenticated automatic sync activity is accessible")
+	}
 	cookie, csrf := login(t, s)
 	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Secure || cookie.Path != "/api/v1" {
 		t.Fatal("unexpected loopback cookie policy")
 	}
 	if request(s, "GET", "/api/v1/version", "", "", cookie, "").Code != 200 {
 		t.Fatal("session is not reusable on reload")
+	}
+	activity := request(s, "GET", "/api/v1/auto-sync", "", "", cookie, "")
+	if activity.Code != 200 || !strings.Contains(activity.Body.String(), `"state":"disabled"`) {
+		t.Fatal("authenticated automatic sync activity did not report the disabled state")
 	}
 	if request(s, "POST", "/api/v1/session/bootstrap", fmt.Sprintf(`{"token":%q}`, token), testOrigin, nil, "").Code != 401 {
 		t.Fatal("bootstrap token was replayed")
@@ -96,6 +107,82 @@ func TestSessionOriginAndCSRFBoundary(t *testing.T) {
 	}
 	if request(s, "GET", "/api/v1/version", "", "", cookie, "").Code != 401 {
 		t.Fatal("ended session is still usable")
+	}
+}
+
+func TestOpenRepositoryFolderUsesTheVerifiedLocalBinding(t *testing.T) {
+	s := fixture(t)
+	base := t.TempDir()
+	s.app.Env = func(key string) string {
+		if key == "WARIGARI_DATA_DIR" {
+			return filepath.Join(base, "data")
+		}
+		return os.Getenv(key)
+	}
+	root := filepath.Join(base, "workspace")
+	folder := filepath.Join(root, "local project")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git := exec.Command("git", "init", "--template=", folder)
+	if output, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("initializing test repository: %v: %s", err, output)
+	}
+	ctx := context.Background()
+	execute := func(name, workspaceID string, args map[string]any) {
+		t.Helper()
+		result := s.app.Dispatch(ctx, application.Request{
+			APIVersion: 1, RequestID: application.ID("req"), Command: name,
+			WorkspaceID: workspaceID, Mode: "execute", Arguments: args,
+		})
+		if !result.OK {
+			t.Fatalf("%s failed: %v", name, result.Errors)
+		}
+	}
+	execute("workspace.create", "", map[string]any{"name": "Development", "root": root})
+	view, err := s.app.Store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaceID := view.Snapshot.Catalog.Workspaces[0].ID
+	execute("repo.add", workspaceID, map[string]any{"relativePath": "local project", "categoryId": nil})
+	view, err = s.app.Store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repositoryID := view.Snapshot.Catalog.Workspaces[0].Repositories[0].ID
+	expected, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s.openFolder = func(_ context.Context, path string) error {
+		calls++
+		if path != expected {
+			t.Errorf("opened %q, want %q", path, expected)
+		}
+		return nil
+	}
+	const endpoint = "/api/v1/repository-folder"
+	body := fmt.Sprintf(`{"workspaceId":%q,"repositoryId":%q}`, workspaceID, repositoryID)
+	cookie, csrf := login(t, s)
+	if response := request(s, "POST", endpoint, body, testOrigin, cookie, ""); response.Code != 403 {
+		t.Fatalf("missing CSRF: %d", response.Code)
+	}
+	if response := request(s, "POST", endpoint, body, testOrigin, cookie, csrf); response.Code != 200 {
+		t.Fatalf("opening the registered repository: %d %s", response.Code, response.Body)
+	}
+	if err := os.Rename(folder, folder+" moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if response := request(s, "POST", endpoint, body, testOrigin, cookie, csrf); response.Code != 409 {
+		t.Fatalf("replaced repository folder: %d %s", response.Code, response.Body)
+	}
+	if calls != 1 {
+		t.Fatalf("file manager called %d times, want 1", calls)
 	}
 }
 
@@ -152,6 +239,97 @@ func TestExpiredSessionIsRejected(t *testing.T) {
 	s.now = func() time.Time { return time.Now().Add(3 * time.Hour) }
 	if request(s, "GET", "/api/v1/session", "", "", cookie, "").Code != 401 {
 		t.Fatal("expired session was accepted")
+	}
+}
+
+func TestPersistedSessionKeepsItsExpiryAndRevocationAcrossRestarts(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "ui-cache")
+	now := time.Now()
+	start := func(after time.Duration) *Server {
+		server := fixture(t)
+		cache, err := openSessionCache(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cache.Close() })
+		server.sessionCache = cache
+		server.now = func() time.Time { return now.Add(after) }
+		return server
+	}
+	first := start(0)
+	cookie, csrf := login(t, first)
+	name := first.sessionFile(cookie.Value)
+	raw, err := readSessionFile(first.sessionCache, name)
+	if err != nil || strings.Contains(string(raw), cookie.Value) || strings.Contains(name, cookie.Value) {
+		t.Fatal("the persisted session did not hash the cookie reference")
+	}
+	second := start(time.Hour)
+	info := request(second, "GET", "/api/v1/session", "", "", cookie, "")
+	if info.Code != 200 || !strings.Contains(info.Body.String(), csrf) || !strings.Contains(info.Body.String(), second.instance) {
+		t.Fatal("a restarted instance did not resume the existing session")
+	}
+	launch := request(second, "POST", "/api/v1/session/bootstrap", fmt.Sprintf(`{"token":%q}`, second.bootstrap), testOrigin, cookie, "")
+	if launch.Code != 200 || len(launch.Result().Cookies()) != 0 {
+		t.Fatal("opening the new launch link replaced the active session")
+	}
+	if request(start(2*time.Hour), "GET", "/api/v1/session", "", "", cookie, "").Code != 401 {
+		t.Fatal("restarting or opening a launch link extended the session expiry")
+	}
+	if request(second, "DELETE", "/api/v1/session", "", testOrigin, cookie, csrf).Code != 200 {
+		t.Fatal("ending the restored session failed")
+	}
+	if request(start(time.Hour), "GET", "/api/v1/session", "", "", cookie, "").Code != 401 {
+		t.Fatal("a restarted instance restored the revoked session")
+	}
+}
+
+func TestSessionActivityExtendsIdleDeadlineAcrossRestarts(t *testing.T) {
+	cache, err := openSessionCache(filepath.Join(t.TempDir(), "ui-cache"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	started := time.Now().UTC().Truncate(time.Second)
+	now := started
+	start := func() *Server {
+		s := fixture(t)
+		s.sessionCache = cache
+		s.now = func() time.Time { return now }
+		return s
+	}
+	s := start()
+	cookie, csrf := login(t, s)
+	now = started.Add(sessionIdleTimeout - time.Minute)
+	if request(s, "GET", "/api/v1/auto-sync", "", "", cookie, "").Code != 200 {
+		t.Fatal("a passive poll was rejected before expiry")
+	}
+	const endpoint = "/api/v1/session/activity"
+	if request(s, "POST", endpoint, "", "", cookie, csrf).Code != 403 ||
+		request(s, "POST", endpoint, "", testOrigin, cookie, "").Code != 403 ||
+		request(s, "POST", endpoint, "", testOrigin, nil, csrf).Code != 401 {
+		t.Fatal("renewal did not enforce the same origin, CSRF and cookie policy")
+	}
+	if previous, ok := s.getSession(cookie.Value); !ok || !previous.Expires.Equal(started.Add(sessionIdleTimeout)) {
+		t.Fatal("a passive or rejected request extended the idle deadline")
+	}
+	renewed := request(s, "POST", endpoint, "", testOrigin, cookie, csrf)
+	cookies := renewed.Result().Cookies()
+	deadline := now.Add(sessionIdleTimeout)
+	if renewed.Code != 200 || len(cookies) != 1 || cookies[0].Value != cookie.Value ||
+		!cookies[0].Expires.Equal(deadline) || cookies[0].MaxAge != int(sessionIdleTimeout/time.Second) ||
+		!cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+		t.Fatal("activity did not extend the original cookie with the expected protections")
+	}
+	resumed := start()
+	now = deadline.Add(-time.Minute)
+	response := request(resumed, "GET", "/api/v1/session", "", "", cookie, "")
+	if response.Code != 200 || !strings.Contains(response.Body.String(), csrf) {
+		t.Fatal("the restarted server lost the renewed session or changed its CSRF token")
+	}
+	now = deadline
+	if request(resumed, "GET", "/api/v1/session", "", "", cookie, "").Code != 401 ||
+		request(resumed, "POST", endpoint, "", testOrigin, cookie, csrf).Code != 401 {
+		t.Fatal("an idle session remained usable or could be revived")
 	}
 }
 

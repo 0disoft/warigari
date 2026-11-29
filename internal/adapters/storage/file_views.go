@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"slices"
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/domain"
 )
@@ -18,6 +20,36 @@ func placementIdentityVerified(root *os.Root, b *domain.Binding) bool {
 	}
 	actual, err := fileops.ID(root, b.ActualPath)
 	return err == nil && *b.DirectoryIdentity == domain.Digest([]byte(actual))
+}
+
+func (s *Store) RepositoryDirectory(ctx context.Context, workspaceID, repositoryID string) (string, error) {
+	view, err := s.Load(ctx)
+	if err != nil {
+		return "", err
+	}
+	workspace, local := view.Snapshot.Find(workspaceID)
+	if workspace == nil || !slices.ContainsFunc(workspace.Repositories, func(repo domain.Repository) bool {
+		return repo.ID == repositoryID
+	}) {
+		return "", domain.Fail("RESOURCE_NOT_FOUND", "The repository was not found in the selected workspace.")
+	}
+	unavailable := domain.Fail("BINDING_AMBIGUOUS", "The repository folder is missing or its local binding could not be verified. Refresh project paths.")
+	if local == nil || !filepath.IsAbs(local.Root) {
+		return "", unavailable
+	}
+	b := binding(local, repositoryID)
+	if b == nil || b.Orphaned || b.Kind != "repository" || fileops.Relative(b.ActualPath, false) != nil {
+		return "", unavailable
+	}
+	root, err := os.OpenRoot(local.Root)
+	if err != nil {
+		return "", unavailable
+	}
+	defer root.Close()
+	if !placementIdentityVerified(root, b) {
+		return "", unavailable
+	}
+	return filepath.Join(local.Root, filepath.FromSlash(b.ActualPath)), nil
 }
 
 func (s *Store) Catalog(ctx context.Context, workspaceID string) (map[string]any, error) {
@@ -69,6 +101,12 @@ func (s *Store) Catalog(ctx context.Context, workspaceID string) (map[string]any
 		row["directoryName"] = r.DirectoryName
 		row["categoryId"] = r.CategoryID
 		row["github"] = r.GitHub
+		if len(r.Tags) > 0 {
+			row["tags"] = r.Tags
+		}
+		if r.Description != "" {
+			row["description"] = r.Description
+		}
 		repositories = append(repositories, row)
 	}
 	return map[string]any{"workspaceId": w.ID, "name": w.Name, "root": local.Root, "catalogRevision": view.Snapshot.CatalogRevision(), "localRevision": view.Snapshot.Local.Revision, "categories": categories, "repositories": repositories, "orphanBindings": orphans}, nil
@@ -205,7 +243,10 @@ func (s *Store) Resolve(ctx context.Context, planID, requestID, digest string, r
 						parent = value
 					}
 					command = "repo.edit"
-					args = map[string]any{"repositoryId": r.ID, "directoryName": name, "categoryId": parent}
+					delete(args, "name")
+					delete(args, "relativePath")
+					args["directoryName"] = name
+					args["categoryId"] = parent
 				default:
 					if value, exists := resolution["parentId"]; exists {
 						key := "parentId"

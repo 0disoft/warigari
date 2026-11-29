@@ -183,6 +183,7 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 	}
 	evidence := []string{rootEvidence, domain.Hash(report.Policy)}
 	oldTarget := local.TargetRevision
+	compatibility := discovery.NewBindingCompatibility(*w, oldTarget)
 	added := map[string]bool{}
 	for _, p := range paths {
 		if ctx.Err() != nil {
@@ -217,7 +218,7 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 			if c.ExistingID == nil || bound.EntityID != c.EntityID || bound.Orphaned || bound.Kind != c.Kind {
 				return target, "", domain.Fail("BINDING_AMBIGUOUS", "The selected existing binding changed.")
 			}
-			if err := discovery.BoundCompatible(*w, *local, c, *bound); err != nil {
+			if err := compatibility.Check(c, *bound); err != nil {
 				return target, "", err
 			}
 			identity := observed.DirectoryIdentity

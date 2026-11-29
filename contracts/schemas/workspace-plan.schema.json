@@ -278,6 +278,12 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "tags": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/repositoryTags"
+                  },
+                  "description": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/repositoryDescription"
                   }
                 },
                 "required": [

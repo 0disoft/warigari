@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -177,11 +178,7 @@ func (s *Store) gitBatches(root *os.Root) ([]GitBatch, error) {
 		if !operationFile.MatchString(entry.Name()) {
 			continue
 		}
-		raw, e := read(root, "git-operations/"+entry.Name())
-		if e != nil {
-			return nil, e
-		}
-		b, e := s.decodeGitBatch(raw, strings.TrimSuffix(entry.Name(), ".json"))
+		b, e := s.readGitBatchFile(root, strings.TrimSuffix(entry.Name(), ".json"))
 		if e != nil {
 			return nil, e
 		}
@@ -189,6 +186,19 @@ func (s *Store) gitBatches(root *os.Root) ([]GitBatch, error) {
 	}
 	return result, nil
 }
+
+func (s *Store) readGitBatchFile(root *os.Root, id string) (GitBatch, error) {
+	name := id + ".json"
+	if !operationFile.MatchString(name) {
+		return GitBatch{}, domain.Fail("SCHEMA_INVALID", "Invalid Git operation identity.")
+	}
+	raw, err := read(root, "git-operations/"+name)
+	if err != nil {
+		return GitBatch{}, err
+	}
+	return s.decodeGitBatch(raw, id)
+}
+
 func (s *Store) decodeGitBatch(raw []byte, id string) (GitBatch, error) {
 	if err := s.checkDocument("git-batch", raw); err != nil {
 		return GitBatch{}, err
@@ -526,6 +536,7 @@ func gitFingerprint(p GitPlan) string {
 }
 func (s *Store) GitApply(ctx context.Context, p GitPlan, requestID, digest string) (GitBatch, error) {
 	var batch GitBatch
+	created := false
 	e := s.locked(ctx, true, func(root *os.Root) error {
 		view, e := s.load(root, true)
 		if e != nil {
@@ -586,9 +597,13 @@ func (s *Store) GitApply(ctx context.Context, p GitPlan, requestID, digest strin
 		for _, t := range p.Targets {
 			batch.Items = append(batch.Items, GitItem{EntityID: t.Repository.ID, State: "pending"})
 		}
-		return s.saveGit(root, batch)
+		if e = s.saveGit(root, batch); e != nil {
+			return e
+		}
+		created = true
+		return nil
 	})
-	if e != nil || batch.ID == "" || batch.State != "running" {
+	if e != nil || !created {
 		return batch, e
 	}
 	return s.runGitBatch(ctx, batch)
@@ -689,6 +704,33 @@ func (s *Store) updateGit(ctx context.Context, id string, f func(*GitBatch) erro
 	})
 	return b, e
 }
+
+func gitBatchOutcome(items []GitItem) string {
+	succeeded := 0
+	failed := false
+	for _, item := range items {
+		switch item.State {
+		case "succeeded":
+			succeeded++
+		case "failed":
+			failed = true
+		case "cancelled":
+		default:
+			return "interrupted"
+		}
+	}
+	switch {
+	case succeeded == len(items):
+		return "succeeded"
+	case succeeded > 0:
+		return "partially-succeeded"
+	case failed:
+		return "failed"
+	default:
+		return "cancelled"
+	}
+}
+
 func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 	lock := s.batchLock(b.ID)
 	ok, e := lock.TryLock()
@@ -696,6 +738,15 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 		return b, domain.Fail("STATE_LOCKED", "This Git operation is already being executed.")
 	}
 	defer lock.Close()
+	// Cancellation can win between publishing the batch and acquiring its lease.
+	e = s.locked(context.Background(), false, func(root *os.Root) error {
+		var e error
+		b, e = s.readGitBatch(root, b.ID)
+		return e
+	})
+	if e != nil || b.State != "running" {
+		return b, e
+	}
 	// Running evidence after a lost process is never automatically replayed.
 	for _, item := range b.Items {
 		if item.State == "running" {
@@ -739,16 +790,21 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 	for worker := 0; worker < concurrency; worker++ {
 		workers.Go(func() {
 			for i := range jobs {
-				if workCtx.Err() != nil {
-					_, _ = s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
-						v.Items[i].State = "cancelled"
-						v.Items[i].Error = gitProblem(domain.Fail("CANCELLED", "This selected item did not run."))
+				admitted, e := s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
+					item := &v.Items[i]
+					if v.Cancel || workCtx.Err() != nil {
+						item.State = "cancelled"
+						item.Error = gitProblem(domain.Fail("CANCELLED", "This selected item did not run."))
 						return nil
-					})
+					}
+					item.State = "running"
+					return nil
+				})
+				if e != nil {
+					cancel()
 					continue
 				}
-				_, e := s.updateGit(workCtx, b.ID, func(v *GitBatch) error { v.Items[i].State = "running"; return nil })
-				if e != nil {
+				if admitted.Items[i].State == "cancelled" {
 					cancel()
 					continue
 				}
@@ -768,29 +824,9 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 	close(jobs)
 	workers.Wait()
 	return s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
-		success, failed, cancelled := 0, 0, 0
-		for _, item := range v.Items {
-			switch item.State {
-			case "succeeded":
-				success++
-			case "cancelled":
-				cancelled++
-			default:
-				failed++
-			}
-		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		v.Finished = &now
-		v.State = "succeeded"
-		if cancelled > 0 {
-			v.State = "cancelled"
-		}
-		if failed > 0 {
-			v.State = "failed"
-		}
-		if success > 0 && success < len(v.Items) {
-			v.State = "partially-succeeded"
-		}
+		v.State = gitBatchOutcome(v.Items)
 		return nil
 	})
 }
@@ -885,6 +921,13 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 		return fail(domain.Fail("BINDING_AMBIGUOUS", "The staged clone identity could not be verified; it was preserved in reserved storage."))
 	}
 	e = s.locked(ctx, true, func(data *os.Root) error {
+		current, e := s.readGitBatchFile(data, b.ID)
+		if e != nil {
+			return e
+		}
+		if current.Cancel {
+			return domain.Fail("CANCELLED", "The clone was cancelled before placement. The staged files were preserved.")
+		}
 		view, e := s.load(data, true)
 		if e != nil {
 			return e
@@ -978,21 +1021,72 @@ type gitCache struct {
 	Status   gitclient.Status `json:"status"`
 }
 
-func (s *Store) saveGitStatus(ctx context.Context, status gitclient.Status, identities ...string) error {
-	identity := ""
-	if len(identities) > 0 {
-		identity = identities[0]
+func readGitCache(root *os.Root, id string) ([]byte, error) {
+	if root == nil {
+		return nil, nil
 	}
+	raw, err := read(root, "git-status/"+id+".json")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return raw, err
+}
+
+func (s *Store) matchingGitStatus(raw []byte, id, identity string) (*gitclient.Status, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if err := s.checkDocument("git-cache", raw); err != nil {
+		return nil, err
+	}
+	var cache gitCache
+	_ = json.Unmarshal(raw, &cache)
+	if cache.Status.RepositoryID != id {
+		return nil, domain.Fail("SCHEMA_INVALID", "Cached repository ID mismatches its file.")
+	}
+	if cache.Identity != identity {
+		return nil, nil
+	}
+	return &cache.Status, nil
+}
+
+func (s *Store) writeGitStatus(root *os.Root, status gitclient.Status, identity string) error {
+	if err := directory(root, "git-status"); err != nil {
+		return err
+	}
+	raw, _ := domain.Encode(gitCache{"warigari.git-cache", 1, identity, status})
+	if err := s.checkDocument("git-cache", raw); err != nil {
+		return err
+	}
+	return atomic(root, "git-status/"+status.RepositoryID+".json", raw)
+}
+
+func (s *Store) saveGitStatus(ctx context.Context, status gitclient.Status, identity string) error {
 	return s.locked(ctx, true, func(root *os.Root) error {
-		if e := directory(root, "git-status"); e != nil {
-			return e
-		}
-		raw, _ := domain.Encode(gitCache{"warigari.git-cache", 1, identity, status})
-		if e := s.checkDocument("git-cache", raw); e != nil {
-			return e
-		}
-		return atomic(root, "git-status/"+status.RepositoryID+".json", raw)
+		return s.writeGitStatus(root, status, identity)
 	})
+}
+
+func (s *Store) publishGitObservation(ctx context.Context, status gitclient.Status, identity string, observedCache []byte) (gitclient.Status, error) {
+	err := s.locked(ctx, true, func(root *os.Root) error {
+		current, err := readGitCache(root, status.RepositoryID)
+		if err != nil {
+			return err
+		}
+		if (current == nil) == (observedCache == nil) && bytes.Equal(current, observedCache) {
+			return s.writeGitStatus(root, status, identity)
+		}
+		latest, err := s.matchingGitStatus(current, status.RepositoryID, identity)
+		if err != nil {
+			return err
+		}
+		if latest == nil {
+			return domain.Fail("PLAN_STALE", "The cached repository binding changed during status inspection.")
+		}
+		status = *latest
+		return nil
+	})
+	return status, err
 }
 func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, all, cached bool) (map[string]any, error) {
 	view, e := s.Load(ctx)
@@ -1003,53 +1097,56 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 	if w == nil || local == nil {
 		return nil, domain.Fail("RESOURCE_NOT_FOUND", "Select an explicit configured workspace.")
 	}
-	if all || len(ids) == 0 {
-		for _, r := range w.Repositories {
-			ids = append(ids, r.ID)
-		}
-	}
 	if len(ids) > 128 {
 		return nil, domain.Fail("INVALID_ARGUMENT", "Select at most 128 repositories.")
 	}
-	rows := []gitclient.Status{}
+	wholeWorkspace := all || len(ids) == 0
+	if wholeWorkspace {
+		ids = append(make([]string, 0, len(ids)+len(w.Repositories)), ids...)
+	}
+	repositories := make(map[string]*domain.Repository, len(w.Repositories))
+	for i := range w.Repositories {
+		repository := &w.Repositories[i]
+		repositories[repository.ID] = repository
+		if wholeWorkspace {
+			ids = append(ids, repository.ID)
+		}
+	}
+	bindings := make(map[string]*domain.Binding, len(local.Bindings))
+	for i := range local.Bindings {
+		b := &local.Bindings[i]
+		bindings[b.EntityID] = b
+	}
 	root, e := os.OpenRoot(local.Root)
 	if e != nil {
 		return nil, e
 	}
 	defer root.Close()
+	rows := make([]gitclient.Status, 0, len(ids))
 	incoming, outgoing, known := 0, 0, 0
 	for _, id := range ids {
-		repository := editRepo(w, id)
+		if ctx.Err() != nil {
+			return nil, domain.Fail("CANCELLED", "Repository status inspection was cancelled.")
+		}
+		repository := repositories[id]
 		if repository == nil {
 			return nil, domain.Fail("RESOURCE_NOT_FOUND", "A selected repository is outside this workspace.")
 		}
-		b := binding(local, id)
+		b := bindings[id]
 		st := gitclient.Unknown(id, domain.Fail("BINDING_AMBIGUOUS", "A verified local binding is required."))
 		if b != nil && b.DirectoryIdentity != nil && !b.Orphaned {
 			identity, err := fileops.ID(root, b.ActualPath)
 			if err == nil && *b.DirectoryIdentity == domain.Digest([]byte(identity)) {
-				var previous *gitclient.Status
+				var observedCache []byte
 				err = s.locked(ctx, false, func(data *os.Root) error {
-					raw, e := read(data, "git-status/"+id+".json")
-					if errors.Is(e, os.ErrNotExist) {
-						return nil
-					}
-					if e != nil {
-						return e
-					}
-					if e = s.checkDocument("git-cache", raw); e != nil {
-						return e
-					}
-					var c gitCache
-					_ = json.Unmarshal(raw, &c)
-					if c.Status.RepositoryID != id {
-						return domain.Fail("SCHEMA_INVALID", "Cached repository ID mismatches its file.")
-					}
-					if c.Identity == identity {
-						previous = &c.Status
-					}
-					return nil
+					var e error
+					observedCache, e = readGitCache(data, id)
+					return e
 				})
+				if err != nil {
+					return nil, err
+				}
+				previous, err := s.matchingGitStatus(observedCache, id, identity)
 				if err != nil {
 					return nil, err
 				}
@@ -1067,15 +1164,16 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 					if err == nil && previous != nil && previous.FetchedAt != nil &&
 						st.Remote == previous.Remote && st.MergeRef == previous.MergeRef &&
 						st.Upstream != nil && previous.Upstream != nil && *st.Upstream == *previous.Upstream {
-						st, err = s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(b.ActualPath)), id, previous.FetchedAt)
+						st = st.WithFetchTime(previous.FetchedAt)
 					}
 					if err != nil && previous != nil && st.State == "unavailable" && st.Branch == nil {
 						st = *previous
 						st.State = "stale"
 						st.Error = gitProblem(err)
 					}
-					if e = s.saveGitStatus(ctx, st, identity); e != nil {
-						return nil, e
+					st, err = s.publishGitObservation(ctx, st, identity, observedCache)
+					if err != nil {
+						return nil, err
 					}
 				}
 			}
@@ -1107,29 +1205,29 @@ func (s *Store) GitOperations(ctx context.Context, id, action string) ([]GitBatc
 					return lockErr
 				}
 				if ok {
-					if e = s.reconcileClone(root, &b); e != nil {
+					changed, e := s.reconcileClone(root, &b)
+					if e != nil {
 						_ = lock.Close()
 						return e
 					}
-					allDone := true
-					for _, item := range b.Items {
-						allDone = allDone && item.State == "succeeded"
-					}
-					if allDone {
-						b.State = "succeeded"
+					if state := gitBatchOutcome(b.Items); state != "interrupted" && (b.State != state || b.Finished == nil) {
+						b.State = state
 						if b.Finished == nil {
 							now := time.Now().UTC().Format(time.RFC3339Nano)
 							b.Finished = &now
 						}
+						changed = true
 					}
-					if e = s.saveGit(root, b); e != nil {
-						_ = lock.Close()
-						return e
+					if changed {
+						if e = s.saveGit(root, b); e != nil {
+							_ = lock.Close()
+							return e
+						}
 					}
 					_ = lock.Close()
 				}
 			}
-			if action == "cancel" {
+			if action == "cancel" && (b.State == "running" || b.State == "interrupted") {
 				b.Cancel = true
 				lock := s.batchLock(b.ID)
 				ok, e := lock.TryLock()
@@ -1148,7 +1246,7 @@ func (s *Store) GitOperations(ctx context.Context, id, action string) ([]GitBatc
 					b.Finished = &now
 					_ = lock.Close()
 				}
-				if e = s.reconcileClone(root, &b); e != nil {
+				if _, e = s.reconcileClone(root, &b); e != nil {
 					return e
 				}
 				if e = s.saveGit(root, b); e != nil {
@@ -1169,29 +1267,30 @@ func (s *Store) GitOperations(ctx context.Context, id, action string) ([]GitBatc
 	})
 	return result, e
 }
-func (s *Store) reconcileClone(data *os.Root, b *GitBatch) error {
+func (s *Store) reconcileClone(data *os.Root, b *GitBatch) (bool, error) {
 	if b.Plan.Command != "repo.clone" {
-		return nil
+		return false, nil
 	}
 	needsReconciliation := false
 	for _, item := range b.Items {
 		needsReconciliation = needsReconciliation || (item.StageIdentity != "" && !item.Published)
 	}
 	if !needsReconciliation {
-		return nil
+		return false, nil
 	}
 	root, e := openGitCloneRoot(*b)
 	if e != nil {
-		return e
+		return false, e
 	}
 	if root == nil {
-		return nil
+		return false, nil
 	}
 	defer root.Close()
 	rootID, e := fileops.ID(root, ".")
 	if e != nil || rootID != b.Plan.RootIdentity {
-		return domain.Fail("PLAN_STALE", "The original clone workspace root is unavailable.")
+		return false, domain.Fail("PLAN_STALE", "The original clone workspace root is unavailable.")
 	}
+	changed := false
 	for i, item := range b.Items {
 		if item.StageIdentity == "" || item.Published {
 			continue
@@ -1210,24 +1309,25 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) error {
 			continue
 		}
 		if actual != item.StageIdentity {
-			return domain.Fail("PATH_CONFLICT", "The clone destination is occupied by another directory; staged data was preserved.")
+			return false, domain.Fail("PATH_CONFLICT", "The clone destination is occupied by another directory; staged data was preserved.")
 		}
 		observed, e := discovery.Observe(context.Background(), root, t.Path)
 		if e != nil || domain.Hash(observed.GitHub) != domain.Hash(t.Repository.GitHub) {
-			return domain.Fail("BINDING_AMBIGUOUS", "The interrupted published clone cannot be verified.")
+			return false, domain.Fail("BINDING_AMBIGUOUS", "The interrupted published clone cannot be verified.")
 		}
 		view, e := s.loadBase(data, true)
 		if e != nil {
-			return e
+			return false, e
 		}
 		if e = s.bindCloned(data, view, *b, t, actual); e != nil {
-			return e
+			return false, e
 		}
 		b.Items[i].Published = true
 		b.Items[i].State = "succeeded"
 		b.Items[i].Error = nil
+		changed = true
 	}
-	return nil
+	return changed, nil
 }
 func (s *Store) GitRetry(ctx context.Context, id string, ids []string, request, digest string, persist bool) (GitPlan, error) {
 	batches, e := s.GitOperations(ctx, id, "show")

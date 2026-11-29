@@ -227,6 +227,47 @@ func TestInterruptedWritesRecoverAndCorruptionNeverBecomesDefaults(t *testing.T)
 	}
 }
 
+func TestPublishedStateRequiresMatchingRecoveryBackup(t *testing.T) {
+	s, root := fixtureStore(t)
+	ctx := context.Background()
+	s.Fault = func(stage string) error {
+		if stage == "after-publish" {
+			return errors.New("simulated interruption")
+		}
+		return nil
+	}
+	if _, err := s.Execute(ctx, change("workspace.create", "", map[string]any{"name": "Default", "root": root})); err == nil {
+		t.Fatal("interruption was not injected")
+	}
+	s.Fault = nil
+	statePath := filepath.Join(s.Directory, "state.json")
+	published, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := domain.Digest(published)
+	backupPath := filepath.Join(s.Directory, snapshotName(digest))
+	if err := os.WriteFile(backupPath, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Load(ctx)
+	requireCode(t, err, "IO_FAILED")
+	if _, err := os.Stat(filepath.Join(s.Directory, "pending.json")); err != nil {
+		t.Fatalf("mismatched backup retired the pending write: %v", err)
+	}
+	if current, err := os.ReadFile(statePath); err != nil || domain.Digest(current) != digest {
+		t.Fatalf("mismatched backup changed the published snapshot: %v", err)
+	}
+
+	if err := os.WriteFile(backupPath, published, 0600); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.Load(ctx)
+	if err != nil || view.Digest == nil || *view.Digest != digest || len(view.Snapshot.Catalog.Workspaces) != 1 {
+		t.Fatalf("matching backup did not recover the published snapshot: %v", err)
+	}
+}
+
 func TestFutureFieldsBlockWritesAndRestore(t *testing.T) {
 	s, root := fixtureStore(t)
 	ctx := context.Background()

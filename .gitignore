@@ -6,6 +6,7 @@ Thumbs.db
 /build/
 /frontend/dist/*
 !/frontend/dist/.gitkeep
+/frontend/src/saylo-schema.d.ts
 /playwright-report/
 /test-results/
 /packages/platforms/*/bin/

@@ -266,6 +266,26 @@ func semantic(name string, doc map[string]any, catalog any) []Issue {
 		}
 		unique(ids)
 	case "local-state":
+		type bindingKey struct {
+			workspaceID string
+			kind        string
+			entityID    string
+		}
+		catalogBindings := map[bindingKey]struct{}{}
+		entityLists := [...]struct{ kind, field string }{
+			{"category", "categories"},
+			{"repository", "repositories"},
+		}
+		for _, entry := range array(object(catalog)["workspaces"]) {
+			w := object(entry)
+			workspaceID := str(w["id"])
+			for _, list := range entityLists {
+				for _, entity := range array(w[list.field]) {
+					key := bindingKey{workspaceID, list.kind, str(object(entity)["id"])}
+					catalogBindings[key] = struct{}{}
+				}
+			}
+		}
 		ids := []string{}
 		keys := []string{}
 		activeFound := doc["activeWorkspaceId"] == nil
@@ -294,31 +314,16 @@ func semantic(name string, doc map[string]any, catalog any) []Issue {
 					add("PATH_CONFLICT", "Bindings cannot share a path.")
 				}
 				paths[key] = true
+				kind := str(b["kind"])
 				prefix := "repo_"
-				if b["kind"] == "category" {
+				if kind == "category" {
 					prefix = "cat_"
 				}
 				if !strings.HasPrefix(bid, prefix) {
 					add("CATALOG_INVALID", "The binding kind does not match the ID.")
 				}
 				if catalog != nil && b["orphaned"] != true {
-					found := false
-					for _, entry := range array(object(catalog)["workspaces"]) {
-						cw := object(entry)
-						if cw["id"] != id {
-							continue
-						}
-						field := "repositories"
-						if b["kind"] == "category" {
-							field = "categories"
-						}
-						for _, entity := range array(cw[field]) {
-							if object(entity)["id"] == bid {
-								found = true
-							}
-						}
-					}
-					if !found {
+					if _, found := catalogBindings[bindingKey{id, kind, bid}]; !found {
 						add("CATALOG_INVALID", "A non-orphan binding is missing from its workspace.")
 					}
 				}

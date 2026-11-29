@@ -156,7 +156,8 @@ func TestRecoveryIsDigestGuardedAndDoesNotReplayRolledBackRequests(t *testing.T)
 		t.Fatal(err)
 	}
 	expected := preview["currentDigest"].(*string)
-	if _, err = s.Execute(ctx, change("workspace.create", "", map[string]any{"name": "Third", "root": t.TempDir()})); err != nil {
+	third := change("workspace.create", "", map[string]any{"name": "Third", "root": t.TempDir()})
+	if _, err = s.Execute(ctx, third); err != nil {
 		t.Fatal(err)
 	}
 	_, err = s.Restore(ctx, chosen, expected, true)
@@ -166,6 +167,10 @@ func TestRecoveryIsDigestGuardedAndDoesNotReplayRolledBackRequests(t *testing.T)
 		t.Fatal(err)
 	}
 	expected = preview["currentDigest"].(*string)
+	// The newest receipt survives in state.json even when its backup is missing.
+	if err = os.Remove(filepath.Join(s.Directory, snapshotName(*expected))); err != nil {
+		t.Fatal(err)
+	}
 	s.Fault = func(stage string) error {
 		if stage == "recovery-intent" {
 			return errors.New("crash")
@@ -181,6 +186,11 @@ func TestRecoveryIsDigestGuardedAndDoesNotReplayRolledBackRequests(t *testing.T)
 		t.Fatal("approved recovery did not complete", err)
 	}
 	_, err = s.Execute(ctx, second)
+	requireCode(t, err, "USER_SELECTION_REQUIRED")
+	if _, err = s.Execute(ctx, third); err == nil {
+		view, loadErr := s.Load(ctx)
+		t.Fatalf("replayed request recreated a workspace after recovery: count=%d err=%v", len(view.Snapshot.Catalog.Workspaces), loadErr)
+	}
 	requireCode(t, err, "USER_SELECTION_REQUIRED")
 }
 

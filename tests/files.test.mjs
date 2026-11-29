@@ -57,6 +57,25 @@ test('CLI and HTTP perform reviewed edits, resolve collisions, keep files, and r
     ]);
     assert.equal(added.ok, true, JSON.stringify(added));
     const repository = run(['repo', 'list']).data.repositories[0].id;
+    const details = run([
+      'repo', 'edit', repository, '--tag', 'oss', '--tag', 'cli',
+      '--description', 'Developer workspace tool', '--plan'
+    ]);
+    assert.equal(details.ok, true, JSON.stringify(details));
+    assert.equal(details.data.willChangeProjectFiles, false);
+    const detailsApplied = run(['plan', 'apply', details.data.plan.id]);
+    assert.equal(detailsApplied.ok, true, JSON.stringify(detailsApplied));
+    assert.equal(detailsApplied.data.projectFilesChanged, false);
+    const annotated = run(['repo', 'list']).data;
+    assert.deepEqual(validateContract('catalog-view', annotated), []);
+    assert.deepEqual(annotated.repositories[0].tags, ['cli', 'oss']);
+    assert.equal(annotated.repositories[0].description, 'Developer workspace tool');
+    assert.equal(run(['repo', 'edit', repository, '--description', 'line one\nline two', '--plan']).ok, false);
+    const cleared = run(['repo', 'edit', repository, '--clear-tags', '--description', '', '--yes']);
+    assert.equal(cleared.ok, true, JSON.stringify(cleared));
+    const unannotated = run(['repo', 'list']).data.repositories[0];
+    assert.equal(Object.hasOwn(unannotated, 'tags'), false);
+    assert.equal(Object.hasOwn(unannotated, 'description'), false);
     const planned = run(['repo', 'rename', repository, '--name', 'renamed', '--plan']);
     assert.equal(planned.data.willChangeProjectFiles, true);
     assert.equal(existsSync(repo), true);

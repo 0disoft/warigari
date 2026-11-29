@@ -185,13 +185,20 @@ func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *st
 		return st, e
 	}
 	st.MergeRef = string(merge)
+	return st.WithFetchTime(fetchedAt), nil
+}
+
+// WithFetchTime attaches fetch evidence to a successful local status observation.
+func (st Status) WithFetchTime(fetchedAt *string) Status {
+	st.FetchedAt = fetchedAt
+	st.State = "stale"
 	if fetchedAt != nil {
 		when, e := time.Parse(time.RFC3339Nano, *fetchedAt)
 		if e == nil && time.Since(when) < 5*time.Minute {
 			st.State = "fresh"
 		}
 	}
-	return st, nil
+	return st
 }
 func (c *Client) Work(ctx context.Context, directory, verb string, before Status) (Status, error) {
 	if before.Branch == nil {
@@ -233,5 +240,11 @@ func (c *Client) Work(ctx context.Context, directory, verb string, before Status
 	if err != nil {
 		return current, err
 	}
-	return c.Status(ctx, directory, before.RepositoryID, &now)
+	observed, err := c.Status(ctx, directory, before.RepositoryID, &now)
+	if err != nil {
+		// Git has already confirmed the mutation. Only the follow-up status is unknown.
+		observed = Unknown(before.RepositoryID, err)
+		observed.FetchedAt = &now
+	}
+	return observed, nil
 }

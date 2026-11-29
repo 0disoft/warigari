@@ -1,0 +1,36 @@
+import type { StoreSnapshot, TypedCall } from '@0disoft/saylo-core';
+import { baseLocale, initialCatalogs } from 'virtual:saylo';
+import type { AppSchema } from './saylo-schema';
+
+type Snapshot = StoreSnapshot<AppSchema>;
+type PlainCall = Extract<TypedCall<AppSchema>, [string]>;
+type PlainKey = PlainCall[0];
+
+const labelMessages = initialCatalogs.find(catalog => catalog.locale === baseLocale && catalog.namespace === 'ui')?.messages;
+
+function plainText(t: Snapshot['t'], key: PlainKey): string {
+  return t(...([key] as PlainCall));
+}
+
+export function label(t: Snapshot['t'], value: string): string {
+  const key = `label.${value}`;
+  if (labelMessages && Object.hasOwn(labelMessages, key)) {
+    return plainText(t, `ui:${key}` as Extract<PlainKey, `ui:label.${string}`>);
+  }
+  return value;
+}
+
+export type Feedback = '' | ((snapshot: Snapshot) => string);
+
+export function feedback(key: PlainKey, cause?: unknown): Feedback {
+  const detail = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
+  return ({ t, locale }) => {
+    if (locale === 'en' && detail) return detail;
+    const summary = plainText(t, key);
+    return detail ? t('ui:status.withDetail', { summary, detail }) : summary;
+  };
+}
+
+export function renderFeedback(snapshot: Snapshot, value: Feedback): string {
+  return value ? value(snapshot) : '';
+}

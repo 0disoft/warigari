@@ -1,40 +1,211 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
+import { openView } from '../support/browser-navigation';
 
 async function selectAccount(page: Page) {
-  await page.getByRole('button', { name: 'Inspect GitHub accounts' }).click();
-  await page.getByLabel('Authenticated GitHub login').fill('developer');
-  await page.getByRole('button', { name: 'Select and switch account' }).click();
-  await expect(page.getByText('Selected: developer', { exact: true })).toBeVisible();
+  await openView(page, 'GitHub account');
+  const account = page.getByRole('region', { name: 'Authenticated accounts' })
+    .getByRole('listitem').filter({ hasText: 'developer' });
+  await account.getByRole('button', { name: 'Use this account (developer)' }).click();
+  await expect(account.getByText('Selected', { exact: true })).toBeVisible();
 }
 async function connectCatalog(page: Page) {
+  await openView(page, 'Catalog sync');
   const panel = page.locator('#catalog-sync');
-  await panel.getByText('Connect or create a private catalog repository', { exact: true }).click();
   await panel.getByLabel('Catalog GitHub owner').fill('developer');
   await panel.getByLabel('Catalog repository name', { exact: true }).fill('catalog');
   await panel.getByRole('button', { name: 'Preview catalog connection' }).click();
   await panel.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
-  await expect(panel.getByText('Connected:', { exact: false })).toBeVisible();
+  await expect(panel.getByText('Connected', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Change connection' }).click();
+  await expect(panel.getByLabel('Catalog repository name')).toHaveValue('catalog');
+  await panel.getByRole('button', { name: 'Cancel changes' }).click();
+  await expect(panel.getByRole('form', { name: 'Catalog connection' })).toHaveCount(0);
 }
-async function transfer(page: Page, verb: 'upload' | 'download') {
+async function transfer(
+  page: Page, verb: 'upload' | 'download', checkPreview?: (review: Locator) => Promise<void>
+) {
+  await openView(page, 'Catalog sync');
   const panel = page.locator('#catalog-sync');
-  const previous = await panel.getByText(`sync.${verb}: succeeded`, { exact: true }).count();
-  await panel.getByRole('button', { name: `Preview catalog ${verb}`, exact: true }).click();
-  await expect(
-    panel.locator('.plan-preview').getByText(`sync.${verb}`, { exact: true })
-  ).toBeVisible();
-  await expect(
-    panel.getByRole('button', { name: 'Apply reviewed sync or placement plan' })
-  ).toBeVisible();
-  await panel.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
-  await expect(panel.getByText(`sync.${verb}: succeeded`, { exact: true })).toHaveCount(
-    previous + 1
-  );
+  const title = `Catalog ${verb}`;
+  const github = panel.getByRole('region', { name: 'GitHub catalog repository', exact: true });
+  const history = panel.getByRole('region', { name: 'Transfer history' });
+  const accepted = history.getByRole('listitem').filter({ hasText: title }).getByText('Catalog accepted');
+  const previous = await accepted.count();
+  await github.getByRole('button', { name: `Preview ${verb}`, exact: true }).click();
+  const review = github.getByRole('region', { name: 'Review planned changes' });
+  await expect(review.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  await checkPreview?.(review);
+  await review.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+  await expect(accepted).toHaveCount(previous + 1);
 }
+
+test('catalog previews explain an empty workspace, and upload shows portable paths and remotes', async ({ page }) => {
+  const fixture = syncFixture();
+  const runtime = await startRuntime(fixture);
+  try {
+    execFileSync(binary, [
+      'workspace', 'create', '--name', 'Development', '--root', runtime.workspaceRoot,
+      '--yes', '--json', '--non-interactive'
+    ], { env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory } });
+    await page.goto(runtime.launchURL);
+    await selectAccount(page);
+    await connectCatalog(page);
+
+    const review = page.getByRole('region', { name: 'Review planned changes' });
+    const preview = page.getByRole('button', { name: 'Preview upload', exact: true });
+    await preview.click();
+    await expect(review.getByText('Development: 0 categories, 0 repositories')).toBeVisible();
+    await expect(review.getByText(/No projects are registered.*scan exclusion settings/)).toBeVisible();
+    await expect(review.locator('pre')).toHaveCount(0);
+    await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ko');
+    await expect(page.getByText('등록된 프로젝트가 없습니다. 작업공간 ID와 이름, 스캔 제외 설정이 전송됩니다.')).toBeVisible();
+    const commands = '**/api/v1/commands';
+    const upload = Promise.withResolvers<void>();
+    await page.route(commands, async route => {
+      if (route.request().postDataJSON().command === 'plan.apply') await upload.promise;
+      await route.continue();
+    });
+    try {
+      const koreanReview = page.getByRole('region', { name: '변경 계획 검토' });
+      await koreanReview.getByRole('button', { name: '검토한 동기화 또는 배치 계획 적용' }).click();
+      await expect(page.getByRole('status').filter({ hasText: '카탈로그 업로드 중…' })).toBeVisible();
+      await page.getByRole('combobox', { name: '언어', exact: true }).selectOption('en');
+      await openView(page, 'Overview');
+      await expect(page.getByRole('status').filter({ hasText: 'Catalog upload in progress…' })).toBeVisible();
+    } finally {
+      upload.resolve();
+    }
+    const completed = page.getByRole('status').filter({ hasText: 'Catalog upload complete.' });
+    await expect(completed).toBeVisible();
+    await page.getByRole('button', { name: 'Dismiss Catalog upload notification' }).click();
+    await expect(completed).toHaveCount(0);
+    await page.unroute(commands);
+    await openView(page, 'Catalog sync');
+    await page.getByRole('button', { name: 'Preview download', exact: true }).click();
+    await expect(review.getByText(/This workspace has no projects.*scan exclusion settings/)).toBeVisible();
+    await expect(review.locator('pre')).toHaveCount(0);
+    await review.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Catalog download complete.' })).toBeVisible();
+
+    mkdirSync(path.join(runtime.workspaceRoot, 'Personal', 'Tools'), { recursive: true });
+    mkdirSync(path.join(runtime.workspaceRoot, 'Empty'));
+    fixture.git(runtime.workspaceRoot, 'clone', fixture.project, 'Personal/Tools/my-copy');
+    fixture.git(path.join(runtime.workspaceRoot, 'Personal', 'Tools', 'my-copy'),
+      'remote', 'set-url', 'origin', 'https://github.com/developer/project.git');
+    fixture.git(runtime.workspaceRoot, 'init', '--template=', 'Personal/notes');
+    fixture.git(runtime.workspaceRoot, 'init', '--template=', 'local-repo');
+    await openView(page, 'Projects');
+    await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await page.getByRole('button', { name: 'Start scan', exact: true }).click();
+    await expect(page.getByText(/Discovery complete/)).toBeVisible();
+    for (const item of await page.locator('#discovery .scan-candidate input[type=checkbox]').all())
+      await item.check();
+    await page.getByRole('button', { name: 'Preview registration (6)', exact: true }).click();
+    await page.getByRole('button', { name: 'Apply registration', exact: true }).click();
+    await expect(page.locator('#projects .project-entry')).toHaveCount(6);
+    const tree = page.getByRole('table', { name: 'Project hierarchy' });
+    const personalRows = tree.locator('[data-path="Personal"], [data-path^="Personal/"]');
+    const personalOrder = () => personalRows
+      .evaluateAll(rows => rows.map(row => row.getAttribute('data-path')));
+    const copy = tree.getByRole('checkbox', { name: 'Select repository Personal/Tools/my-copy' });
+    const local = tree.getByRole('checkbox', { name: 'Select repository local-repo' });
+    const labelStart = (folderPath: string) => tree.locator('[data-path="' + folderPath + '"] .project-title')
+      .evaluate(label => label.getBoundingClientRect().left);
+    const parentStart = await labelStart('Personal');
+    const subfolderStart = await labelStart('Personal/Tools');
+    expect(subfolderStart).toBeGreaterThan(parentStart);
+    expect(Math.abs(await labelStart('Personal/notes') - subfolderStart)).toBeLessThan(1);
+    expect(await personalOrder()).toEqual([
+      'Personal', 'Personal/notes', 'Personal/Tools', 'Personal/Tools/my-copy'
+    ]);
+    const collapseAll = page.getByRole('button', { name: 'Collapse all folders', exact: true });
+    const expandAll = page.getByRole('button', { name: 'Expand all folders', exact: true });
+    await expect(expandAll).toBeDisabled();
+    await collapseAll.click();
+    await expect(personalRows).toHaveCount(1);
+    await expect(collapseAll).toBeDisabled();
+    await expandAll.click();
+    await expect(copy).toBeVisible();
+    await expect(tree.getByRole('button', { name: 'Collapse Tools' })).toHaveAttribute('aria-expanded', 'true');
+    await tree.getByRole('button', { name: 'Collapse Tools' }).press('Enter');
+    await expect(tree.getByRole('button', { name: 'Expand Tools' })).toHaveAttribute('aria-expanded', 'false');
+    await expect(copy).toHaveCount(0);
+    expect(await personalOrder()).toEqual(['Personal', 'Personal/notes', 'Personal/Tools']);
+    await expect(local).toBeVisible();
+    await expect(collapseAll).toBeEnabled();
+    await expandAll.click();
+    await expect(copy).toBeVisible();
+    await copy.check();
+    await local.check();
+    await tree.getByRole('button', { name: 'Collapse Personal' }).click();
+    await expect(personalRows).toHaveCount(1);
+    expect(Math.abs(await labelStart('local-repo') - await labelStart('Personal'))).toBeLessThan(1);
+    await expect(local).toBeChecked();
+    await expect(tree.getByRole('checkbox', { name: 'Select all visible repositories' })).toBeChecked();
+    await tree.getByRole('button', { name: 'Expand Personal' }).click();
+    await expect(copy).not.toBeChecked();
+    await expect(local).toBeChecked();
+
+    await tree.getByRole('button', { name: 'Collapse Tools' }).click();
+    await tree.getByRole('button', { name: 'Collapse Personal' }).click();
+    const search = page.getByRole('searchbox', { name: 'Search projects' });
+    await search.fill('my-copy');
+    await expect(copy).toBeVisible();
+    await expect(local).toHaveCount(0);
+    await tree.getByRole('button', { name: 'Collapse Personal' }).click();
+    await expect(copy).toHaveCount(0);
+    await search.fill('my-cop');
+    await expect(copy).toBeVisible();
+    await search.clear();
+    await expect(tree.getByRole('button', { name: 'Expand Personal' })).toBeVisible();
+    await tree.getByRole('button', { name: 'Expand Personal' }).click();
+    await expect(tree.getByRole('button', { name: 'Expand Tools' })).toBeVisible();
+    await expect(copy).toHaveCount(0);
+    await tree.getByRole('button', { name: 'Expand Tools' }).click();
+    const hideArchived = page.getByRole('checkbox', { name: 'Hide archived repositories' });
+    await expect(hideArchived).not.toBeChecked();
+    await expect(copy).toBeVisible();
+    await copy.check();
+    await page.route('**/api/v1/repository-archives?*', route => route.abort(), { times: 1 });
+    await hideArchived.check();
+    await expect(page.getByText('Could not check archive status on GitHub.')).toBeVisible();
+    await expect(copy).toBeVisible();
+    await page.getByRole('button', { name: 'Retry archive check' }).click();
+    await expect(page.getByText('Archived repositories hidden (1)')).toBeVisible();
+    await expect(copy).toHaveCount(0);
+    await expect(local).toBeVisible();
+    await tree.getByRole('checkbox', { name: 'Select all visible repositories' }).check();
+    await expect(local).toBeChecked();
+    await expect(copy).toHaveCount(0);
+    await hideArchived.uncheck();
+    await expect(copy).toBeVisible();
+    await expect(copy).not.toBeChecked();
+    await openView(page, 'Catalog sync');
+    await preview.click();
+    const nested = review.locator('.catalog-group').filter({
+      has: page.getByText('Personal/Tools', { exact: true })
+    });
+    const root = review.locator('.catalog-group').filter({
+      has: page.getByText('Workspace root', { exact: true })
+    });
+    await expect(nested.getByRole('listitem')).toContainText('my-copy');
+    await expect(nested.getByRole('listitem')).toContainText('github.com/developer/project');
+    await expect(root.getByRole('listitem')).toContainText('local-repo');
+    await expect(root.getByRole('listitem')).toContainText('No GitHub remote');
+    await expect(review.getByText('Empty', { exact: true })).toBeVisible();
+    await expect(review.locator('pre')).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
 
 test('first setup, scan, upload, second-device restore, moves, and CLI refresh share the real core', async ({
   browser,
@@ -72,18 +243,83 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     );
     mkdirSync(path.join(a.workspaceRoot, 'Empty'));
     await page.goto(a.launchURL);
+    await page.getByRole('link', { name: 'Set up a workspace', exact: true }).click();
     await page.getByLabel('Workspace root', { exact: true }).fill(a.workspaceRoot);
     await page.getByRole('button', { name: 'Preview workspace', exact: true }).click();
     await page.getByRole('button', { name: 'Apply plan', exact: true }).click();
     await expect(page.locator('.workspace-list li')).toHaveCount(1);
+    await openView(page, 'Projects');
     await page.getByLabel('Workspace to manage').selectOption({ label: 'Default' });
     await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await page.getByRole('button', { name: 'Start scan', exact: true }).click();
     await expect(page.getByText(/Discovery complete/)).toBeVisible();
     for (const item of await page.locator('#discovery .scan-candidate input[type=checkbox]').all())
       await item.check();
     await page.getByRole('button', { name: 'Preview registration (4)', exact: true }).click();
     await page.getByRole('button', { name: 'Apply registration', exact: true }).click();
     await expect(page.locator('#projects .project-entry')).toHaveCount(4);
+    const sourceProject = page.locator('.project-entry[data-path="Personal/project"]');
+    await sourceProject.getByRole('button', { name: 'Edit repository', exact: true }).click();
+    await page.getByLabel('Tags (optional)', { exact: true }).fill('cli, oss');
+    await page.getByLabel('One-line description (optional)', { exact: true }).fill('Developer workspace tool');
+    await page.getByRole('button', { name: 'Preview project details', exact: true }).click();
+    await page.getByRole('button', { name: 'Apply project details', exact: true }).click();
+    await expect(sourceProject.getByText('Developer workspace tool', { exact: true })).toBeVisible();
+    const otherProject = page.locator('.project-entry[data-path="Personal/other"]');
+    await otherProject.getByRole('button', { name: 'Edit repository', exact: true }).click();
+    await page.getByLabel('Tags (optional)', { exact: true }).fill('client, oss');
+    await page.getByRole('button', { name: 'Preview project details', exact: true }).click();
+    await page.getByRole('button', { name: 'Apply project details', exact: true }).click();
+    await expect(otherProject.getByText('client', { exact: true })).toBeVisible();
+    const desktop = page.viewportSize()!;
+    for (const viewport of [desktop, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      const offsets = await sourceProject.evaluate(row => {
+        const center = (root: ParentNode, selector: string) => {
+          const box = root.querySelector(selector)!.getBoundingClientRect();
+          return box.top + box.height / 2;
+        };
+        const header = row.closest('table')!.tHead!;
+        const filters = row.closest('#projects')!.querySelector('.project-checkbox')!;
+        const title = center(row, '.project-title');
+        return {
+          filter: center(filters, 'input') - center(filters, 'span'),
+          header: center(header, 'input') - center(header, '.project-title'),
+          repository: center(row, 'input') - title,
+          icon: center(row, '.row-leading svg') - title
+        };
+      });
+      for (const [control, offset] of Object.entries(offsets)) {
+        expect(Math.abs(offset), `${control} center at ${viewport.width}px`).toBeLessThan(1);
+      }
+    }
+    await page.setViewportSize(desktop);
+    const otherSelection = page.getByRole('checkbox', { name: 'Select repository Personal/other' });
+    await otherSelection.check();
+    const tagFilter = page.getByRole('combobox', { name: 'Filter by tag', exact: true });
+    await expect(tagFilter.getByRole('option')).toHaveText(['All tags', 'oss (2)']);
+    await tagFilter.selectOption('oss');
+    await expect(otherSelection).not.toBeChecked();
+    await tagFilter.selectOption('');
+    const searchTags = page.getByRole('searchbox', { name: 'Search projects' });
+    await searchTags.fill('cli');
+    await expect(tagFilter.getByRole('option')).toHaveText(['All tags', 'cli (1)', 'client (1)', 'oss (2)']);
+    await expect(otherProject).toBeVisible();
+    await tagFilter.selectOption('cli');
+    await searchTags.clear();
+    await expect(page.locator('#projects .project-entry')).toHaveCount(2);
+    await expect(sourceProject).toBeVisible();
+    await expect(otherProject).toHaveCount(0);
+    await expect(tagFilter).toHaveValue('cli');
+    await tagFilter.selectOption('');
+    await expect(otherSelection).not.toBeChecked();
+    await page.getByRole('button', { name: 'Collapse Personal' }).click();
+    await tagFilter.selectOption('oss');
+    await expect(sourceProject).toBeVisible();
+    await tagFilter.selectOption('');
+    await expect(sourceProject).toHaveCount(0);
+    await page.getByRole('button', { name: 'Expand Personal' }).click();
+    expect(readFileSync(path.join(a.workspaceRoot, 'Personal/project', 'local-only.txt'), 'utf8')).toBe('A uncommitted content');
     await selectAccount(page);
     await connectCatalog(page);
     await transfer(page, 'upload');
@@ -94,51 +330,138 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
       (r: { directoryName: string }) => r.directoryName === 'project'
     );
     await second.goto(b.launchURL);
-    await expect(
-      second.getByRole('link', { name: 'Restore from another computer', exact: true })
-    ).toBeVisible();
+    await second.getByRole('link', { name: 'Restore from another computer', exact: true }).click();
+    await expect(second.getByRole('heading', { name: 'GitHub catalog repository', exact: true })).toBeVisible();
     await selectAccount(second);
     await connectCatalog(second);
-    await transfer(second, 'download');
-    await expect(second.getByLabel('Local root for Default')).toBeVisible();
+    await transfer(second, 'download', async (review) => {
+      const personal = review.locator('.catalog-group').filter({
+        has: second.getByText('Personal', { exact: true })
+      });
+      const project = personal.getByRole('listitem').filter({
+        has: second.getByText('project', { exact: true })
+      });
+      await expect(project.getByText('github.com/developer/project', { exact: true })).toBeVisible();
+      await expect(project.getByText('Developer workspace tool', { exact: true })).toBeVisible();
+      await expect(project.getByText('oss', { exact: true })).toBeVisible();
+      await expect(review.getByText('Empty', { exact: true })).toBeVisible();
+      await expect(review.locator('pre')).toHaveCount(0);
+    });
+    await openView(second, 'Workspaces');
+    const downloaded = second.getByRole('region', { name: 'Registered workspaces' });
+    await expect(downloaded.getByText('Root unassigned')).toBeVisible();
+    await expect(downloaded.getByRole('button', { name: 'Use as default' })).toHaveCount(0);
+    await expect(downloaded.getByRole('link', { name: 'Assign local root' })).toBeVisible();
+    await openView(second, 'Overview');
+    const overview = second.locator('#overview');
+    await expect(overview.getByRole('heading', { name: 'Items to review' })).toBeVisible();
+    await expect(overview.getByText('Root unassigned', { exact: true })).toBeVisible();
+    await expect(overview.getByRole('link', { name: 'Open projects' })).toHaveCount(0);
+    await overview.getByRole('link', { name: 'Assign local root' }).click();
+    await expect(second.getByLabel('Local root for Default')).toBeFocused();
     expect(existsSync(path.join(b.workspaceRoot, 'Personal'))).toBe(false);
     await second.getByLabel('Local root for Default').fill(b.workspaceRoot);
     await second.getByRole('button', { name: 'Preview local root assignment' }).click();
     await second.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await openView(second, 'Overview');
+    await expect(overview.getByText('4 awaiting placement', { exact: true })).toBeVisible();
+    await overview.getByRole('link', { name: 'Review placement' }).click();
+    const firstPlacement = second.locator('#catalog-sync .sync-row')
+      .filter({ has: second.getByText('Empty', { exact: true }) });
+    await expect(firstPlacement).toBeFocused();
+    const localPlacement = second.getByRole('region', { name: 'Local folder placement', exact: true });
+    const placementSearch = localPlacement.getByRole('searchbox', { name: 'Search pending placements' });
+    const placementType = localPlacement.getByRole('combobox', { name: 'Placement type' });
+    await expect(localPlacement.getByText('4 of 4 pending items', { exact: true })).toBeVisible();
+    const widePlacement = second.viewportSize()!;
+    await second.setViewportSize({ width: 390, height: 844 });
+    expect(await placementSearch.evaluate(input => {
+      const searchForm = input.closest('form')!;
+      return searchForm.scrollWidth <= searchForm.clientWidth;
+    })).toBe(true);
+    await second.setViewportSize(widePlacement);
+    await placementType.selectOption('repo.clone');
+    await expect(localPlacement.getByRole('button', { name: 'Preview clone' })).toHaveCount(2);
+    await expect(localPlacement.getByRole('button', { name: 'Preview folder placement' })).toHaveCount(0);
+    await placementSearch.fill('missing repository');
+    await placementSearch.press('Enter');
+    await expect(localPlacement.getByText('No pending items match the current search and filter.')).toBeVisible();
+    await openView(second, 'Overview');
+    await overview.getByRole('link', { name: 'Review placement' }).click();
+    await expect(firstPlacement).toBeFocused();
+    await expect(placementType).toHaveValue('');
+    await expect(placementSearch).toHaveValue('');
     for (const name of ['Empty', 'Personal']) {
       const row = second
         .locator('#catalog-sync .sync-row')
         .filter({ has: second.getByText(name, { exact: true }) });
       await expect(row).toBeVisible();
-      await row.getByRole('button', { name: 'Preview accepted folder placement' }).click();
-      await second.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+      await row.getByRole('button', { name: 'Preview folder placement' }).click();
+      await row.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
       await expect(row).toHaveCount(0);
     }
+    await placementType.selectOption('repo.clone');
+    await placementSearch.fill('PERSONAL\\PROJECT');
+    await localPlacement.getByRole('button', { name: 'Search', exact: true }).click();
+    await expect(localPlacement.getByText('1 of 2 pending items', { exact: true })).toBeVisible();
+    await expect(localPlacement.getByText('Personal/other', { exact: true })).toHaveCount(0);
     await second
       .locator('#catalog-sync .sync-row')
       .filter({ has: second.getByText('Personal/project', { exact: true }) })
-      .getByRole('button', { name: 'Preview this missing clone' })
+      .getByRole('button', { name: 'Preview clone' })
       .click();
     await second.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await expect(localPlacement.getByText('0 of 1 pending items', { exact: true })).toBeVisible();
+    await localPlacement.getByRole('button', { name: 'Clear filters', exact: true }).click();
     await expect(
-      second.locator('#catalog-sync').getByRole('button', { name: 'Preview this missing clone' })
+      second.locator('#catalog-sync').getByRole('button', { name: 'Preview clone' })
     ).toHaveCount(1);
     expect(existsSync(path.join(b.workspaceRoot, 'Personal/other'))).toBe(false);
+    await openView(second, 'Projects');
     await second.getByLabel('Workspace to manage').selectOption(ws.id);
     const git = second.locator('#git-work');
     await expect(git.locator('.git-repository')).toHaveCount(2);
-    await git
-      .locator('.git-repository')
-      .filter({ hasText: 'Personal/other' })
-      .getByRole('checkbox')
-      .check();
-    await git.getByLabel('Selected Git operation').selectOption('clone');
+    await expect(git.locator('.project-entry[data-path="Personal/project"]')
+      .getByText('Developer workspace tool', { exact: true })).toBeVisible();
+    await expect(second.getByRole('combobox', { name: 'Filter by tag' })
+      .getByRole('option', { name: 'oss (2)', exact: true })).toHaveCount(1);
+    const restoredSearch = second.getByRole('searchbox', { name: 'Search projects' });
+    await restoredSearch.fill('cli');
+    await expect(second.getByRole('combobox', { name: 'Filter by tag' })
+      .getByRole('option', { name: 'cli (1)', exact: true })).toHaveCount(1);
+    await restoredSearch.clear();
+    const unbound = git.locator('.project-entry[data-path="Personal/other"]');
+    await expect(unbound.getByText('Not yet cloned on this computer', { exact: true })).toBeVisible();
+    await expect(unbound.getByText('Needs review', { exact: true })).toHaveCount(0);
+    await expect(unbound.getByRole('button', { name: 'Open folder for other' })).toHaveCount(0);
+    const cloned = git.locator('.project-entry[data-path="Personal/project"]');
+    const openFolder = cloned.getByRole('button', { name: 'Open folder for project' });
+    await second.route('**/api/v1/repository-folder', route => route.fulfill({
+      json: { apiVersion: 1, ok: true, data: { opened: true } }
+    }), { times: 1 });
+    const folderRequest = second.waitForRequest(request => request.url().endsWith('/api/v1/repository-folder'));
+    await openFolder.click();
+    const folder = await folderRequest;
+    expect(folder.method()).toBe('POST');
+    expect(folder.postDataJSON()).toEqual({ workspaceId: ws.id, repositoryId: await cloned.getAttribute('data-entity') });
+    await unbound.getByRole('button', { name: 'Edit repository', exact: true }).click();
+    await second.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ko');
+    const unboundEditor = second.getByRole('region', { name: '프로젝트 변경', exact: true });
+    await expect(unboundEditor.getByText('아직 이 컴퓨터에 복제되지 않음', { exact: true })).toBeVisible();
+    await expect(unboundEditor.getByText('A verified local binding is required.', { exact: true })).toHaveCount(0);
+    await expect(unboundEditor.getByText(/업스트림/)).toHaveCount(0);
+    await unboundEditor.getByRole('button', { name: '닫기', exact: true }).click();
+    await second.getByRole('combobox', { name: '언어', exact: true }).selectOption('en');
+    await git.getByRole('checkbox', { name: 'Select repository Personal/other' }).check();
+    await git.getByLabel('Git operation').selectOption('clone');
     await git.getByRole('button', { name: 'Preview selected Git work' }).click();
     await git.getByRole('button', { name: 'Apply Git plan' }).click();
     await expect(git.getByRole('heading', { name: 'Git result: succeeded' })).toBeVisible();
+    await expect(unbound.getByText('Not yet cloned on this computer', { exact: true })).toHaveCount(0);
     expect(readFileSync(path.join(b.workspaceRoot, 'Personal/other/committed.txt'), 'utf8')).toBe(
       'shared Git content'
     );
+    await openView(second, 'Catalog sync');
     await expect(
       second
         .locator('#catalog-sync')
@@ -150,16 +473,19 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     expect(existsSync(path.join(b.workspaceRoot, 'Personal/project', 'local-only.txt'))).toBe(
       false
     );
+    await openView(second, 'Workspaces');
     await expect(second.locator('.workspace-list li')).toHaveCount(1);
-    await second.getByLabel('Workspace to manage').selectOption(ws.id);
-    await expect(second.locator(`[data-entity="${category.id}"] > .project-entry`)).toBeVisible();
+    await openView(second, 'Projects');
+    await expect(second.getByLabel('Workspace to manage')).toHaveValue(ws.id);
+    await expect(second.locator(`.project-entry[data-entity="${category.id}"]`)).toBeVisible();
     await expect(
-      second.locator(`[data-entity="${category.id}"] > ul [data-entity="${repository.id}"]`)
+      second.locator(`.project-entry[data-entity="${repository.id}"][data-path="Personal/project"]`)
     ).toBeVisible();
     writeFileSync(path.join(b.workspaceRoot, 'Personal/project', 'b-local.txt'), 'B local work');
     // Change A's category from the UI, then carry accepted placement to B.
+    await openView(page, 'Projects');
     await page
-      .locator(`[data-entity="${category.id}"] > .project-entry`)
+      .locator(`.project-entry[data-entity="${category.id}"]`)
       .getByRole('button', { name: 'Edit category', exact: true })
       .click();
     await page.getByLabel('Directory name', { exact: true }).fill('Clients');
@@ -167,15 +493,24 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await page.getByRole('button', { name: 'Apply file change', exact: true }).click();
     await transfer(page, 'upload');
     await transfer(second, 'download');
+    await openView(second, 'Projects');
     await expect(
-      second.locator(`[data-entity="${category.id}"] > .project-entry`).getByText('Needs review')
+      second.locator(`.project-entry[data-entity="${category.id}"]`).getByText('Needs review')
     ).toBeVisible();
     mkdirSync(path.join(b.workspaceRoot, 'Clients'));
     writeFileSync(path.join(b.workspaceRoot, 'Clients/occupied'), 'keep');
+    await openView(second, 'Catalog sync');
+    await placementType.selectOption({ label: 'Repository relocation' });
+    await expect(localPlacement.getByRole('button', { name: 'Preview repository relocation' }).first()).toBeVisible();
+    await second.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ko');
+    await expect(second.getByRole('option', { name: '저장소 리배치', exact: true })).toHaveCount(1);
+    await expect(second.getByRole('button', { name: '저장소 리배치 미리 보기', exact: true }).first()).toBeVisible();
+    await second.getByRole('combobox', { name: '언어', exact: true }).selectOption('en');
+    await localPlacement.getByRole('button', { name: 'Clear filters', exact: true }).click();
     const placement = second
       .locator('#catalog-sync .sync-row')
       .filter({ has: second.getByText('Clients', { exact: true }) });
-    await placement.getByRole('button', { name: 'Preview accepted folder placement' }).click();
+    await placement.getByRole('button', { name: 'Preview folder placement' }).click();
     await expect(
       second
         .locator('#catalog-sync')
@@ -186,7 +521,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     // Remove only this test-created obstacle, then use a fresh guarded plan.
     const { rmSync } = await import('node:fs');
     rmSync(path.join(b.workspaceRoot, 'Clients'), { recursive: true });
-    await placement.getByRole('button', { name: 'Preview accepted folder placement' }).click();
+    await placement.getByRole('button', { name: 'Preview folder placement' }).click();
     await second.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
     await expect
       .poll(() => existsSync(path.join(b.workspaceRoot, 'Clients/project/b-local.txt')))
@@ -194,15 +529,17 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     expect(readFileSync(path.join(b.workspaceRoot, 'Clients/project/b-local.txt'), 'utf8')).toBe(
       'B local work'
     );
+    await openView(second, 'Projects');
     await expect(
       second
-        .locator(`[data-entity="${repository.id}"] > .project-entry`)
-        .getByText('Clients/project', { exact: true })
+        .locator(`.project-entry[data-entity="${repository.id}"]`)
+        .getByRole('checkbox', { name: 'Select repository Clients/project' })
     ).toBeVisible();
     // Conflicting portable edits are reviewed in the browser before B accepts A's name.
     async function renameCategory(target: Page, name: string) {
+      await openView(target, 'Projects');
       await target
-        .locator(`[data-entity="${category.id}"] > .project-entry`)
+        .locator(`.project-entry[data-entity="${category.id}"]`)
         .getByRole('button', { name: 'Edit category', exact: true })
         .click();
       await target.getByLabel('Directory name', { exact: true }).fill(name);
@@ -210,15 +547,16 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
       await target.getByRole('button', { name: 'Apply file change', exact: true }).click();
       await expect(
         target
-          .locator(`[data-entity="${category.id}"] > .project-entry`)
+          .locator(`.project-entry[data-entity="${category.id}"]`)
           .getByText(name, { exact: true })
       ).toBeVisible();
     }
     await renameCategory(page, 'Alpha');
     await renameCategory(second, 'Beta');
     await transfer(page, 'upload');
+    await openView(second, 'Catalog sync');
     const sync = second.locator('#catalog-sync');
-    await sync.getByRole('button', { name: 'Preview catalog download', exact: true }).click();
+    await sync.getByRole('button', { name: 'Preview download', exact: true }).click();
     await expect(sync.getByLabel('Conflict decision')).toBeVisible();
     await expect(
       sync.getByRole('button', { name: 'Apply reviewed sync or placement plan' })
@@ -226,16 +564,18 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await sync.getByLabel('Conflict decision').selectOption('use-remote');
     await sync.getByRole('button', { name: 'Create resolved catalog plan' }).click();
     await sync.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await openView(second, 'Projects');
     await expect(
       second
-        .locator(`[data-entity="${category.id}"] > .project-entry`)
+        .locator(`.project-entry[data-entity="${category.id}"]`)
         .getByText('Alpha', { exact: true })
     ).toBeVisible();
     expect(existsSync(path.join(b.workspaceRoot, 'Beta/project/b-local.txt'))).toBe(true);
+    await openView(second, 'Catalog sync');
     const alpha = sync
       .locator('.sync-row')
       .filter({ has: second.getByText('Alpha', { exact: true }) });
-    await alpha.getByRole('button', { name: 'Preview accepted folder placement' }).click();
+    await alpha.getByRole('button', { name: 'Preview folder placement' }).click();
     await sync.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
     await expect
       .poll(() => existsSync(path.join(b.workspaceRoot, 'Alpha/project/b-local.txt')))
@@ -250,23 +590,20 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
       { env: { ...process.env, WARIGARI_DATA_DIR: b.dataDirectory } }
     );
     await second.getByRole('button', { name: 'Refresh workbench', exact: true }).click();
+    await openView(second, 'Projects');
     await expect(
       second.locator('#projects .project-entry').getByText('From CLI', { exact: true })
     ).toBeVisible();
-    await second.getByLabel('Find in project tree').fill('Alpha/project');
+    await second.getByLabel('Search projects').fill('Alpha/project');
     await expect(second.locator('#projects .project-entry')).toHaveCount(2);
-    await second.getByLabel('Find in project tree').fill('');
-    await second.getByRole('button', { name: 'Collapse Alpha', exact: true }).click();
-    await expect(second.locator(`[data-entity="${repository.id}"]`)).toHaveCount(0);
-    await second.getByRole('button', { name: 'Expand Alpha', exact: true }).click();
+    await second.getByLabel('Search projects').fill('');
     await expect(second.locator(`[data-entity="${repository.id}"]`)).toBeVisible();
-    await second.getByLabel('Show only items needing placement or identity review').check();
+    await second.getByLabel('Needs review only').check();
     await expect(second.locator('#projects .project-entry')).toHaveCount(0);
-    await second.getByLabel('Show only items needing placement or identity review').uncheck();
-    await second.getByRole('link', { name: 'Projects', exact: true }).click();
+    await second.getByLabel('Needs review only').uncheck();
     await expect(second.getByRole('link', { name: 'Projects', exact: true })).toHaveAttribute(
       'aria-current',
-      'location'
+      'page'
     );
     await second.screenshot({ path: 'test-results/phase-8-restored-desktop.png', fullPage: true });
     await second.setViewportSize({ width: 390, height: 844 });
@@ -275,6 +612,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
       true
     );
     await second.screenshot({ path: 'test-results/phase-8-restored-mobile.png', fullPage: true });
+    await openView(second, 'Diagnostics & updates');
     await expect(second.getByRole('heading', { name: 'Version and update status' })).toBeVisible();
     await expect(second.getByText(/Update availability: not checked/)).toBeVisible();
     expect(errors).toEqual([]);

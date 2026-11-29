@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"reflect"
 	"sort"
 	"strings"
 )
@@ -32,7 +33,16 @@ func flatten(c Catalog) map[string]map[string]any {
 			out[v.ID] = map[string]any{"kind": "category", "workspaceId": w.ID, "name": v.Name, "parentId": v.ParentID}
 		}
 		for _, v := range w.Repositories {
-			out[v.ID] = map[string]any{"kind": "repository", "workspaceId": w.ID, "directoryName": v.DirectoryName, "categoryId": v.CategoryID, "github": v.GitHub}
+			entry := map[string]any{"kind": "repository", "workspaceId": w.ID, "directoryName": v.DirectoryName, "categoryId": v.CategoryID, "github": v.GitHub}
+			if len(v.Tags) > 0 {
+				tags := append([]string(nil), v.Tags...)
+				sort.Strings(tags)
+				entry["tags"] = tags
+			}
+			if v.Description != "" {
+				entry["description"] = v.Description
+			}
+			out[v.ID] = entry
 		}
 	}
 	raw, _ := json.Marshal(out)
@@ -119,16 +129,17 @@ func MergeCatalog(base, local, remote Catalog, decisions map[string]string, v *V
 		conflicts = append(conflicts, MergeConflict{conflictID, code, id, field, bv, lv, rv, []string{"keep-local", "use-remote"}})
 		return lv
 	}
+	// flatten normalizes values to JSON types, so compare them structurally.
 	for _, id := range ids {
 		bv, bok := b[id]
 		lv, lok := l[id]
 		rv, rok := r[id]
 		var value any
-		if Hash(lv) == Hash(rv) {
+		if reflect.DeepEqual(lv, rv) {
 			value = lv
-		} else if bok && Hash(lv) == Hash(bv) {
+		} else if bok && reflect.DeepEqual(lv, bv) {
 			value = rv
-		} else if bok && Hash(rv) == Hash(bv) {
+		} else if bok && reflect.DeepEqual(rv, bv) {
 			value = lv
 		} else if !bok && !lok {
 			value = rv
@@ -152,11 +163,11 @@ func MergeCatalog(base, local, remote Catalog, decisions map[string]string, v *V
 			merged := map[string]any{}
 			for _, field := range names {
 				a, lb, rb := bv[field], lv[field], rv[field]
-				if Hash(lb) == Hash(rb) {
+				if reflect.DeepEqual(lb, rb) {
 					merged[field] = lb
-				} else if bok && Hash(lb) == Hash(a) {
+				} else if bok && reflect.DeepEqual(lb, a) {
 					merged[field] = rb
-				} else if bok && Hash(rb) == Hash(a) {
+				} else if bok && reflect.DeepEqual(rb, a) {
 					merged[field] = lb
 				} else {
 					merged[field] = choose(id, field, "CATALOG_CONFLICT", a, lb, rb)

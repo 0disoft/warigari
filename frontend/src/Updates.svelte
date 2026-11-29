@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { i18n } from './i18n';
+  import { feedback, renderFeedback, type Feedback } from './ui-text';
   import { onMount } from 'svelte';
   import { command } from './api';
 
@@ -7,27 +9,33 @@
     latestVersion: string | null;
     state: 'available' | 'current' | 'ahead' | 'unpublished' | 'prerelease-only';
   };
-  let { installed, packaged }: { installed: string; packaged: boolean } = $props();
+  let { installed, packaged, availableVersion = $bindable(null) }: {
+    installed: string;
+    packaged: boolean;
+    availableVersion: string | null;
+  } = $props();
   let observation = $state<Status | null>(null);
-  let error = $state('');
+  let error = $state<Feedback>('');
   let busy = $state(false);
   let controller: AbortController | undefined;
   const states = {
-    current: 'You are on the latest release.',
-    ahead: 'Your installed build is newer than the latest release.',
-    unpublished: 'No release is listed in the package registry.',
-    'prerelease-only': 'The registry currently lists a prerelease. Your stable installation is unchanged.'
-  };
+    current: 'ui:updates.current',
+    ahead: 'ui:updates.ahead',
+    unpublished: 'ui:updates.unpublished',
+    'prerelease-only': 'ui:updates.prerelease'
+  } as const;
 
   async function check() {
     busy = true;
     error = '';
     observation = null;
+    availableVersion = null;
     controller = new AbortController();
     try {
       observation = await command<Status>('update.status', {}, undefined, 'execute', controller.signal);
+      if (observation.state === 'available') availableVersion = observation.latestVersion;
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : 'Update availability could not be checked.';
+      error = feedback('ui:updates.error', cause);
     } finally {
       busy = false;
     }
@@ -39,29 +47,24 @@
   });
 </script>
 
-{#if observation?.state === 'available'}
-  <div class="notice" role="status">
-    <a href="#updates">Warigari {observation.latestVersion} is available</a>
-  </div>
-{/if}
-<section id="updates" class="environment workspace-section" aria-labelledby="updates-title">
+<section id="updates" class="diagnostics-updates" aria-labelledby="updates-title">
   <div class="section-heading">
-    <h2 id="updates-title">Version and update status</h2>
-    <button onclick={check} disabled={busy}>{busy ? 'Checking…' : 'Check for updates'}</button>
+    <h2 id="updates-title">{$i18n.t('ui:updates.heading')}</h2>
+    <button onclick={check} disabled={busy}>{busy ? $i18n.t('ui:updates.checking') : $i18n.t('ui:updates.check')}</button>
   </div>
-  <p>Installed version: <strong>{installed}</strong></p>
+  <p class="runtime-meta">{$i18n.t('ui:updates.installed')} <strong data-testid="app-version">{installed}</strong></p>
   {#if error}
-    <p class="error" role="alert">{error}</p>
-  {:else if observation?.state === 'available'}
-    <p role="status">Version {observation.latestVersion} is available.</p>
+    <p class="error" role="alert">{renderFeedback($i18n, error)}</p>
+  {:else if observation?.state === 'available' && observation.latestVersion}
+    <p class="section-copy" role="status">{$i18n.t('ui:updates.available', { latestVersion: observation.latestVersion })}</p>
     {#if packaged}
-      <p class="section-copy">Stop the UI server in its terminal, then run <code>wrgr upgrade --yes</code> from your installed launcher.</p>
+      <p class="section-copy">{$i18n.t('ui:updates.upgradePrefix')} <code>wrgr upgrade --yes</code> {$i18n.t('ui:updates.upgradeSuffix')}</p>
     {:else}
-      <p class="section-copy">Stop the UI server, verify the matching release archive checksum, and replace the direct executable.</p>
+      <p class="section-copy">{$i18n.t('ui:updates.directUpgrade')}</p>
     {/if}
-  {:else if observation}
-    <p role="status">{states[observation.state]}</p>
+  {:else if observation && observation.state !== 'available'}
+    <p class="section-copy" role="status">{$i18n.t(states[observation.state])}</p>
   {:else if !busy}
-    <p class="section-copy">Update availability: not checked.</p>
+    <p class="section-copy">{$i18n.t('ui:updates.notChecked')}</p>
   {/if}
 </section>

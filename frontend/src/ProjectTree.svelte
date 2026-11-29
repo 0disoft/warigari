@@ -1,37 +1,568 @@
 <script lang="ts">
-  export interface Category { id: string; name: string; parentId: string | null; desiredPath: string; actualPath: string | null; identityVerified: boolean; unapplied: boolean }
-  export interface Repository { id: string; directoryName: string; categoryId: string | null; desiredPath: string; actualPath: string | null; identityVerified: boolean; unapplied: boolean }
-  let { categories, repositories, busy, onedit, onremove, onbind }: { categories: Category[]; repositories: Repository[]; busy: boolean; onedit: (kind: string, item: Category | Repository) => void; onremove: (kind: string, item: Category | Repository) => void; onbind: (item: Repository) => void } = $props();
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import Folder from '@lucide/svelte/icons/folder';
+  import FolderOpen from '@lucide/svelte/icons/folder-open';
+  import GitBranch from '@lucide/svelte/icons/git-branch';
+  import Search from '@lucide/svelte/icons/search';
+  import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
+  import { i18n } from './i18n';
+  import { feedback, label, renderFeedback, type Feedback } from './ui-text';
+  import { openRepositoryFolder, readRepositoryArchives } from './api';
+
+  interface Placement {
+    id: string;
+    desiredPath: string;
+    actualPath: string | null;
+    identityVerified: boolean;
+    unapplied: boolean;
+  }
+  export interface Category extends Placement { name: string; parentId: string | null }
+  export interface Repository extends Placement, RepositoryMetadata {
+    directoryName: string;
+    categoryId: string | null;
+    github: { host: string; owner: string; name: string } | null;
+  }
+  export interface GitStatus {
+    repositoryId: string;
+    branch: string | null;
+    upstream: string | null;
+    incoming: number | null;
+    outgoing: number | null;
+    state: string;
+    fetchedAt: string | null;
+    observedAt?: string;
+    dirty: boolean;
+    error: { code?: string; message: string } | null;
+  }
+  type Row =
+    | { kind: 'category'; item: Category; depth: number; hasChildren: boolean }
+    | { kind: 'repo'; item: Repository; depth: number };
+  type GitFilter = '' | 'outgoing' | 'incoming' | 'dirty';
+
+  let {
+    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, onedit, onselection
+  }: {
+    workspaceId: string;
+    archiveRefresh: number;
+    categories: Category[];
+    repositories: Repository[];
+    statuses: GitStatus[];
+    selected: string[];
+    busy: boolean;
+    onedit: (kind: Row['kind'], item: Category | Repository, trigger: HTMLButtonElement) => void;
+    onselection: (ids: string[]) => void;
+  } = $props();
+
   let query = $state('');
   let attention = $state(false);
-  let collapsed = $state<string[]>([]);
-  const matches = (item: Category | Repository) => item.desiredPath.toLocaleLowerCase().includes(query.toLocaleLowerCase()) && (!attention || item.unapplied);
-  const visible = (category: Category) => matches(category) || [...categories, ...repositories].some(item => item.desiredPath.startsWith(category.desiredPath + '/') && matches(item));
-  function toggle(id: string) { collapsed = collapsed.includes(id) ? collapsed.filter(value => value !== id) : [...collapsed, id]; }
+  let tag = $state('');
+  let gitFilter = $state<GitFilter>('');
+  let hideArchived = $state(false);
+  let archiveState = $state<'loading' | 'ready' | 'partial' | 'failed'>('ready');
+  let archivedIds = $state(new Set<string>());
+  let archiveRetry = $state(0);
+  let openingFolder = $state<string | null>(null);
+  let folderError = $state<{ repositoryId: string; message: Feedback } | null>(null);
+  const archiveTargets = $derived(repositories.flatMap(repo =>
+    repo.github?.host.toLowerCase() === 'github.com' ? [`${repo.id}/${repo.github.owner}/${repo.github.name}`] : []
+  ).sort().join('\n'));
+  const visibleRepositories = $derived(hideArchived
+    ? repositories.filter(repo => !archivedIds.has(repo.id))
+    : repositories);
+  $effect(() => {
+    if (!hideArchived || !archiveTargets) return;
+    void archiveRefresh;
+    void archiveRetry;
+    const controller = new AbortController();
+    archivedIds = new Set();
+    archiveState = 'loading';
+    void readRepositoryArchives(workspaceId, controller.signal).then(
+      result => {
+        if (controller.signal.aborted) return;
+        archivedIds = new Set(result.archivedIds);
+        archiveState = result.partial ? 'partial' : 'ready';
+      },
+      () => {
+        if (!controller.signal.aborted) archiveState = 'failed';
+      }
+    );
+    return () => controller.abort();
+  });
+  let collapsed = $state(new Set<string>());
+  let filteredCollapsed = $state(new Set<string>());
+  const search = $derived(query.trim().toLocaleLowerCase());
+  const filtering = $derived(Boolean(search || tag || attention || gitFilter));
+  const closed = $derived(filtering ? filteredCollapsed : collapsed);
+  const tagCounts = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const repo of visibleRepositories) {
+      for (const value of repo.tags ?? []) counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+    return counts;
+  });
+  const tagOptions = $derived([...tagCounts]
+    .map(([value, count]) => {
+      const name = value.toLocaleLowerCase();
+      return { value, count, match: search && name.includes(search) ? (name === search ? 2 : 1) : 0 };
+    })
+    .filter(option => option.count > 1 || option.match > 0)
+    .sort((a, b) => b.match - a.match || b.count - a.count || a.value.localeCompare(b.value))
+    .slice(0, 12));
+  const extraSelectedTag = $derived(tag && !tagOptions.some(option => option.value === tag)
+    ? tagCounts.get(tag) : undefined);
+  $effect(() => {
+    if (tag && !tagCounts.has(tag)) {
+      tag = '';
+      filteredCollapsed = new Set();
+    }
+  });
+  const statusById = $derived(new Map(statuses.map(status => [status.repositoryId, status])));
+  const matchingRows = $derived.by(() => {
+    const groups = new Map<string | null, { categories: Category[]; repositories: Repository[] }>();
+    function children(id: string | null) {
+      let group = groups.get(id);
+      if (!group) {
+        group = { categories: [], repositories: [] };
+        groups.set(id, group);
+      }
+      return group;
+    }
+    for (const category of categories) children(category.parentId).categories.push(category);
+    for (const repo of visibleRepositories) children(repo.categoryId).repositories.push(repo);
+
+    const matchesAttention = (item: Placement) => !attention || item.unapplied;
+    const matchesPath = (item: Placement) => item.desiredPath.toLocaleLowerCase().includes(search);
+    function matchesGitFilter(repo: Repository) {
+      if (!gitFilter) return true;
+      const status = statusById.get(repo.id);
+      if (!status) return false;
+      if (gitFilter === 'dirty') return status.dirty;
+      const count = status[gitFilter];
+      return count !== null && count > 0;
+    }
+    function collectRepositories(repos: Repository[], depth: number, rows: Row[]) {
+      for (const repo of repos) {
+        const matchesSearch = matchesPath(repo) || repo.tags?.some(value => value.toLocaleLowerCase().includes(search));
+        if ((!tag || repo.tags?.includes(tag)) && matchesAttention(repo) && matchesSearch && matchesGitFilter(repo)) {
+          rows.push({ kind: 'repo', item: repo, depth });
+        }
+      }
+    }
+    function collect(parent: string | null, depth: number, rows: Row[]) {
+      const group = groups.get(parent);
+      if (!group) return;
+      if (parent !== null) collectRepositories(group.repositories, depth, rows);
+      for (const category of group.categories) {
+        const index = rows.length;
+        const row: Row = { kind: 'category', item: category, depth, hasChildren: false };
+        rows.push(row);
+        collect(category.id, depth + 1, rows);
+        row.hasChildren = rows.length > index + 1;
+        if (!row.hasChildren && (gitFilter || tag || !matchesAttention(category) || !matchesPath(category))) rows.pop();
+      }
+      if (parent === null) collectRepositories(group.repositories, depth, rows);
+    }
+    const result: Row[] = [];
+    collect(null, 0, result);
+    return result;
+  });
+  const rows = $derived.by(() => {
+    const visible: Row[] = [];
+    let collapsedDepth = Infinity;
+    for (const row of matchingRows) {
+      if (row.depth > collapsedDepth) continue;
+      visible.push(row);
+      collapsedDepth = row.kind === 'category' && row.hasChildren && closed.has(row.item.id)
+        ? row.depth : Infinity;
+    }
+    return visible;
+  });
+  const folderIds = $derived(matchingRows.flatMap(row =>
+    row.kind === 'category' && row.hasChildren ? [row.item.id] : []));
+  const hasExpandedFolders = $derived(folderIds.some(id => !closed.has(id)));
+  const hasCollapsedFolders = $derived(folderIds.some(id => closed.has(id)));
+  const visibleIds = $derived(rows.flatMap(row => row.kind === 'repo' ? [row.item.id] : []));
+  const hasFolderActions = $derived(repositories.some(canOpenFolder));
+  const selectedIds = $derived(new Set(selected));
+  const allVisibleSelected = $derived(visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id)));
+  const someVisibleSelected = $derived(visibleIds.some(id => selectedIds.has(id)));
+
+  $effect(() => {
+    if (!selected.length) return;
+    const visible = new Set(visibleIds);
+    const retained = selected.filter(id => visible.has(id));
+    if (retained.length !== selected.length) onselection(retained);
+  });
+
+  function toggleFolder(id: string) {
+    const next = new Set(closed);
+    if (!next.delete(id)) next.add(id);
+    setClosedFolders(next);
+  }
+
+  function setClosedFolders(next: Set<string>) {
+    if (filtering) filteredCollapsed = next;
+    else collapsed = next;
+  }
+
+  function resetFiltersView() {
+    filteredCollapsed = new Set();
+    onselection([]);
+  }
+
+  function choose(id: string, checked: boolean) {
+    onselection(checked ? [...selected, id] : selected.filter(value => value !== id));
+  }
+
+  function canOpenFolder(repo: Repository) {
+    return repo.actualPath !== null && repo.identityVerified;
+  }
+
+  async function openFolder(repo: Repository) {
+    if (busy || openingFolder || !canOpenFolder(repo)) return;
+    openingFolder = repo.id;
+    folderError = null;
+    try {
+      await openRepositoryFolder(workspaceId, repo.id);
+    } catch (cause) {
+      folderError = { repositoryId: repo.id, message: feedback('ui:projectTree.openFolderError', cause) };
+    } finally {
+      openingFolder = null;
+    }
+  }
 </script>
-<div class="tree-tools">
-  <label for="project-search">Find in project tree</label><input id="project-search" type="search" bind:value={query} placeholder="Filter by project or category path" />
-  <label class="risk-option"><input type="checkbox" bind:checked={attention} />Show only items needing placement or identity review</label>
-  <p class="directory-note">{categories.length} categories · {repositories.length} repositories. Desired and actual paths come from the local service.</p>
-</div>
-{#snippet branch(parentId: string | null)}
-  <ul class="project-tree" aria-label={parentId ? 'Category contents' : 'Project hierarchy'}>
-    {#each categories.filter(item => item.parentId === parentId && visible(item)) as item (item.id)}
-      <li data-entity={item.id}>
-        <div class="scan-candidate project-entry">
-          <button class="tree-toggle" onclick={() => toggle(item.id)} aria-label={`${collapsed.includes(item.id) ? 'Expand' : 'Collapse'} ${item.name}`} aria-expanded={!collapsed.includes(item.id)}>{collapsed.includes(item.id) ? '▸' : '▾'}</button>
-          <strong class="root-path">{item.desiredPath}</strong>{#if item.unapplied}<span class="attention-badge">Needs review</span>{/if}
-          <small class="placement-note">Category · Actual: {item.actualPath ?? 'Not bound'}{item.unapplied ? ' · Placement or identity needs attention' : ''}</small>
-          <div class="workspace-actions"><button onclick={() => onedit('category', item)} disabled={busy}>Edit category</button><button onclick={() => onremove('category', item)} disabled={busy}>Remove category</button></div>
-        </div>
-        {#if !collapsed.includes(item.id) || query || attention}{@render branch(item.id)}{/if}
-      </li>
-    {/each}
-    {#each repositories.filter(item => item.categoryId === parentId && matches(item)) as item (item.id)}
-      <li data-entity={item.id}><div class="scan-candidate project-entry"><strong class="root-path">{item.desiredPath}</strong>{#if item.unapplied}<span class="attention-badge">Needs review</span>{/if}<small class="placement-note">Repository · Actual: {item.actualPath ?? 'Not bound'}{item.unapplied ? ' · Placement or identity needs attention' : ''}</small><div class="workspace-actions"><button onclick={() => onedit('repo', item)} disabled={busy}>Edit repository</button><button onclick={() => onbind(item)} disabled={busy}>Verify binding</button><button onclick={() => onremove('repo', item)} disabled={busy}>Remove repository</button></div></div></li>
-    {/each}
-  </ul>
+
+{#snippet projectLabel(row: Row)}
+  <span class="project-icon" class:row-leading={row.kind === 'repo'}>
+    {#if row.kind === 'category'}<Folder size={20} strokeWidth={1.7} aria-hidden="true" />
+    {:else}<GitBranch size={18} strokeWidth={1.7} aria-hidden="true" />{/if}
+  </span>
+  <span class="project-info">
+    <strong class="project-title">{row.kind === 'category' ? row.item.name : row.item.directoryName}</strong>
+    {#if row.item.actualPath && row.item.actualPath !== row.item.desiredPath}
+      <span class="actual-path">{$i18n.t('ui:git.actual', { value: row.item.actualPath })}</span>
+    {/if}
+    {#if row.kind === 'repo'}
+      <ProjectMetadata tags={row.item.tags} description={row.item.description} />
+    {/if}
+  </span>
 {/snippet}
-{@render branch(null)}
-{#if ![...categories, ...repositories].some(matches)}<p class="directory-note">{categories.length || repositories.length ? 'No items match this filter.' : 'No projects registered yet. Scan existing folders above or add a category below.'}</p>{/if}
-<p class="directory-note"><a href="#catalog-sync">Review pending placements and missing clones</a>. Receiving a catalog does not move folders.</p>
+
+<div class="project-filters">
+  <label class="project-search">
+    <Search size={18} strokeWidth={1.8} aria-hidden="true" />
+    <input type="search" aria-label={$i18n.t('ui:projectTree.find')} bind:value={query}
+      placeholder={$i18n.t('ui:projectTree.searchPlaceholder')} oninput={resetFiltersView} disabled={busy} />
+  </label>
+  {#if tagCounts.size}
+    <select class="tag-filter" aria-label={$i18n.t('ui:projectTree.filterByTag')} bind:value={tag}
+      onchange={resetFiltersView} disabled={busy || (!tagOptions.length && extraSelectedTag === undefined)}>
+      <option value="">{$i18n.t('ui:projectTree.allTags')}</option>
+      {#if extraSelectedTag !== undefined}
+        <option value={tag}>{$i18n.t('ui:projectTree.tagCount', { value: tag, count: extraSelectedTag })}</option>
+      {/if}
+      {#each tagOptions as option (option.value)}
+        <option value={option.value}>{$i18n.t('ui:projectTree.tagCount', { value: option.value, count: option.count })}</option>
+      {/each}
+    </select>
+  {/if}
+  {#if repositories.length}
+    <select class="git-status-filter" aria-label={$i18n.t('ui:projectTree.filterByGitStatus')} bind:value={gitFilter}
+      onchange={resetFiltersView} disabled={busy}>
+      <option value="">{$i18n.t('ui:projectTree.allGitStatuses')}</option>
+      <option value="outgoing">{$i18n.t('ui:projectTree.outgoingOnly')}</option>
+      <option value="incoming">{$i18n.t('ui:projectTree.incomingOnly')}</option>
+      <option value="dirty">{$i18n.t('ui:projectTree.uncommittedOnly')}</option>
+    </select>
+  {/if}
+  <label class="project-checkbox">
+    <input type="checkbox" bind:checked={attention} onchange={resetFiltersView} disabled={busy} />
+    <span>{$i18n.t('ui:projectTree.attentionOnly')}</span>
+  </label>
+  {#if archiveTargets}
+    <label class="project-checkbox">
+      <input type="checkbox" bind:checked={hideArchived} onchange={resetFiltersView} disabled={busy} />
+      <span>{$i18n.t('ui:projectTree.hideArchived')}</span>
+    </label>
+  {/if}
+  {#if folderIds.length}
+    <div class="tree-actions">
+      <button class="tree-toggle" type="button" onclick={() => setClosedFolders(new Set())}
+        disabled={busy || !hasCollapsedFolders}>
+        {$i18n.t('ui:projectTree.expandAll')}
+      </button>
+      <button class="tree-toggle" type="button" onclick={() => setClosedFolders(new Set(folderIds))}
+        disabled={busy || !hasExpandedFolders}>
+        {$i18n.t('ui:projectTree.collapseAll')}
+      </button>
+    </div>
+  {/if}
+</div>
+{#if hideArchived && archiveTargets}
+  <div class="archive-feedback">
+    <p role="status">{archiveState === 'ready'
+      ? $i18n.t('ui:projectTree.archiveHidden', { count: archivedIds.size })
+      : $i18n.t(archiveState === 'loading' ? 'ui:projectTree.archiveLoading'
+        : archiveState === 'partial' ? 'ui:projectTree.archivePartial' : 'ui:projectTree.archiveFailed')}</p>
+    {#if archiveState === 'partial' || archiveState === 'failed'}
+      <button type="button" onclick={() => archiveRetry++} disabled={busy}>{$i18n.t('ui:projectTree.archiveRetry')}</button>
+    {/if}
+  </div>
+{/if}
+
+<!-- svelte-ignore a11y_no_redundant_roles (Preserve table semantics when the rows stack on narrow screens.) -->
+<table role="table" aria-label={$i18n.t('ui:projectTree.hierarchy')}>
+  <colgroup>
+    <col class="select-column" />
+    <col />
+    <col class="branch-column" />
+    <col class="count-column" />
+    <col class="count-column" />
+    <col class="status-column" />
+    <col class="action-column" class:has-folder-actions={hasFolderActions} />
+  </colgroup>
+  <!-- svelte-ignore a11y_no_redundant_roles -->
+  <thead role="rowgroup">
+    <!-- svelte-ignore a11y_no_redundant_roles -->
+    <tr role="row">
+      <th scope="col" role="columnheader" class="row-select">
+        <span class="row-leading">
+          <input type="checkbox" aria-label={$i18n.t('ui:projects.selectVisible')} checked={allVisibleSelected}
+            indeterminate={someVisibleSelected && !allVisibleSelected}
+            onchange={event => onselection(event.currentTarget.checked ? visibleIds : [])}
+            disabled={busy || !visibleIds.length} />
+        </span>
+      </th>
+      <th scope="col" role="columnheader"><span class="project-title">{$i18n.t('ui:app.projects')}</span></th>
+      <th scope="col" role="columnheader">{$i18n.t('ui:projects.branch')}</th>
+      <th scope="col" role="columnheader">{$i18n.t('ui:projects.incoming')}</th>
+      <th scope="col" role="columnheader">{$i18n.t('ui:projects.outgoing')}</th>
+      <th scope="col" role="columnheader">{$i18n.t('ui:projects.status')}</th>
+      <th scope="col" role="columnheader" aria-label={$i18n.t('ui:projects.rowActions')}></th>
+    </tr>
+  </thead>
+  <!-- svelte-ignore a11y_no_redundant_roles -->
+  <tbody role="rowgroup">
+    {#each rows as row (row.item.id)}
+      {@const item = row.item}
+      {@const branch = row.kind === 'repo' ? statusById.get(item.id) : undefined}
+      {@const checked = selectedIds.has(item.id)}
+      {@const diverged = (branch?.incoming ?? 0) > 0 && (branch?.outgoing ?? 0) > 0}
+      {@const statusText = branch?.error?.code === 'GIT_DETACHED_HEAD'
+        ? $i18n.t('ui:projects.detached')
+        : branch?.error?.code === 'GIT_UPSTREAM_MISSING'
+          ? $i18n.t('ui:git.noUpstream')
+          : branch && branch.state !== 'fresh'
+            ? label($i18n.t, branch.state)
+            : ''}
+      <!-- svelte-ignore a11y_no_redundant_roles -->
+      <tr role="row" class="project-entry" class:category-row={row.kind === 'category'}
+        class:git-repository={row.kind === 'repo'} class:checked
+        data-entity={item.id} data-path={item.desiredPath}>
+        <td role="cell" class="row-select">
+          {#if row.kind === 'repo'}
+            <span class="row-leading">
+              <input type="checkbox" aria-label={$i18n.t('ui:projects.selectRepository', { path: item.desiredPath })} {checked}
+                disabled={busy} onchange={event => choose(item.id, event.currentTarget.checked)} />
+            </span>
+          {/if}
+        </td>
+        <th scope="row" role="rowheader" class="row-name">
+          {#if row.kind === 'category' && row.hasChildren}
+            {@const expanded = !closed.has(item.id)}
+            <button type="button" class="project-name folder-toggle" style:--depth={Math.min(row.depth, 5)}
+              aria-expanded={expanded} aria-label={$i18n.t(expanded ? 'ui:projectTree.collapse' : 'ui:projectTree.expand', { name: row.item.name })}
+              onclick={() => toggleFolder(item.id)} disabled={busy}>
+              <span class="project-disclosure">
+                {#if expanded}<ChevronDown size={16} aria-hidden="true" />
+                {:else}<ChevronRight size={16} aria-hidden="true" />{/if}
+              </span>
+              {@render projectLabel(row)}
+            </button>
+          {:else}
+            <span class="project-name" style:--depth={Math.min(row.depth, 5)}>
+              {@render projectLabel(row)}
+            </span>
+          {/if}
+        </th>
+        {#if row.kind === 'category'}
+          <td role="cell" class="row-status category-status" colspan="4">
+            {#if item.unapplied}<span class="needs-review">{$i18n.t('ui:projectTree.needsReview')}</span>{/if}
+          </td>
+        {:else}
+          <td role="cell" class="row-branch"><span class="mobile-label">{$i18n.t('ui:projects.branch')}</span>{branch?.branch ?? '—'}</td>
+          <td role="cell" class="row-incoming"><span class="mobile-label">{$i18n.t('ui:projects.incoming')}</span>{branch?.incoming ?? '—'}</td>
+          <td role="cell" class="row-outgoing"><span class="mobile-label">{$i18n.t('ui:projects.outgoing')}</span>{branch?.outgoing ?? '—'}</td>
+          <td role="cell" class="row-status">
+            {#if row.item.actualPath === null}
+              <span>{$i18n.t(row.item.github ? 'ui:projectTree.notCloned' : 'ui:projectTree.notBound')}</span>
+            {:else}
+              {#if item.unapplied}<span class="needs-review">{$i18n.t('ui:projectTree.needsReview')}</span>{/if}
+              {#if statusText && (!item.unapplied || branch?.state !== 'unavailable')}<span>{statusText}</span>{/if}
+              {#if branch?.dirty}<span>{$i18n.t('ui:git.localChanges')}</span>{/if}
+              {#if diverged}
+                <span>{$i18n.t('ui:projects.diverged')}</span>
+              {/if}
+              {#if !item.unapplied && !statusText && !branch?.dirty && !diverged}
+                <span>{branch ? $i18n.t('ui:projects.clean') : '—'}</span>
+              {/if}
+            {/if}
+            {#if folderError?.repositoryId === item.id}
+              <p class="error folder-error" role="alert">{renderFeedback($i18n, folderError.message)}</p>
+            {/if}
+          </td>
+        {/if}
+        <td role="cell" class="row-action">
+          <div class="row-buttons">
+            {#if row.kind === 'repo' && canOpenFolder(row.item)}
+              <button type="button" class="open-folder" title={$i18n.t('ui:projectTree.openFolder')}
+                aria-label={$i18n.t('ui:projectTree.openRepositoryFolder', { name: row.item.directoryName })}
+                disabled={busy || openingFolder !== null} onclick={() => openFolder(row.item)}>
+                <FolderOpen size={16} aria-hidden="true" />
+                <span>{$i18n.t('ui:projectTree.openFolder')}</span>
+              </button>
+            {/if}
+            <button type="button" aria-label={$i18n.t(row.kind === 'category' ? 'ui:projectTree.editCategory' : 'ui:projectTree.editRepo')}
+              disabled={busy} onclick={event => onedit(row.kind, item, event.currentTarget)}>
+              {$i18n.t('ui:projects.edit')}
+            </button>
+          </div>
+        </td>
+      </tr>
+    {/each}
+  </tbody>
+</table>
+{#if !rows.length}
+  <p class="empty-projects">{categories.length || repositories.length
+    ? $i18n.t('ui:projectTree.noMatches')
+    : $i18n.t('ui:projectTree.noProjects')}</p>
+{/if}
+{#if categories.some(item => item.unapplied) || repositories.some(item => item.unapplied)}
+  <p class="directory-note"><a href="#/catalog-sync">{$i18n.t('ui:projectTree.reviewPlacement')}</a></p>
+{/if}
+
+<style>
+  .project-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.875rem;
+    padding-block: 1rem 1.25rem;
+    border-block-start: 1px solid var(--line);
+  }
+  .project-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: min(100%, 21.5rem);
+    color: var(--text-muted);
+  }
+  .project-search :global(svg) { position: absolute; inset-inline-start: 0.75rem; pointer-events: none; }
+  .project-search input[type='search'] { padding-inline-start: 2.75rem; }
+  .project-filters .tag-filter { width: min(100%, 14rem); }
+  .project-filters .git-status-filter { width: min(100%, 15rem); }
+  .project-checkbox { display: flex; align-items: center; gap: 0.5rem; }
+  .archive-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-block-end: 0.75rem; color: var(--text-muted); }
+  .archive-feedback p { margin: 0; }
+  .tree-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-inline-start: auto; }
+  .project-checkbox input[type='checkbox'], .row-leading input[type='checkbox'] {
+    width: 1.125rem;
+    height: 1.125rem;
+    flex: none;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { padding: 0.5rem 0.5rem; text-align: start; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+  thead th { padding-block: 0.625rem; font-weight: 650; }
+  tbody .row-select, .git-repository .row-name { vertical-align: top; }
+  .row-leading { display: flex; flex: none; align-items: center; min-block-size: 1lh; }
+  .project-title { display: block; }
+  .select-column { width: 2.875rem; }
+  .branch-column { width: 13%; }
+  .count-column { width: 10%; }
+  .status-column { width: 17%; }
+  .action-column { width: 5rem; }
+  .action-column.has-folder-actions { width: 11rem; }
+  .project-name {
+    display: grid;
+    grid-template-columns: 1rem 1.25rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    padding-inline-start: calc(var(--depth) * 1.5rem);
+  }
+  .project-disclosure, .project-icon, .project-info { grid-row: 1; }
+  .project-disclosure { grid-column: 1; display: flex; color: var(--text-muted); }
+  .project-icon { grid-column: 2; display: flex; justify-content: center; }
+  .project-info { grid-column: 3; }
+  .project-name :global(svg) { flex-shrink: 0; }
+  .project-name strong { font-weight: 650; }
+  .git-repository .project-name { align-items: flex-start; }
+  .folder-toggle {
+    width: 100%;
+    min-height: 2.75rem;
+    padding-block: 0;
+    padding-inline-end: 0.25rem;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .folder-toggle:not(:disabled):hover { background: transparent; }
+  .category-row th { padding-block: 0.75rem; }
+  .category-row th:has(.folder-toggle) { padding-block: 0.25rem; }
+  .category-row strong { font-size: 1.125rem; }
+  .row-branch, .row-status, .actual-path { color: var(--text-muted); }
+  .row-status span { display: block; }
+  .row-incoming, .row-outgoing { font-variant-numeric: tabular-nums; }
+  .actual-path { display: block; margin-block-start: 0.1875rem; font-size: var(--text-secondary); font-weight: 400; }
+  .row-action { text-align: end; }
+  .row-buttons { display: flex; justify-content: flex-end; gap: 0.375rem; }
+  .row-action button { min-height: 2rem; padding: 0.25rem 0.625rem; }
+  .open-folder { gap: 0.375rem; white-space: nowrap; }
+  .open-folder :global(svg) { flex: none; }
+  .folder-error { margin: 0.375rem 0 0; font-size: var(--text-small); }
+  .checked { background: color-mix(in srgb, var(--accent-soft), var(--bg) 35%); }
+  .project-entry:hover:not(.checked) { background: var(--subtle); }
+  .needs-review { color: var(--warning); }
+  .empty-projects { padding-block: 0.75rem; color: var(--text-muted); }
+  .mobile-label { display: none; }
+
+  @media (max-width: 68rem) {
+    thead { position: relative; }
+    .select-column { width: 2.25rem; }
+    .action-column.has-folder-actions { width: 6.75rem; }
+    .open-folder span { display: none; }
+    .project-name { padding-inline-start: calc(var(--depth) * 0.65rem); }
+  }
+  @media (max-width: 48rem) {
+    .tree-actions { margin-inline-start: 0; }
+    colgroup { display: none; }
+    table, tbody { display: block; }
+    thead, .project-entry {
+      display: grid;
+      grid-template-columns: 1.5rem repeat(2, minmax(0, 1fr)) auto;
+      gap: 0.375rem 0.625rem;
+      align-items: start;
+      padding: 0.625rem 0.375rem;
+      border-block-start: 1px solid var(--line);
+    }
+    thead tr { display: contents; }
+    thead th:nth-child(n + 3) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    th, td, thead th, .category-row th { border: 0; padding: 0; }
+    .row-select { grid-column: 1; grid-row: 1; }
+    .row-name { grid-column: 2 / 4; grid-row: 1; }
+    .row-action { grid-column: 4; grid-row: 1; }
+    .row-branch { grid-column: 2; grid-row: 2; }
+    .row-incoming { grid-column: 3; grid-row: 2; }
+    .row-outgoing { grid-column: 4; grid-row: 2; min-width: 4.625rem; }
+    .row-status { grid-column: 2 / -1; }
+    .row-status span { display: inline-block; margin-inline-end: 0.625rem; }
+    .category-status:empty { display: none; }
+    .mobile-label { display: block; font-size: var(--text-small); color: var(--text-muted); }
+    .project-name { padding-inline-start: calc(var(--depth) * 0.375rem); }
+  }
+</style>

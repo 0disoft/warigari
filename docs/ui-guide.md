@@ -5,71 +5,171 @@ loopback and opens a private one-time launch link. With `--no-open`, open the
 private launch file printed in the terminal. Do not share that file. Closing a
 tab does not stop the server; stop it in the terminal when finished.
 
+An open tab reconnects to the same page when the server restarts on the same
+port and its session is still valid. Use `wrgr ui --no-open` to restart without
+opening another browser tab. If the server is back up and the tab shows a
+connection error, select **Reconnect**. Using the app extends the local session.
+After two hours without interaction or after logging out, use a fresh private
+launch link to sign in again.
+
+Use the language selector in the top bar to switch between **English** and
+**한국어**. Warigari starts in Korean when the browser's preferred language is
+Korean, and in English otherwise. The browser remembers an explicit selection
+across local launches. Changing the language keeps open forms and previews.
+Project names, file paths, Git references, and technical diagnostics retain their
+original values.
+
+Use **Appearance** in the top bar to choose **System**, **Light**, or **Dark**.
+System follows your device's appearance and updates when it changes. Your
+browser remembers the choice across local launches.
+
 ## Choose how to start
 
-On your first computer, choose an existing folder in **Workspaces**, preview the
-workspace, and apply its settings. The first saved workspace becomes the default.
-Workspace roots must exist and cannot overlap. Saving settings does not scan,
-move, or clone anything.
+The sidebar opens a separate view for each menu item. In a narrow window, use
+the menu beside the logo. Use the browser's Back and Forward buttons to revisit
+views. Switching views keeps open forms and previews for the current session.
+
+**Overview** shows the default workspace on this computer. **Open projects** opens
+that workspace directly. **Items to review** appears when a workspace needs a
+local root or files need placement review. Follow a row's link to the relevant
+item in **Catalog sync**. These links open the review controls. The overview also
+shows the connected catalog repository or a link to set one up.
+
+On first use, choose **Set up a workspace** for a local folder or **Restore from
+another computer** for an existing catalog. In **Workspaces**, select an
+existing folder, preview the workspace, and apply its settings. The first saved
+workspace becomes the default. Workspace roots must exist and cannot overlap.
+
+The default workspace appears above the other workspaces. Select a configured
+workspace's name to open its projects. Choose **Use as
+default** on a configured workspace to review changing the default on this
+computer. **Change root** opens an editor below the selected row and shows
+both paths in the preview. Existing folders stay in place. Use **Add workspace**
+to create an additional workspace.
 
 On another computer, use **Restore from another computer** instead of creating
 an unrelated workspace with the same name. Connect/download the shared catalog,
-then assign its shared workspace IDs to existing folders on that computer. Roots
-are local choices; another computer's absolute paths are never downloaded.
+then use **Assign local root** to attach each downloaded workspace to an existing
+folder in **Catalog sync**. Roots are local choices; another computer's absolute paths are never downloaded.
 
 ## Discover and organize
 
-Choose **Workspace to manage**. Scan its folders, review exclusions/diagnostics,
-select discoveries, and preview registration. The scanner stops at Git roots;
-it never imports every source subfolder as a category. Registering selected
-items preserves files in place and includes required parent categories.
+**Projects** opens the active workspace by default. Use the workspace selector
+to switch roots. The table keeps categories and repositories in one hierarchy
+and shows each repository's branch, incoming and outgoing counts, and status.
+Choose a folder name or its arrow to hide or show its contents. Use **Collapse
+all folders** or **Expand all folders** to change the whole tree. Folding a folder
+clears the selection of repositories it hides. Search and filters reveal matching
+items inside folded folders, and clearing the filters restores the browsing view.
+Search by name, path, or tag, or use **Needs review only** to find placements or
+bindings to check. The selection checkbox only selects visible repositories.
+Changing the search or filter clears the selection and its Git preview.
+Use **All Git statuses** to show only repositories with incoming commits,
+outgoing commits, or uncommitted changes. The commit filters use the known counts
+for the current branch and its configured upstream. The uncommitted changes
+filter includes staged, unstaged, and untracked changes. Use **Refresh Git
+status** above the filters to inspect local changes and tracking references.
 
-The project tree shows the desired hierarchy and each actual local path. Search
-by path, collapse categories, or filter to items needing placement/identity review.
-Edit a directory name or parent, then preview and apply. Renaming/moving a bound
-category moves its contents, including repositories and uncommitted local files.
-Occupied destinations remain untouched; choose an allowed resolution or another
-placement. A stale plan must be reviewed again.
+Select **Hide archived repositories** to hide projects whose GitHub repositories
+are confirmed archived. The filter uses the selected GitHub account. Local-only
+projects and repositories whose status could not be checked stay visible.
+**Refresh project paths** also rechecks archive status while the filter is on.
+
+Use **Open folder** on a repository row to open its verified local directory
+in your system file manager. On narrow screens, look for the open-folder icon.
+
+Choose **Edit** on a repository to set optional comma-separated tags and a
+one-line description. Both appear under the project name and in catalog transfer
+previews. The tag filter lists up to 12 tags shared across repositories and
+shows how many repositories use each. Type part of a tag in the search box to
+find it even if only one repository uses it. Select a tag to filter by its exact
+value. The matching projects' parent folders stay visible. Upload or download
+the catalog to share project details between devices.
+
+Use **Scan folders** to open the exclusion form, then choose **Start scan**.
+The scanner stops at Git roots. Review the diagnostics and select discoveries
+before previewing registration. Registering selected items preserves files in
+place and includes required parent categories.
+
+Choose **Add category** to create a folder or use **Change to prepare** to
+register an existing repository or remove the workspace from the catalog.
+Choose **Edit** on a row to see its catalog and actual paths and prepare an
+edit, binding verification, or removal. Renaming or moving a bound category
+moves its contents, including repositories and uncommitted local files. Preview
+before applying. An occupied destination must be resolved explicitly, and a stale
+plan must be reviewed again.
 
 Removal offers keeping local files or moving selected folders to recoverable
 quarantine. Quarantining repository subtrees needs explicit acknowledgment of
-unknown Git risk. The workspace root is always preserved. **Recovery & history**
-shows actual completed steps, interrupted work, and explicit folder restoration.
-Stopping an operation preserves completed work; it does not roll back moves.
+unknown Git risk. The workspace root is always preserved. In **Recovery & history**,
+**Needs attention** shows interrupted work, recoverable folders, and Git work
+that may need a retry. Review a restore or retry beside the affected item before
+applying it. **Finished operations** shows completed work and stopped folder
+operations, newest first, with up to 20 entries per page. Use **Previous** and
+**Next** beside the heading to browse older entries. Stopping an operation
+preserves completed moves.
 
 ## Connect and synchronize
 
-In **GitHub account**, follow the terminal login instructions if needed, inspect
-accounts, and explicitly select the intended login. GitHub CLI owns authentication;
-Git uses your existing credential helper or SSH agent. Warigari stores no tokens.
+**GitHub account** checks GitHub CLI accounts when you open the page. If you need
+to sign in, run the displayed command in a terminal, then choose **Inspect GitHub
+accounts**. Choose **Use this account** on the intended row. This also changes the
+active GitHub CLI account. Git uses your existing credential helper or SSH agent.
 
-In **Catalog sync**, connect an existing private GitHub repository or explicitly
-preview/create a private one. Choose its actual branch; the default is `main`.
-Creation connects but does not automatically upload. Upload/download are manual,
-reviewed actions. Only the portable catalog is transferred, without roots,
-credentials, caches, ordinary folder contents, or uncommitted changes.
+The private repository controls are on the same page. Leave the owner blank to
+list repositories for the selected account. To create a private repository, enter
+its owner and name, preview the request, and confirm it. Review a new preview if
+you switch accounts.
+
+Open **Catalog sync** to review transfers in **GitHub catalog repository** and device
+changes in **Local folder placement**. The connection form is visible on first
+use. Use **Change connection** to edit a connected repository.
+
+Connect an existing private GitHub repository or preview the creation of a
+new one. Choose the repository's branch. The default is `main`. Start an upload
+or download from its own row and review the preview there before applying.
+The repository summary shows the last commit accepted by this computer.
+The portable catalog excludes local roots, credentials, caches, folder
+contents, and uncommitted changes.
+
+On each computer that has connected the same private repository and branch,
+Warigari checks for updates at startup and every five minutes while the local
+UI process runs. It accepts conflict-free catalog changes and refreshes the
+project list. Use **Download preview** to review a reported conflict. Start
+the UI with `wrgr ui --no-auto-sync` for a manual-only session.
 
 Conflicting portable values require an explicit local/remote choice. Structural
 conflicts can require choosing a complete local or remote catalog. Accepting a
 catalog does not mean its physical layout has been applied.
 
 On a receiving computer, assign local roots, place parent categories first, and
-preview missing clones individually or select a batch in **Git work**. Existing
+preview missing clones individually or select a batch in **Projects**. In
+**Local folder placement**, search by a repository name or path and use
+**All work types** to narrow the pending list before opening a preview. Browse
+matching tasks 20 at a time with **Previous** and **Next**. Existing
 bound repositories use separately reviewed placement plans. Unselected missing
 repositories remain uncloned. Local-only repositories need an explicitly verified
 existing copy. Matching names or GitHub URLs never authorize adoption/overwrite.
 
 Remote removals retain local folders as orphans. Decide on this computer whether
 to retain the association, unlink while keeping files, or explicitly quarantine.
-Use history to inspect uncertain transfers. Resume verifies a known catalog
-commit rather than repeating push; stopping does not undo remote effects.
+Use **Transfer history** to inspect the accepted commit or verify a recorded
+transfer. Stopping a transfer preserves work that has already completed.
+
+Notifications in the lower-right corner show progress and outcomes for catalog
+transfers, local placement, Git work, folder scanning, project registration,
+and folder restoration. Automatic sync shows a notification when it applies
+catalog changes. Successful notifications close after six seconds. Dismiss
+other results after reviewing them.
 
 ## Git work and fresh views
 
-Select repository checkboxes and preview clone/fetch/pull/push. Fetch checks the
-remote; refreshing status reads local tracking references. Incoming/outgoing
-counts are labeled stale/fresh/unknown; unknown is never shown as zero. Pull
-requires a clean worktree and only fast-forwards. Push is ordinary upstream push.
+Select repository checkboxes in the project table, choose a Git operation, and
+use **Preview selected Git work** before applying. Use **Clone from GitHub** for a
+new repository and select its destination category. Review an item's upstream
+and last inspection or fetch time in its **Edit** panel. Fetch checks the remote.
+**Refresh Git status** reads local tracking references. A dash indicates an
+unknown commit count.
 
 Independent batch items can succeed while others fail. Review each item and use
 history to select only unsuccessful items for a fresh retry plan. Retry selections
@@ -83,8 +183,10 @@ workspace management still requires an explicit selection.
 
 ## Diagnostics and updates
 
-**Diagnostics & updates** shows local dependencies, resolved paths, and the
-installed version. Package-installed sessions check once on entry. Select
+**Diagnostics & updates** shows local tools and the configuration, data, and
+cache paths directly on the page. On narrow windows, the paths appear below
+the tool list. The installed version and available updates appear below both
+sections. Package-installed sessions check once on entry. Select
 **Check for updates** to refresh availability. If an update is available, stop
 the UI in its terminal and run the upgrade from the installed launcher. Follow
 the [installation guide](install.md) for direct executables.

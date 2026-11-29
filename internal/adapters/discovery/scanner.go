@@ -211,6 +211,12 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 	if observation.Kind == "repository" {
 		return report, domain.Fail("SCAN_ROOT_IS_REPOSITORY", "The workspace root is itself a Git repository. Choose its parent or a different workspace root.")
 	}
+	bindingsByPath := make(map[string][]*domain.Binding, len(local.Bindings))
+	for i := range local.Bindings {
+		b := &local.Bindings[i]
+		bindingsByPath[b.ActualPath] = append(bindingsByPath[b.ActualPath], b)
+	}
+	compatibility := NewBindingCompatibility(workspace, local.TargetRevision)
 	type item struct {
 		p     string
 		depth int
@@ -302,19 +308,17 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 			observed.Path = relative
 			observed.Parent = path.Dir(relative)
 			observed.EntityID = domain.ID(map[string]string{"category": "cat", "repository": "repo"}[observed.Kind])
-			for _, binding := range local.Bindings {
-				if binding.ActualPath == relative {
-					if observed.ExistingID != nil || binding.Orphaned || binding.Kind != observed.Kind {
-						observed.Registerable = false
-						observed.Diagnostics = append(observed.Diagnostics, Diagnostic{relative, "BINDING_AMBIGUOUS", "The existing binding needs explicit reconciliation."})
-					}
-					id := binding.EntityID
-					observed.ExistingID = &id
-					observed.EntityID = id
-					if err := BoundCompatible(workspace, local, observed, binding); err != nil {
-						observed.Registerable = false
-						observed.Diagnostics = append(observed.Diagnostics, Diagnostic{relative, "BINDING_AMBIGUOUS", "The bound identity or desired placement needs explicit reconciliation."})
-					}
+			for _, binding := range bindingsByPath[relative] {
+				if observed.ExistingID != nil || binding.Orphaned || binding.Kind != observed.Kind {
+					observed.Registerable = false
+					observed.Diagnostics = append(observed.Diagnostics, Diagnostic{relative, "BINDING_AMBIGUOUS", "The existing binding needs explicit reconciliation."})
+				}
+				id := binding.EntityID
+				observed.ExistingID = &id
+				observed.EntityID = id
+				if err := compatibility.Check(observed, *binding); err != nil {
+					observed.Registerable = false
+					observed.Diagnostics = append(observed.Diagnostics, Diagnostic{relative, "BINDING_AMBIGUOUS", "The bound identity or desired placement needs explicit reconciliation."})
 				}
 			}
 			if err := domain.PortableName(entry.Name()); err != nil {
@@ -360,15 +364,32 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 	return report, nil
 }
 
-func BoundCompatible(workspace domain.Workspace, local domain.LocalWorkspace, c Candidate, b domain.Binding) error {
-	if (b.DirectoryIdentity != nil && *b.DirectoryIdentity != c.DirectoryIdentity) || b.Orphaned || b.Kind != c.Kind || domain.WorkspacePaths(workspace)[b.EntityID] != c.Path || b.AppliedRevision == nil || local.TargetRevision == nil || *b.AppliedRevision != *local.TargetRevision {
+// BindingCompatibility indexes the placement and identity evidence for a catalog revision.
+type BindingCompatibility struct {
+	desiredPaths      map[string]string
+	repositoryRemotes map[string]*domain.GitHub
+	targetRevision    *string
+}
+
+func NewBindingCompatibility(workspace domain.Workspace, targetRevision *string) BindingCompatibility {
+	remotes := make(map[string]*domain.GitHub, len(workspace.Repositories))
+	for _, repository := range workspace.Repositories {
+		remotes[repository.ID] = repository.GitHub
+	}
+	return BindingCompatibility{
+		desiredPaths: domain.WorkspacePaths(workspace), repositoryRemotes: remotes, targetRevision: targetRevision,
+	}
+}
+
+func (v BindingCompatibility) Check(c Candidate, b domain.Binding) error {
+	if (b.DirectoryIdentity != nil && *b.DirectoryIdentity != c.DirectoryIdentity) ||
+		b.Orphaned || b.Kind != c.Kind || v.desiredPaths[b.EntityID] != c.Path ||
+		b.AppliedRevision == nil || v.targetRevision == nil || *b.AppliedRevision != *v.targetRevision {
 		return domain.Fail("BINDING_AMBIGUOUS", "The existing folder binding requires explicit reconciliation.")
 	}
-	if c.Kind == "repository" {
-		for _, repository := range workspace.Repositories {
-			if repository.ID == b.EntityID && domain.Hash(repository.GitHub) != domain.Hash(c.GitHub) {
-				return domain.Fail("BINDING_AMBIGUOUS", "The bound repository remote identity changed.")
-			}
+	if remote, exists := v.repositoryRemotes[b.EntityID]; c.Kind == "repository" && exists {
+		if (remote == nil) != (c.GitHub == nil) || (remote != nil && c.GitHub != nil && *remote != *c.GitHub) {
+			return domain.Fail("BINDING_AMBIGUOUS", "The bound repository remote identity changed.")
 		}
 	}
 	return nil

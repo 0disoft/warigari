@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startRuntime, binary } from '../support/runtime.mjs';
+import { openView } from '../support/browser-navigation';
 
 test('the browser previews and registers selected discoveries while retaining project content', async ({
   page
@@ -34,9 +35,13 @@ test('the browser previews and registers selected discoveries while retaining pr
       )
     );
     await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
     await page.getByLabel('Workspace to manage').selectOption(created.data.receipt.workspaceId);
     await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await expect(page.getByLabel('Additional ignore patterns, one per line')).toBeVisible();
+    await page.getByRole('button', { name: 'Start scan', exact: true }).click();
     await expect(page.getByText(/Discovery complete/)).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Folder scan complete.' })).toBeVisible();
     await expect(page.locator('.scan-candidate')).toHaveCount(3);
     await expect(
       page.locator('.scan-candidate').filter({ hasText: 'hidden-inside-repo' })
@@ -56,9 +61,14 @@ test('the browser previews and registers selected discoveries while retaining pr
     await expect(
       page.getByText('Selected folders registered. Project files stay in place.')
     ).toBeVisible();
+    await openView(page, 'Workspaces');
+    await expect(page.getByRole('status').filter({ hasText: 'Project registration complete.' })).toBeVisible();
     await expect(page.getByText('1 categories · 1 repositories · 2 bound folders')).toBeVisible();
     expect(readFileSync(marker, 'utf8')).toBe('preserved content');
+    await openView(page, 'Projects');
     await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await expect(page.getByLabel('Additional ignore patterns, one per line')).toBeVisible();
+    await page.getByRole('button', { name: 'Start scan', exact: true }).click();
     await expect(page.getByText(/Already registered/)).toHaveCount(2);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

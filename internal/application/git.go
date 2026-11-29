@@ -6,6 +6,35 @@ import (
 	"warigari/internal/adapters/storage"
 )
 
+func (s *Service) RepositoryArchives(ctx context.Context, workspaceID string) Result {
+	requestID := ID("req")
+	store, err := s.stateStore()
+	if err != nil {
+		return failResult(requestID, err)
+	}
+	archives, err := store.RepositoryArchives(ctx, workspaceID)
+	if err != nil {
+		return failResult(requestID, err)
+	}
+	return Success(requestID, archives)
+}
+
+func (s *Service) OpenRepositoryFolder(ctx context.Context, workspaceID, repositoryID string, open func(context.Context, string) error) Result {
+	requestID := ID("req")
+	store, err := s.stateStore()
+	if err != nil {
+		return failResult(requestID, err)
+	}
+	directory, err := store.RepositoryDirectory(ctx, workspaceID, repositoryID)
+	if err != nil {
+		return failResult(requestID, err)
+	}
+	if err := open(ctx, directory); err != nil {
+		return Failure(requestID, "IO_FAILED", "The file manager could not open the repository folder.")
+	}
+	return Success(requestID, map[string]bool{"opened": true})
+}
+
 func gitPlanData(p storage.GitPlan, persisted bool) map[string]any {
 	return map[string]any{"plan": p.Plan, "command": p.Command, "arguments": p.Arguments, "targets": p.Targets, "persisted": persisted, "projectFilesChanged": false, "willChangeProjectFiles": p.Command == "repo.clone" || p.Command == "repo.pull"}
 }

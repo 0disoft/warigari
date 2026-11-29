@@ -1,0 +1,9 @@
+{
+  "format": "saylo-project/v1",
+  "localesDir": "locales",
+  "baseLocale": "en",
+  "initialLocale": "en",
+  "checkLocales": ["ko"],
+  "requireCompleteTranslations": true,
+  "typegen": { "outFile": "src/saylo-schema.d.ts" }
+}

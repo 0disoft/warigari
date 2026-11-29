@@ -7,7 +7,7 @@ document is not a claim that the features already exist.
 
 | ID | Requirement |
 | --- | --- |
-| R-001 | The product is Warigari, distributed under the MIT license. Public documentation and interfaces use English. |
+| R-001 | The product is Warigari, distributed under the MIT license. Public documentation and the CLI/API contract use English. The browser UI supports English and Korean. |
 | R-002 | `wrgr` and `warigari` expose equivalent CLI behavior. |
 | R-003 | Support installation and upgrades through npm, pnpm, and Bun. |
 | R-004 | Bundle a local browser UI opened by `wrgr ui`; no separate desktop installer is required. |
@@ -42,7 +42,7 @@ document is not a claim that the features already exist.
 
 | ID | Requirement |
 | --- | --- |
-| R-030 | Use a private GitHub repository for manual catalog upload and download. |
+| R-030 | Use a private GitHub repository for manual upload and download. While the local UI process runs, check for remote changes at startup and every five minutes and automatically accept conflict-free catalog metadata. |
 | R-031 | Select an existing private sync repository or create a new one; preserve unrelated repository files. |
 | R-032 | Share category hierarchy, stable IDs, repository identities, and relative placement; keep device roots, bindings, credentials, and caches local. |
 | R-033 | Restore directory structure and selectively clone missing repositories. Ordinary directory contents are not uploaded. |
@@ -93,7 +93,7 @@ document is not a claim that the features already exist.
 ## Outside the first release
 
 - Transfer of uncommitted changes or arbitrary directory contents between devices.
-- Automatic catalog synchronization, force push, or automatic Git conflict repair.
+- Automatic catalog uploads, force push, or automatic Git conflict repair.
 - A separate native desktop shell, cloud service, user-account backend, agent
   runtime, model API integration, credential vault, or arbitrary shell runner.
 - Automatic relocation/removal/recreation of linked worktrees, submodule

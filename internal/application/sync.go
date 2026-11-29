@@ -26,6 +26,16 @@ func syncResult(id string, op storage.SyncOperation) Result {
 	}
 	return r
 }
+
+// AutoDownloadCatalog is used by the local UI process for one scheduled check.
+func (s *Service) AutoDownloadCatalog(ctx context.Context) (string, error) {
+	store, err := s.stateStore()
+	if err != nil {
+		return "", err
+	}
+	return store.AutoDownload(ctx)
+}
+
 func (s *Service) dispatchSync(ctx context.Context, r Request, store *storage.Store, digest string) (Result, bool) {
 	if strings.HasPrefix(r.Command, "sync.") && r.WorkspaceID != "" {
 		return Failure(r.RequestID, "INVALID_ARGUMENT", "Catalog synchronization is global; omit workspace selection."), true
@@ -51,6 +61,7 @@ func (s *Service) dispatchSync(ctx context.Context, r Request, store *storage.St
 		if e != nil {
 			return failResult(r.RequestID, e), true
 		}
+		data["automaticSync"] = s.AutoSyncEnabled && data["connected"] == true
 		return Success(r.RequestID, data), true
 	case "workspace.reconcile":
 		data, e := store.Reconcile(ctx, r.WorkspaceID)

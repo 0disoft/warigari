@@ -83,7 +83,56 @@ func binding(local *domain.LocalWorkspace, id string) *domain.Binding {
 	}
 	return nil
 }
+
+func bindingsByID(local *domain.LocalWorkspace) map[string]*domain.Binding {
+	if local == nil {
+		return nil
+	}
+	bindings := make(map[string]*domain.Binding, len(local.Bindings))
+	for i := range local.Bindings {
+		b := &local.Bindings[i]
+		bindings[b.EntityID] = b
+	}
+	return bindings
+}
+
+func filePlacementApplied(b *domain.Binding, desired string, previous *domain.Binding, draft *FileDraft, command string) bool {
+	if b.Orphaned || b.ActualPath != desired {
+		return false
+	}
+	if b.Kind != "repository" || previous == nil || (!previous.Orphaned && previous.AppliedRevision != nil) {
+		return true
+	}
+	if command == "repo.bind" {
+		return b.EntityID == draft.SelectedID
+	}
+	// These moves verify the repository identities within each recorded source subtree.
+	switch command {
+	case "category.place", "category.rename", "category.move", "category.edit", "repo.place", "repo.rename", "repo.move", "repo.edit":
+		for _, check := range draft.Checks {
+			if under(previous.ActualPath, check.Path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func under(value, parent string) bool { return value == parent || strings.HasPrefix(value, parent+"/") }
+
+func hasSelectedAncestor(actualPath string, selectedPaths map[string]bool) bool {
+	for {
+		slash := strings.LastIndexByte(actualPath, '/')
+		if slash < 0 {
+			return false
+		}
+		actualPath = actualPath[:slash]
+		if selectedPaths[actualPath] {
+			return true
+		}
+	}
+}
+
 func editCategory(w *domain.Workspace, id string) *domain.Category {
 	for i := range w.Categories {
 		if w.Categories[i].ID == id {
@@ -101,10 +150,28 @@ func editRepo(w *domain.Workspace, id string) *domain.Repository {
 	return nil
 }
 
+func setRepositoryMetadata(repository *domain.Repository, args map[string]any) {
+	// HTTP and saved plans decode arrays as []any; native CLI arguments use []string.
+	switch tags := args["tags"].(type) {
+	case []string:
+		repository.Tags = append([]string(nil), tags...)
+	case []any:
+		repository.Tags = make([]string, len(tags))
+		for i, tag := range tags {
+			repository.Tags[i] = tag.(string)
+		}
+	}
+	if description, ok := args["description"].(string); ok {
+		repository.Description = strings.TrimSpace(description)
+	}
+}
+
 func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, change Change, persist bool, seed *FileDraft) (WorkspacePlan, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	originalChange := change
+	_, changesPlacement := change.Arguments["directoryName"]
+	metadataOnly := change.Command == "repo.edit" && !changesPlacement
 	base := view.Snapshot
 	var orphanSource *domain.Workspace
 	if change.Command == "orphan.remove" {
@@ -252,13 +319,21 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			if name == "" {
 				name = path.Base(source)
 			}
-			tw.Repositories = append(tw.Repositories, domain.Repository{ID: draft.NewID, CategoryID: optionalID(change.Arguments, "categoryId"), DirectoryName: name, GitHub: observed.GitHub})
+			repository := domain.Repository{ID: draft.NewID, CategoryID: optionalID(change.Arguments, "categoryId"), DirectoryName: name, GitHub: observed.GitHub}
+			setRepositoryMetadata(&repository, change.Arguments)
+			tw.Repositories = append(tw.Repositories, repository)
 			tl.Bindings = append(tl.Bindings, domain.Binding{EntityID: draft.NewID, Kind: "repository", ActualPath: source})
 			actionKind = "move"
 		case "repo.rename", "repo.move", "repo.edit":
 			repository := editRepo(tw, selected)
 			if repository == nil {
 				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The repository was not found.")
+			}
+			if change.Command == "repo.edit" {
+				setRepositoryMetadata(repository, change.Arguments)
+				if metadataOnly {
+					break
+				}
 			}
 			if change.Command != "repo.move" {
 				repository.DirectoryName = argString(change.Arguments, "directoryName")
@@ -293,17 +368,22 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			}
 			actionKind = "bind"
 		case "category.remove", "repo.remove", "workspace.remove":
+			removed := make(map[string]bool)
+			remove := func(id string) {
+				if !removed[id] {
+					removed[id] = true
+					draft.Removed = append(draft.Removed, id)
+				}
+			}
 			if change.Command == "workspace.remove" {
 				for _, c := range tw.Categories {
-					draft.Removed = append(draft.Removed, c.ID)
+					remove(c.ID)
 				}
 				for _, r := range tw.Repositories {
-					draft.Removed = append(draft.Removed, r.ID)
+					remove(r.ID)
 				}
 				for _, b := range tl.Bindings {
-					if !hasID(draft.Removed, b.EntityID) {
-						draft.Removed = append(draft.Removed, b.EntityID)
-					}
+					remove(b.EntityID)
 				}
 				selected = ""
 				draft.SelectedID = ""
@@ -314,44 +394,41 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				}
 				for id, p := range desired {
 					if under(p, original) {
-						draft.Removed = append(draft.Removed, id)
+						remove(id)
 					}
 				}
 			}
 			categories := []domain.Category{}
 			for _, c := range tw.Categories {
-				if !hasID(draft.Removed, c.ID) {
+				if !removed[c.ID] {
 					categories = append(categories, c)
 				}
 			}
 			tw.Categories = categories
 			repositories := []domain.Repository{}
 			for _, r := range tw.Repositories {
-				if !hasID(draft.Removed, r.ID) {
+				if !removed[r.ID] {
 					repositories = append(repositories, r)
 				}
 			}
 			tw.Repositories = repositories
 			if policy == "quarantine" {
+				selectedPaths := make(map[string]bool)
+				for _, b := range local.Bindings {
+					if removed[b.EntityID] {
+						selectedPaths[b.ActualPath] = true
+					}
+				}
 				tops := []domain.Binding{}
 				for _, b := range local.Bindings {
-					if !hasID(draft.Removed, b.EntityID) {
-						continue
-					}
-					covered := false
-					for _, parent := range local.Bindings {
-						if parent.EntityID != b.EntityID && hasID(draft.Removed, parent.EntityID) && under(b.ActualPath, parent.ActualPath) {
-							covered = true
-						}
-					}
-					if !covered {
+					if removed[b.EntityID] && !hasSelectedAncestor(b.ActualPath, selectedPaths) {
 						tops = append(tops, b)
 					}
 				}
 				sort.Slice(tops, func(i, j int) bool { return tops[i].ActualPath < tops[j].ActualPath })
 				for _, b := range tops {
 					for _, other := range local.Bindings {
-						if under(other.ActualPath, b.ActualPath) && !hasID(draft.Removed, other.EntityID) {
+						if under(other.ActualPath, b.ActualPath) && !removed[other.EntityID] {
 							conflict = domain.Fail("BINDING_AMBIGUOUS", "The selected subtree contains another entity's actual binding.")
 						}
 					}
@@ -371,7 +448,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			}
 			kept := []domain.Binding{}
 			for _, b := range tl.Bindings {
-				if !hasID(draft.Removed, b.EntityID) {
+				if !removed[b.EntityID] {
 					kept = append(kept, b)
 				}
 			}
@@ -485,12 +562,13 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	target.Refresh()
 	revision := target.CatalogRevision()
 	_, tl = target.Find(change.WorkspaceID)
-	if tl != nil && conflict == nil && !draft.Skip {
+	if tl != nil && conflict == nil && !draft.Skip && !metadataOnly {
 		paths := map[string]string{}
 		if tw, _ := target.Find(change.WorkspaceID); tw != nil {
 			paths = domain.WorkspacePaths(*tw)
 		}
 		tl.TargetRevision = &revision
+		previous := bindingsByID(local)
 		for i := range tl.Bindings {
 			b := &tl.Bindings[i]
 			for _, check := range draft.Checks {
@@ -499,7 +577,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 					b.DirectoryIdentity = &value
 				}
 			}
-			if !b.Orphaned && paths[b.EntityID] == b.ActualPath {
+			if filePlacementApplied(b, paths[b.EntityID], previous[b.EntityID], &draft, originalChange.Command) {
 				b.AppliedRevision = &revision
 			} else {
 				b.AppliedRevision = nil
@@ -538,7 +616,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 		plan.Plan.Conflicts = append(plan.Plan.Conflicts, map[string]any{"id": domain.ID("conflict"), "code": code, "entityIds": []string{entity}, "message": message, "choices": choices})
 	}
 	if conflict == nil {
-		plan.Plan.Actions, plan.Plan.Preconditions = fileActions(view.Snapshot, target, draft, change.Command)
+		plan.Plan.Actions, plan.Plan.Preconditions = fileActions(view.Snapshot, &plan, change.Command)
 	}
 	if err = s.Validator.CheckTyped("plan", plan.Plan, nil); err != nil {
 		return plan, err
@@ -682,7 +760,8 @@ func (s *Store) observeMove(ctx context.Context, root *os.Root, draft *FileDraft
 	return step, nil
 }
 
-func fileActions(base, target domain.Snapshot, draft FileDraft, command string) ([]map[string]any, []any) {
+func fileActions(base domain.Snapshot, plan *WorkspacePlan, command string) ([]map[string]any, []any) {
+	target, draft := plan.Draft, plan.File
 	actions := []map[string]any{}
 	guards := []any{}
 	physical := []FileStep{}
@@ -705,7 +784,7 @@ func fileActions(base, target domain.Snapshot, draft FileDraft, command string) 
 		action["dependsOn"] = deps
 		actions = append(actions, action)
 		for _, kind := range needed {
-			guards = append(guards, map[string]any{"actionId": id, "kind": kind, "evidence": domain.Hash(draft)})
+			guards = append(guards, map[string]any{"actionId": id, "kind": kind, "evidence": plan.RootEvidence})
 		}
 	}
 	for _, action := range metadataActions(base, target) {

@@ -3,6 +3,7 @@ package httpui
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -23,22 +25,22 @@ import (
 	"warigari/internal/domain"
 )
 
-type session struct {
-	csrf    string
-	expires time.Time
-}
-
 type Server struct {
-	origin    string
-	host      string
-	assets    fs.FS
-	app       *application.Service
-	mu        sync.Mutex
-	bootstrap string
-	sessions  map[string]session
-	attempts  int
-	window    time.Time
-	now       func() time.Time
+	origin       string
+	host         string
+	port         string
+	instance     string
+	assets       fs.FS
+	app          *application.Service
+	mu           sync.Mutex
+	bootstrap    string
+	sessions     map[string]session
+	sessionCache *os.Root
+	autoSync     autoSyncActivity
+	attempts     int
+	window       time.Time
+	now          func() time.Time
+	openFolder   func(context.Context, string) error
 }
 
 func secret() string {
@@ -57,7 +59,10 @@ func New(origin string, assets fs.FS, app *application.Service) (*Server, error)
 	if err := VerifyAssets(assets); err != nil {
 		return nil, err
 	}
-	return &Server{origin: origin, host: address.Host, assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now}, nil
+	return &Server{
+		origin: origin, host: address.Host, port: address.Port(), instance: application.ID("req"),
+		assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now, openFolder: openFolder,
+	}, nil
 }
 
 // VerifyAssets checks the embedded UI build before serving or verifying an upgrade.
@@ -90,6 +95,37 @@ func (s *Server) write(w http.ResponseWriter, status int, result application.Res
 
 func (s *Server) fail(w http.ResponseWriter, status int, code, message string) {
 	s.write(w, status, application.Failure(application.ID("req"), code, message))
+}
+
+func (s *Server) sessionResponse(w http.ResponseWriter, current session) {
+	s.write(w, 200, application.Success(application.ID("req"), map[string]any{
+		"csrfToken": current.CSRF, "expiresAt": current.Expires.UTC().Format(time.RFC3339), "instanceId": s.instance,
+	}))
+}
+
+func (s *Server) renewSession(w http.ResponseWriter, value string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Logout or another request may have changed the session since authentication.
+	current, found := s.getSession(value)
+	if !found {
+		s.fail(w, 401, "LOCAL_SESSION_REQUIRED", "The local session has expired or ended.")
+		return
+	}
+	current.Expires = s.now().Add(sessionIdleTimeout)
+	if err := s.saveSession(value, current, true); err != nil {
+		s.fail(w, http.StatusServiceUnavailable, "IO_FAILED", "The local session could not be renewed.")
+		return
+	}
+	setSessionCookie(w, value, current)
+	s.sessionResponse(w, current)
+}
+
+func setSessionCookie(w http.ResponseWriter, value string, current session) {
+	http.SetCookie(w, &http.Cookie{
+		Name: "warigari_session", Value: value, Path: "/api/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		MaxAge: int(sessionIdleTimeout / time.Second), Expires: current.Expires,
+	})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -127,29 +163,35 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	current, present := s.sessions[cookie.Value]
-	if present && !s.now().Before(current.expires) {
-		delete(s.sessions, cookie.Value)
-		present = false
-	}
+	current, present := s.getSession(cookie.Value)
 	s.mu.Unlock()
 	if !present {
 		s.fail(w, 401, "LOCAL_SESSION_REQUIRED", "The local session has expired or ended.")
 		return
 	}
-	if r.Method != http.MethodGet && subtle.ConstantTimeCompare([]byte(current.csrf), []byte(r.Header.Get("X-Warigari-CSRF"))) != 1 {
+	if r.Method != http.MethodGet && subtle.ConstantTimeCompare([]byte(current.CSRF), []byte(r.Header.Get("X-Warigari-CSRF"))) != 1 {
 		s.fail(w, 403, "ORIGIN_REJECTED", "A valid local CSRF token is required.")
 		return
 	}
 	switch r.URL.Path {
+	case "/api/v1/session/activity":
+		if r.Method != http.MethodPost {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to record user activity.")
+			return
+		}
+		s.renewSession(w, cookie.Value)
 	case "/api/v1/session":
 		switch r.Method {
 		case http.MethodGet:
-			s.write(w, 200, application.Success(application.ID("req"), map[string]any{"csrfToken": current.csrf, "expiresAt": current.expires.UTC().Format(time.RFC3339)}))
+			s.sessionResponse(w, current)
 		case http.MethodDelete:
 			s.mu.Lock()
-			delete(s.sessions, cookie.Value)
+			err := s.revokeSession(cookie.Value)
 			s.mu.Unlock()
+			if err != nil {
+				s.fail(w, http.StatusServiceUnavailable, "IO_FAILED", "The local session could not be ended.")
+				return
+			}
 			http.SetCookie(w, &http.Cookie{Name: "warigari_session", Value: "", Path: "/api/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 			s.write(w, 200, application.Success(application.ID("req"), map[string]any{"ended": true}))
 		default:
@@ -162,6 +204,41 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		command := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 		s.write(w, 200, s.app.Execute(application.ID("req"), command))
+	case "/api/v1/auto-sync":
+		if r.Method != http.MethodGet {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for this resource.")
+			return
+		}
+		s.write(w, 200, application.Success(application.ID("req"), s.autoSyncStatus()))
+	case "/api/v1/repository-archives":
+		if r.Method != http.MethodGet {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET to check repository archives.")
+			return
+		}
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		workspaceIDs := query["workspaceId"]
+		if err != nil || len(query) != 1 || len(workspaceIDs) != 1 || workspaceIDs[0] == "" {
+			s.fail(w, 400, "INVALID_ARGUMENT", "Provide one workspace ID to check repository archives.")
+			return
+		}
+		s.writeCommandResult(w, s.app.RepositoryArchives(r.Context(), workspaceIDs[0]))
+	case "/api/v1/repository-folder":
+		if r.Method != http.MethodPost {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to open a repository folder.")
+			return
+		}
+		var body struct {
+			WorkspaceID  string `json:"workspaceId"`
+			RepositoryID string `json:"repositoryId"`
+		}
+		if !s.decode(w, r, &body) {
+			return
+		}
+		if body.WorkspaceID == "" || body.RepositoryID == "" {
+			s.fail(w, 400, "INVALID_ARGUMENT", "Provide workspace and repository IDs.")
+			return
+		}
+		s.writeCommandResult(w, s.app.OpenRepositoryFolder(r.Context(), body.WorkspaceID, body.RepositoryID, s.openFolder))
 	case "/api/v1/commands":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST for command requests.")
@@ -226,12 +303,22 @@ func (s *Server) openSession(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, 401, "LOCAL_SESSION_REQUIRED", "The bootstrap link is invalid or has already been used.")
 		return
 	}
+	if cookie, err := r.Cookie("warigari_session"); err == nil {
+		if current, found := s.getSession(cookie.Value); found {
+			s.bootstrap = ""
+			s.sessionResponse(w, current)
+			return
+		}
+	}
+	value := secret()
+	current := session{CSRF: secret(), Expires: s.now().Add(sessionIdleTimeout)}
+	if err := s.saveSession(value, current, false); err != nil {
+		s.fail(w, http.StatusServiceUnavailable, "IO_FAILED", "The local session could not be saved.")
+		return
+	}
 	s.bootstrap = ""
-	value, csrf := secret(), secret()
-	expires := s.now().Add(2 * time.Hour)
-	s.sessions[value] = session{csrf, expires}
-	http.SetCookie(w, &http.Cookie{Name: "warigari_session", Value: value, Path: "/api/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 7200, Expires: expires})
-	s.write(w, 200, application.Success(application.ID("req"), map[string]any{"csrfToken": csrf, "expiresAt": expires.UTC().Format(time.RFC3339)}))
+	setSessionCookie(w, value, current)
+	s.sessionResponse(w, current)
 }
 
 func (s *Server) command(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +342,10 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, 503, "IO_FAILED", "The local command response could not be prepared.")
 		return
 	}
-	result := s.app.Dispatch(r.Context(), body)
+	s.writeCommandResult(w, s.app.Dispatch(r.Context(), body))
+}
+
+func (s *Server) writeCommandResult(w http.ResponseWriter, result application.Result) {
 	status := 200
 	if !result.OK {
 		switch result.Errors[0].Code {
@@ -290,8 +380,11 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	contentType := mime.TypeByExtension(path.Ext(name))
-	if contentType == "" {
+	extension := path.Ext(name)
+	contentType := mime.TypeByExtension(extension)
+	if extension == ".woff2" {
+		contentType = "font/woff2"
+	} else if contentType == "" {
 		contentType = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", contentType)

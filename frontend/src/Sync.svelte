@@ -1,30 +1,981 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import Folder from '@lucide/svelte/icons/folder';
+  import GitBranch from '@lucide/svelte/icons/git-branch';
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+  import Search from '@lucide/svelte/icons/search';
+  import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
+  import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace } from './api';
   import { watchChanges } from './changes';
- import { onMount } from 'svelte';
- import { command, commandOutcome } from './api';
- interface Pending { workspaceId: string; entityId: string; kind: string; desiredPath: string; clonable?: boolean; hasBinding?: boolean }
- interface Status { connected: boolean; configuration: { repository: { owner: string; name: string }; branch: string; acceptedCatalogRevision: string | null; remoteRevision: string | null } | null; pendingPlacements: Pending[]; unconfiguredWorkspaces: { id: string; name: string }[]; orphanBindings: { workspaceId: string; root: string; binding: { entityId: string; actualRelativePath: string } }[] }
- interface Conflict { id: string; code: string; message?: string; field?: string; local?: unknown; remote?: unknown; choices: string[] }
- interface Preview { command: string; plan?: { id: string; state: string; conflicts: Conflict[]; actions?: unknown[] }; root?: string; targets?: { path: string; repository: { directoryName: string }; error: { message: string } | null }[]; workspaces?: { id: string; name: string; categories: unknown[]; repositories: unknown[] }[]; physicalPlacementIsSeparate?: boolean; owner?: string; name?: string }
- interface Operation { id: string; state: string; metadataAccepted: boolean; commit: string; plan: { command: string }; error: { message: string } | null }
- let status = $state<Status | null>(null); let busy = $state(false); let error = $state(''); let message = $state(''); let owner = $state(''); let repository = $state(''); let branch = $state('main'); let transport = $state('https'); let creating = $state(false); let preview = $state<Preview | null>(null); let previewWorkspace = $state<string | undefined>(); let createArgs: Record<string, unknown> | null = null; let decisions = $state<Record<string, string>>({}); let roots = $state<Record<string, string>>({}); let orphanPolicies = $state<Record<string, string>>({}); let orphanRisk = $state<Record<string, boolean>>({}); let history = $state<Operation[]>([]); let abort: AbortController | null = $state(null);
- async function refresh(silent = false) { if (!silent) { busy = true; error = ''; } try { status = await command<Status>('sync.status'); history = (await command<{ syncOperations: Operation[] }>('operation.list')).syncOperations ?? []; } catch (cause) { error = cause instanceof Error ? cause.message : 'Catalog synchronization status is unavailable.'; } finally { if (!silent) busy = false; } }
- function reset() { preview = null; createArgs = null; decisions = {}; }
- async function plan(name: string, args: Record<string, unknown>, workspaceId?: string) { busy = true; error = ''; message = ''; reset(); try { preview = await command<Preview>(name, args, workspaceId, 'plan'); previewWorkspace = workspaceId; if (name === 'sync.create') createArgs = args; } catch (cause) { error = cause instanceof Error ? cause.message : 'The synchronization change could not be planned.'; } finally { busy = false; } }
- async function connect() { const args = creating ? { owner, name: repository, branch, transport } : { repository: { host: 'github.com', owner, name: repository }, branch, transport }; await plan(creating ? 'sync.create' : 'sync.connect', args); }
- async function apply() { if (!preview) return; busy = true; error = ''; message = ''; abort = new AbortController(); try { const outcome = createArgs ? await commandOutcome<Operation>('sync.create', createArgs, undefined, 'execute', abort.signal) : await commandOutcome<Operation>('plan.apply', { planId: preview.plan?.id }, previewWorkspace, 'execute', abort.signal); if (!outcome.ok) error = outcome.errors.map(e => e.message).join(' '); else { message = preview.physicalPlacementIsSeparate || preview.command.startsWith('sync.') ? 'Catalog metadata accepted. Folder placement and selective cloning require separate review below.' : 'The reviewed local placement was applied.'; preview = null; } status = await command<Status>('sync.status'); history = (await command<{ syncOperations: Operation[] }>('operation.list')).syncOperations ?? []; } catch (cause) { error = cause instanceof Error ? cause.message : 'The command stopped. Inspect the recorded transfer before retrying.'; } finally { abort = null; busy = false; void refresh(true); } }
- async function resolve() { if (!preview?.plan) return; busy = true; error = ''; try { preview = await command<Preview>('plan.resolve', { planId: preview.plan.id, resolutions: preview.plan.conflicts.map(c => ({ conflictId: c.id, choice: decisions[c.id] })) }); decisions = {}; } catch (cause) { error = cause instanceof Error ? cause.message : 'Conflict decisions could not produce a valid catalog.'; } finally { busy = false; } }
- async function operate(id: string, action: string) { busy = true; error = ''; try { const result = await commandOutcome(`operation.${action}`, { operationId: id }); if (!result.ok) error = result.errors.map(e => e.message).join(' '); status = await command<Status>('sync.status'); history = (await command<{ syncOperations: Operation[] }>('operation.list')).syncOperations ?? []; } catch (cause) { error = cause instanceof Error ? cause.message : 'Transfer inspection failed.'; } finally { busy = false; } }
- onMount(() => { void refresh(); return () => abort?.abort(); });
+  import Pagination from './Pagination.svelte';
+  import { i18n } from './i18n';
+  import { feedback, label, renderFeedback, type Feedback } from './ui-text';
+  import { useToasts } from './toasts';
+
+  interface Problem { message: string }
+  type Configuration = NonNullable<SyncStatus['configuration']>;
+  interface Conflict {
+    id?: string;
+    code: string;
+    message?: string;
+    field?: string;
+    local?: unknown;
+    remote?: unknown;
+    choices?: string[];
+  }
+  interface CatalogCategory { id: string; parentId: string | null; name: string }
+  interface CatalogRepository extends RepositoryMetadata {
+    id: string;
+    categoryId: string | null;
+    directoryName: string;
+    github: { host: string; owner: string; name: string } | null;
+  }
+  interface CatalogWorkspace extends Pick<Workspace, 'id' | 'name'> {
+    categories: CatalogCategory[];
+    repositories: CatalogRepository[];
+  }
+  interface CatalogGroup {
+    id: string | null;
+    path: string;
+    repositories: CatalogRepository[];
+  }
+  interface Preview {
+    command: string;
+    plan?: { id: string; state: string; conflicts: Conflict[]; actions?: unknown[] };
+    configuration?: Configuration;
+    root?: string;
+    targets?: { path: string; repository: { directoryName: string }; error: Problem | null }[];
+    workspaces?: CatalogWorkspace[];
+    physicalPlacementIsSeparate?: boolean;
+  }
+  interface Operation {
+    id: string;
+    state: string;
+    metadataAccepted: boolean;
+    commit: string;
+    plan: { command: string };
+    error: Problem | null;
+  }
+  interface Review {
+    slot: string;
+    preview: Preview;
+    workspaceId?: string;
+    createArgs?: { owner: string; name: string; branch: string; transport: string };
+  }
+
+  const commandLabels = {
+    'sync.create': 'ui:sync.createPrivate',
+    'sync.connect': 'ui:sync.connection',
+    'sync.upload': 'ui:sync.catalogUpload',
+    'sync.download': 'ui:sync.catalogDownload',
+    'workspace.attach': 'ui:sync.assignRoots',
+    'category.place': 'ui:sync.folderPlacement',
+    'repo.place': 'ui:sync.repositoryPlacement',
+    'repo.clone': 'ui:sync.clone',
+    'orphan.remove': 'ui:sync.orphanPolicy'
+  } as const;
+  const transfers = [
+    { command: 'sync.upload', title: 'ui:sync.upload', direction: 'ui:sync.uploadDirection', button: 'ui:sync.previewUpload' },
+    { command: 'sync.download', title: 'ui:sync.download', direction: 'ui:sync.downloadDirection', button: 'ui:sync.previewDownload' }
+  ] as const;
+  const placementTypes = {
+    'repo.clone': { label: commandLabels['repo.clone'], preview: 'ui:sync.previewClone' },
+    'category.place': { label: commandLabels['category.place'], preview: 'ui:sync.previewPlacement' },
+    'repo.place': { label: commandLabels['repo.place'], preview: 'ui:sync.previewRepositoryPlacement' },
+    'local-binding': { label: 'ui:sync.localBindingNeeded', preview: null }
+  } as const;
+  type PlacementType = keyof typeof placementTypes;
+  const toasts = useToasts();
+  let { status = $bindable(null), autoSync, targetWorkspaceId, targetTask }: {
+    status: SyncStatus | null;
+    autoSync: AutoSyncActivity | null;
+    targetWorkspaceId: string | null;
+    targetTask: 'root' | 'placement' | null;
+  } = $props();
+  let connected = $derived(status?.connected ? status.configuration : null);
+  let hasLocalWork = $derived(status && (
+    status.pendingPlacements.length || status.unconfiguredWorkspaces.length || status.orphanBindings.length
+  ));
+  let busy = $state(false);
+  let error = $state<Feedback>('');
+  let message = $state<Feedback>('');
+  let editing = $state(false);
+  let owner = $state('');
+  let repository = $state('');
+  let branch = $state('main');
+  let transport = $state('https');
+  let creating = $state(false);
+  let review = $state<Review | null>(null);
+  let decisions = $state<Record<string, string>>({});
+  let roots = $state<Record<string, string>>({});
+  let orphanPolicies = $state<Record<string, string>>({});
+  let orphanRisk = $state<Record<string, boolean>>({});
+  let history = $state<Operation[] | null>(null);
+  let abort = $state<AbortController | null>(null);
+  let refreshRequest = 0;
+  let placementInput = $state('');
+  let placementQuery = $state('');
+  let placementFilter = $state<PlacementType | ''>('');
+  const placementPageSize = 20;
+  let placementPage = $state(1);
+  const pendingPlacements = $derived(status?.pendingPlacements ?? []);
+  const matchingPlacements = $derived(pendingPlacements.filter(item =>
+    (!placementFilter || placementType(item) === placementFilter) &&
+    item.desiredPath.toLocaleLowerCase().includes(placementQuery)
+  ));
+  const placementPageCount = $derived(Math.max(1, Math.ceil(matchingPlacements.length / placementPageSize)));
+  const placementStart = $derived((placementPage - 1) * placementPageSize);
+  const visiblePlacements = $derived(matchingPlacements.slice(placementStart, placementStart + placementPageSize));
+
+  $effect(() => {
+    if (placementPage > placementPageCount) placementPage = placementPageCount;
+  });
+
+  function commandTitle(name: string) {
+    const key = commandLabels[name as keyof typeof commandLabels];
+    return key ? $i18n.t(key) : name;
+  }
+
+  function catalogGroups(workspace: CatalogWorkspace) {
+    const groups = new Map<string | null, CatalogGroup>();
+    const children = new Map<string | null, CatalogCategory[]>();
+    const root: CatalogGroup = { id: null, path: '', repositories: [] };
+    groups.set(null, root);
+    for (const category of workspace.categories) {
+      const siblings = children.get(category.parentId) ?? [];
+      siblings.push(category);
+      children.set(category.parentId, siblings);
+    }
+    // The core has validated the tree. Visit parents before forming child paths.
+    const pending = [root];
+    while (pending.length) {
+      const parent = pending.pop()!;
+      for (const category of children.get(parent.id) ?? []) {
+        const path = parent.path ? `${parent.path}/${category.name}` : category.name;
+        const group = { id: category.id, path, repositories: [] };
+        groups.set(category.id, group);
+        pending.push(group);
+      }
+    }
+    for (const repository of workspace.repositories) {
+      const group = groups.get(repository.categoryId)!;
+      group.repositories.push(repository);
+    }
+    const visible = [...groups.values()].filter(group => group.path || group.repositories.length);
+    for (const group of visible) {
+      group.repositories.sort((a, b) => a.directoryName.localeCompare(b.directoryName));
+    }
+    return visible.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  async function refresh(silent = false) {
+    const request = ++refreshRequest;
+    if (!silent) {
+      busy = true;
+      error = '';
+    }
+    let statusRead = false;
+    try {
+      const nextStatus = await command<SyncStatus>('sync.status');
+      statusRead = true;
+      if (request !== refreshRequest) return;
+      status = nextStatus;
+      const operations = await command<{ syncOperations: Operation[] }>('operation.list');
+      if (request === refreshRequest) history = operations.syncOperations ?? [];
+    } catch (cause) {
+      if (request === refreshRequest) {
+        if (!statusRead) status = null;
+        if (!error) error = feedback('ui:sync.statusError', cause);
+      }
+    } finally {
+      if (!silent) busy = false;
+    }
+  }
+
+  function clearReview(slot: string) {
+    if (review?.slot === slot) {
+      review = null;
+      decisions = {};
+    }
+  }
+
+  function editConnection() {
+    if (!connected) return;
+    owner = connected.repository.owner;
+    repository = connected.repository.name;
+    branch = connected.branch;
+    transport = connected.transport;
+    creating = false;
+    clearReview('connection');
+    editing = true;
+  }
+
+  async function plan(name: string, args: Record<string, unknown>, slot = name, workspaceId?: string) {
+    busy = true;
+    error = '';
+    message = '';
+    review = null;
+    decisions = {};
+    try {
+      const preview = await command<Preview>(name, args, workspaceId, 'plan');
+      review = { slot, preview, workspaceId };
+    } catch (cause) {
+      error = feedback('ui:sync.planError', cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function connect() {
+    const args = { owner, name: repository, branch, transport };
+    if (creating) {
+      await plan('sync.create', args, 'connection');
+      if (review?.slot === 'connection') review.createArgs = args;
+    } else {
+      await plan('sync.connect', {
+        repository: { host: 'github.com', owner, name: repository },
+        branch,
+        transport
+      }, 'connection');
+    }
+  }
+
+  function placementType(item: PendingPlacement): PlacementType {
+    if (item.kind === 'category') return 'category.place';
+    if (item.hasBinding) return 'repo.place';
+    return item.clonable ? 'repo.clone' : 'local-binding';
+  }
+
+  function planPlacement(item: PendingPlacement, slot: string) {
+    switch (placementType(item)) {
+      case 'category.place':
+        return plan('category.place', { categoryId: item.entityId }, slot, item.workspaceId);
+      case 'repo.place':
+        return plan('repo.place', { repositoryId: item.entityId }, slot, item.workspaceId);
+      case 'repo.clone':
+        return plan('repo.clone', { repositoryIds: [item.entityId] }, slot, item.workspaceId);
+    }
+  }
+
+  function searchPlacements(event: SubmitEvent) {
+    event.preventDefault();
+    placementQuery = placementInput.trim().replaceAll('\\', '/').toLocaleLowerCase();
+    placementPage = 1;
+  }
+
+  function clearPlacementFilters() {
+    placementInput = '';
+    placementQuery = '';
+    placementFilter = '';
+    placementPage = 1;
+  }
+
+  async function apply(current: Review) {
+    if (busy || current !== review) return;
+    busy = true;
+    error = '';
+    message = '';
+    const action = current.preview.command;
+    const finish = action === 'sync.upload' || action === 'sync.download' || action === 'repo.clone' ||
+      action === 'category.place' || action === 'repo.place' ? toasts.start(action) : undefined;
+    const controller = new AbortController();
+    abort = controller;
+    try {
+      const outcome = current.createArgs
+        ? await commandOutcome('sync.create', current.createArgs, undefined, 'execute', controller.signal)
+        : await commandOutcome('plan.apply', { planId: current.preview.plan?.id }, current.workspaceId, 'execute', controller.signal);
+      finish?.(outcome);
+      if (!outcome.ok) {
+        error = feedback('ui:status.commandFailed', outcome.errors.map(e => e.message).join(' '));
+      } else if (current.slot === 'connection') {
+        message = feedback('ui:sync.connectionSaved');
+        editing = false;
+      } else if (action !== 'sync.upload') {
+        message = feedback(current.preview.physicalPlacementIsSeparate
+          ? 'ui:sync.appliedMetadata'
+          : 'ui:sync.appliedPlacement');
+      }
+    } catch (cause) {
+      error = feedback('ui:sync.applyError', cause);
+      finish?.('unconfirmed');
+    } finally {
+      abort = null;
+      clearReview(current.slot);
+      await refresh(true);
+      busy = false;
+    }
+  }
+
+  function resolvable(conflicts: Conflict[]) {
+    return conflicts.length > 0 && conflicts.every(c => c.id && c.choices?.includes('keep-local'));
+  }
+
+  async function resolve(current: Review) {
+    const pending = current.preview.plan;
+    if (!pending || !resolvable(pending.conflicts)) return;
+    busy = true;
+    error = '';
+    try {
+      const preview = await command<Preview>('plan.resolve', {
+        planId: pending.id,
+        resolutions: pending.conflicts.map(c => ({ conflictId: c.id, choice: decisions[c.id!] }))
+      });
+      review = { ...current, preview };
+      decisions = {};
+    } catch (cause) {
+      error = feedback('ui:sync.conflictError', cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function operate(id: string, action: 'resume' | 'cancel') {
+    busy = true;
+    error = '';
+    message = '';
+    try {
+      const result = await commandOutcome(`operation.${action}`, { operationId: id });
+      if (!result.ok) error = feedback('ui:status.commandFailed', result.errors.map(e => e.message).join(' '));
+    } catch (cause) {
+      error = feedback('ui:sync.transferError', cause);
+    } finally {
+      await refresh(true);
+      busy = false;
+    }
+  }
+
+  let focusedTarget = '';
+  $effect(() => {
+    if (!targetWorkspaceId || !targetTask) {
+      focusedTarget = '';
+      return;
+    }
+    const key = `${targetTask}:${targetWorkspaceId}`;
+    if (busy || !status || focusedTarget === key) return;
+
+    const placement = targetTask === 'placement'
+      ? status.pendingPlacements.find(item => item.workspaceId === targetWorkspaceId)
+      : undefined;
+    if (placement) {
+      let index = matchingPlacements.indexOf(placement);
+      if (index === -1) {
+        clearPlacementFilters();
+        index = pendingPlacements.indexOf(placement);
+      }
+      placementPage = Math.floor(index / placementPageSize) + 1;
+    }
+    const id = targetTask === 'root'
+      ? `sync-root-${targetWorkspaceId}`
+      : placement && `sync-placement-${placement.workspaceId}-${placement.entityId}`;
+    const frame = requestAnimationFrame(() => {
+      const destination = (id ? document.getElementById(id) : null) ??
+        document.getElementById('sync-local-title');
+      destination?.focus({ preventScroll: true });
+      destination?.scrollIntoView({ block: 'nearest' });
+      focusedTarget = key;
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  onMount(() => {
+    void refresh();
+    return () => abort?.abort();
+  });
   onMount(() => watchChanges(() => refresh(true), () => busy));
 </script>
-<section class="environment workspace-section" id="catalog-sync" aria-labelledby="sync-title"><div class="section-heading"><div><p class="eyebrow">MANUAL CATALOG SYNC</p><h2 id="sync-title">Your layout across computers</h2></div><button onclick={() => refresh()} disabled={busy}>Refresh catalog sync</button></div><p class="section-copy">Upload and download only the portable project catalog through a private GitHub repository. Local roots, credentials, caches, and uncommitted files stay on this computer. Accepting a catalog does not move or delete folders.</p>
-{#if abort}<button onclick={() => abort?.abort()}>Stop current catalog request</button><p class="directory-note">Stopping preserves completed work. Inspect transfer history before making a fresh request.</p>{/if}{#if error}<p class="error" role="alert">{error}</p>{/if}{#if message}<p class="success-message" role="status">{message}</p>{/if}
-{#if status?.connected}<p>Connected: <strong>{status.configuration?.repository.owner}/{status.configuration?.repository.name}</strong> · {status.configuration?.branch}</p><p class="root-path">Accepted remote: {status.configuration?.remoteRevision ?? 'No transfer accepted yet'}</p><div class="workspace-actions"><button onclick={() => plan('sync.upload', {})} disabled={busy}>Preview catalog upload</button><button onclick={() => plan('sync.download', {})} disabled={busy}>Preview catalog download</button></div>{:else}<p>No catalog repository is connected. Authenticate and explicitly select an account in the GitHub section first.</p>{/if}
-<details><summary>{status?.connected ? 'Change the catalog connection explicitly' : 'Connect or create a private catalog repository'}</summary><form class="workspace-form" onsubmit={e => { e.preventDefault(); void connect(); }}><label class="risk-option"><input type="checkbox" bind:checked={creating} onchange={reset} disabled={busy} />Create a new private repository</label><label for="sync-owner">Catalog GitHub owner</label><input id="sync-owner" bind:value={owner} oninput={reset} required disabled={busy} /><label for="sync-repository">Catalog repository name</label><input id="sync-repository" bind:value={repository} oninput={reset} required disabled={busy} /><label for="sync-branch">Catalog branch</label><input id="sync-branch" bind:value={branch} oninput={reset} required disabled={busy} /><label for="sync-transport">Catalog transport</label><select id="sync-transport" bind:value={transport} onchange={reset} disabled={busy}><option value="https">HTTPS</option><option value="ssh">SSH agent</option></select><button disabled={busy}>Preview catalog connection</button></form></details>
-{#if preview}<div class="plan-preview"><h3>Review catalog or placement change</h3><p>{preview.command}</p>{#if preview.workspaces}<ul>{#each preview.workspaces as w}<li>{w.name}: {w.categories.length} categories, {w.repositories.length} repositories <span class="root-path">{w.id}</span></li>{/each}</ul>{/if}{#if preview.root}<p class="root-path">Local root: {preview.root}</p>{/if}{#if preview.plan?.actions?.length}<details><summary>Review planned local actions</summary><pre class="sync-json">{JSON.stringify(preview.plan.actions, null, 2)}</pre></details>{/if}{#if preview.targets}<ul>{#each preview.targets as target}<li>{target.repository.directoryName}: <span class="root-path">{target.path}</span>{#if target.error}<p class="error">{target.error.message}</p>{/if}</li>{/each}</ul>{/if}{#if preview.workspaces}<details><summary>Review the complete portable catalog</summary><pre class="sync-json">{JSON.stringify(preview.workspaces, null, 2)}</pre></details>{/if}{#if preview.plan?.state === 'blocked'}{#each preview.plan.conflicts as conflict}<p class="error">{conflict.code}: {conflict.message ?? conflict.field}</p>{#if conflict.local !== undefined}<details><summary>Compare portable values</summary><pre class="sync-json">Local: {JSON.stringify(conflict.local, null, 2)}{String.fromCharCode(10)}Remote: {JSON.stringify(conflict.remote, null, 2)}</pre></details>{/if}{#if conflict.choices.includes('keep-local')}<label for={`sync-conflict-${conflict.id}`}>Conflict decision</label><select id={`sync-conflict-${conflict.id}`} bind:value={decisions[conflict.id]} disabled={busy}><option value="">Choose explicitly</option>{#each conflict.choices as choice}<option value={choice}>{choice === 'keep-local' ? 'Keep the local portable value' : 'Use the remote portable value'}</option>{/each}</select>{/if}{/each}{#if preview.plan.conflicts.every(c => c.choices.includes('keep-local'))}<button onclick={resolve} disabled={busy || preview.plan.conflicts.some(c => !decisions[c.id])}>Create resolved catalog plan</button>{:else}<p>Preserve the occupied paths. Use the project management panel to choose another placement or explicitly bind an existing directory, then preview again.</p>{/if}{:else}<p>{preview.physicalPlacementIsSeparate || preview.command.startsWith('sync.') ? 'This accepts the project list and sync settings. Review folder placement separately.' : 'This plan can change the explicitly selected local placement or association. Existing destinations are preserved.'}</p><button class="primary-button" onclick={apply} disabled={busy}>Apply reviewed sync or placement plan</button>{/if}</div>{/if}
-{#if status?.unconfiguredWorkspaces.length}<h3>Assign roots on this computer</h3><p>Use an existing local folder. IDs are preserved; roots are never downloaded from another device.</p>{#each status.unconfiguredWorkspaces as w}<div class="sync-row"><strong>{w.name}</strong><p class="root-path">{w.id}</p><label for={`attach-${w.id}`}>Local root for {w.name}</label><input id={`attach-${w.id}`} bind:value={roots[w.id]} disabled={busy} placeholder="Existing absolute local directory" /><button onclick={() => plan('workspace.attach', { root: roots[w.id] }, w.id)} disabled={busy || !roots[w.id]}>Preview local root assignment</button></div>{/each}{/if}
-{#if status?.pendingPlacements.length}<h3>Apply accepted folder structure</h3><p>Place parent categories first. Each item has a fresh guarded plan. Unselected missing repositories stay uncloned. Refresh workspace management after applying changes here.</p>{#each status.pendingPlacements as item}<div class="sync-row"><strong>{item.desiredPath}</strong><p class="root-path">{item.entityId}</p>{#if item.kind === 'repository' && !item.hasBinding}{#if item.clonable}<button onclick={() => plan('repo.clone', { repositoryIds: [item.entityId] }, item.workspaceId)} disabled={busy}>Preview this missing clone</button>{:else}<p>Local-only repository: explicitly bind an existing copy in project management.</p>{/if}{:else}<button onclick={() => plan(`${item.kind === 'category' ? 'category' : 'repo'}.place`, item.kind === 'category' ? { categoryId: item.entityId } : { repositoryId: item.entityId }, item.workspaceId)} disabled={busy}>Preview accepted folder placement</button>{/if}</div>{/each}{/if}
-{#if status?.orphanBindings.length}<h3>Folders retained after catalog removal</h3><p>Remote removal never authorizes local deletion. Keep an association for later, or explicitly unlink it while keeping files or move it to recoverable quarantine.</p>{#each status.orphanBindings as item}<div class="sync-row"><strong>{item.binding.actualRelativePath}</strong><p class="root-path">{item.binding.entityId}</p><label for={`orphan-policy-${item.binding.entityId}`}>Local orphan policy</label><select id={`orphan-policy-${item.binding.entityId}`} bind:value={orphanPolicies[item.binding.entityId]} onchange={reset} disabled={busy}><option value="">Choose explicitly</option><option value="keep-files">Unlink and keep files</option><option value="quarantine">Move to recoverable quarantine</option></select>{#if orphanPolicies[item.binding.entityId] === 'quarantine'}<label class="risk-option"><input type="checkbox" bind:checked={orphanRisk[item.binding.entityId]} onchange={reset} disabled={busy} />I acknowledge unknown Git risk; preserve this subtree in quarantine.</label>{/if}<button onclick={() => plan('orphan.remove', { entityId: item.binding.entityId, removalPolicy: orphanPolicies[item.binding.entityId], acknowledgeRisk: orphanRisk[item.binding.entityId] ?? false }, item.workspaceId)} disabled={busy || !orphanPolicies[item.binding.entityId]}>Preview this orphan decision</button></div>{/each}{/if}
-{#if history.length}<h3>Catalog transfer history</h3>{#each history as item}<div class="sync-row"><strong>{item.plan.command}: {item.state}</strong><p class="root-path">{item.id}</p><p>{item.metadataAccepted ? 'Catalog metadata accepted; physical placement is separate.' : 'No completed metadata acceptance is recorded.'}</p>{#if item.error}<p class="error">{item.error.message}</p>{/if}{#if item.state === 'running' || item.state === 'interrupted'}<div class="workspace-actions"><button onclick={() => operate(item.id, 'resume')} disabled={busy}>Verify recorded catalog transfer</button><button onclick={() => operate(item.id, 'cancel')} disabled={busy}>Stop catalog transfer</button></div>{/if}</div>{/each}{/if}
+
+{#snippet reviewData(data: unknown, title: string)}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard scrolling in the bounded preview.) -->
+  <pre class="sync-json" role="region" tabindex="0" aria-label={title}>{JSON.stringify(data, null, 2)}</pre>
+{/snippet}
+
+{#snippet transferCatalog(workspaces: CatalogWorkspace[], uploading: boolean)}
+  {#each workspaces as workspace (workspace.id)}
+    <div class="catalog-workspace">
+      <h6>{$i18n.t('ui:sync.workspaceCounts', {
+        name: workspace.name,
+        categories_length: workspace.categories.length,
+        repositories_length: workspace.repositories.length
+      })}</h6>
+      {#if !workspace.repositories.length}
+        {@const categoriesOnly = workspace.categories.length > 0}
+        <p class="catalog-note">{$i18n.t(uploading
+          ? (categoriesOnly ? 'ui:sync.uploadCategoriesOnly' : 'ui:sync.uploadWorkspaceOnly')
+          : (categoriesOnly ? 'ui:sync.downloadCategoriesOnly' : 'ui:sync.downloadWorkspaceOnly'))}</p>
+      {/if}
+      {#each catalogGroups(workspace) as group (group.id)}
+        <div class="catalog-group">
+          <div class="catalog-path">
+            <Folder size={16} strokeWidth={1.8} aria-hidden="true" />
+            <span>{group.path || $i18n.t('ui:sync.catalogWorkspaceRoot')}</span>
+          </div>
+          {#if group.repositories.length}
+            <ul class="sync-list catalog-repositories" role="list">
+              {#each group.repositories as repository (repository.id)}
+                <li>
+                  <strong>{repository.directoryName}</strong>
+                  <span>{repository.github
+                    ? `${repository.github.host}/${repository.github.owner}/${repository.github.name}`
+                    : $i18n.t('ui:sync.catalogNoGitHubRemote')}</span>
+                  {#if repository.description || repository.tags?.length}
+                    <div class="catalog-repository-metadata">
+                      <ProjectMetadata description={repository.description} tags={repository.tags} />
+                    </div>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {:else}
+    <p>{$i18n.t(uploading ? 'ui:sync.uploadEmptyCatalog' : 'ui:sync.emptyCatalog')}</p>
+  {/each}
+{/snippet}
+
+{#snippet reviewAt(slot: string)}
+  {#if review?.slot === slot}
+    {@const current = review}
+    {@const preview = current.preview}
+    {@const conflicts = preview.plan?.conflicts ?? []}
+    <section class="plan-preview sync-preview" aria-label={$i18n.t('ui:sync.reviewPlan')}>
+      <h4>{commandTitle(preview.command)}</h4>
+      {#if preview.configuration || current.createArgs}
+        {@const configuration = preview.configuration}
+        <p>
+          <strong>{configuration
+            ? `${configuration.repository.owner}/${configuration.repository.name}`
+            : `${current.createArgs?.owner}/${current.createArgs?.name}`}</strong>
+          · {configuration?.branch ?? current.createArgs?.branch}
+        </p>
+      {/if}
+      {#if preview.root}
+        <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: preview.root })}</p>
+      {/if}
+      {#if preview.targets?.length}
+        <ul class="preview-list">
+          {#each preview.targets as target}
+            <li>
+              <strong>{target.repository.directoryName}</strong>
+              <div class="root-path">{target.path}</div>
+              {#if target.error}<p class="error">{target.error.message}</p>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if preview.plan?.state === 'blocked'}
+        {#each conflicts as conflict}
+          <div class="sync-conflict">
+            <p class="error">{conflict.message ?? conflict.field ?? conflict.code}</p>
+            {#if conflict.local !== undefined || conflict.remote !== undefined}
+              <dl class="sync-values">
+                <div>
+                  <dt>{$i18n.t('ui:sync.thisComputer')}</dt>
+                  <dd>{@render reviewData(conflict.local, $i18n.t('ui:sync.thisComputer'))}</dd>
+                </div>
+                <div>
+                  <dt>GitHub</dt>
+                  <dd>{@render reviewData(conflict.remote, 'GitHub')}</dd>
+                </div>
+              </dl>
+            {/if}
+            {#if conflict.id && conflict.choices?.includes('keep-local')}
+              {@const conflictId = conflict.id}
+              <label class="form-field">
+                <span>{$i18n.t('ui:sync.conflict')}</span>
+                <select bind:value={decisions[conflictId]} disabled={busy}>
+                  <option value="">{$i18n.t('ui:sync.choose')}</option>
+                  {#each conflict.choices as choice}
+                    <option value={choice}>{choice === 'keep-local' ? $i18n.t('ui:sync.keepLocal') : $i18n.t('ui:sync.useRemote')}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+          </div>
+        {/each}
+        {#if resolvable(conflicts)}
+          <button onclick={() => resolve(current)} disabled={busy || conflicts.some(c => !decisions[c.id!])}>
+            {$i18n.t('ui:sync.resolve')}
+          </button>
+        {:else}
+          <p>{$i18n.t('ui:sync.blocked')}</p>
+        {/if}
+      {:else}
+        {#if preview.workspaces && slot !== 'connection'}
+          <h5>{$i18n.t('ui:sync.reviewCatalog')}</h5>
+          {@render transferCatalog(preview.workspaces, slot === 'sync.upload')}
+        {/if}
+        {#if preview.plan?.actions?.length}
+          <h5>{$i18n.t('ui:sync.reviewActions')}</h5>
+          {@render reviewData(preview.plan.actions, $i18n.t('ui:sync.reviewActions'))}
+        {/if}
+        <p>{slot === 'connection'
+          ? $i18n.t(current.createArgs ? 'ui:sync.confirmCreate' : 'ui:sync.confirmConnection')
+          : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
+        <button class="primary-button" onclick={() => apply(current)} disabled={busy || (!preview.plan?.id && !current.createArgs)}>
+          {$i18n.t('ui:sync.apply')}
+        </button>
+      {/if}
+    </section>
+  {/if}
+{/snippet}
+
+<section class="workspace-section sync-page" id="catalog-sync" aria-label={$i18n.t('ui:app.catalogSync')}>
+  <div class="sync-toolbar">
+    <button onclick={() => refresh()} disabled={busy}>
+      <RefreshCw size={17} strokeWidth={1.8} aria-hidden="true" />
+      {$i18n.t('ui:sync.refresh')}
+    </button>
+  </div>
+  {#if abort}
+    <div class="sync-notice">
+      <button onclick={() => abort?.abort()}>{$i18n.t('ui:sync.stopCurrent')}</button>
+      <p>{$i18n.t('ui:sync.stopHint')}</p>
+    </div>
+  {/if}
+  {#if error}<p class="sync-notice error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
+  {#if message}<p class="sync-notice success-message" role="status">{renderFeedback($i18n, message)}</p>{/if}
+
+  <div class="sync-columns">
+    <section aria-labelledby="sync-title">
+      <h2 id="sync-title">{$i18n.t('ui:sync.repository')}</h2>
+      {#if connected}
+        <p class="sync-copy">{$i18n.t('ui:sync.repositoryHint')}</p>
+        <div class="sync-connection">
+          <dl>
+            <div>
+              <dt>{$i18n.t('ui:sync.repositoryLabel')}</dt>
+              <dd>
+                <strong>{connected.repository.owner}/{connected.repository.name}</strong>
+                <span class="sync-badge">{$i18n.t('ui:sync.connected')}</span>
+              </dd>
+            </div>
+            <div>
+              <dt>{$i18n.t('ui:sync.branchLabel')}</dt>
+              <dd>{connected.branch}</dd>
+            </div>
+            <div>
+              <dt>{$i18n.t('ui:sync.commitLabel')}</dt>
+              <dd>
+                {#if connected.remoteRevision}
+                  <code title={connected.remoteRevision}>{connected.remoteRevision.slice(0, 7)}</code>
+                {:else}
+                  {$i18n.t('ui:sync.noAcceptedTransfer')}
+                {/if}
+              </dd>
+            </div>
+          </dl>
+          {#if !editing}
+            <button onclick={editConnection} disabled={busy}>{$i18n.t('ui:sync.changeConnection')}</button>
+          {/if}
+        </div>
+        {#if autoSync?.state === 'disabled'}
+          <p class="sync-copy">{$i18n.t('ui:sync.autoDisabled')}</p>
+        {:else if autoSync}
+          <p class="sync-copy">{$i18n.t('ui:sync.autoEnabled')}</p>
+          {#if autoSync.state === 'conflict'}
+            <p class="sync-notice error" role="status">{$i18n.t('ui:sync.autoConflict')}</p>
+          {:else if autoSync.state === 'failed'}
+            <p class="sync-notice error" role="status">{$i18n.t('ui:sync.autoFailed')}</p>
+          {:else if autoSync.state === 'applied'}
+            <p class="sync-notice success-message" role="status">{$i18n.t('ui:sync.autoApplied')}</p>
+          {/if}
+        {/if}
+      {:else if status}
+        <p class="sync-copy">{$i18n.t('ui:sync.noRemote')}</p>
+        <a href="#/github">{$i18n.t('ui:app.github')}</a>
+      {/if}
+
+      {#if status && (!connected || editing)}
+        <form class="sync-connection-form" aria-label={$i18n.t('ui:sync.connection')} onsubmit={e => { e.preventDefault(); void connect(); }}>
+          <label class="sync-choice">
+            <input type="checkbox" bind:checked={creating} onchange={() => clearReview('connection')} disabled={busy} />
+            {$i18n.t('ui:sync.createPrivate')}
+          </label>
+          <label class="form-field">
+            <span>{$i18n.t('ui:sync.owner')}</span>
+            <input bind:value={owner} oninput={() => clearReview('connection')} required disabled={busy} />
+          </label>
+          <label class="form-field">
+            <span>{$i18n.t('ui:sync.name')}</span>
+            <input bind:value={repository} oninput={() => clearReview('connection')} required disabled={busy} />
+          </label>
+          <div class="sync-fields">
+            <label class="form-field">
+              <span>{$i18n.t('ui:sync.branch')}</span>
+              <input bind:value={branch} oninput={() => clearReview('connection')} required disabled={busy} />
+            </label>
+            <label class="form-field">
+              <span>{$i18n.t('ui:sync.transport')}</span>
+              <select bind:value={transport} onchange={() => clearReview('connection')} disabled={busy}>
+                <option value="https">HTTPS</option>
+                <option value="ssh">{$i18n.t('ui:sync.sshAgent')}</option>
+              </select>
+            </label>
+          </div>
+          <div class="sync-actions">
+            <button disabled={busy}>{$i18n.t('ui:sync.previewConnection')}</button>
+            {#if connected}
+              <button type="button" onclick={() => { clearReview('connection'); editing = false; }} disabled={busy}>
+                {$i18n.t('ui:sync.cancelEdit')}
+              </button>
+            {/if}
+          </div>
+        </form>
+        {@render reviewAt('connection')}
+      {/if}
+
+      {#if connected}
+        <ul class="sync-list sync-transfers">
+          {#each transfers as transfer (transfer.command)}
+            <li class="sync-row">
+              <div class="sync-transfer">
+                <h3>{$i18n.t(transfer.title)}</h3>
+                <div>
+                  <p>{$i18n.t(transfer.direction)}</p>
+                  <p>{$i18n.t('ui:sync.catalogOnly')}</p>
+                </div>
+                <button onclick={() => plan(transfer.command, {})} disabled={busy}>{$i18n.t(transfer.button)}</button>
+              </div>
+              {@render reviewAt(transfer.command)}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <section class="sync-local" aria-labelledby="sync-local-title">
+      <h2 id="sync-local-title" tabindex="-1">{$i18n.t('ui:sync.applyStructure')}</h2>
+      <p class="sync-copy">
+        {$i18n.t('ui:sync.localHint')}
+        <strong>{$i18n.t('ui:sync.separateReview')}</strong>
+      </p>
+      {#if status}
+        {#if status.unconfiguredWorkspaces.length}
+          <div class="sync-group">
+            <h3>{$i18n.t('ui:sync.assignRoots')}</h3>
+            <p class="sync-copy">{$i18n.t('ui:sync.assignHint')}</p>
+            <ul class="sync-list">
+              {#each status.unconfiguredWorkspaces as workspace (workspace.id)}
+                {@const slot = `root:${workspace.id}`}
+                <li class="sync-row">
+                  <label class="form-field">
+                    <span>{$i18n.t('ui:sync.rootFor', { name: workspace.name })}</span>
+                    <input id={`sync-root-${workspace.id}`} bind:value={roots[workspace.id]} oninput={() => clearReview(slot)} disabled={busy} placeholder={$i18n.t('ui:sync.rootPlaceholder')} />
+                  </label>
+                  <div class="sync-actions">
+                    <button onclick={() => plan('workspace.attach', { root: roots[workspace.id] }, slot, workspace.id)} disabled={busy || !roots[workspace.id]}>
+                      {$i18n.t('ui:sync.previewRoot')}
+                    </button>
+                  </div>
+                  {@render reviewAt(slot)}
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+
+        {#if pendingPlacements.length}
+          <form class="placement-controls" role="search" aria-label={$i18n.t('ui:sync.searchPlacements')} onsubmit={searchPlacements}>
+            <div class="placement-search">
+              <input type="search" bind:value={placementInput} aria-label={$i18n.t('ui:sync.searchPlacements')}
+                placeholder={$i18n.t('ui:sync.placementSearchPlaceholder')}
+                oninput={event => {
+                  if (!event.currentTarget.value.trim()) { placementQuery = ''; placementPage = 1; }
+                }} />
+              <button type="submit">
+                <Search size={17} aria-hidden="true" />
+                {$i18n.t('ui:sync.placementSearchButton')}
+              </button>
+            </div>
+            <div class="placement-filters">
+              <select bind:value={placementFilter} onchange={() => placementPage = 1} aria-label={$i18n.t('ui:sync.placementType')}>
+                <option value="">{$i18n.t('ui:sync.allPlacementTypes')}</option>
+                {#each Object.entries(placementTypes) as [value, { label }] (value)}
+                  <option {value}>{$i18n.t(label)}</option>
+                {/each}
+              </select>
+              {#if placementInput || placementQuery || placementFilter}
+                <button type="button" onclick={clearPlacementFilters}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>
+              {/if}
+            </div>
+          </form>
+          <div class="placement-summary">
+            <p class="placement-count" role="status">{placementPageCount > 1
+              ? $i18n.t('ui:sync.placementRange', {
+                  start: placementStart + 1, end: placementStart + visiblePlacements.length, total: matchingPlacements.length
+                })
+              : $i18n.t('ui:sync.placementCount', { shown: matchingPlacements.length, total: pendingPlacements.length })}
+            </p>
+            <Pagination page={placementPage} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
+              onpage={page => placementPage = page} disabled={busy} />
+          </div>
+          {#if visiblePlacements.length}
+            <ul class="sync-list sync-placements">
+              {#each visiblePlacements as item (`${item.workspaceId}:${item.entityId}`)}
+                {@const slot = `place:${item.workspaceId}:${item.entityId}`}
+                {@const isRepository = item.kind === 'repository'}
+                {@const type = placementType(item)}
+                {@const previewLabel = placementTypes[type].preview}
+                <li class="sync-row" id={`sync-placement-${item.workspaceId}-${item.entityId}`} tabindex="-1">
+                  <div class="sync-placement">
+                    <span class="sync-icon">
+                      {#if isRepository}<GitBranch size={21} strokeWidth={1.7} aria-hidden="true" />
+                      {:else}<Folder size={21} strokeWidth={1.7} aria-hidden="true" />{/if}
+                  </span>
+                  <div>
+                    <strong>{item.desiredPath}</strong>
+                    <p>{$i18n.t(isRepository ? 'ui:sync.repositoryKind' : 'ui:sync.folderKind')}</p>
+                    {#if type === 'local-binding'}
+                      <p>{$i18n.t('ui:sync.localOnly')}</p>
+                    {/if}
+                  </div>
+                  {#if previewLabel}
+                    <button onclick={() => planPlacement(item, slot)} disabled={busy}>
+                      {$i18n.t(previewLabel)}
+                    </button>
+                  {/if}
+                </div>
+                {@render reviewAt(slot)}
+              </li>
+            {/each}
+          </ul>
+          {:else}
+            <p class="sync-empty">{$i18n.t('ui:sync.noPlacementMatches')}</p>
+          {/if}
+          {#if visiblePlacements.length && pendingPlacements.length > 1 && pendingPlacements.some(item => item.kind === 'category')}
+            <p class="sync-copy sync-placement-hint">{$i18n.t('ui:sync.placementHint')}</p>
+          {/if}
+        {/if}
+
+        {#if status.orphanBindings.length}
+          <div class="sync-group">
+            <h3>{$i18n.t('ui:sync.retainedFolders')}</h3>
+            <p class="sync-copy">{$i18n.t('ui:sync.orphanHint')}</p>
+            <ul class="sync-list">
+              {#each status.orphanBindings as item (`${item.workspaceId}:${item.binding.entityId}`)}
+                {@const slot = `orphan:${item.workspaceId}:${item.binding.entityId}`}
+                <li class="sync-row">
+                  <h4>{item.binding.actualRelativePath}</h4>
+                  <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: item.root })}</p>
+                  <label class="form-field">
+                    <span>{$i18n.t('ui:sync.orphanPolicy')}</span>
+                    <select bind:value={orphanPolicies[slot]} onchange={() => { clearReview(slot); orphanRisk[slot] = false; }} disabled={busy}>
+                      <option value="">{$i18n.t('ui:sync.choose')}</option>
+                      <option value="keep-files">{$i18n.t('ui:sync.unlink')}</option>
+                      <option value="quarantine">{$i18n.t('ui:sync.quarantine')}</option>
+                    </select>
+                  </label>
+                  {#if orphanPolicies[slot] === 'quarantine'}
+                    <label class="sync-choice">
+                      <input type="checkbox" bind:checked={orphanRisk[slot]} onchange={() => clearReview(slot)} disabled={busy} />
+                      {$i18n.t('ui:sync.orphanRisk')}
+                    </label>
+                  {/if}
+                  <div class="sync-actions">
+                    <button onclick={() => plan('orphan.remove', {
+                      entityId: item.binding.entityId,
+                      removalPolicy: orphanPolicies[slot],
+                      acknowledgeRisk: orphanRisk[slot] ?? false
+                    }, slot, item.workspaceId)} disabled={busy || !orphanPolicies[slot]}>
+                      {$i18n.t('ui:sync.previewOrphan')}
+                    </button>
+                  </div>
+                  {@render reviewAt(slot)}
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+        {#if !hasLocalWork}<p class="sync-empty">{$i18n.t('ui:sync.noLocalWork')}</p>{/if}
+      {/if}
+    </section>
+  </div>
+
+  <section class="sync-history" aria-labelledby="sync-history-title">
+    <h2 id="sync-history-title">{$i18n.t('ui:sync.transferHistory')}</h2>
+    {#if history?.length}
+      <ul class="sync-list">
+        {#each history as item (item.id)}
+          {@const canInspect = item.state === 'running' || item.state === 'interrupted'}
+          <li>
+            <div class="sync-history-row">
+              <strong>{commandTitle(item.plan.command)}</strong>
+              <span>{item.metadataAccepted ? $i18n.t('ui:sync.metadataAccepted') : label($i18n.t, item.state)}</span>
+              {#if item.commit}<code title={item.commit}>{item.commit.slice(0, 7)}</code>{/if}
+            </div>
+            {#if item.error || canInspect}
+              <p class="root-path">{item.id}</p>
+            {/if}
+            {#if item.error}<p class="error">{item.error.message}</p>{/if}
+            {#if canInspect}
+              <div class="sync-actions">
+                <button onclick={() => operate(item.id, 'resume')} disabled={busy}>{$i18n.t('ui:sync.verifyTransfer')}</button>
+                <button onclick={() => operate(item.id, 'cancel')} disabled={busy}>{$i18n.t('ui:sync.stopTransfer')}</button>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else if history}
+      <p class="sync-empty">{$i18n.t('ui:sync.noHistory')}</p>
+    {/if}
+  </section>
 </section>
+
+<style>
+  .sync-page { font-size: 1rem; }
+  .sync-page button { min-height: 2.625rem; font-size: var(--text-body); }
+  .sync-toolbar { display: flex; justify-content: flex-end; margin-block-end: 1.125rem; }
+  .sync-columns {
+    --column-gap: 1.875rem;
+    display: grid;
+    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+    gap: var(--column-gap);
+  }
+  .sync-local { border-inline-start: 1px solid var(--line); padding-inline-start: var(--column-gap); }
+  h2 { font-size: 1.375rem; }
+  h4, h5 { margin: 0; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
+  .sync-copy { margin: 0.625rem 0 1.25rem; color: var(--text-muted); }
+  .sync-copy strong { display: block; margin-block-start: 0.25rem; color: var(--text); font-weight: 650; }
+  .sync-notice { margin-block: 0 1rem; }
+  .sync-notice p { margin-block-end: 0; color: var(--text-muted); }
+  .sync-connection {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-block-end: 1.375rem;
+  }
+  .sync-connection dl { display: block; grid-area: 1 / 1 / 2 / -1; margin: 0; font-size: inherit; }
+  .sync-connection dl div {
+    display: grid;
+    grid-template-columns: 9.625rem minmax(0, 1fr);
+    gap: 0.625rem;
+    align-items: baseline;
+    padding-block: 0.1875rem;
+  }
+  .sync-connection:has(button) dl div:last-child { padding-inline-end: 10rem; }
+  .sync-connection dt { font-size: var(--text-body); font-weight: 500; }
+  .sync-connection button { grid-area: 1 / 2; align-self: end; justify-self: end; }
+  .sync-connection dd { margin: 0; font: inherit; overflow-wrap: anywhere; }
+  .sync-badge {
+    display: inline-block;
+    margin-inline-start: 0.375rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: 1rem;
+    background: var(--subtle);
+    font-size: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .sync-badge::before {
+    content: '';
+    display: inline-block;
+    width: 0.45rem;
+    height: 0.45rem;
+    margin-inline-end: 0.3125rem;
+    border-radius: 50%;
+    background: var(--status-dot);
+    vertical-align: 0.1em;
+  }
+  .sync-list { margin: 0; padding: 0; list-style: none; }
+  .sync-row { padding-block: 1.125rem; }
+  .sync-transfer, .sync-placement {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.75rem 1rem;
+  }
+  .sync-transfer { grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr) auto; }
+  .sync-transfer h3, .sync-transfer button { align-self: start; }
+  .sync-transfer button { min-inline-size: 8.75rem; }
+  .sync-transfer p, .sync-placement p { margin: 0; color: var(--text-muted); }
+  .sync-transfer p + p, .sync-placement p + p { margin-block-start: 0.1875rem; }
+  .sync-placement { align-items: center; }
+  .sync-placement button { min-inline-size: 9.25rem; }
+  .sync-placement strong { font-size: 1.125rem; overflow-wrap: anywhere; }
+  .sync-icon {
+    display: grid;
+    place-items: center;
+    width: 2.625rem;
+    height: 2.625rem;
+    border-radius: 0.625rem;
+    background: var(--subtle);
+  }
+  .sync-placements .sync-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .sync-placements .sync-row:first-child { border-block-start: 0; padding-block-start: 0.5rem; }
+  .placement-controls { display: grid; gap: 0.625rem; }
+  .placement-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
+  .placement-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .placement-controls .placement-filters select { width: auto; max-inline-size: 100%; }
+  .placement-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-block: 0.375rem; }
+  .placement-count { margin: 0.625rem 0 0.5rem; color: var(--text-muted); font-size: var(--text-secondary); }
+  .sync-placement-hint { margin-block: 0.125rem 0; }
+  .sync-empty { margin: 1rem 0 0; color: var(--text-muted); }
+  .sync-history, .sync-group { border-block-start: 1px solid var(--line); padding-block-start: 1.25rem; }
+  .sync-history { margin-block-start: 2rem; padding-block-start: 1.5rem; }
+  .sync-history .sync-list { margin-block-start: 0.75rem; }
+  .sync-history li { padding-block: 0.625rem; }
+  .sync-history li + li { border-block-start: 1px solid var(--line); }
+  .sync-history-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.375rem 1rem; }
+  .sync-history-row > :is(span, code) { color: var(--text-muted); }
+  .sync-history-row > span { padding-inline-start: 1rem; border-inline-start: 1px solid var(--line); }
+  .sync-connection-form { margin-block-start: 1.25rem; display: grid; gap: 0.875rem; }
+  .sync-fields, .sync-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  .form-field { display: grid; gap: 0.375rem; }
+  .form-field span { font-weight: 650; }
+  .sync-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block-start: 0.75rem; }
+  .sync-connection-form .sync-actions { margin-block-start: 0; }
+  .sync-connection-form + .sync-preview, .sync-connection-form ~ .sync-transfers { margin-block-start: 1.25rem; }
+  .sync-choice { display: flex; align-items: flex-start; gap: 0.5rem; }
+  .sync-choice input { margin-block-start: 0.375rem; }
+  .sync-row .sync-choice { margin-block-start: 0.625rem; }
+  .sync-preview { padding: 1rem; margin-block-start: 0.875rem; }
+  .sync-preview :is(h5, .sync-conflict) { margin-block-start: 0.875rem; }
+  .sync-preview p { margin-block: 0.625rem; }
+  .sync-preview .sync-json {
+    max-height: 10rem;
+    margin: 0.375rem 0 0.75rem;
+    padding: 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: 0.375rem;
+    background: var(--surface);
+  }
+  .preview-list { margin: 0.375rem 0 0.625rem; padding-inline-start: 1.25rem; }
+  .catalog-workspace { margin-block: 0.625rem; overflow-wrap: anywhere; }
+  .catalog-workspace h6 { margin: 0 0 0.5rem; font-size: var(--text-body); font-weight: 650; }
+  .catalog-note, .catalog-repositories span { color: var(--text-muted); }
+  .catalog-group { padding-block: 0.625rem; border-block-start: 1px solid var(--line); }
+  .catalog-path { display: flex; align-items: baseline; gap: 0.5rem; font-weight: 600; }
+  .catalog-path :global(svg) { flex: none; align-self: start; margin-block-start: 0.2rem; }
+  .catalog-repositories { padding-inline-start: 1.5rem; }
+  .catalog-repositories li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.125rem 0.75rem;
+    padding-block-start: 0.375rem;
+  }
+  .catalog-repository-metadata { flex-basis: 100%; min-inline-size: 0; }
+  .sync-values dd { margin: 0; }
+  .sync-conflict + button { margin-block-start: 0.75rem; }
+
+  @media (max-width: 75rem) and (min-width: 62.5625rem), (max-width: 35rem) {
+    .sync-connection:has(button) dl div:last-child { padding-inline-end: 0; }
+    .sync-connection button { grid-area: 2 / 1; justify-self: start; margin-block-start: 0.5rem; }
+  }
+  @media (max-width: 75rem) and (min-width: 62.5625rem) {
+    .sync-transfer { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; }
+    .sync-transfer button { grid-column: 2; justify-self: start; }
+  }
+  @media (max-width: 62.5rem) {
+    .sync-columns { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+    .sync-local { border-inline-start: 0; border-block-start: 1px solid var(--line); padding: 1.25rem 0 0; }
+    .sync-history { margin-block-start: 1.5rem; }
+  }
+  @media (max-width: 35rem) {
+    .sync-transfer, .sync-placement { grid-template-columns: auto minmax(0, 1fr); gap: 0.5rem 0.75rem; }
+    :is(.sync-transfer, .sync-placement) button { grid-column: 2; justify-self: start; }
+    .sync-connection dl div { grid-template-columns: 6.25rem minmax(0, 1fr); }
+    .sync-values { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

@@ -322,8 +322,11 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return View{}, domain.Fail("IO_FAILED", "Recovery evidence is unreadable.")
 	}
+	var snapshot domain.Snapshot
+	var digest string
 	if exists {
-		if _, err := s.currentSnapshot(current, domain.Digest(current)); err != nil {
+		digest = domain.Digest(current)
+		if snapshot, err = s.currentSnapshot(current, digest); err != nil {
 			return View{}, err
 		}
 	}
@@ -334,8 +337,8 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 		}
 		var pending Pending
 		_ = json.Unmarshal(journal, &pending)
-		baseMatches := (!exists && pending.Base == nil) || (exists && pending.Base != nil && domain.Digest(current) == *pending.Base)
-		targetMatches := exists && domain.Digest(current) == pending.Target
+		baseMatches := (!exists && pending.Base == nil) || (exists && pending.Base != nil && digest == *pending.Base)
+		targetMatches := exists && digest == pending.Target
 		if !baseMatches && !targetMatches {
 			return View{}, domain.Fail("PLAN_STALE", "Pending publication does not match the current file. No data was overwritten.")
 		}
@@ -343,8 +346,11 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 		if err != nil || domain.Digest(target) != pending.Target {
 			return View{}, domain.Fail("IO_FAILED", "The pending snapshot is unavailable or changed.")
 		}
-		if _, err := s.snapshot(target); err != nil {
-			return View{}, err
+		// The backup's digest was checked even when the target is already published.
+		if !targetMatches {
+			if snapshot, err = s.snapshot(target); err != nil {
+				return View{}, err
+			}
 		}
 		if !recover {
 			return View{}, domain.Fail("STATE_LOCKED", "A committed write requires recovery before previewing another change.")
@@ -363,7 +369,7 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 		if err := syncDirectory(root, "."); err != nil {
 			return View{}, err
 		}
-		current = target
+		digest = pending.Target
 		exists = true
 	} else if !errors.Is(journalErr, os.ErrNotExist) {
 		return View{}, domain.Fail("IO_FAILED", "The write journal is unreadable. No defaults will be saved.")
@@ -384,11 +390,6 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 			}
 		}
 		return View{}, nil
-	}
-	digest := domain.Digest(current)
-	snapshot, err := s.currentSnapshot(current, digest)
-	if err != nil {
-		return View{}, err
 	}
 	return View{true, snapshot, &digest}, nil
 }
@@ -541,7 +542,11 @@ func (s *Store) load(root *os.Root, recover bool) (View, error) {
 		return view, err
 	}
 	if recover {
-		return s.reconcileFiles(root, view)
+		ops, err := s.fileOperations(root, true)
+		if err != nil {
+			return view, err
+		}
+		return s.reconcileFiles(root, view, ops)
 	}
 	return view, s.guardOperations(root)
 }

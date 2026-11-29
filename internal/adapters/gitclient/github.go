@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"warigari/internal/domain"
 )
@@ -106,6 +107,34 @@ func (c *Client) List(ctx context.Context, owner string) ([]RemoteRepository, er
 	}
 	return result, nil
 }
+
+func (c *Client) ListArchived(ctx context.Context, owner string) ([]string, bool, error) {
+	if !LoginName.MatchString(owner) {
+		return nil, false, domain.Fail("INVALID_ARGUMENT", "Use a GitHub owner login.")
+	}
+	const limit = 1000
+	raw, err := c.Run(ctx, "gh", "", "repo", "list", owner, "--archived", "--limit", strconv.Itoa(limit), "--json", "nameWithOwner,isArchived")
+	if err != nil {
+		return nil, false, err
+	}
+	var repositories []struct {
+		Name     string `json:"nameWithOwner"`
+		Archived bool   `json:"isArchived"`
+	}
+	if err := json.Unmarshal(raw, &repositories); err != nil || repositories == nil {
+		return nil, false, domain.Fail("GIT_FAILED", "GitHub archive status could not be parsed.")
+	}
+	archived := make([]string, 0, len(repositories))
+	for _, repository := range repositories {
+		login, name, _ := strings.Cut(repository.Name, "/")
+		if !repository.Archived || !strings.EqualFold(login, owner) || !RepoName.MatchString(name) {
+			return nil, false, domain.Fail("GIT_FAILED", "GitHub returned an unexpected archived repository.")
+		}
+		archived = append(archived, strings.ToLower(name))
+	}
+	return archived, len(repositories) >= limit, nil
+}
+
 func (c *Client) Create(ctx context.Context, owner, name, active string) (RemoteRepository, error) {
 	if !LoginName.MatchString(owner) || !RepoName.MatchString(name) || name == "." || name == ".." {
 		return RemoteRepository{}, domain.Fail("INVALID_ARGUMENT", "Use a GitHub owner and repository name.")

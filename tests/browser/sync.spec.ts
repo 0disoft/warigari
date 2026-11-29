@@ -1,9 +1,129 @@
 import { test, expect } from '@playwright/test';
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { startRuntime } from '../support/runtime.mjs';
-test('manual synchronization explains separate placement and requires explicit account setup', async ({ page }) => {
- const runtime = await startRuntime(); const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
- try { await page.goto(runtime.launchURL); const sync = page.locator('#catalog-sync'); await expect(sync.getByRole('heading', { name: 'Your layout across computers' })).toBeVisible(); await expect(sync.getByText(/No catalog repository is connected/)).toBeVisible(); await sync.getByText('Connect or create a private catalog repository', { exact: true }).click(); await sync.getByLabel('Catalog GitHub owner').fill('developer'); await sync.getByLabel('Catalog repository name', { exact: true }).fill('catalog'); await sync.getByRole('button', { name: 'Preview catalog connection' }).click(); await expect(sync.getByRole('alert')).toContainText('select a GitHub account'); expect(existsSync(path.join(runtime.dataDirectory, 'state.json'))).toBe(false); await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: 'test-results/phase-7-sync-desktop.png', fullPage: true }); await page.setViewportSize({ width: 390, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await page.screenshot({ path: 'test-results/phase-7-sync-mobile.png', fullPage: true }); expect(errors).toEqual([]);
- } finally { await runtime.stop(); }
+import { binary, startRuntime } from '../support/runtime.mjs';
+import { syncFixture } from '../support/sync-fixture.mjs';
+import { openView } from '../support/browser-navigation';
+
+test('manual synchronization shows connection setup alongside separate local placement', async ({ page }) => {
+  const runtime = await startRuntime();
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Catalog sync');
+    const sync = page.locator('#catalog-sync');
+    const github = sync.getByRole('region', { name: 'GitHub catalog repository', exact: true });
+    await expect(github.getByText(/No catalog repository is connected/)).toBeVisible();
+    await expect(github.getByRole('link', { name: 'GitHub account' })).toHaveAttribute('href', '#/github');
+    await expect(sync.getByRole('region', { name: 'Local folder placement' })).toBeVisible();
+    const setup = github.getByRole('form', { name: 'Catalog connection' });
+    await setup.getByLabel('Catalog GitHub owner').fill('developer');
+    await setup.getByLabel('Catalog repository name', { exact: true }).fill('catalog');
+    await setup.getByRole('button', { name: 'Preview catalog connection' }).click();
+    await expect(sync.getByRole('alert')).toContainText('select a GitHub account');
+    expect(existsSync(path.join(runtime.dataDirectory, 'state.json'))).toBe(false);
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: 'test-results/phase-7-sync-desktop.png', fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: 'test-results/phase-7-sync-mobile.png', fullPage: true });
+    expect(errors).toEqual([]);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('startup downloads the catalog and presents placement for separate review', async ({ page }) => {
+  const fixture = syncFixture();
+  const run = (dataDirectory: string, ...args: string[]) => execFileSync(
+    fixture.executable,
+    [...args, '--non-interactive', '--json', '--yes'],
+    { env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: dataDirectory } }
+  );
+  const connect = (dataDirectory: string) => {
+    run(dataDirectory, 'auth', 'select', '--account', 'developer');
+    run(dataDirectory, 'sync', 'connect', '--repository', 'developer/catalog');
+  };
+  let source: Awaited<ReturnType<typeof startRuntime>> | undefined;
+  let receiver: Awaited<ReturnType<typeof startRuntime>> | undefined;
+  try {
+    source = await startRuntime(fixture);
+    connect(source.dataDirectory);
+    run(source.dataDirectory, 'workspace', 'create', '--name', 'Shared development', '--root', source.workspaceRoot);
+    run(source.dataDirectory, 'sync', 'upload');
+    receiver = await startRuntime({
+      ...fixture,
+      prepare: ({ dataDirectory }: { dataDirectory: string }) => connect(dataDirectory)
+    });
+    await page.goto(receiver.launchURL);
+    await openView(page, 'Catalog sync');
+    const sync = page.locator('#catalog-sync');
+    await expect(sync.getByText('Catalog updates were downloaded and applied.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Automatic catalog download complete.' })).toBeVisible();
+    const placement = sync.getByRole('region', { name: 'Local folder placement' });
+    await expect(placement.getByRole('textbox', { name: 'Local root for Shared development' })).toHaveValue('');
+    await expect(placement.getByRole('button', { name: 'Preview local root assignment' })).toBeDisabled();
+    await openView(page, 'Workspaces');
+    const workspaces = page.getByRole('region', { name: 'Registered workspaces', exact: true });
+    await expect(workspaces.getByText('Shared development', { exact: true })).toBeVisible();
+    expect(existsSync(path.join(receiver.workspaceRoot, 'Shared development'))).toBe(false);
+  } finally {
+    await receiver?.stop();
+    await source?.stop();
+    fixture.stop();
+  }
+});
+
+test('pending placements page through search results and open the right page from Overview', async ({ page }) => {
+  const runtime = await startRuntime();
+  const createWorkspace = (name: string, root: string) => JSON.parse(execFileSync(binary, [
+    'workspace', 'create', '--name', name, '--root', root, '--yes', '--json'
+  ], { encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory } })).data.receipt.workspaceId;
+  try {
+    const first = createWorkspace('First workspace', runtime.workspaceRoot);
+    const secondRoot = path.join(runtime.directory, 'second');
+    mkdirSync(secondRoot);
+    const second = createWorkspace('Second workspace', secondRoot);
+    const pendingPlacements = Array.from({ length: 21 }, (_, index) => ({
+      workspaceId: index < 20 ? first : second,
+      entityId: `folder-${index + 1}`,
+      kind: 'category',
+      desiredPath: `Folder ${index + 1}`
+    }));
+    await page.route('**/api/v1/commands', async route => {
+      const request = route.request().postDataJSON();
+      if (request.command !== 'sync.status') return route.fallback();
+      await route.fulfill({ json: { apiVersion: 1, requestId: request.requestId, ok: true, status: 'succeeded', data: {
+        connected: false, configuration: null, pendingPlacements, unconfiguredWorkspaces: [], orphanBindings: []
+      }, errors: [] } });
+    });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Catalog sync');
+    const local = page.getByRole('region', { name: 'Local folder placement' });
+    const pages = local.getByRole('navigation', { name: 'Pending placement pages' });
+    const rows = local.locator('.sync-placements > li');
+    await expect(rows).toHaveCount(20);
+    await expect(pages.getByRole('status')).toHaveText('Page 1 of 2');
+    await pages.getByRole('button', { name: 'Next' }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Folder 21');
+
+    const search = local.getByRole('searchbox', { name: 'Search pending placements' });
+    await search.fill('Folder 20');
+    await search.press('Enter');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Folder 20');
+    await expect(pages).toHaveCount(0);
+    await openView(page, 'Overview');
+    await page.locator('#overview li').filter({ hasText: 'Second workspace' })
+      .getByRole('link', { name: 'Review placement' }).click();
+    await expect(pages.getByRole('status')).toHaveText('Page 2 of 2');
+    await expect(rows.filter({ hasText: 'Folder 21' })).toBeFocused();
+    await expect(search).toHaveValue('');
+  } finally {
+    await runtime.stop();
+  }
 });

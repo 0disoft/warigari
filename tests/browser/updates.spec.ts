@@ -54,10 +54,12 @@ test('the installed UI notifies about a compatible release and hands off to the 
     const banner = page.getByRole('link', { name: 'Warigari ' + latest + ' is available' });
     await expect(banner).toBeVisible();
     await banner.click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Diagnostics & updates');
+    await expect(page.locator('#updates')).toBeVisible();
     await expect(page.locator('#updates')).toContainText('wrgr upgrade --yes');
     await expect(page.getByTestId('app-version')).not.toHaveText(latest);
     await page.getByRole('button', { name: 'Check for updates' }).click();
-    await expect(banner).toBeVisible();
+    await expect(page.locator('#updates').getByText(`Version ${latest} is available.`)).toBeVisible();
     expect(reads).toBe(6);
     await page.locator('#updates').screenshot({ path: 'test-results/phase-10-update-panel.png' });
   } finally {

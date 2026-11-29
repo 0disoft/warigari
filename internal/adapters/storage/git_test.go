@@ -2,10 +2,12 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	syncatomic "sync/atomic"
 	"testing"
@@ -69,6 +71,54 @@ func gitWorkspace(t *testing.T) (*Store, string, string, string) {
 	w, _ := v.Snapshot.Find(workspace)
 	return s, root, workspace, w.Repositories[0].ID
 }
+
+func TestGitStatusReadsWorkspaceAboveBatchLimit(t *testing.T) {
+	s, _, workspace, tracked := gitWorkspace(t)
+	ctx := context.Background()
+	ids := []string{tracked}
+	err := s.locked(ctx, true, func(root *os.Root) error {
+		base, err := s.load(root, true)
+		if err != nil {
+			return err
+		}
+		target := domain.Clone(base.Snapshot)
+		w, _ := target.Find(workspace)
+		for i := range 128 {
+			id := domain.ID("repo")
+			w.Repositories = append(w.Repositories, domain.Repository{
+				ID: id, DirectoryName: fmt.Sprintf("pending-%03d", i),
+			})
+			ids = append(ids, id)
+		}
+		return s.commit(root, base, target)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, all := range []bool{false, true} {
+		data, err := s.GitStatus(ctx, workspace, nil, all, false)
+		if err != nil {
+			t.Fatalf("workspace status (all=%t): %v", all, err)
+		}
+		rows := data["repositories"].([]gitclient.Status)
+		totals := data["totals"].(map[string]any)
+		if len(rows) != 129 || totals["knownCount"] != 1 || totals["unknownCount"] != 128 {
+			t.Fatalf("workspace status returned %d rows with totals %v", len(rows), totals)
+		}
+		for _, row := range rows {
+			if row.RepositoryID != tracked && (row.State != "unavailable" || row.Incoming != nil || row.Outgoing != nil) {
+				t.Fatalf("unbound repository has a computed status: %+v", row)
+			}
+		}
+	}
+
+	_, err = s.GitStatus(ctx, workspace, ids, false, false)
+	requireCode(t, err, "INVALID_ARGUMENT")
+	_, err = s.GitPrepare(ctx, change("repo.fetch", workspace, map[string]any{"all": true}), false)
+	requireCode(t, err, "INVALID_ARGUMENT")
+}
+
 func TestGitPlansRealStatusPartialBatchAndSelectiveRetry(t *testing.T) {
 	s, root, ws, id := gitWorkspace(t)
 	ctx := context.Background()
@@ -93,13 +143,29 @@ func TestGitPlansRealStatusPartialBatchAndSelectiveRetry(t *testing.T) {
 	if b.Items[0].Status == nil || b.Items[0].Status.State != "fresh" {
 		t.Fatal("fresh fetch missing", b)
 	}
-	data, e := s.GitStatus(ctx, ws, []string{id}, false, false)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if len(data["repositories"].([]gitclient.Status)) != 1 {
-		t.Fatal(data)
-	}
+	t.Run("refresh after fetch observes local status once", func(t *testing.T) {
+		previousClient := s.Git
+		run := s.gitClient().Run
+		t.Cleanup(func() { s.Git = previousClient })
+		calls := 0
+		s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+			calls++
+			return run(ctx, tool, dir, args...)
+		}}
+
+		data, err := s.GitStatus(ctx, ws, []string{id}, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := data["repositories"].([]gitclient.Status)
+		if len(rows) != 1 || rows[0].State != "fresh" || rows[0].FetchedAt == nil ||
+			b.Items[0].Status.FetchedAt == nil || *rows[0].FetchedAt != *b.Items[0].Status.FetchedAt {
+			t.Fatalf("refresh lost the previous fetch evidence: %+v", rows)
+		}
+		if calls != 7 {
+			t.Fatalf("status refresh ran %d Git subprocesses, want 7", calls)
+		}
+	})
 	original := gitFixture(t, filepath.Join(root, "project"), "rev-parse", "HEAD")
 	again, e := s.GitApply(ctx, p, domain.ID("req"), domain.Hash("alias"))
 	if e != nil || again.ID != b.ID {
@@ -135,11 +201,178 @@ func TestGitPlansRealStatusPartialBatchAndSelectiveRetry(t *testing.T) {
 	if failed == "" {
 		t.Fatal("failed item missing")
 	}
+	// The worker results were saved, but the process stopped before finalizing the batch.
+	if _, e = s.updateGit(ctx, b.ID, func(v *GitBatch) error {
+		v.State = "running"
+		v.Finished = nil
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
 	retry, e := s.GitRetry(ctx, b.ID, []string{failed}, domain.ID("req"), domain.Hash("selective"), true)
 	if e != nil || len(retry.Targets) != 1 || retry.Targets[0].Repository.ID != failed {
-		t.Fatal(retry, e)
+		t.Fatalf("retry should select only the failed item, got %d targets: %v", len(retry.Targets), e)
+	}
+	var recorded GitBatch
+	e = s.locked(ctx, false, func(root *os.Root) error {
+		var err error
+		recorded, err = s.readGitBatch(root, b.ID)
+		return err
+	})
+	if e != nil || recorded.State != "partially-succeeded" || recorded.Finished == nil {
+		t.Fatalf("recovered batch state=%s finished=%v: %v", recorded.State, recorded.Finished, e)
 	}
 }
+
+func TestGitBatchOutcomeKeepsUnrecordedItemsInterrupted(t *testing.T) {
+	for _, state := range []string{"pending", "running", "interrupted"} {
+		items := []GitItem{{State: "succeeded"}, {State: state}}
+		if got := gitBatchOutcome(items); got != "interrupted" {
+			t.Errorf("successful item with %s item: got %s, want interrupted", state, got)
+		}
+	}
+}
+
+func TestGitStatusDoesNotOverwriteConcurrentFetch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, root, workspace, repo := gitWorkspace(t)
+	project := filepath.Join(root, "project")
+	remote := gitFixture(t, project, "remote", "get-url", "origin")
+	seed := filepath.Join(t.TempDir(), "seed")
+	gitFixture(t, root, "clone", remote, seed)
+	gitFixture(t, seed, "config", "user.name", "Fixture")
+	gitFixture(t, seed, "config", "user.email", "fixture@example.invalid")
+	gitFixture(t, seed, "commit", "--allow-empty", "-m", "One incoming commit")
+	gitFixture(t, seed, "push")
+	p, err := s.GitPrepare(ctx, change("repo.fetch", workspace, map[string]any{"repositoryIds": []string{repo}}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	observed, release := make(chan struct{}), make(chan struct{})
+	var first syncatomic.Bool
+	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		raw, err := gitclient.Execute(ctx, tool, dir, args...)
+		if err == nil && slices.Contains(args, "rev-list") && first.CompareAndSwap(false, true) {
+			close(observed)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return raw, err
+	}}
+	type statusResult struct {
+		data map[string]any
+		err  error
+	}
+	done := make(chan statusResult, 1)
+	go func() {
+		data, err := s.GitStatus(ctx, workspace, []string{repo}, false, false)
+		done <- statusResult{data, err}
+	}()
+	select {
+	case <-observed:
+	case <-ctx.Done():
+		t.Fatal("the refresh did not reach its Git count observation")
+	}
+	batch, err := s.GitApply(ctx, p, domain.ID("req"), domain.Hash("concurrent fetch"))
+	if err != nil || batch.State != "succeeded" {
+		t.Fatalf("concurrent fetch did not complete: state=%s err=%v", batch.State, err)
+	}
+	fetched := batch.Items[0].Status
+	if fetched == nil || fetched.Incoming == nil || *fetched.Incoming != 1 || fetched.FetchedAt == nil {
+		t.Fatalf("fetch did not observe the incoming commit: %+v", fetched)
+	}
+	cachePath := filepath.Join(s.Directory, "git-status", repo+".json")
+	stamp := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(cachePath, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	var live statusResult
+	select {
+	case live = <-done:
+	case <-ctx.Done():
+		t.Fatal("the refresh did not finish after the fetch")
+	}
+	cached, err := s.GitStatus(ctx, workspace, []string{repo}, false, true)
+	if live.err != nil || err != nil {
+		t.Fatalf("status lookup failed: live=%v cached=%v", live.err, err)
+	}
+	for _, data := range []map[string]any{live.data, cached} {
+		status := data["repositories"].([]gitclient.Status)[0]
+		if status.Incoming == nil || *status.Incoming != 1 || status.FetchedAt == nil || *status.FetchedAt != *fetched.FetchedAt {
+			t.Errorf("older local observation replaced the fetch result: incomingKnown=%v fetchedAt=%v",
+				data["totals"].(map[string]any)["incomingKnown"], status.FetchedAt)
+		}
+	}
+	if info, err := os.Stat(cachePath); err != nil || !info.ModTime().Equal(stamp) {
+		t.Fatalf("the losing refresh rewrote the cache: %v", err)
+	}
+}
+
+func TestGitOperationReadsPreserveUnchangedJournals(t *testing.T) {
+	ctx := context.Background()
+	s, _, workspace, repo := gitWorkspace(t)
+	stamp := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+	journals := make(map[string]string, 3)
+	for range 3 {
+		p, err := s.GitPrepare(ctx, change("repo.fetch", workspace, map[string]any{"repositoryIds": []string{repo}}), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch, err := s.GitApply(ctx, p, domain.ID("req"), domain.Hash(p.Plan.ID))
+		if err != nil || batch.State != "succeeded" {
+			t.Fatalf("fixture fetch did not complete: state=%s err=%v", batch.State, err)
+		}
+		name := filepath.Join(s.Directory, "git-operations", batch.ID+".json")
+		if err := os.Chtimes(name, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		journals[batch.ID] = name
+	}
+	checkUnchanged := func(t *testing.T) {
+		t.Helper()
+		var rewritten int
+		for _, name := range journals {
+			info, err := os.Stat(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !info.ModTime().Equal(stamp) {
+				rewritten++
+			}
+		}
+		if rewritten != 0 {
+			t.Errorf("read rewrote %d of %d settled journals", rewritten, len(journals))
+		}
+	}
+	t.Run("list", func(t *testing.T) {
+		rows, err := s.GitOperations(ctx, "", "list")
+		if err != nil || len(rows) != len(journals) {
+			t.Fatalf("unexpected history size %d: %v", len(rows), err)
+		}
+		checkUnchanged(t)
+	})
+	for _, name := range journals {
+		if err := os.Chtimes(name, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("show", func(t *testing.T) {
+		for id := range journals {
+			rows, err := s.GitOperations(ctx, id, "show")
+			if err != nil || len(rows) != 1 || rows[0].ID != id {
+				t.Fatalf("history did not return %s: %v", id, err)
+			}
+		}
+		checkUnchanged(t)
+	})
+}
+
 func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 	s, _, ws, id := gitWorkspace(t)
 	ctx := context.Background()
@@ -201,6 +434,194 @@ func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 		t.Fatal("duplicate Git call")
 	}
 }
+func TestGitPullPushStaySuccessfulWhenStatusRefreshFails(t *testing.T) {
+	for _, tc := range []struct{ verb, statusError string }{
+		{"pull", "GIT_FAILED"},
+		{"push", "CANCELLED"},
+	} {
+		t.Run(tc.verb, func(t *testing.T) {
+			ctx := context.Background()
+			s, root, workspace, repo := gitWorkspace(t)
+			project := filepath.Join(root, "project")
+			remote := gitFixture(t, project, "remote", "get-url", "origin")
+			source, destination := project, remote
+			if tc.verb == "pull" {
+				source, destination = filepath.Join(t.TempDir(), "source"), project
+				gitFixture(t, root, "clone", remote, source)
+				gitFixture(t, source, "config", "user.name", "Fixture")
+				gitFixture(t, source, "config", "user.email", "fixture@example.invalid")
+			}
+			if err := os.WriteFile(filepath.Join(source, "new-file"), []byte("new commit"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			gitFixture(t, source, "add", "new-file")
+			gitFixture(t, source, "commit", "-m", "new commit")
+			wantHead := gitFixture(t, source, "rev-parse", "HEAD")
+			if tc.verb == "pull" {
+				gitFixture(t, source, "push")
+			}
+			p, err := s.GitPrepare(ctx, change("repo."+tc.verb, workspace, map[string]any{"repositoryIds": []string{repo}}), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var completed, refreshFailures syncatomic.Int32
+			s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+				if completed.Load() != 0 && slices.Contains(args, "rev-parse") {
+					refreshFailures.Add(1)
+					return nil, domain.Fail(tc.statusError, "Fixture status refresh error.")
+				}
+				out, err := gitclient.Execute(ctx, tool, dir, args...)
+				if err == nil && slices.Contains(args, tc.verb) {
+					completed.Add(1)
+				}
+				return out, err
+			}}
+
+			batch, err := s.GitApply(ctx, p, domain.ID("req"), domain.Hash(tc.verb))
+			if err != nil || completed.Load() != 1 || refreshFailures.Load() != 1 {
+				t.Fatalf("Git effect count=%d, status failure count=%d: %v", completed.Load(), refreshFailures.Load(), err)
+			}
+			if got := gitFixture(t, destination, "rev-parse", "HEAD"); got != wantHead {
+				t.Fatalf("destination HEAD=%s, want %s", got, wantHead)
+			}
+			if batch.State != "succeeded" || len(batch.Items) != 1 || batch.Items[0].State != "succeeded" || batch.Items[0].Error != nil {
+				t.Fatalf("completed Git command recorded as %s", batch.State)
+			}
+			status := batch.Items[0].Status
+			if status == nil || status.State != "unavailable" || status.Error == nil || status.Error.Code != tc.statusError ||
+				status.Incoming != nil || status.Outgoing != nil || status.FetchedAt == nil {
+				t.Fatalf("expected unavailable status with the refresh error and fetch evidence: %+v", status)
+			}
+			_, err = s.GitRetry(ctx, batch.ID, []string{repo}, domain.ID("req"), domain.Hash("retry"), false)
+			requireCode(t, err, "INVALID_ARGUMENT")
+		})
+	}
+}
+
+func TestGitCancelPreservesTerminalBatch(t *testing.T) {
+	ctx := context.Background()
+	s, root, workspace, _ := gitWorkspace(t)
+	remote := gitFixture(t, filepath.Join(root, "project"), "remote", "get-url", "origin")
+	gitFixture(t, root, "clone", remote, "second")
+	_, err := s.Execute(ctx, change("repo.add", workspace, map[string]any{"relativePath": "second", "categoryId": nil}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.GitPrepare(ctx, change("repo.fetch", workspace, map[string]any{"all": true}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().UTC().Add(-time.Minute)
+	finished := started.Add(time.Second).Format(time.RFC3339Nano)
+	for _, tc := range []struct {
+		state, firstItem, secondItem string
+	}{
+		{"succeeded", "succeeded", "succeeded"},
+		{"failed", "failed", "failed"},
+		{"partially-succeeded", "succeeded", "failed"},
+		{"cancelled", "cancelled", "cancelled"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			want := GitBatch{
+				Format: "warigari.git-batch", Version: 1, ID: domain.ID("op"), DeviceID: p.Plan.DeviceID,
+				Plan: p, RequestID: domain.ID("req"), Digest: domain.Hash(tc.state),
+				State: tc.state, Started: started.Format(time.RFC3339Nano), Finished: &finished,
+				Cancel: tc.state == "cancelled",
+				Items: []GitItem{
+					{EntityID: p.Targets[0].Repository.ID, State: tc.firstItem},
+					{EntityID: p.Targets[1].Repository.ID, State: tc.secondItem},
+				},
+			}
+			if err := s.locked(ctx, true, func(root *os.Root) error { return s.saveGit(root, want) }); err != nil {
+				t.Fatal(err)
+			}
+			journal := filepath.Join(s.Directory, "git-operations", want.ID+".json")
+			before, err := os.ReadFile(journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				rows, err := s.GitOperations(ctx, want.ID, "cancel")
+				if err != nil || len(rows) != 1 {
+					t.Fatal(rows, err)
+				}
+				got := rows[0]
+				if domain.Hash(got) != domain.Hash(want) {
+					t.Fatalf("cancelling %s returned %s (original finish %s, returned finish %v)", want.State, got.State, finished, got.Finished)
+				}
+			}
+			after, err := os.ReadFile(journal)
+			if err != nil || string(after) != string(before) {
+				t.Fatalf("cancellation changed the terminal journal: %v", err)
+			}
+		})
+	}
+}
+
+func TestGitBatchAdmissionHonorsRecordedState(t *testing.T) {
+	for _, name := range []string{"reapply abandoned plan", "cancel idle batch", "cancel leased batch"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, _, workspace, repo := gitWorkspace(t)
+			p, err := s.GitPrepare(ctx, change("repo.fetch", workspace, map[string]any{"repositoryIds": []string{repo}}), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending := GitBatch{
+				Format: "warigari.git-batch", Version: 1, ID: domain.ID("op"), DeviceID: p.Plan.DeviceID,
+				Plan: p, RequestID: domain.ID("req"), Digest: domain.Hash(name),
+				State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano),
+				Items: []GitItem{{EntityID: repo, State: "pending"}},
+			}
+			if err = s.locked(ctx, true, func(root *os.Root) error { return s.saveGit(root, pending) }); err != nil {
+				t.Fatal(err)
+			}
+			want := pending
+			switch name {
+			case "cancel idle batch":
+				rows, err := s.GitOperations(ctx, pending.ID, "cancel")
+				if err != nil || len(rows) != 1 || rows[0].State != "cancelled" {
+					t.Fatalf("cancel did not stop the durable batch: %v", err)
+				}
+				want = rows[0]
+			case "cancel leased batch":
+				// A cancellation recorded while the owner holds the lease sets the flag first.
+				if _, err := s.updateGit(ctx, pending.ID, func(b *GitBatch) error {
+					b.Cancel = true
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var fetches syncatomic.Int32
+			s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+				for _, arg := range args {
+					if arg == "fetch" {
+						fetches.Add(1)
+						break
+					}
+				}
+				return gitclient.Execute(ctx, tool, dir, args...)
+			}}
+			var got GitBatch
+			if name == "reapply abandoned plan" {
+				got, err = s.GitApply(ctx, p, domain.ID("req"), domain.Hash("reapply"))
+			} else {
+				got, err = s.runGitBatch(ctx, pending)
+			}
+			if name == "cancel leased batch" {
+				if err != nil || !got.Cancel || got.State != "cancelled" || got.Items[0].State != "cancelled" || fetches.Load() != 0 {
+					t.Fatalf("expected a cancelled item with no fetch; got state=%s fetches=%d err=%v", got.State, fetches.Load(), err)
+				}
+				return
+			}
+			if err != nil || domain.Hash(got) != domain.Hash(want) || fetches.Load() != 0 {
+				t.Fatalf("expected recorded state %s with no fetch; got state=%s fetches=%d err=%v", want.State, got.State, fetches.Load(), err)
+			}
+		})
+	}
+}
+
 func TestCloneUsesStagingNoClobberAndStableIdentity(t *testing.T) {
 	s, root, ws, _ := gitWorkspace(t)
 	ctx := context.Background()
@@ -266,6 +687,74 @@ func TestCloneUsesStagingNoClobberAndStableIdentity(t *testing.T) {
 		t.Fatal("occupied clone ran transport")
 	}
 }
+func TestCloneDoesNotPublishAfterRecordedCancellation(t *testing.T) {
+	ctx := context.Background()
+	s, root, workspace, _ := gitWorkspace(t)
+	remote := gitFixture(t, filepath.Join(root, "project"), "remote", "get-url", "origin")
+	const remoteURL = "https://github.com/developer/fixture.git"
+	request := domain.ID("req")
+	var stage string
+	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		if !slices.Contains(args, "clone") {
+			return gitclient.Execute(ctx, tool, dir, args...)
+		}
+		localArgs := append([]string{}, args...)
+		for i, arg := range localArgs {
+			if arg == remoteURL {
+				localArgs[i] = remote
+			}
+		}
+		raw, err := gitclient.Execute(ctx, tool, dir, localArgs...)
+		if err != nil {
+			return nil, err
+		}
+		gitFixture(t, dir, "remote", "set-url", "origin", remoteURL)
+
+		batches, err := s.GitOperations(ctx, "", "list")
+		if err != nil {
+			return nil, err
+		}
+		for _, batch := range batches {
+			if batch.RequestID == request {
+				stopped, err := s.GitOperations(ctx, batch.ID, "cancel")
+				if err != nil {
+					return nil, err
+				}
+				if len(stopped) != 1 || !stopped[0].Cancel || stopped[0].State != "running" {
+					return nil, fmt.Errorf("the running clone did not record cancellation")
+				}
+				stage = dir
+				return raw, nil
+			}
+		}
+		return nil, fmt.Errorf("the clone journal was not found")
+	}}
+	plan, err := s.GitPrepare(ctx, change("repo.clone", workspace, map[string]any{
+		"github": "developer/fixture", "directoryName": "stopped-clone", "categoryId": nil,
+	}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := s.GitApply(ctx, plan, request, domain.Hash("stop after clone transport"))
+	if err != nil || stage == "" || batch.State != "cancelled" || len(batch.Items) != 1 || batch.Items[0].Published {
+		t.Fatalf("cancelled clone published after transport: state=%s items=%+v err=%v", batch.State, batch.Items, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "stopped-clone")); !os.IsNotExist(err) {
+		t.Fatalf("cancelled clone left a destination: %v", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(stage, "file")); err != nil || string(raw) != "preserve" {
+		t.Fatalf("cancelled clone did not preserve the staged files: %v", err)
+	}
+	view, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, local := view.Snapshot.Find(workspace)
+	if binding(local, plan.Targets[0].Repository.ID) != nil {
+		t.Fatal("cancelled clone created a repository binding")
+	}
+}
+
 func TestGitPlanStaleIdentityAndUnknownJournalBlockWrites(t *testing.T) {
 	s, root, ws, id := gitWorkspace(t)
 	ctx := context.Background()
@@ -342,6 +831,15 @@ func TestInterruptedClonePublicationReconcilesWithoutAnotherClone(t *testing.T) 
 		reportCloneFailure(t, b)
 		t.Fatal("reconciliation", history, e)
 	}
+	var recorded GitBatch
+	e = s.locked(ctx, false, func(root *os.Root) error {
+		var err error
+		recorded, err = s.readGitBatch(root, b.ID)
+		return err
+	})
+	if e != nil || recorded.State != "succeeded" || !recorded.Items[0].Published {
+		t.Fatal("clone reconciliation was not saved", e)
+	}
 	view, e := s.Load(ctx)
 	if e != nil {
 		t.Fatal(e)
@@ -385,10 +883,11 @@ func TestReconcilePreservesLegacyCloneStage(t *testing.T) {
 		},
 		Items: []GitItem{{EntityID: repoID, StageIdentity: stageID}},
 	}
-	if err = (&Store{}).reconcileClone(nil, &batch); err != nil {
+	changed, err := (&Store{}).reconcileClone(nil, &batch)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.Items[0].Published {
+	if changed || batch.Items[0].Published {
 		t.Fatal("legacy staged clone was treated as published")
 	}
 }
