@@ -916,7 +916,11 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	if _, e = s.gitClient().Git(ctx, filepath.Join(root.Name(), filepath.FromSlash(stage)), "clone", "--no-hardlinks", "--no-local", "--no-recurse-submodules", "--template=", "--", url, "."); e != nil {
 		return fail(e)
 	}
+	cancelled := domain.Fail("CANCELLED", "The clone was cancelled before placement. The staged files were preserved.")
 	observed, e := discovery.Observe(ctx, root, stage)
+	if ctx.Err() != nil {
+		return fail(cancelled)
+	}
 	if e != nil || observed.Kind != "repository" || domain.Hash(observed.GitHub) != domain.Hash(target) {
 		return fail(domain.Fail("BINDING_AMBIGUOUS", "The staged clone identity could not be verified; it was preserved in reserved storage."))
 	}
@@ -925,8 +929,8 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 		if e != nil {
 			return e
 		}
-		if current.Cancel {
-			return domain.Fail("CANCELLED", "The clone was cancelled before placement. The staged files were preserved.")
+		if current.Cancel || ctx.Err() != nil {
+			return cancelled
 		}
 		view, e := s.load(data, true)
 		if e != nil {

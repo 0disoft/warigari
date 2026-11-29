@@ -724,7 +724,12 @@ func TestCloneDoesNotPublishAfterRecordedCancellation(t *testing.T) {
 					return nil, fmt.Errorf("the running clone did not record cancellation")
 				}
 				stage = dir
-				return raw, nil
+				select {
+				case <-ctx.Done():
+					return raw, nil
+				case <-time.After(5 * time.Second):
+					return nil, fmt.Errorf("the recorded cancellation did not reach the clone worker")
+				}
 			}
 		}
 		return nil, fmt.Errorf("the clone journal was not found")
@@ -737,6 +742,7 @@ func TestCloneDoesNotPublishAfterRecordedCancellation(t *testing.T) {
 	}
 	batch, err := s.GitApply(ctx, plan, request, domain.Hash("stop after clone transport"))
 	if err != nil || stage == "" || batch.State != "cancelled" || len(batch.Items) != 1 || batch.Items[0].Published {
+		reportCloneFailure(t, batch)
 		t.Fatalf("cancelled clone published after transport: state=%s items=%+v err=%v", batch.State, batch.Items, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "stopped-clone")); !os.IsNotExist(err) {
