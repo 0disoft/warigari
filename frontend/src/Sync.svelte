@@ -6,6 +6,7 @@
   import Search from '@lucide/svelte/icons/search';
   import GitHub from './GitHub.svelte';
   import SyncRepositoryPicker from './SyncRepositoryPicker.svelte';
+  import WorkspaceFolderField from './WorkspaceFolderField.svelte';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace } from './api';
@@ -791,10 +792,9 @@
       {#each workspaces as workspace (workspace.id)}
         {@const slot = `root:${workspace.id}`}
         <li class="sync-row">
-          <label class="form-field">
-            <span>{$i18n.t('ui:sync.rootFor', { name: workspace.name })}</span>
-            <input id={`sync-root-${workspace.id}`} bind:value={roots[workspace.id]} oninput={() => clearReview(slot)} disabled={busy} placeholder={$i18n.t('ui:sync.rootPlaceholder')} />
-          </label>
+          <WorkspaceFolderField id={`sync-root-${workspace.id}`} bind:value={roots[workspace.id]} onedit={() => clearReview(slot)}
+            label={$i18n.t('ui:sync.rootFor', { name: workspace.name })} placeholder={$i18n.t('ui:sync.rootPlaceholder')}
+            workspaceId={workspace.id} disabled={busy} />
           <div class="sync-actions">
             <button onclick={() => plan('workspace.attach', { root: roots[workspace.id] }, slot, workspace.id)} disabled={busy || !roots[workspace.id]}>
               {$i18n.t('ui:sync.previewRoot')}

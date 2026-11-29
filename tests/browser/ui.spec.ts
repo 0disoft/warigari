@@ -161,7 +161,18 @@ test('workspace previews, CLI refresh, root reassociation, and recovery work in 
     await page.goto(runtime.launchURL);
     await openView(page, 'Workspaces');
     await expect(page.getByRole('heading', { name: 'Set up your first workspace' })).toBeVisible();
-    await page.getByLabel('Workspace root', { exact: true }).fill(runtime.workspaceRoot);
+    writeFileSync(path.join(runtime.workspaceRoot, 'existing.txt'), 'preserve');
+    await page.route('**/api/v1/workspace-folder', async route => {
+      if (route.request().postDataJSON().action === 'choose') {
+        await route.fulfill({ json: { apiVersion: 1, ok: true, data: { path: runtime.workspaceRoot } } });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole('button', { name: 'Choose existing folder' }).click();
+    await expect(page.getByLabel('Workspace root', { exact: true })).toHaveValue(runtime.workspaceRoot);
+    await expect(page.getByRole('status').filter({ hasText: 'This folder already contains files or subfolders.' }))
+      .toContainText('Write access is available.');
     await page.getByRole('button', { name: 'Preview workspace', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Apply plan', exact: true })).toBeVisible();
     await openView(page, 'Projects');
@@ -201,14 +212,25 @@ test('workspace previews, CLI refresh, root reassociation, and recovery work in 
     await expect(page.getByRole('region', { name: 'Other workspaces', exact: true })
       .getByText('Default', { exact: true })).toBeVisible();
     const newRoot = path.join(runtime.directory, 'new-root');
-    mkdirSync(newRoot);
     writeFileSync(path.join(nextRoot, 'keep.txt'), 'uncommitted content');
     await second.getByRole('button', { name: 'Change root' }).click();
     const editor = second.getByRole('region', { name: 'Change workspace root' });
     await expect(editor.getByText(nextRoot, { exact: true })).toBeVisible();
     const newRootInput = editor.getByLabel('New root path', { exact: true });
     await expect(newRootInput).toBeFocused();
-    await newRootInput.fill(newRoot);
+    await editor.getByRole('button', { name: 'Make a new folder' }).click();
+    await editor.getByLabel('Parent folder', { exact: true }).fill(runtime.directory);
+    const folderName = editor.getByLabel('New folder name', { exact: true });
+    await folderName.fill('second');
+    await editor.getByRole('button', { name: 'Create folder', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('A file or folder already uses that name.');
+    expect(readFileSync(path.join(nextRoot, 'keep.txt'), 'utf8')).toBe('uncommitted content');
+    await folderName.fill('new-root');
+    await editor.getByRole('button', { name: 'Create folder', exact: true }).click();
+    await expect(newRootInput).toHaveValue(newRoot);
+    await expect(editor.getByRole('status').filter({ hasText: 'This folder is empty.' })).toBeVisible();
+    expect(existsSync(newRoot)).toBe(true);
+    await expect(second.locator('.workspace-row .root-path')).toHaveText(nextRoot);
     await page.getByRole('button', { name: 'Preview workspace', exact: true }).click();
     const review = editor.getByRole('region', { name: 'Review workspace change' });
     await expect(review.getByText(nextRoot, { exact: true })).toBeVisible();

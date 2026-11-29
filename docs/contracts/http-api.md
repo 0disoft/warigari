@@ -42,6 +42,7 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | `GET /api/v1/auto-sync`                       | Read the local catalog download worker's activity            |
 | `GET /api/v1/repository-archives?workspaceId=…`  | Look up archived GitHub repositories in one workspace        |
 | `POST /api/v1/repository-folder`               | Open a verified repository folder in the system file manager |
+| `POST /api/v1/workspace-folder`                | Choose, inspect, or create a workspace folder               |
 | `POST /api/v1/commands`                       | Validated read, planning, or execution request              |
 | `GET /api/v1/operations/{operationId}/events` | Future authenticated SSE progress and outcomes; unavailable |
 
@@ -60,6 +61,16 @@ result limit). It uses the selected GitHub CLI account with a bounded lookup.
 The folder endpoint accepts `workspaceId` and `repositoryId`. It rechecks the
 recorded local binding and returns `opened: true` after handing off the folder to
 the operating system.
+
+The workspace folder endpoint accepts an `action` of `choose`, `inspect`, or
+`create`. Choosing opens a native desktop dialog and returns its `path` (empty
+when cancelled). Inspection takes an absolute `path` and optional
+`workspaceId` and reports `hasContents` and `writeAccess`. Creation also
+takes a single portable `name` and makes one new directory beneath the
+specified parent. It rejects an occupied destination, application storage,
+and overlapping workspace roots. A workspace is connected through its
+separate reviewed root plan.
+
 After editing command modes, scope, or argument schemas in `contracts/commands.json`,
 run `node scripts/request-schema.mjs` to regenerate the published request schema.
 Arguments are JSON objects, never shell strings. Each command's adapter must

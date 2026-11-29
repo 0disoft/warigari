@@ -98,6 +98,26 @@ export async function openRepositoryFolder(workspaceId: string, repositoryId: st
   await read<{ opened: boolean }>(response);
 }
 
+export interface WorkspaceFolder {
+  path: string;
+  hasContents: boolean;
+  writeAccess: 'writable' | 'not-writable' | 'unverified';
+}
+
+export async function requestWorkspaceFolder<T>(
+  args: { action: 'choose' | 'inspect' | 'create'; path?: string; name?: string; workspaceId?: string },
+  signal?: AbortSignal
+): Promise<T> {
+  const response = await fetch('/api/v1/workspace-folder', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify(args),
+    signal
+  });
+  return read<T>(response);
+}
+
 export async function readAutoSync(signal: AbortSignal): Promise<AutoSyncActivity | null> {
   const response = await fetch('/api/v1/auto-sync', { credentials: 'same-origin', signal });
   return response.status === 401 ? null : read(response);

@@ -206,6 +206,32 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 	}
 }
 
+func (s *Service) InspectWorkspaceFolder(ctx context.Context, workspace, path string) Result {
+	id := ID("req")
+	store, err := s.stateStore()
+	if err != nil {
+		return failResult(id, err)
+	}
+	folder, err := store.InspectWorkspaceFolder(ctx, workspace, path)
+	if err != nil {
+		return failResult(id, err)
+	}
+	return Success(id, folder)
+}
+
+func (s *Service) CreateWorkspaceFolder(ctx context.Context, workspace, parent, name string) Result {
+	id := ID("req")
+	store, err := s.stateStore()
+	if err != nil {
+		return failResult(id, err)
+	}
+	folder, err := store.CreateWorkspaceFolder(ctx, workspace, parent, name)
+	if err != nil {
+		return failResult(id, err)
+	}
+	return Success(id, folder)
+}
+
 func planData(plan storage.WorkspacePlan, persisted bool) map[string]any {
 	w, local := plan.Draft.Find(plan.Plan.WorkspaceID)
 	name, root := "", ""

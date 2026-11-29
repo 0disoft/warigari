@@ -5,6 +5,7 @@
   import Plus from '@lucide/svelte/icons/plus';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { command, type Workspace, type WorkspaceListing } from './api';
+  import WorkspaceFolderField from './WorkspaceFolderField.svelte';
   import { watchChanges } from './changes';
   import { i18n } from './i18n';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
@@ -290,12 +291,9 @@
           required maxlength="160" disabled={busy} />
       </div>
     {/if}
-    <div class="form-field">
-      <label for="workspace-root">{$i18n.t(workspace ? 'ui:workspaces.newRoot' : 'ui:workspaces.root')}</label>
-      <input id="workspace-root" bind:this={rootInput} bind:value={root} oninput={invalidate}
-        placeholder={$i18n.t('ui:workspaces.rootPlaceholder')} required disabled={busy}
-        autocomplete="off" spellcheck="false" />
-    </div>
+    <WorkspaceFolderField id="workspace-root" bind:element={rootInput} bind:value={root} onedit={invalidate}
+      label={$i18n.t(workspace ? 'ui:workspaces.newRoot' : 'ui:workspaces.root')}
+      placeholder={$i18n.t('ui:workspaces.rootPlaceholder')} workspaceId={workspace?.id} disabled={busy} />
     {#if workspace}
       <label class="risk-option">
         <input type="checkbox" bind:checked={reconcileRoot} onchange={invalidate} disabled={busy} />

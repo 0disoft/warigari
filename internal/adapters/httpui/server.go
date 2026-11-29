@@ -26,21 +26,22 @@ import (
 )
 
 type Server struct {
-	origin       string
-	host         string
-	port         string
-	instance     string
-	assets       fs.FS
-	app          *application.Service
-	mu           sync.Mutex
-	bootstrap    string
-	sessions     map[string]session
-	sessionCache *os.Root
-	autoSync     autoSyncActivity
-	attempts     int
-	window       time.Time
-	now          func() time.Time
-	openFolder   func(context.Context, string) error
+	origin                 string
+	host                   string
+	port                   string
+	instance               string
+	assets                 fs.FS
+	app                    *application.Service
+	mu                     sync.Mutex
+	bootstrap              string
+	sessions               map[string]session
+	sessionCache           *os.Root
+	autoSync               autoSyncActivity
+	attempts               int
+	window                 time.Time
+	now                    func() time.Time
+	openFolder             func(context.Context, string) error
+	pickingWorkspaceFolder bool
 }
 
 func secret() string {
@@ -222,6 +223,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeCommandResult(w, s.app.RepositoryArchives(r.Context(), workspaceIDs[0]))
+	case "/api/v1/workspace-folder":
+		s.workspaceFolder(w, r)
 	case "/api/v1/repository-folder":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to open a repository folder.")
