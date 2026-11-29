@@ -50,7 +50,7 @@ test('startup downloads the catalog and presents placement for separate review',
   let source: Awaited<ReturnType<typeof startRuntime>> | undefined;
   let receiver: Awaited<ReturnType<typeof startRuntime>> | undefined;
   try {
-    source = await startRuntime(fixture);
+    source = await startRuntime({ ...fixture, uiArgs: ['--no-auto-sync'] });
     connect(source.dataDirectory);
     run(source.dataDirectory, 'workspace', 'create', '--name', 'Shared development', '--root', source.workspaceRoot);
     run(source.dataDirectory, 'sync', 'upload');
@@ -58,7 +58,15 @@ test('startup downloads the catalog and presents placement for separate review',
       ...fixture,
       prepare: ({ dataDirectory }: { dataDirectory: string }) => connect(dataDirectory)
     });
-    await page.goto(receiver.launchURL);
+    // Startup transfer may finish after the UI's first five-second status poll.
+    await Promise.all([
+      page.waitForResponse(async response => {
+        if (!response.url().endsWith('/api/v1/auto-sync') || !response.ok()) return false;
+        const { data } = await response.json();
+        return data?.state === 'applied';
+      }, { timeout: 15_000 }),
+      page.goto(receiver.launchURL)
+    ]);
     await openView(page, 'Catalog sync');
     const sync = page.locator('#catalog-sync');
     await expect(sync.getByText('Catalog updates were downloaded and applied.', { exact: false })).toBeVisible();
