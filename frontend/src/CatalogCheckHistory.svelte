@@ -63,6 +63,6 @@
   dd { margin: 0; }
   details { margin-bottom: .65rem; }
   summary { cursor: pointer; }
-  ol { border-inline-start: 1px solid var(--border); padding-inline-start: .75rem; margin: .5rem 0; }
+  ol { border-inline-start: 1px solid var(--line); padding-inline-start: .75rem; margin: .5rem 0; }
   li + li { margin-top: .35rem; }
 </style>

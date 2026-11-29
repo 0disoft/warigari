@@ -21,6 +21,11 @@ test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser
     await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
     await openView(page, 'Diagnostics & updates');
     await expect(page.getByTestId('app-version')).toHaveText(runtime.result.data.version);
+    const activity = page.getByRole('region', { name: 'Background activity' });
+    await expect(activity.getByText('Catalog automatic check')).toBeVisible();
+    await expect(activity.getByText('Automatic app updates')).toBeVisible();
+    await expect(activity.getByText('Unavailable for this installation')).toBeVisible();
+    await expect(activity.getByRole('button', { name: 'Recheck login startup' })).toBeEnabled();
     const paths = page.getByRole('region', { name: 'Application directory locations' });
     await expect(paths.getByText(runtime.dataDirectory, { exact: true })).toBeVisible();
     await expect(page).not.toHaveURL(/bootstrap=/);
@@ -40,6 +45,29 @@ test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser
       401
     );
     expect(failures).toEqual([]);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('background diagnostics show enabled login startup and pending archive restart', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    let archive = { state: 'checked', nextCheckAt: '2026-11-30T09:15:00+09:00', installedVersion: '' };
+    await page.route('**/api/v1/archive-update', (route) => route.fulfill({ json: { ok: true, data: archive } }));
+    await page.route('**/api/v1/login-startup', (route) => route.fulfill({
+      json: { ok: true, data: { state: 'enabled', source: 'windows-tasks', entries: [{ name: 'Warigari', enabled: true }] } }
+    }));
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Diagnostics & updates');
+    const activity = page.getByRole('region', { name: 'Background activity' });
+    await expect(activity.getByText('Windows Task Scheduler')).toBeVisible();
+    await expect(activity.getByText('Warigari', { exact: true })).toBeVisible();
+    await expect(activity.getByText('Enabled · every 15 minutes')).toBeVisible();
+    await expect(activity.getByText('Enabled · every 5 minutes')).toBeVisible();
+    archive = { state: 'restart-required', nextCheckAt: '', installedVersion: '0.3.0' };
+    await expect(activity.getByRole('status')).toHaveText('Restart Warigari to run the installed version.', { timeout: 10_000 });
+    await expect(activity.getByText('0.3.0', { exact: true })).toBeVisible();
   } finally {
     await runtime.stop();
   }

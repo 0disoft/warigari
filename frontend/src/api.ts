@@ -134,6 +134,27 @@ export async function readAutoSync(signal: AbortSignal): Promise<AutoSyncActivit
   return response.status === 401 ? null : read(response);
 }
 
+export interface ArchiveUpdateActivity {
+  state: 'unsupported' | 'disabled' | 'waiting' | 'checking' | 'checked' | 'failed' | 'restart-required';
+  lastCheckAt?: string;
+  nextCheckAt?: string;
+  installedVersion?: string;
+}
+
+export interface LoginStartupStatus {
+  state: 'enabled' | 'disabled' | 'multiple' | 'not-found' | 'unavailable';
+  source: 'windows-tasks' | '';
+  entries?: { name: string; enabled: boolean }[];
+}
+
+export async function readArchiveUpdate(signal: AbortSignal): Promise<ArchiveUpdateActivity> {
+  return read(await fetch('/api/v1/archive-update', { credentials: 'same-origin', signal }));
+}
+
+export async function readLoginStartup(signal: AbortSignal): Promise<LoginStartupStatus> {
+  return read(await fetch('/api/v1/login-startup', { credentials: 'same-origin', signal }));
+}
+
 export async function renewSession(signal: AbortSignal): Promise<boolean> {
   const response = await fetch('/api/v1/session/activity', {
     method: 'POST', credentials: 'same-origin', headers: { 'X-Warigari-CSRF': csrf }, signal

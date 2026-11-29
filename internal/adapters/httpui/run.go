@@ -54,6 +54,7 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 		return err
 	}
 	handler.sessionCache = cache
+	handler.archiveAutoUpdate = autoUpdate
 	handler.pruneSessions()
 	if useRememberedPort && port == 0 {
 		if err := createSessionFile(cache, "port", []byte(strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))); err != nil {
@@ -103,7 +104,7 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runArchiveUpdates(updateCtx, app, diagnostics)
+			handler.runArchiveUpdates(updateCtx, diagnostics)
 		}()
 		defer func() {
 			cancel()

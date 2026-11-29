@@ -40,6 +40,8 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | `GET /api/v1/version`                         | Authenticated app/contract versions                         |
 | `GET /api/v1/schema`                          | Authenticated command and data schema discovery             |
 | `GET /api/v1/auto-sync`                       | Read the local catalog download worker's activity            |
+| `GET /api/v1/archive-update`                  | Read the local application update worker's activity          |
+| `GET /api/v1/login-startup`                    | Inspect the current user's matching Windows logon tasks      |
 | `GET /api/v1/repository-archives?workspaceId=…`  | Look up archived GitHub repositories in one workspace        |
 | `POST /api/v1/repository-folder`               | Open a verified repository folder in the system file manager |
 | `POST /api/v1/workspace-folder`                | Choose, inspect, or create a workspace folder               |
@@ -57,6 +59,13 @@ the UI port. Each result includes start and finish times, a process instance
 ID and the observed commit when available. The private UI cache retains the
 history across restarts on the same port. Reading activity does not start a
 check.
+
+Archive update activity reports the worker state, known completed and
+scheduled check times, and the installed version when a restart is required.
+The login startup inspection reads current-user Windows Task Scheduler
+logon tasks that match this executable or its recognized windowless launcher.
+It checks registration without starting a task. Other startup mechanisms and
+platforms may report no match or an unavailable status.
 
 The archive lookup returns `archivedIds` (repository IDs from the requested
 workspace) and `partial` (whether a GitHub owner lookup failed or reached its

@@ -37,6 +37,8 @@ type Server struct {
 	sessions               map[string]session
 	sessionCache           *os.Root
 	autoSync               autoSyncActivity
+	archiveAutoUpdate      bool
+	archiveUpdate          archiveUpdateActivity
 	attempts               int
 	window                 time.Time
 	now                    func() time.Time
@@ -211,6 +213,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.write(w, 200, application.Success(application.ID("req"), s.autoSyncStatus()))
+	case "/api/v1/archive-update":
+		if r.Method != http.MethodGet {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for this resource.")
+			return
+		}
+		s.write(w, 200, application.Success(application.ID("req"), s.archiveUpdateStatus()))
+	case "/api/v1/login-startup":
+		if r.Method != http.MethodGet {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for this resource.")
+			return
+		}
+		s.write(w, 200, application.Success(application.ID("req"), readLoginStartup(r.Context())))
 	case "/api/v1/repository-archives":
 		if r.Method != http.MethodGet {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET to check repository archives.")

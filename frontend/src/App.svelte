@@ -19,6 +19,7 @@
   import Terminal from '@lucide/svelte/icons/terminal';
   import Wrench from '@lucide/svelte/icons/wrench';
   import Updates from './Updates.svelte';
+  import RuntimeStatus from './RuntimeStatus.svelte';
   import { refreshWorkbench } from './changes';
   import Overview from './Overview.svelte';
   import Workspaces from './Workspaces.svelte';
@@ -355,6 +356,7 @@
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>
         <div id="environment" hidden={section !== 'environment'}>
           <Updates installed={version.version} packaged={version.packaged ?? false} archiveUpdates={version.archiveUpdates ?? false} bind:availableVersion />
+          <RuntimeStatus active={section === 'environment'} {autoSync} runningVersion={version.version} />
           <div class="diagnostics-overview">
             <section aria-labelledby="environment-title">
               <div class="section-heading diagnostics-heading">

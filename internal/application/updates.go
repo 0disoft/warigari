@@ -111,8 +111,10 @@ func (s *Service) AutoUpgradeArchive(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if !onDisk.Compatible(current) {
-		if onDisk.NewerThan(current.Version) {
-			return "", nil
+		advanced := current
+		advanced.Version = onDisk.Version
+		if onDisk.Compatible(advanced) && onDisk.NewerThan(current.Version) {
+			return onDisk.Version, nil
 		}
 		return "", domain.Fail("PLAN_STALE", "The installed executable no longer matches the running archive build.")
 	}

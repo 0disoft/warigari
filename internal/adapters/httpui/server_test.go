@@ -72,8 +72,10 @@ func TestSessionOriginAndCSRFBoundary(t *testing.T) {
 	if request(s, "GET", "/api/v1/version", "", "", nil, "").Code != 401 {
 		t.Fatal("unauthenticated version is accessible")
 	}
-	if request(s, "GET", "/api/v1/auto-sync", "", "", nil, "").Code != 401 {
-		t.Fatal("unauthenticated automatic sync activity is accessible")
+	for _, path := range []string{"/api/v1/auto-sync", "/api/v1/archive-update", "/api/v1/login-startup"} {
+		if request(s, "GET", path, "", "", nil, "").Code != 401 {
+			t.Fatalf("unauthenticated activity is accessible: %s", path)
+		}
 	}
 	cookie, csrf := login(t, s)
 	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Secure || cookie.Path != "/api/v1" {
