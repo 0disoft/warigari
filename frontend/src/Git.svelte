@@ -10,6 +10,7 @@
   interface Plan {
     command: `repo.${'clone' | 'fetch' | 'pull' | 'push'}`;
     plan: { id: string };
+    retry?: true;
     targets: { repository: { id: string; directoryName: string }; path: string; createParents?: string[]; error: { message: string } | null }[];
   }
   interface Totals { repositoryCount: number; incomingKnown: number; outgoingKnown: number; unknownCount: number }
@@ -17,6 +18,7 @@
     id: string;
     state: string;
     items: { entityId: string; status: string; error: { message: string } | null }[];
+    plan?: { plan: { id: string }; targets: Plan["targets"] };
   }
   let {
     workspaceId, repositories, categories, cloning, paused, busy = $bindable(false),
@@ -44,6 +46,11 @@
   let totals = $state<Totals | null>(null);
   let preview = $state<Plan | null>(null);
   let batch = $state<Batch | null>(null);
+  let progress = $state<Batch | null>(null);
+  let cancelling = $state(false);
+  const failedIds = $derived(batch?.items.filter(item => item.status === 'failed').map(item => item.entityId) ?? []);
+  const ended = new Set(['succeeded', 'failed', 'cancelled', 'interrupted']);
+  const completedCount = $derived(progress?.items.filter(item => ended.has(item.status)).length ?? 0);
   let verb = $state('fetch');
   let source = $state('');
   let cloneName = $state('');
@@ -129,23 +136,85 @@
     return plan.command !== 'repo.clone' || plan.targets.some(target => !target.error);
   }
 
+  async function prepareFailedRetry() {
+    if (!batch || busy || failedIds.length === 0) return;
+    busy = true;
+    error = '';
+    try {
+      const next = await command<Plan>('operation.retry', { operationId: batch.id, repositoryIds: failedIds }, undefined, 'plan');
+      preview = { ...next, retry: true };
+    } catch (cause) {
+      error = feedback('ui:gitHistory.retryError', cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function monitor(planId: string, signal: AbortSignal) {
+    let timer: ReturnType<typeof setTimeout>;
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    async function observe() {
+      try {
+        const history = await command<{ gitOperations?: Batch[] }>('operation.list', {}, undefined, 'execute', signal);
+        if (!signal.aborted) {
+          const current = history.gitOperations?.find(candidate => candidate.plan?.plan.id === planId);
+          if (current) progress = current;
+        }
+      } catch {
+        // Loss of a progress sample does not determine the operation outcome.
+      }
+      if (!signal.aborted) timer = setTimeout(observe, 1000);
+    }
+    await observe();
+  }
+
+  async function stop() {
+    if (cancelling) return;
+    if (!progress?.id) {
+      abort?.abort();
+      return;
+    }
+    cancelling = true;
+    try {
+      await command('operation.cancel', { operationId: progress.id });
+    } catch (cause) {
+      error = feedback('ui:gitHistory.stopError', cause);
+      cancelling = false;
+    }
+  }
+
   async function apply() {
     if (!preview || busy || !canApply(preview)) return;
     busy = true;
     error = '';
-    const finish = toasts.start(preview.command);
+    const reviewed = preview;
+    batch = null;
+    const finish = toasts.start(reviewed.retry ? 'operation.retry' : reviewed.command);
     const controller = new AbortController();
+    const polling = new AbortController();
+    progress = {
+      id: '', state: 'running',
+      items: reviewed.targets.map(target => ({ entityId: target.repository.id, status: 'pending', error: null })),
+      plan: { plan: reviewed.plan, targets: reviewed.targets }
+    };
     abort = controller;
+    controller.signal.addEventListener('abort', () => polling.abort(), { once: true });
+    void monitor(reviewed.plan.id, polling.signal);
     try {
-      const result = await commandOutcome<Batch>('plan.apply', { planId: preview.plan.id }, workspaceId, 'execute', controller.signal);
+      const result = await commandOutcome<Batch>('plan.apply', { planId: reviewed.plan.id }, workspaceId, 'execute', controller.signal);
       finish(result);
       if (result.data?.id) batch = result.data;
+      else if (progress?.id) batch = progress;
       if (!result.ok) error = feedback('ui:status.commandFailed', result.errors.map(item => item.message).join(' '));
     } catch (cause) {
       finish('unconfirmed');
+      if (progress?.id) batch = progress;
       error = feedback('ui:git.applyError', cause);
     } finally {
+      polling.abort();
       preview = null;
+      progress = null;
+      cancelling = false;
       abort = null;
       busy = false;
     }
@@ -158,11 +227,24 @@
   onMount(() => watchChanges(() => refresh(true), () => busy));
 </script>
 
+{#snippet batchItems(result: Batch)}
+  <ul>
+    {#each result.items as item (item.entityId)}
+      {@const path = result.plan?.targets.find(target => target.repository.id === item.entityId)?.path}
+      <li>
+        <span class="root-path">{path ?? repositories.find(repo => repo.id === item.entityId)?.desiredPath ?? item.entityId}</span>
+        · {label($i18n.t, item.status)}
+        {#if item.error}<p class="error">{item.error.message}</p>{/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 {#snippet outcome()}
   {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
   {#if preview}
     <section class="plan-preview git-preview" aria-label={$i18n.t('ui:git.reviewGit')}>
-      <h3>{$i18n.t('ui:git.reviewGit')}</h3>
+      <h3>{$i18n.t(preview.retry ? 'ui:git.retryFailed' : 'ui:git.reviewGit')}</h3>
       <ul>
         {#each preview.targets as target}
           <li>
@@ -182,27 +264,37 @@
       <div class="workspace-actions">
         <button class="primary-button" onclick={apply} disabled={busy || !canApply(preview)}>{$i18n.t('ui:git.applyGit')}</button>
         {#if abort}
-          <button onclick={() => abort?.abort()}>{$i18n.t('ui:git.cancelGit')}</button>
+          <button onclick={stop} disabled={cancelling}>{$i18n.t('ui:git.cancelGit')}</button>
         {:else}
           <button onclick={() => preview = null} disabled={busy}>{$i18n.t('ui:projects.closePreview')}</button>
         {/if}
       </div>
     </section>
   {/if}
-  {#if batch}
+  {#if progress}
+    <section class="plan-preview git-preview" aria-label={$i18n.t('ui:git.batchProgress')}>
+      <h3>{$i18n.t('ui:git.batchProgress')}</h3>
+      <p role="status">{$i18n.t('ui:git.progressCount', { completed: completedCount, total: progress.items.length })}</p>
+      <progress max={progress.items.length} value={completedCount} aria-label={$i18n.t('ui:git.batchProgress')}></progress>
+      {@render batchItems(progress)}
+    </section>
+  {/if}
+  {#if batch && !preview?.retry}
     <section class="plan-preview git-preview">
       <h3>{$i18n.t('ui:git.gitResult', { state: label($i18n.t, batch.state) })}</h3>
       <p class="root-path">{batch.id}</p>
-      <ul>
-        {#each batch.items as item}
-          <li>
-            <span class="root-path">{repositories.find(repo => repo.id === item.entityId)?.desiredPath ?? item.entityId}</span>
-            · {label($i18n.t, item.status)}
-            {#if item.error}<p class="error">{item.error.message}</p>{/if}
-          </li>
-        {/each}
-      </ul>
-      <p>{$i18n.t('ui:git.resultHint')}</p>
+      <p>{$i18n.t('ui:git.batchCounts', {
+        succeeded: batch.items.filter(item => item.status === 'succeeded').length,
+        failed: failedIds.length,
+        cancelled: batch.items.filter(item => item.status === 'cancelled').length
+      })}</p>
+      {@render batchItems(batch)}
+      <div class="workspace-actions">
+        {#if failedIds.length > 0 && batch.state !== 'running' && batch.state !== 'interrupted'}
+          <button onclick={prepareFailedRetry} disabled={busy}>{$i18n.t('ui:git.retryFailed')}</button>
+        {/if}
+        <a href={'#/history?operation=' + encodeURIComponent(batch.id)}>{$i18n.t('ui:git.viewOperation')}</a>
+      </div>
     </section>
   {/if}
 {/snippet}

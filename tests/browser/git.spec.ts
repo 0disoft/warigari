@@ -30,15 +30,33 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     await panel.getByRole('checkbox', { name: 'Select all visible repositories' }).check();
     await expect(panel.getByRole('checkbox', { name: 'Select repository project' })).toBeChecked();
     await panel.getByLabel('Search projects').fill('hidden-by-search');
-    await expect(panel.getByRole('button', { name: 'Preview selected Git work' })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'Preview selected Git work' })).toBeEnabled();
     await panel.getByLabel('Search projects').clear();
     await panel.locator('.git-repository input[type=checkbox]').check();
     await panel.getByRole('button', { name: 'Preview selected Git work' }).click();
     await expect(panel.getByRole('heading', { name: 'Review Git work' })).toBeVisible();
     expect(statusRequests).toEqual([true, false]);
     statusRequests.length = 0;
-    await panel.getByRole('button', { name: 'Apply Git plan' }).click();
+    let deliver: () => void;
+    const allowed = new Promise<void>(resolve => { deliver = resolve; });
+    const deferResult = async (route: import('@playwright/test').Route) => {
+      if (route.request().postDataJSON()?.command !== 'plan.apply') return route.continue();
+      const response = await route.fetch();
+      await allowed;
+      await route.fulfill({ response });
+    };
+    await page.route('**/api/v1/commands', deferResult);
+    try {
+      await panel.getByRole('button', { name: 'Apply Git plan' }).click();
+      const progress = panel.getByRole('region', { name: 'Git progress' });
+      await expect(progress.getByText('project', { exact: true })).toBeVisible();
+      await page.clock.runFor(1600);
+      await expect(progress.getByText('1 of 1 repositories finished')).toBeVisible();
+    } finally {
+      deliver!();
+    }
     await expect(panel.getByRole('heading', { name: 'Git result: succeeded' })).toBeVisible();
+    await page.unroute('**/api/v1/commands', deferResult);
     await expect(page.getByRole('status').filter({ hasText: 'Git fetch complete.' })).toBeVisible();
     await expect.poll(() => statusRequests.length).toBe(1);
     await expect(panel.getByRole('button', { name: 'Refresh Git status' })).toBeEnabled();
@@ -52,7 +70,13 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     await panel.getByRole('button', { name: 'Preview selected Git work' }).click();
     await panel.getByRole('button', { name: 'Apply Git plan' }).click();
     await expect(panel.getByRole('heading', { name: 'Git result: failed' })).toBeVisible();
-    await openView(page, 'Recovery & history');
+    await expect(panel.getByText('Succeeded: 0 · Failed: 1 · Cancelled: 0')).toBeVisible();
+    await panel.getByRole('button', { name: 'Preview failed items retry' }).click();
+    await expect(panel.getByRole('heading', { name: 'Preview failed items retry' })).toBeVisible();
+    await expect(panel.getByRole('region', { name: 'Review Git work' }).getByText('project', { exact: true })).toBeVisible();
+    await panel.getByRole('button', { name: 'Close preview' }).click();
+    await panel.getByRole('link', { name: 'View this operation in history' }).click();
+    await expect(page).toHaveURL(/operation=op_/);
     await page.getByRole('button', { name: 'Refresh operation history' }).click();
     const history = page.getByRole('region', { name: 'Needs attention' });
     const finished = page.getByRole('region', { name: 'Finished operations' });

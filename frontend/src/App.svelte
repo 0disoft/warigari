@@ -352,7 +352,7 @@
         <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
         <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} active={section === 'catalog-sync'} /></div>
         <Toasts />
-        <div id="history" hidden={section !== 'history'}><Recovery /></div>
+        <div id="history" hidden={section !== 'history'}><Recovery requestedOperation={section === 'history' ? routeParams.get('operation') : null} /></div>
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>
         <div id="environment" hidden={section !== 'environment'}>
           <Updates installed={version.version} packaged={version.packaged ?? false} archiveUpdates={version.archiveUpdates ?? false} bind:availableVersion />

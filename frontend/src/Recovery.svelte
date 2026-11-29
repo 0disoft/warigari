@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Check from '@lucide/svelte/icons/check';
   import Folder from '@lucide/svelte/icons/folder';
   import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -34,6 +34,9 @@
     | { kind: 'restore'; key: string; workspaceId: string; destination: string; data: RestorePlan }
     | { kind: 'retry'; key: string; workspaceId: string; repositoryIds: string[]; data: RetryPlan };
 
+  let { requestedOperation = null }: { requestedOperation?: string | null } = $props();
+  let recoveryPanel: HTMLDivElement;
+  let focusedOperation: string | null = null;
   const toasts = useToasts();
   let history = $state<History | null>(null);
   let selected = $state<Record<string, string[]>>({});
@@ -58,6 +61,23 @@
 
   $effect(() => {
     if (finishedPage > finishedPageCount) finishedPage = finishedPageCount;
+  });
+
+  $effect(() => {
+    const requested = requestedOperation;
+    if (!requested) {
+      focusedOperation = null;
+      return;
+    }
+    if (!history || focusedOperation === requested) return;
+    const index = finished.findIndex(row => row.id === requested);
+    if (index === -1 && !unresolvedFiles.some(row => row.operation.id === requested) &&
+      !unresolvedBatches.some(batch => batch.id === requested)) return;
+    focusedOperation = requested;
+    if (index >= 0) finishedPage = Math.floor(index / finishedPageSize) + 1;
+    void tick().then(() => {
+      if (requested === requestedOperation) recoveryPanel.querySelector<HTMLElement>('[data-operation="' + CSS.escape(requested) + '"]')?.focus();
+    });
   });
 
   function fileEnded(row: FileRow) {
@@ -228,7 +248,7 @@
   </div>
 {/snippet}
 
-<div class="recovery-page workspace-section">
+<div class="recovery-page workspace-section" bind:this={recoveryPanel}>
   <section aria-labelledby="recovery-attention-title">
     <div class="section-heading">
       <h2 id="recovery-attention-title">{$i18n.t('ui:operations.attention')}</h2>
@@ -240,7 +260,7 @@
       <p class="section-copy">{$i18n.t('ui:operations.attentionHint')}</p>
       <ul class="recovery-list">
         {#each unresolvedFiles as row (row.operation.id)}
-          <li class="recovery-entry" data-operation={row.operation.id}>
+          <li class="recovery-entry" data-operation={row.operation.id} tabindex="-1">
             <div class="recovery-row">
               {@render fileDescription(row, true)}
               <div class="recovery-actions file-actions">
@@ -289,7 +309,7 @@
         {/each}
         {#each unresolvedBatches as batch (batch.id)}
           {@const stopping = batch.state === 'running' && batch.cancelRequested}
-          <li class="recovery-entry" data-operation={batch.id}>
+          <li class="recovery-entry" data-operation={batch.id} tabindex="-1">
             <div class="recovery-row">
               {@render gitDescription(batch, gitCanRetry(batch))}
               <div class="recovery-actions">
@@ -331,7 +351,7 @@
     {#if finished.length}
       <ul class="recovery-list">
         {#each shownFinished as item (item.id)}
-          <li class="recovery-entry" data-operation={item.id}>
+          <li class="recovery-entry" data-operation={item.id} tabindex="-1">
             <div class="recovery-row">
               {#if item.kind === 'file'}
                 {@render fileDescription(item.row, false)}
