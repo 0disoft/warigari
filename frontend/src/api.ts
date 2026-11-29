@@ -100,13 +100,17 @@ export async function readRepositoryArchives(workspaceId: string, signal: AbortS
 }
 
 export async function openRepositoryFolder(workspaceId: string, repositoryId: string) {
+  await accessRepositoryFolder(workspaceId, repositoryId);
+}
+
+export async function accessRepositoryFolder(workspaceId: string, repositoryId: string, action?: 'terminal' | 'editor' | 'path') {
   const response = await fetch('/api/v1/repository-folder', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
-    body: JSON.stringify({ workspaceId, repositoryId })
+    body: JSON.stringify({ workspaceId, repositoryId, ...(action ? { action } : {}) })
   });
-  await read<{ opened: boolean }>(response);
+  return read<{ opened?: boolean; path?: string }>(response);
 }
 
 export interface WorkspaceFolder {

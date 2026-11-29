@@ -3,13 +3,14 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Folder from '@lucide/svelte/icons/folder';
+  import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import Search from '@lucide/svelte/icons/search';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { i18n } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
-  import { openRepositoryFolder, readRepositoryArchives } from './api';
+  import { accessRepositoryFolder, readRepositoryArchives } from './api';
 
   interface Placement {
     id: string;
@@ -42,7 +43,7 @@
   type GitFilter = '' | 'outgoing' | 'incoming' | 'dirty';
 
   let {
-    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onselection
+    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onselection, onclone
   }: {
     workspaceId: string;
     archiveRefresh: number;
@@ -54,6 +55,7 @@
     requestedRepository: string | null;
     onedit: (kind: Row['kind'], item: Category | Repository, trigger: HTMLButtonElement) => void;
     onselection: (ids: string[]) => void;
+    onclone: (id: string, trigger: HTMLButtonElement) => void;
   } = $props();
 
   let tree: HTMLTableElement;
@@ -68,6 +70,7 @@
   let archiveRetry = $state(0);
   let openingFolder = $state<string | null>(null);
   let folderError = $state<{ repositoryId: string; message: Feedback } | null>(null);
+  let folderNotice = $state<{ repositoryId: string; path?: string } | null>(null);
   const archiveTargets = $derived(repositories.flatMap(repo =>
     repo.github?.host.toLowerCase() === 'github.com' ? [`${repo.id}/${repo.github.owner}/${repo.github.name}`] : []
   ).sort().join('\n'));
@@ -187,7 +190,7 @@
   const hasExpandedFolders = $derived(folderIds.some(id => !closed.has(id)));
   const hasCollapsedFolders = $derived(folderIds.some(id => closed.has(id)));
   const visibleIds = $derived(rows.flatMap(row => row.kind === 'repo' ? [row.item.id] : []));
-  const hasFolderActions = $derived(repositories.some(canOpenFolder));
+  const hasFolderActions = $derived(repositories.some(repo => repo.github || canOpenFolder(repo)));
   const selectedIds = $derived(new Set(selected));
   const allVisibleSelected = $derived(visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id)));
   const someVisibleSelected = $derived(visibleIds.some(id => selectedIds.has(id)));
@@ -247,12 +250,21 @@
     return repo.actualPath !== null && repo.identityVerified;
   }
 
-  async function openFolder(repo: Repository) {
+  async function openFolder(repo: Repository, action?: 'terminal' | 'editor' | 'path') {
     if (busy || openingFolder || !canOpenFolder(repo)) return;
     openingFolder = repo.id;
     folderError = null;
+    folderNotice = null;
     try {
-      await openRepositoryFolder(workspaceId, repo.id);
+      const result = await accessRepositoryFolder(workspaceId, repo.id, action);
+      if (action === 'path' && result.path) {
+        try {
+          await navigator.clipboard.writeText(result.path);
+          folderNotice = { repositoryId: repo.id };
+        } catch {
+          folderNotice = { repositoryId: repo.id, path: result.path };
+        }
+      }
     } catch (cause) {
       folderError = { repositoryId: repo.id, message: feedback('ui:projectTree.openFolderError', cause) };
     } finally {
@@ -441,6 +453,10 @@
                 <span>{branch ? $i18n.t('ui:projects.clean') : '—'}</span>
               {/if}
             {/if}
+            {#if folderNotice?.repositoryId === item.id}
+              <p role="status">{#if folderNotice.path}<code class="root-path">{folderNotice.path}</code>
+                {:else}{$i18n.t('ui:projectTree.pathCopied')}{/if}</p>
+            {/if}
             {#if folderError?.repositoryId === item.id}
               <p class="error folder-error" role="alert">{renderFeedback($i18n, folderError.message)}</p>
             {/if}
@@ -456,10 +472,37 @@
                 <span>{$i18n.t('ui:projectTree.openFolder')}</span>
               </button>
             {/if}
+            {#if row.kind === 'repo' && row.item.actualPath === null && row.item.github}
+              <button type="button" class="open-folder" title={$i18n.t('ui:projectTree.rowClone')}
+                aria-label={$i18n.t('ui:projectTree.previewCloneFor', { name: row.item.directoryName })}
+                disabled={busy} onclick={event => onclone(item.id, event.currentTarget)}>
+                <GitBranch size={16} aria-hidden="true" />
+                <span>{$i18n.t('ui:projectTree.rowClone')}</span>
+              </button>
+            {/if}
             <button type="button" aria-label={$i18n.t(row.kind === 'category' ? 'ui:projectTree.editCategory' : 'ui:projectTree.editRepo')}
               disabled={busy} onclick={event => onedit(row.kind, item, event.currentTarget)}>
               {$i18n.t('ui:projects.edit')}
             </button>
+            {#if row.kind === 'repo' && (row.item.github || canOpenFolder(row.item))}
+              {@const repo = row.item}
+              <details class="row-menu" name="project-row-actions">
+                <summary aria-label={$i18n.t('ui:projectTree.moreActions', { name: repo.directoryName })}>
+                  <Ellipsis size={17} aria-hidden="true" />
+                </summary>
+                <div class="row-menu-items">
+                  {#if repo.github?.host.toLowerCase() === 'github.com'}
+                    <a href={'https://github.com/' + encodeURIComponent(repo.github.owner) + '/' + encodeURIComponent(repo.github.name)}
+                      target="_blank" rel="noopener noreferrer">{$i18n.t('ui:projectTree.viewGitHub')}</a>
+                  {/if}
+                  {#if canOpenFolder(repo)}
+                    <button type="button" onclick={() => openFolder(repo, 'terminal')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openTerminal')}</button>
+                    <button type="button" onclick={() => openFolder(repo, 'editor')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openEditor')}</button>
+                    <button type="button" onclick={() => openFolder(repo, 'path')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.copyPath')}</button>
+                  {/if}
+                </div>
+              </details>
+            {/if}
           </div>
         </td>
       </tr>
@@ -518,7 +561,7 @@
   .count-column { width: 10%; }
   .status-column { width: 17%; }
   .action-column { width: 5rem; }
-  .action-column.has-folder-actions { width: 11rem; }
+  .action-column.has-folder-actions { width: 12.5rem; }
   .project-name {
     display: grid;
     grid-template-columns: 1rem 1.25rem minmax(0, 1fr);
@@ -554,6 +597,13 @@
   .row-incoming, .row-outgoing { font-variant-numeric: tabular-nums; }
   .actual-path { display: block; margin-block-start: 0.1875rem; font-size: var(--text-secondary); font-weight: 400; }
   .row-action { text-align: end; }
+  .row-menu { position: relative; }
+  .row-menu summary { box-sizing: border-box; display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid var(--line); border-radius: .4rem; cursor: pointer; list-style: none; }
+  .row-menu summary::-webkit-details-marker { display: none; }
+  .row-menu-items { position: absolute; z-index: 2; inset-inline-end: 0; display: grid; min-width: 10rem; gap: .25rem; padding: .45rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--bg); text-align: start; }
+  .row-menu-items :is(a, button) { justify-content: flex-start; padding: .35rem .55rem; white-space: nowrap; }
+  .row-menu-items button { border: 0; }
+  .row-menu-items a { display: block; }
   .row-buttons { display: flex; justify-content: flex-end; gap: 0.375rem; }
   .row-action button { min-height: 2rem; padding: 0.25rem 0.625rem; }
   .open-folder { gap: 0.375rem; white-space: nowrap; }
@@ -568,7 +618,7 @@
   @media (max-width: 68rem) {
     thead { position: relative; }
     .select-column { width: 2.25rem; }
-    .action-column.has-folder-actions { width: 6.75rem; }
+    .action-column.has-folder-actions { width: 8rem; }
     .open-folder span { display: none; }
     .project-name { padding-inline-start: calc(var(--depth) * 0.65rem); }
   }

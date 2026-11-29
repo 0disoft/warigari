@@ -418,10 +418,10 @@
     {#snippet refreshPaths()}
       <button onclick={() => refresh()} disabled={busy}>{$i18n.t('ui:manage.refresh')}</button>
     {/snippet}
-    {#snippet children(selection, onselection)}
+    {#snippet children(selection, onselection, onclone)}
       {#if catalog}
         <ProjectTree workspaceId={workspace.id} {archiveRefresh} categories={catalog.categories} repositories={catalog.repositories} {statuses}
-          selected={selection} {busy} {requestedRepository} onedit={edit} {onselection} />
+          selected={selection} {busy} {requestedRepository} onedit={edit} {onselection} {onclone} />
       {/if}
     {/snippet}
   </Git>

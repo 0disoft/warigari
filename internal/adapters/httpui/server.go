@@ -43,6 +43,7 @@ type Server struct {
 	window                 time.Time
 	now                    func() time.Time
 	openFolder             func(context.Context, string) error
+	openRepositoryTool     func(context.Context, string, string) error
 	pickingWorkspaceFolder bool
 }
 
@@ -64,7 +65,7 @@ func New(origin string, assets fs.FS, app *application.Service) (*Server, error)
 	}
 	return &Server{
 		origin: origin, host: address.Host, port: address.Port(), instance: application.ID("req"),
-		assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now, openFolder: openFolder,
+		assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now, openFolder: openFolder, openRepositoryTool: openRepositoryTool,
 	}, nil
 }
 
@@ -247,6 +248,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			WorkspaceID  string `json:"workspaceId"`
 			RepositoryID string `json:"repositoryId"`
+			Action       string `json:"action,omitempty"`
 		}
 		if !s.decode(w, r, &body) {
 			return
@@ -255,7 +257,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, 400, "INVALID_ARGUMENT", "Provide workspace and repository IDs.")
 			return
 		}
-		s.writeCommandResult(w, s.app.OpenRepositoryFolder(r.Context(), body.WorkspaceID, body.RepositoryID, s.openFolder))
+		var open func(context.Context, string) error
+		switch body.Action {
+		case "", "folder":
+			open = s.openFolder
+		case "terminal", "editor":
+			open = func(ctx context.Context, path string) error {
+				return s.openRepositoryTool(ctx, body.Action, path)
+			}
+		case "path":
+		default:
+			s.fail(w, 400, "INVALID_ARGUMENT", "Select a supported repository folder action.")
+			return
+		}
+		s.writeCommandResult(w, s.app.AccessRepositoryFolder(r.Context(), body.WorkspaceID, body.RepositoryID, open))
 	case "/api/v1/commands":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST for command requests.")

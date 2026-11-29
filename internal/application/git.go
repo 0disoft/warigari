@@ -19,7 +19,7 @@ func (s *Service) RepositoryArchives(ctx context.Context, workspaceID string) Re
 	return Success(requestID, archives)
 }
 
-func (s *Service) OpenRepositoryFolder(ctx context.Context, workspaceID, repositoryID string, open func(context.Context, string) error) Result {
+func (s *Service) AccessRepositoryFolder(ctx context.Context, workspaceID, repositoryID string, open func(context.Context, string) error) Result {
 	requestID := ID("req")
 	store, err := s.stateStore()
 	if err != nil {
@@ -29,8 +29,11 @@ func (s *Service) OpenRepositoryFolder(ctx context.Context, workspaceID, reposit
 	if err != nil {
 		return failResult(requestID, err)
 	}
+	if open == nil {
+		return Success(requestID, map[string]string{"path": directory})
+	}
 	if err := open(ctx, directory); err != nil {
-		return Failure(requestID, "IO_FAILED", "The file manager could not open the repository folder.")
+		return Failure(requestID, "IO_FAILED", "The selected application could not open the repository folder.")
 	}
 	return Success(requestID, map[string]bool{"opened": true})
 }

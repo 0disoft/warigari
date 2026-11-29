@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+  import { onMount, tick, type Snippet } from 'svelte';
   import { i18n } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { watchChanges } from './changes';
@@ -36,7 +36,7 @@
     onclose: () => void;
     actions: Snippet;
     refreshPaths: Snippet;
-    children: Snippet<[string[], (ids: string[]) => void]>;
+    children: Snippet<[string[], (ids: string[]) => void, (id: string, trigger: HTMLButtonElement) => void]>;
   } = $props();
   const toasts = useToasts();
 
@@ -61,6 +61,8 @@
   let concurrency = $state<number | undefined>(4);
   let abort = $state<AbortController | null>(null);
   let request = 0;
+  let reviewSection = $state<HTMLElement>();
+  let cloneTrigger: HTMLButtonElement | null = null;
 
   const batchLimit = 128;
   const canPreview = $derived(
@@ -136,6 +138,31 @@
 
   function canApply(plan: Plan) {
     return plan.command !== 'repo.clone' || plan.targets.some(target => !target.error);
+  }
+
+  async function prepareRepositoryClone(id: string, trigger: HTMLButtonElement) {
+    if (busy || paused) return;
+    busy = true;
+    error = '';
+    batch = null;
+    preview = null;
+    cloneTrigger = trigger;
+    try {
+      preview = await command<Plan>('repo.clone', { repositoryIds: [id] }, workspaceId, 'plan');
+      await tick();
+      reviewSection?.focus();
+    } catch (cause) {
+      error = feedback('ui:git.planError', cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function closeReview() {
+    preview = null;
+    await tick();
+    if (cloneTrigger?.isConnected) cloneTrigger.focus();
+    cloneTrigger = null;
   }
 
   async function prepareFailedRetry() {
@@ -245,7 +272,7 @@
 {#snippet outcome()}
   {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
   {#if preview}
-    <section class="plan-preview git-preview" aria-label={$i18n.t('ui:git.reviewGit')}>
+    <section class="plan-preview git-preview" aria-label={$i18n.t('ui:git.reviewGit')} bind:this={reviewSection} tabindex="-1">
       <h3>{$i18n.t(preview.retry ? 'ui:git.retryFailed' : 'ui:git.reviewGit')}</h3>
       <ul>
         {#each preview.targets as target}
@@ -268,7 +295,7 @@
         {#if abort}
           <button onclick={stop} disabled={cancelling}>{$i18n.t('ui:git.cancelGit')}</button>
         {:else}
-          <button onclick={() => preview = null} disabled={busy}>{$i18n.t('ui:projects.closePreview')}</button>
+          <button onclick={closeReview} disabled={busy}>{$i18n.t('ui:projects.closePreview')}</button>
         {/if}
       </div>
     </section>
@@ -367,7 +394,7 @@
   {/if}
   {#if !cloning && !paused}{@render outcome()}{/if}
   {#if statusError}<p class="error" role="alert">{renderFeedback($i18n, statusError)}</p>{/if}
-  {@render children(selection, select)}
+  {@render children(selection, select, prepareRepositoryClone)}
   <div class="project-meta">
     <div>
       {#if totals?.repositoryCount}

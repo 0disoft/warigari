@@ -43,7 +43,7 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | `GET /api/v1/archive-update`                  | Read the local application update worker's activity          |
 | `GET /api/v1/login-startup`                    | Inspect the current user's matching Windows logon tasks      |
 | `GET /api/v1/repository-archives?workspaceId=…`  | Look up archived GitHub repositories in one workspace        |
-| `POST /api/v1/repository-folder`               | Open a verified repository folder in the system file manager |
+| `POST /api/v1/repository-folder`               | Open or copy the path of a verified repository folder |
 | `POST /api/v1/workspace-folder`                | Choose, inspect, or create a workspace folder               |
 | `POST /api/v1/commands`                       | Validated read, planning, or execution request              |
 | `GET /api/v1/operations/{operationId}/events` | Future authenticated SSE progress and outcomes; unavailable |
@@ -66,6 +66,12 @@ The login startup inspection reads current-user Windows Task Scheduler
 logon tasks that match this executable or its recognized windowless launcher.
 It checks registration without starting a task. Other startup mechanisms and
 platforms may report no match or an unavailable status.
+
+The repository folder endpoint accepts an optional fixed action. Omit it or
+use `folder` to open the file manager, use `path` to return the verified local
+path, and use `terminal` or `editor` to open a supported terminal or VS Code.
+All actions resolve the registered workspace and repository binding before
+reading or opening a local path.
 
 The archive lookup returns `archivedIds` (repository IDs from the requested
 workspace) and `partial` (whether a GitHub owner lookup failed or reached its

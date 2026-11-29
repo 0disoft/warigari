@@ -157,11 +157,18 @@ func TestOpenRepositoryFolderUsesTheVerifiedLocalBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := 0
+	calls, toolCalls := 0, 0
 	s.openFolder = func(_ context.Context, path string) error {
 		calls++
 		if path != expected {
 			t.Errorf("opened %q, want %q", path, expected)
+		}
+		return nil
+	}
+	s.openRepositoryTool = func(_ context.Context, tool, path string) error {
+		toolCalls++
+		if tool != "terminal" || path != expected {
+			t.Errorf("opened %q at %q", tool, path)
 		}
 		return nil
 	}
@@ -174,6 +181,18 @@ func TestOpenRepositoryFolderUsesTheVerifiedLocalBinding(t *testing.T) {
 	if response := request(s, "POST", endpoint, body, testOrigin, cookie, csrf); response.Code != 200 {
 		t.Fatalf("opening the registered repository: %d %s", response.Code, response.Body)
 	}
+	terminal := strings.TrimSuffix(body, "}") + `,"action":"terminal"}`
+	copyPath := strings.TrimSuffix(body, "}") + `,"action":"path"}`
+	if response := request(s, "POST", endpoint, terminal, testOrigin, cookie, csrf); response.Code != 200 {
+		t.Fatalf("opening a terminal: %d %s", response.Code, response.Body)
+	}
+	if response := request(s, "POST", endpoint, copyPath, testOrigin, cookie, csrf); response.Code != 200 ||
+		!strings.Contains(response.Body.String(), fmt.Sprintf(`"path":%q`, expected)) {
+		t.Fatalf("reading the verified path: %d %s", response.Code, response.Body)
+	}
+	if response := request(s, "POST", endpoint, strings.TrimSuffix(body, "}")+`,"action":"shell"}`, testOrigin, cookie, csrf); response.Code != 400 {
+		t.Fatalf("unrecognized action: %d %s", response.Code, response.Body)
+	}
 	if err := os.Rename(folder, folder+" moved"); err != nil {
 		t.Fatal(err)
 	}
@@ -183,8 +202,11 @@ func TestOpenRepositoryFolderUsesTheVerifiedLocalBinding(t *testing.T) {
 	if response := request(s, "POST", endpoint, body, testOrigin, cookie, csrf); response.Code != 409 {
 		t.Fatalf("replaced repository folder: %d %s", response.Code, response.Body)
 	}
-	if calls != 1 {
-		t.Fatalf("file manager called %d times, want 1", calls)
+	if response := request(s, "POST", endpoint, terminal, testOrigin, cookie, csrf); response.Code != 409 {
+		t.Fatalf("terminal requested for a replaced directory: %d %s", response.Code, response.Body)
+	}
+	if calls != 1 || toolCalls != 1 {
+		t.Fatalf("file manager called %d times and terminal %d times, want one each", calls, toolCalls)
 	}
 }
 

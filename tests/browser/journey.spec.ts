@@ -562,6 +562,17 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     const folder = await folderRequest;
     expect(folder.method()).toBe('POST');
     expect(folder.postDataJSON()).toEqual({ workspaceId: ws.id, repositoryId: await cloned.getAttribute('data-entity') });
+    await cloned.getByLabel('More actions for project', { exact: true }).click();
+    await expect(cloned.getByRole('link', { name: 'View on GitHub' })).toHaveAttribute('href', new RegExp('^https://github[.]com/'));
+    await second.route('**/api/v1/repository-folder', route => route.fulfill({
+      json: { ok: true, data: { opened: true } }
+    }), { times: 1 });
+    const terminalRequest = second.waitForRequest(request => request.url().endsWith('/api/v1/repository-folder'));
+    await cloned.getByRole('button', { name: 'Open terminal here' }).click();
+    expect((await terminalRequest).postDataJSON()).toMatchObject({ action: 'terminal', workspaceId: ws.id, repositoryId: repository.id });
+    await expect(cloned.getByRole('button', { name: 'Open in VS Code' })).toBeVisible();
+    await expect(cloned.getByRole('button', { name: 'Copy local path' })).toBeVisible();
+    await cloned.getByLabel('More actions for project', { exact: true }).click();
     await unbound.getByRole('button', { name: 'Edit repository', exact: true }).click();
     await second.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ko');
     const unboundEditor = second.getByRole('region', { name: '프로젝트 변경', exact: true });
@@ -570,9 +581,9 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await expect(unboundEditor.getByText(/업스트림/)).toHaveCount(0);
     await unboundEditor.getByRole('button', { name: '닫기', exact: true }).click();
     await second.getByRole('combobox', { name: '언어', exact: true }).selectOption('en');
-    await git.getByRole('checkbox', { name: 'Select repository Personal/other' }).check();
-    await git.getByLabel('Git operation').selectOption('clone');
-    await git.getByRole('button', { name: 'Preview selected Git work' }).click();
+    await unbound.getByRole('button', { name: 'Preview clone for other' }).click();
+    await expect(git.getByRole('region', { name: 'Review Git work' })).toBeFocused();
+    await expect(git.getByRole('region', { name: 'Review Git work' }).getByText('Personal/other', { exact: true })).toBeVisible();
     await git.getByRole('button', { name: 'Apply Git plan' }).click();
     await expect(git.getByRole('heading', { name: 'Git result: succeeded' })).toBeVisible();
     await expect(unbound.getByText('Not yet cloned on this computer', { exact: true })).toHaveCount(0);
