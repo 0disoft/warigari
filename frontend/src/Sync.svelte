@@ -48,6 +48,7 @@
     root?: string;
     targets?: { path: string; createParents?: string[]; repository: { directoryName: string }; error: Problem | null }[];
     workspaces?: CatalogWorkspace[];
+    catalogChanges?: { added: number; changed: number; removed: number };
     physicalPlacementIsSeparate?: boolean;
   }
   interface Operation {
@@ -490,6 +491,16 @@
           · {configuration?.branch ?? current.createArgs?.branch}
         </p>
       {/if}
+      {#if preview.catalogChanges}
+        {@const changes = preview.catalogChanges}
+        <dl class="catalog-changes" aria-label={$i18n.t('ui:sync.catalogChanges')}>
+          <div><dt>{$i18n.t('ui:sync.added')}</dt><dd>{changes.added}</dd></div>
+          <div><dt>{$i18n.t('ui:sync.changed')}</dt><dd>{changes.changed}</dd></div>
+          <div><dt>{$i18n.t('ui:sync.removed')}</dt><dd>{changes.removed}</dd></div>
+          <div><dt>{$i18n.t('ui:sync.conflicts')}</dt><dd>{conflicts.length}</dd></div>
+        </dl>
+        {#if conflicts.length}<p class="directory-note">{$i18n.t('ui:sync.provisionalChanges')}</p>{/if}
+      {/if}
       {#if preview.root}
         <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: preview.root })}</p>
       {/if}
@@ -549,7 +560,7 @@
           <p>{$i18n.t('ui:sync.blocked')}</p>
         {/if}
       {:else}
-        {#if preview.workspaces && slot !== 'connection'}
+        {#if preview.workspaces && slot !== 'connection' && preview.command !== 'sync.download'}
           <h5>{$i18n.t('ui:sync.reviewCatalog')}</h5>
           {@render transferCatalog(preview.workspaces, slot === 'sync.upload')}
         {/if}
@@ -563,6 +574,12 @@
         <button class="primary-button" onclick={() => apply(current)} disabled={busy || (!preview.plan?.id && !current.createArgs)}>
           {$i18n.t('ui:sync.apply')}
         </button>
+        {#if preview.command === 'sync.download' && preview.workspaces}
+          <details class="catalog-details">
+            <summary>{$i18n.t('ui:sync.showFullCatalog')}</summary>
+            {@render transferCatalog(preview.workspaces, false)}
+          </details>
+        {/if}
       {/if}
     </section>
   {/if}
@@ -1065,6 +1082,16 @@
   .sync-row .sync-choice { margin-block-start: 0.625rem; }
   .sync-preview { padding: 1rem; margin-block-start: 0.875rem; }
   .sync-preview :is(h5, .sync-conflict) { margin-block-start: 0.875rem; }
+  .catalog-changes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.25rem;
+    margin-block: 1rem;
+  }
+  .catalog-changes dt { color: var(--text-muted); }
+  .catalog-changes dd { margin: 0; font-size: 1.125rem; font-weight: 700; }
+  .catalog-details { margin-block-start: 1rem; border-block-start: 1px solid var(--line); padding-block-start: 0.75rem; }
+  .catalog-details summary { cursor: pointer; font-weight: 650; }
   .sync-preview p { margin-block: 0.625rem; }
   .sync-preview .sync-json {
     max-height: 10rem;

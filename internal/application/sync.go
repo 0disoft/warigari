@@ -8,7 +8,11 @@ import (
 )
 
 func syncPlanData(p storage.SyncPlan, persisted bool) map[string]any {
-	return map[string]any{"plan": map[string]any{"id": p.ID, "state": p.State, "conflicts": p.Conflicts, "deviceId": p.DeviceID, "catalogRevision": p.Before.CatalogRevision(), "localStateRevision": p.Before.Local.Revision, "targetCatalogRevision": domain.Hash(p.Target.Canonical()), "remoteRevision": p.RemoteHead}, "command": p.Command, "configuration": p.Configuration, "workspaces": p.Target.Workspaces, "persisted": persisted, "projectFilesChanged": false, "physicalPlacementIsSeparate": true}
+	result := map[string]any{"plan": map[string]any{"id": p.ID, "state": p.State, "conflicts": p.Conflicts, "deviceId": p.DeviceID, "catalogRevision": p.Before.CatalogRevision(), "localStateRevision": p.Before.Local.Revision, "targetCatalogRevision": domain.Hash(p.Target.Canonical()), "remoteRevision": p.RemoteHead}, "command": p.Command, "configuration": p.Configuration, "workspaces": p.Target.Workspaces, "persisted": persisted, "projectFilesChanged": false, "physicalPlacementIsSeparate": true}
+	if p.Command == "sync.download" {
+		result["catalogChanges"] = domain.CatalogChanges(p.Before.Catalog, p.Target)
+	}
+	return result
 }
 func syncResult(id string, op storage.SyncOperation) Result {
 	r := Success(id, op)

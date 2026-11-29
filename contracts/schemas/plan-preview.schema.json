@@ -349,6 +349,16 @@
             "remoteRevision"
           ]
         },
+        "catalogChanges": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "added": { "type": "integer", "minimum": 0 },
+            "changed": { "type": "integer", "minimum": 0 },
+            "removed": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["added", "changed", "removed"]
+        },
         "workspaces": {
           "type": "array",
           "items": {

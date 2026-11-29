@@ -93,6 +93,33 @@ func unflatten(entries map[string]map[string]any) Catalog {
 	return c.Canonical()
 }
 
+type CatalogChangeCounts struct {
+	Added   int `json:"added"`
+	Changed int `json:"changed"`
+	Removed int `json:"removed"`
+}
+
+// CatalogChanges compares portable entities by stable identity, as MergeCatalog does.
+func CatalogChanges(before, after Catalog) CatalogChangeCounts {
+	previous := flatten(before.Canonical())
+	next := flatten(after.Canonical())
+	var result CatalogChangeCounts
+	for id, entry := range next {
+		old, exists := previous[id]
+		if !exists {
+			result.Added++
+		} else if !reflect.DeepEqual(old, entry) {
+			result.Changed++
+		}
+	}
+	for id := range previous {
+		if _, exists := next[id]; !exists {
+			result.Removed++
+		}
+	}
+	return result
+}
+
 // MergeCatalog compares portable fields, never JSON text or filesystem paths.
 func MergeCatalog(base, local, remote Catalog, decisions map[string]string, v *Validator) (Catalog, []MergeConflict, error) {
 	b, l, r := flatten(base), flatten(local), flatten(remote)

@@ -15,6 +15,22 @@ func mergeFixture(t *testing.T) Catalog {
 	}
 	return c
 }
+func TestCatalogChangesCountsChangedEntitiesOnce(t *testing.T) {
+	before := mergeFixture(t)
+	before.Workspaces[0].Repositories = []Repository{
+		{ID: "kept", DirectoryName: "local", Tags: []string{"x", "a"}},
+		{ID: "removed", DirectoryName: "legacy"},
+	}
+	after := Clone(before)
+	after.Workspaces[0].Categories[0].Name = "Renamed"
+	after.Workspaces[0].Repositories[0].Tags = []string{"a", "x"}
+	after.Workspaces[0].Repositories[1] = Repository{ID: "added", DirectoryName: "new"}
+	want := CatalogChangeCounts{Added: 1, Changed: 1, Removed: 1}
+	if got := CatalogChanges(before, after); got != want {
+		t.Fatalf("CatalogChanges = %+v, want %+v", got, want)
+	}
+}
+
 func TestCatalogMergeIndependentEditsConflictsAndDeletion(t *testing.T) {
 	v, e := DefaultValidator()
 	if e != nil {

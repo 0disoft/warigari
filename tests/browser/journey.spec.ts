@@ -87,6 +87,8 @@ test('catalog previews explain an empty workspace, and upload shows portable pat
     await page.unroute(commands);
     await openView(page, 'Catalog sync');
     await page.getByRole('button', { name: 'Preview download', exact: true }).click();
+    await expect(review.locator('.catalog-changes').getByText('0', { exact: true })).toHaveCount(4);
+    await review.getByText('Show full catalog', { exact: true }).click();
     await expect(review.getByText(/This workspace has no projects.*scan exclusion settings/)).toBeVisible();
     await expect(review.locator('pre')).toHaveCount(0);
     await review.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
@@ -353,9 +355,21 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await openView(second, 'Workspaces');
     await second.getByRole('link', { name: 'Restore from another computer' }).click();
     await expect(restore.getByRole('heading', { name: 'Download the project catalog' })).toBeVisible();
+    const restoreViewport = second.viewportSize()!;
+    await second.setViewportSize({ width: restoreViewport.width, height: 706 });
     await restore.getByRole('button', { name: 'Preview download', exact: true }).click();
     const review = restore.getByRole('region', { name: 'Review planned changes' });
     await expect(review.getByRole('heading', { name: 'Catalog download', exact: true })).toBeVisible();
+    const counts = review.locator('dl[aria-label="Catalog changes"]');
+    await expect(counts.locator('div').filter({ hasText: 'Added' }).locator('dd')).toHaveText('5');
+    await expect(counts.locator('div').filter({ hasText: 'Changed' }).locator('dd')).toHaveText('0');
+    await expect(counts.locator('div').filter({ hasText: 'Removed' }).locator('dd')).toHaveText('0');
+    await expect(counts.locator('div').filter({ hasText: 'Conflicts' }).locator('dd')).toHaveText('0');
+    const fullCatalog = review.locator('details').filter({ hasText: 'Show full catalog' });
+    await expect(fullCatalog).not.toHaveAttribute('open', '');
+    await expect(review.getByRole('button', { name: 'Apply reviewed sync or placement plan' })).toBeInViewport();
+    await second.setViewportSize(restoreViewport);
+    await fullCatalog.locator('summary').click();
     const personal = review.locator('.catalog-group').filter({
       has: second.getByText('Personal', { exact: true })
     });
@@ -583,6 +597,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     const sync = second.locator('#catalog-sync');
     await sync.getByRole('button', { name: 'Preview download', exact: true }).click();
     await expect(sync.getByLabel('Conflict decision')).toBeVisible();
+    await expect(sync.locator('.catalog-changes div').filter({ hasText: 'Conflicts' }).locator('dd')).toHaveText('1');
     await expect(
       sync.getByRole('button', { name: 'Apply reviewed sync or placement plan' })
     ).toHaveCount(0);
