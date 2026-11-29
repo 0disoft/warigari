@@ -386,8 +386,7 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			} else if _, e := root.Lstat(filepath.FromSlash(t.Path)); !errors.Is(e, os.ErrNotExist) {
 				t.Error = gitProblem(domain.Fail("PATH_CONFLICT", "The clone destination is occupied or inaccessible."))
 			} else {
-				t.ParentIdentity, t.CreateParents, e = planCloneParents(root, local, categories, path.Dir(t.Path), p.RootIdentity)
-				t.Error = gitProblem(e)
+				t.ParentIdentity, t.CreateParents, t.Error = planCloneParents(root, local, categories, path.Dir(t.Path), p.RootIdentity)
 			}
 		} else if b == nil || b.DirectoryIdentity == nil || b.Orphaned {
 			t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "Explicitly verify this repository binding first."))

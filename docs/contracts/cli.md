@@ -249,6 +249,8 @@ existing bound directory.
 `repo add` and `repo edit` accept repeatable `--tag` and an optional
 `--description`. To edit only these catalog fields, omit the placement flags.
 Providing tags replaces the list. Omitted fields are preserved by `repo edit`.
+Use `--unplaced-only` with a new name and category to change the desired
+placement before cloning. A current local binding blocks that mode.
 Clear tags with `--clear-tags` (`tags: []` in a JSON request) and clear the
 description with an empty string.
 
@@ -344,6 +346,8 @@ category paths in `targets[].createParents`, from the nearest existing ancestor
 toward the repository. Applying the plan creates and binds those folders along
 with the selected clone. Existing parent folders require matching verified
 bindings.
+Use `category place ID --use-existing` to review binding an existing ordinary
+directory at its desired path. The plan preserves directory contents.
 
 `orphan remove ID --workspace ID --keep-files|--quarantine` is device-local,
 requires an explicit non-interactive policy, and supports preview/direct

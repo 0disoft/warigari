@@ -171,7 +171,8 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	defer cancel()
 	originalChange := change
 	_, changesPlacement := change.Arguments["directoryName"]
-	metadataOnly := change.Command == "repo.edit" && !changesPlacement
+	unplacedOnly, _ := change.Arguments["unplacedOnly"].(bool)
+	metadataOnly := change.Command == "repo.edit" && (!changesPlacement || unplacedOnly)
 	base := view.Snapshot
 	var orphanSource *domain.Workspace
 	if change.Command == "orphan.remove" {
@@ -280,7 +281,17 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The category was not found in the accepted catalog.")
 			}
 			actionKind = "move"
-			if binding(local, selected) == nil {
+			existing := binding(local, selected)
+			useExisting, _ := change.Arguments["useExisting"].(bool)
+			if useExisting {
+				destination = desired[selected]
+				if existing != nil && (existing.Orphaned || existing.ActualPath != destination) {
+					conflict = domain.Fail("BINDING_AMBIGUOUS", "A category bound elsewhere must be reviewed as a relocation.")
+					break
+				}
+				draft.Adopt = true
+			}
+			if existing == nil || useExisting {
 				actionKind = "mkdir"
 			}
 		case "repo.place":
@@ -330,8 +341,12 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The repository was not found.")
 			}
 			if change.Command == "repo.edit" {
+				if unplacedOnly && binding(local, selected) != nil {
+					conflict = domain.Fail("BINDING_AMBIGUOUS", "The repository already has a local binding. Review it before editing its placement.")
+					break
+				}
 				setRepositoryMetadata(repository, change.Arguments)
-				if metadataOnly {
+				if !changesPlacement {
 					break
 				}
 			}
@@ -341,7 +356,9 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			if change.Command != "repo.rename" {
 				repository.CategoryID = optionalID(change.Arguments, "categoryId")
 			}
-			actionKind = "move"
+			if !metadataOnly {
+				actionKind = "move"
+			}
 		case "repo.bind":
 			repository := editRepo(tw, selected)
 			if repository == nil {
@@ -804,7 +821,7 @@ func fileActions(base domain.Snapshot, plan *WorkspacePlan, command string) ([]m
 			add(map[string]any{"kind": "move", "entityId": step.EntityID, "from": step.From, "to": step.To}, []string{"source-identity", "destination-absent"})
 		}
 	}
-	if command == "repo.bind" || (command == "category.add" && draft.Adopt) {
+	if command == "repo.bind" || ((command == "category.add" || command == "category.place") && draft.Adopt) {
 		for _, check := range draft.Checks {
 			add(map[string]any{"kind": "bind", "entityId": draft.SelectedID, "path": check.Path}, []string{"source-identity"})
 			break

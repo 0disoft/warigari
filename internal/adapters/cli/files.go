@@ -31,7 +31,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 			}
 			var name, placement, relative, description string
 			var tags []string
-			var plan, dry, keep, quarantine, risk, clearTags bool
+			var plan, dry, keep, quarantine, risk, clearTags, unplacedOnly bool
 			repoEdit := kind == "repo" && verb == "edit"
 			repoMetadata := repoEdit || (kind == "repo" && verb == "add")
 			use := verb
@@ -65,6 +65,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				command.Flags().StringArrayVar(&tags, "tag", nil, "Project tag; repeat to replace the tag list")
 				command.Flags().StringVar(&description, "description", "", "One-line project description; use an empty string to clear it")
 				if repoEdit {
+					command.Flags().BoolVar(&unplacedOnly, "unplaced-only", false, "Change the planned placement of an unbound repository without moving files")
 					command.Flags().BoolVar(&clearTags, "clear-tags", false, "Remove all project tags")
 					command.MarkFlagsMutuallyExclusive("tag", "clear-tags")
 				}
@@ -110,6 +111,9 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 						key = "categoryId"
 					}
 					args[key] = parent(placement)
+				}
+				if unplacedOnly {
+					args["unplacedOnly"] = true
 				}
 				if repoMetadata {
 					if cmd.Flags().Changed("tag") {

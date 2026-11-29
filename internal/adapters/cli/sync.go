@@ -99,7 +99,7 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 		dispatch.run(cmd, "workspace.reconcile", "execute", map[string]any{})
 	}})
 	for _, kind := range []string{"category", "repo"} {
-		var plan, dry bool
+		var plan, dry, useExisting bool
 		c := &cobra.Command{Use: "place ENTITY_ID", Short: "Plan a missing category or relocation to its accepted catalog placement", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
 			mode := "execute"
 			if plan {
@@ -116,11 +116,18 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 			if kind == "repo" {
 				key = "repositoryId"
 			}
-			dispatch.run(cmd, kind+".place", mode, map[string]any{key: args[0]})
+			arguments := map[string]any{key: args[0]}
+			if useExisting {
+				arguments["useExisting"] = true
+			}
+			dispatch.run(cmd, kind+".place", mode, arguments)
 		}}
 		c.Flags().BoolVar(&plan, "plan", false, "Save a physical placement plan")
 		c.Flags().BoolVar(&dry, "dry-run", false, "Do not save the plan")
 		c.MarkFlagsMutuallyExclusive("plan", "dry-run")
+		if kind == "category" {
+			c.Flags().BoolVar(&useExisting, "use-existing", false, "Verify and bind an ordinary directory at the desired path")
+		}
 		group(kind).AddCommand(c)
 	}
 	var keep, quarantine, risk, orphanPlan, orphanDry bool

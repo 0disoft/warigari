@@ -6,6 +6,7 @@
   import Search from '@lucide/svelte/icons/search';
   import GitHub from './GitHub.svelte';
   import SyncRepositoryPicker from './SyncRepositoryPicker.svelte';
+  import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace } from './api';
   import { watchChanges } from './changes';
@@ -46,10 +47,27 @@
     plan?: { id: string; state: string; conflicts: Conflict[]; actions?: unknown[] };
     configuration?: Configuration;
     root?: string;
-    targets?: { path: string; createParents?: string[]; repository: { directoryName: string }; error: Problem | null }[];
+    targets?: CloneTarget[];
     workspaces?: CatalogWorkspace[];
     catalogChanges?: { added: number; changed: number; removed: number };
     physicalPlacementIsSeparate?: boolean;
+  }
+  interface CloneTarget {
+    path: string;
+    createParents?: string[];
+    repository: { id: string; directoryName: string; categoryId: string | null };
+    error: Problem | null;
+  }
+  interface ClonePlacement {
+    repositoryId: string;
+    path: string;
+    kind: 'verify' | 'alternate';
+  }
+  interface AlternatePlacement {
+    repositoryId: string;
+    name: string;
+    category: string;
+    categories: Category[];
   }
   interface Operation {
     id: string;
@@ -63,6 +81,7 @@
     slot: string;
     preview: Preview;
     workspaceId?: string;
+    clonePlacement?: ClonePlacement;
     createArgs?: { owner: string; name: string; branch: string; transport: string };
   }
 
@@ -74,6 +93,7 @@
     'workspace.attach': 'ui:sync.assignRoots',
     'category.place': 'ui:sync.folderPlacement',
     'repo.place': 'ui:sync.repositoryPlacement',
+    'repo.edit': 'ui:sync.alternateClonePlacement',
     'repo.clone': 'ui:sync.clone',
     'orphan.remove': 'ui:sync.orphanPolicy'
   } as const;
@@ -85,6 +105,7 @@
     'workspace.attach': 'ui:sync.applyRoot',
     'category.place': 'ui:sync.applyFolder',
     'repo.place': 'ui:sync.applyRepository',
+    'repo.edit': 'ui:sync.saveClonePlacement',
     'orphan.remove': 'ui:sync.applyOrphan'
   } as const;
   const transfers = [
@@ -157,6 +178,7 @@
   let transport = $state('https');
   let creating = $state(false);
   let review = $state<Review | null>(null);
+  let alternate = $state<AlternatePlacement | null>(null);
   let decisions = $state<Record<string, string>>({});
   let roots = $state<Record<string, string>>({});
   let orphanPolicies = $state<Record<string, string>>({});
@@ -246,6 +268,7 @@
   function clearReview(slot: string) {
     if (review?.slot === slot) {
       review = null;
+      alternate = null;
       decisions = {};
     }
   }
@@ -261,15 +284,16 @@
     editing = true;
   }
 
-  async function plan(name: string, args: Record<string, unknown>, slot = name, workspaceId?: string) {
+  async function plan(name: string, args: Record<string, unknown>, slot = name, workspaceId?: string, clonePlacement?: ClonePlacement) {
     busy = true;
     error = '';
     message = '';
     review = null;
+    alternate = null;
     decisions = {};
     try {
       const preview = await command<Preview>(name, args, workspaceId, 'plan');
-      review = { slot, preview, workspaceId };
+      review = { slot, preview, workspaceId, clonePlacement };
     } catch (cause) {
       error = feedback('ui:sync.planError', cause);
     } finally {
@@ -321,6 +345,45 @@
     placementPage = 1;
   }
 
+  function cloneBlockingCategory(current: Review, target: CloneTarget) {
+    return pendingPlacements.find(item => item.kind === 'category' && item.workspaceId === current.workspaceId &&
+      item.entityId === target.error?.entityId);
+  }
+
+  function verifyCloneParent(current: Review, target: CloneTarget, parent: PendingPlacement) {
+    if (busy || !current.workspaceId) return;
+    void plan('category.place', { categoryId: parent.entityId, useExisting: true }, current.slot, current.workspaceId,
+      { repositoryId: target.repository.id, path: parent.desiredPath, kind: 'verify' });
+  }
+
+  async function chooseClonePlacement(current: Review, target: CloneTarget) {
+    if (busy || !current.workspaceId) return;
+    busy = true;
+    error = '';
+    try {
+      const { categories } = await command<{ categories: Category[] }>('category.list', {}, current.workspaceId);
+      if (review !== current) return;
+      alternate = {
+        repositoryId: target.repository.id, name: target.repository.directoryName,
+        category: target.repository.categoryId ?? '', categories
+      };
+    } catch (cause) {
+      error = feedback('ui:sync.planError', cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function previewClonePlacement(current: Review, placement: AlternatePlacement) {
+    if (busy || !current.workspaceId || !placement.name.trim()) return;
+    const category = placement.categories.find(item => item.id === placement.category);
+    const name = placement.name.trim();
+    const path = category ? category.desiredPath + '/' + name : name;
+    void plan('repo.edit', { repositoryId: placement.repositoryId, directoryName: name,
+      categoryId: category?.id ?? null, unplacedOnly: true }, current.slot, current.workspaceId,
+      { repositoryId: placement.repositoryId, path, kind: 'alternate' });
+  }
+
   function cloneCanApply(preview: Preview) {
     return preview.command !== 'repo.clone' || !!preview.targets?.some(target => !target.error);
   }
@@ -340,11 +403,13 @@
       action === 'category.place' || action === 'repo.place' ? toasts.start(action) : undefined;
     const controller = new AbortController();
     abort = controller;
+    let succeeded = false;
     try {
       const outcome = current.createArgs
         ? await commandOutcome('sync.create', current.createArgs, undefined, 'execute', controller.signal)
         : await commandOutcome('plan.apply', { planId: current.preview.plan?.id }, current.workspaceId, 'execute', controller.signal);
       finish?.(outcome);
+      succeeded = outcome.ok;
       if (!outcome.ok) {
         error = feedback('ui:status.commandFailed', outcome.errors.map(e => e.message).join(' '));
       } else if (current.slot === 'connection') {
@@ -363,6 +428,15 @@
       clearReview(current.slot);
       await refresh(true);
       busy = false;
+    }
+    if (succeeded && current.clonePlacement) {
+      if (current.clonePlacement.kind === 'alternate') {
+        placementInput = current.clonePlacement.path;
+        placementQuery = placementInput.toLocaleLowerCase();
+        placementFilter = 'repo.clone';
+        placementPage = 1;
+      }
+      await plan('repo.clone', { repositoryIds: [current.clonePlacement.repositoryId] }, current.slot, current.workspaceId);
     }
   }
 
@@ -500,7 +574,15 @@
     {@const preview = current.preview}
     {@const conflicts = preview.plan?.conflicts ?? []}
     <section class="plan-preview sync-preview" aria-label={$i18n.t('ui:sync.reviewPlan')}>
-      <h4>{commandTitle(preview.command)}</h4>
+      <h4>{current.clonePlacement?.kind === 'verify'
+        ? $i18n.t('ui:sync.verifyCloneParent')
+        : commandTitle(preview.command)}</h4>
+      {#if current.clonePlacement && preview.root}
+        <p class="root-path">{localPath(preview.root, current.clonePlacement.path)}</p>
+        <p>{$i18n.t(current.clonePlacement.kind === 'verify'
+          ? 'ui:sync.confirmCloneParent'
+          : 'ui:sync.confirmClonePlacement')}</p>
+      {/if}
       {#if preview.configuration || current.createArgs}
         {@const configuration = preview.configuration}
         <p>
@@ -520,19 +602,56 @@
         </dl>
         {#if conflicts.length}<p class="directory-note">{$i18n.t('ui:sync.provisionalChanges')}</p>{/if}
       {/if}
-      {#if preview.root && preview.command !== 'repo.clone'}
+      {#if preview.root && preview.command !== 'repo.clone' && !current.clonePlacement}
         <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: preview.root })}</p>
       {/if}
       {#if preview.targets?.length}
         <ul class="preview-list">
           {#each preview.targets as target}
+            {@const blockingCategory = cloneBlockingCategory(current, target)}
             <li>
               <strong>{target.repository.directoryName}</strong>
               <div class="root-path">{preview.root && target.error ? localPath(preview.root, target.path) : target.path}</div>
               {#if target.error}
                 <p class="error">
-                  {target.error.code === 'PATH_CONFLICT' ? $i18n.t('ui:sync.clonePathBlocked') : target.error.message}
+                  {blockingCategory
+                    ? $i18n.t('ui:sync.cloneParentBlocked', {
+                        path: preview.root ? localPath(preview.root, blockingCategory.desiredPath) : blockingCategory.desiredPath
+                      })
+                    : target.error.code === 'PATH_CONFLICT' ? $i18n.t('ui:sync.clonePathBlocked') : target.error.message}
                 </p>
+                {#if current.workspaceId && ['PATH_CONFLICT', 'BINDING_AMBIGUOUS'].includes(target.error.code ?? '')}
+                  <div class="sync-actions">
+                    {#if blockingCategory}
+                      <button onclick={() => verifyCloneParent(current, target, blockingCategory)} disabled={busy}>
+                        {$i18n.t('ui:sync.verifyCloneParent')}
+                      </button>
+                    {/if}
+                    <button onclick={() => chooseClonePlacement(current, target)} disabled={busy}>
+                      {$i18n.t('ui:sync.chooseClonePlacement')}
+                    </button>
+                  </div>
+                  {#if alternate?.repositoryId === target.repository.id}
+                    {@const placement = alternate}
+                    <form class="clone-placement-form" onsubmit={event => { event.preventDefault(); previewClonePlacement(current, placement); }}>
+                      <label class="form-field">
+                        <span>{$i18n.t('ui:manage.parent')}</span>
+                        <select bind:value={placement.category} disabled={busy}>
+                          <option value="">{$i18n.t('ui:manage.root')}</option>
+                          {#each placement.categories as category (category.id)}<option value={category.id}>{category.desiredPath}</option>{/each}
+                        </select>
+                      </label>
+                      <label class="form-field">
+                        <span>{$i18n.t('ui:manage.newName')}</span>
+                        <input bind:value={placement.name} required disabled={busy} />
+                      </label>
+                      <div class="sync-actions">
+                        <button type="submit" disabled={busy}>{$i18n.t('ui:sync.previewClonePlacement')}</button>
+                        <button type="button" onclick={() => alternate = null} disabled={busy}>{$i18n.t('ui:sync.cancelEdit')}</button>
+                      </div>
+                    </form>
+                  {/if}
+                {/if}
               {:else if target.createParents?.length}
                 <p>{$i18n.t('ui:git.createParents')}</p>
                 <ul>
@@ -589,14 +708,18 @@
           <h5>{$i18n.t('ui:sync.reviewActions')}</h5>
           {@render reviewData(preview.plan.actions, $i18n.t('ui:sync.reviewActions'))}
         {/if}
-        <p>{slot === 'connection'
-          ? $i18n.t(current.createArgs ? 'ui:sync.confirmCreate' : 'ui:sync.confirmConnection')
-          : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
+        {#if !current.clonePlacement}
+          <p>{slot === 'connection'
+            ? $i18n.t(current.createArgs ? 'ui:sync.confirmCreate' : 'ui:sync.confirmConnection')
+            : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
+        {/if}
         <button class="primary-button" onclick={() => apply(current)}
           disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)}>
           {preview.command === 'repo.clone'
             ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
-            : $i18n.t(applyLabels[preview.command as keyof typeof applyLabels] ?? 'ui:sync.apply')}
+            : current.clonePlacement?.kind === 'verify'
+              ? $i18n.t('ui:sync.applyVerifiedFolder')
+              : $i18n.t(applyLabels[preview.command as keyof typeof applyLabels] ?? 'ui:sync.apply')}
         </button>
         {#if preview.command === 'sync.download' && preview.workspaces}
           <details class="catalog-details">
@@ -1106,6 +1229,7 @@
   .sync-row .sync-choice { margin-block-start: 0.625rem; }
   .sync-preview { padding: 1rem; margin-block-start: 0.875rem; }
   .sync-preview :is(h5, .sync-conflict) { margin-block-start: 0.875rem; }
+  .clone-placement-form { display: grid; gap: 0.75rem; margin-block: 0.75rem; }
   .catalog-changes {
     display: flex;
     flex-wrap: wrap;

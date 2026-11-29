@@ -450,13 +450,39 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await expect(pendingClone.getByRole('button', { name: 'Clone 1 repository' })).toBeDisabled();
     await expect(pendingClone.getByText(path.join(occupiedParent, 'project'), { exact: true })).toBeVisible();
     expect(readFileSync(existingContent, 'utf8')).toBe('current local files');
-    unlinkSync(existingContent);
-    rmdirSync(occupiedParent);
+    await pendingClone.getByRole('button', { name: 'Review the existing parent folder' }).click();
+    await expect(pendingClone.getByText(occupiedParent, { exact: true })).toBeVisible();
+    await pendingClone.getByRole('button', { name: 'Connect the verified folder' }).click();
+    await expect(pendingClone.getByRole('button', { name: 'Clone 1 repository' })).toBeEnabled();
+    expect(readFileSync(existingContent, 'utf8')).toBe('current local files');
+    const occupiedTarget = path.join(occupiedParent, 'project');
+    const existingTargetContent = path.join(occupiedTarget, 'keep.txt');
+    mkdirSync(occupiedTarget);
+    writeFileSync(existingTargetContent, 'existing target contents');
     await pendingClone.getByRole('button', { name: 'Preview clone' }).click();
-    await expect(localPlacement.getByText('Folders this clone can create')).toBeVisible();
-    await expect(localPlacement.getByText('Personal', { exact: true })).toBeVisible();
-    expect(existsSync(path.join(b.workspaceRoot, 'Personal'))).toBe(false);
-    await second.getByRole('button', { name: 'Clone 1 repository' }).click();
+    await expect(pendingClone.getByRole('button', { name: 'Clone 1 repository' })).toBeDisabled();
+    await pendingClone.getByRole('button', { name: 'Choose a different clone location' }).click();
+    await pendingClone.getByLabel('New directory name').fill('project-alternate');
+    await pendingClone.getByRole('button', { name: 'Preview new clone location' }).click();
+    await expect(pendingClone.getByText(path.join(occupiedParent, 'project-alternate'), { exact: true })).toBeVisible();
+    await pendingClone.getByRole('button', { name: 'Save catalog placement' }).click();
+    const alternate = localPlacement.locator('.sync-row').filter({
+      has: second.getByText('Personal/project-alternate', { exact: true })
+    });
+    await expect(alternate.getByRole('button', { name: 'Clone 1 repository' })).toBeEnabled();
+    expect(readFileSync(existingTargetContent, 'utf8')).toBe('existing target contents');
+    expect(existsSync(path.join(occupiedParent, 'project-alternate'))).toBe(false);
+    unlinkSync(existingTargetContent);
+    rmdirSync(occupiedTarget);
+    execFileSync(binary, [
+      'repo', 'edit', repository.id, '--workspace', ws.id,
+      '--category', category.id, '--name', 'project', '--unplaced-only', '--yes', '--json'
+    ], { env: { ...process.env, WARIGARI_DATA_DIR: b.dataDirectory } });
+    await second.getByRole('button', { name: 'Refresh sync status' }).click();
+    await placementSearch.fill('Personal/project');
+    await localPlacement.getByRole('button', { name: 'Search', exact: true }).click();
+    await pendingClone.getByRole('button', { name: 'Preview clone' }).click();
+    await pendingClone.getByRole('button', { name: 'Clone 1 repository' }).click();
     await expect(localPlacement.getByText('0 of 1 pending items', { exact: true })).toBeVisible();
     expect(existsSync(path.join(b.workspaceRoot, 'Personal', 'project', '.git'))).toBe(true);
     await localPlacement.getByRole('button', { name: 'Clear filters', exact: true }).click();

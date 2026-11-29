@@ -24,25 +24,34 @@ func verifiedCloneCategory(b *domain.Binding, folder, identity string) bool {
 		b.DirectoryIdentity != nil && *b.DirectoryIdentity == domain.Digest([]byte(identity))
 }
 
-func planCloneParents(root *os.Root, local *domain.LocalWorkspace, categories map[string]string, folder, rootIdentity string) (string, []string, error) {
+func planCloneParents(root *os.Root, local *domain.LocalWorkspace, categories map[string]string, folder, rootIdentity string) (string, []string, *domain.Diagnostic) {
 	var missing []string
+	var blocked *domain.Diagnostic
 	for ; folder != "."; folder = path.Dir(folder) {
 		id, ok := categories[folder]
 		if !ok {
-			return "", nil, domain.Fail("BINDING_AMBIGUOUS", "The clone parent does not match a catalog category.")
+			return "", nil, gitProblem(domain.Fail("BINDING_AMBIGUOUS", "The clone parent does not match a catalog category."))
 		}
 		if b := binding(local, id); b != nil {
 			identity, err := fileops.ID(root, folder)
-			if err != nil || !verifiedCloneCategory(b, folder, identity) {
-				return "", nil, domain.Fail("BINDING_AMBIGUOUS", "Verify or place the existing clone parent category at its catalog path first.")
+			if err == nil && verifiedCloneCategory(b, folder, identity) {
+				if blocked != nil {
+					return "", nil, blocked
+				}
+				slices.Reverse(missing)
+				return identity, missing, nil
 			}
-			slices.Reverse(missing)
-			return identity, missing, nil
+			blocked = &domain.Diagnostic{Code: "BINDING_AMBIGUOUS", Message: "Verify or place the existing clone parent category at its catalog path first.", EntityID: id}
+			continue
 		}
 		if _, err := root.Lstat(filepath.FromSlash(folder)); !errors.Is(err, os.ErrNotExist) {
-			return "", nil, domain.Fail("PATH_CONFLICT", "An unverified clone parent path is occupied or unavailable. Verify it before cloning.")
+			blocked = &domain.Diagnostic{Code: "PATH_CONFLICT", Message: "An unverified clone parent path is occupied or unavailable. Verify it before cloning.", EntityID: id}
+		} else {
+			missing = append(missing, folder)
 		}
-		missing = append(missing, folder)
+	}
+	if blocked != nil {
+		return "", nil, blocked
 	}
 	slices.Reverse(missing)
 	return rootIdentity, missing, nil

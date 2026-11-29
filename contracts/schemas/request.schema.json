@@ -2134,6 +2134,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "unplacedOnly": {
+              "type": "boolean"
+            },
             "repositoryId": {
               "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
             },
@@ -2506,6 +2509,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "useExisting": {
+              "type": "boolean"
+            },
             "categoryId": {
               "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
             }
