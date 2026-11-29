@@ -301,7 +301,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     const tagFilter = page.getByRole('combobox', { name: 'Filter by tag', exact: true });
     await expect(tagFilter.getByRole('option')).toHaveText(['All tags', 'oss (2)']);
     await tagFilter.selectOption('oss');
-    await expect(otherSelection).not.toBeChecked();
+    await expect(otherSelection).toBeChecked();
     await tagFilter.selectOption('');
     const searchTags = page.getByRole('searchbox', { name: 'Search projects' });
     await searchTags.fill('cli');
@@ -313,6 +313,18 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await expect(sourceProject).toBeVisible();
     await expect(otherProject).toHaveCount(0);
     await expect(tagFilter).toHaveValue('cli');
+    await expect(page.getByRole('status').filter({ hasText: 'Selected repositories · 0 shown · 1 hidden' })).toBeVisible();
+    const visibleSelection = page.getByRole('checkbox', { name: 'Select all visible repositories' });
+    await visibleSelection.check();
+    await expect(page.getByRole('status').filter({ hasText: 'Selected repositories · 1 shown · 1 hidden' })).toBeVisible();
+    await visibleSelection.uncheck();
+    await expect(page.getByRole('status').filter({ hasText: 'Selected repositories · 0 shown · 1 hidden' })).toBeVisible();
+    await page.getByRole('button', { name: 'Preview selected Git work' }).click();
+    const gitReview = page.getByRole('region', { name: 'Review Git work' });
+    await expect(gitReview.getByRole('listitem')).toHaveCount(1);
+    await expect(gitReview.getByText('Personal/other', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Clear project selection' }).click();
+    await expect(gitReview).toHaveCount(0);
     await tagFilter.selectOption('');
     await expect(otherSelection).not.toBeChecked();
     await page.getByRole('button', { name: 'Collapse Personal' }).click();

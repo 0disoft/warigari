@@ -246,6 +246,9 @@
   <div class="project-action-row">
     <form class="batch-actions" onsubmit={prepare}>
       <strong aria-live="polite">{$i18n.t('ui:projects.selected', { count: selection.length })}</strong>
+      {#if selection.length}
+        <button type="button" onclick={() => select([])} disabled={busy || paused}>{$i18n.t('ui:projects.clearSelection')}</button>
+      {/if}
       <label class="operation-select">
         <span>{$i18n.t('ui:git.selectedOperation')}</span>
         <select class="operation-picker" bind:value={verb} onchange={() => preview = null} disabled={busy || paused}>

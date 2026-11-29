@@ -367,6 +367,8 @@
   "projects.selectRepository": "Select repository {path}",
   "projects.selectVisible": "Select all visible repositories",
   "projects.selected": "{count} selected",
+  "projects.hiddenSelection": "Selected repositories · {visible} shown · {hidden} hidden",
+  "projects.clearSelection": "Clear project selection",
   "projects.startScan": "Start scan",
   "projects.status": "Status",
   "projects.trackingHint": "Counts use local tracking refs. Fetch checks the remote.",

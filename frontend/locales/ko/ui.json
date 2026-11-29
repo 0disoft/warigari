@@ -367,6 +367,8 @@
   "projects.selectRepository": "저장소 {path} 선택",
   "projects.selectVisible": "보이는 저장소 모두 선택",
   "projects.selected": "저장소 {count}개 선택",
+  "projects.hiddenSelection": "선택한 저장소 · 현재 화면 {visible}개 · 숨겨진 항목 {hidden}개",
+  "projects.clearSelection": "프로젝트 선택 해제",
   "projects.startScan": "스캔 시작",
   "projects.status": "상태",
   "projects.trackingHint": "커밋 수는 로컬 추적 브랜치 기준입니다. Fetch로 원격 저장소를 확인합니다.",

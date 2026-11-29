@@ -188,12 +188,13 @@
   const allVisibleSelected = $derived(visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id)));
   const someVisibleSelected = $derived(visibleIds.some(id => selectedIds.has(id)));
 
-  $effect(() => {
-    if (!selected.length) return;
+  const selectedVisibleCount = $derived(visibleIds.filter(id => selectedIds.has(id)).length);
+  const selectedHiddenCount = $derived(selected.length - selectedVisibleCount);
+
+  function selectVisible(checked: boolean) {
     const visible = new Set(visibleIds);
-    const retained = selected.filter(id => visible.has(id));
-    if (retained.length !== selected.length) onselection(retained);
-  });
+    onselection(checked ? [...new Set([...selected, ...visibleIds])] : selected.filter(id => !visible.has(id)));
+  }
 
   function toggleFolder(id: string) {
     const next = new Set(closed);
@@ -208,7 +209,6 @@
 
   function resetFiltersView() {
     filteredCollapsed = new Set();
-    onselection([]);
   }
 
   function choose(id: string, checked: boolean) {
@@ -299,6 +299,11 @@
     </div>
   {/if}
 </div>
+{#if selectedHiddenCount}
+  <p class="hidden-selection" role="status">
+    {$i18n.t('ui:projects.hiddenSelection', { visible: selectedVisibleCount, hidden: selectedHiddenCount })}
+  </p>
+{/if}
 {#if hideArchived && archiveTargets}
   <div class="archive-feedback">
     <p role="status">{archiveState === 'ready'
@@ -330,7 +335,7 @@
         <span class="row-leading">
           <input type="checkbox" aria-label={$i18n.t('ui:projects.selectVisible')} checked={allVisibleSelected}
             indeterminate={someVisibleSelected && !allVisibleSelected}
-            onchange={event => onselection(event.currentTarget.checked ? visibleIds : [])}
+            onchange={event => selectVisible(event.currentTarget.checked)}
             disabled={busy || !visibleIds.length} />
         </span>
       </th>
@@ -461,6 +466,7 @@
   .project-search :global(svg) { position: absolute; inset-inline-start: 0.75rem; pointer-events: none; }
   .project-search input[type='search'] { padding-inline-start: 2.75rem; }
   .project-filters .tag-filter { width: min(100%, 14rem); }
+  .hidden-selection { margin: 0.5rem 0; color: var(--text-muted); }
   .project-filters .git-status-filter { width: min(100%, 15rem); }
   .project-checkbox { display: flex; align-items: center; gap: 0.5rem; }
   .archive-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-block-end: 0.75rem; color: var(--text-muted); }
