@@ -173,9 +173,12 @@ selected API-account metadata. CLI and Svelte adapters call the common dispatche
 
 Git journals reserve overlapping identities/paths under the store lock, while a
 per-operation process lock spans network work outside the global lock. Active or
-interrupted work blocks folder/settings mutation; independent Git work can still
-run concurrently. Clone publication uses the native phase-5 no-replace primitive
-and reconciles a lost metadata checkpoint from its recorded directory identity.
+interrupted work blocks folder/settings mutation. Independent Git work can still
+run concurrently. A clone plan records any missing parent categories. After
+staging Git work, the executor rechecks the parent path and stages the missing
+suffix around the clone. It records native directory identities before a single
+no-replace rename publishes them together. Reconciliation uses the recorded
+identities to restore a lost metadata checkpoint.
 Git work is never replayed automatically after process loss. See
 [phase 6](phase-6.md) for evidence, resource bounds, and external-process limits.
 

@@ -335,7 +335,11 @@ accepted rootless ID. `workspace reconcile --workspace ID` reports the existing
 strict catalog view; it does not execute file changes. `category place ID`
 creates/moves a category and `repo place ID` moves an existing bound repository,
 using normal workspace-scoped plans. Missing repositories use selected
-`repo clone --repo ID` or explicit `repo bind`. Place parent categories first.
+`repo clone --repo ID` or explicit `repo bind`. Clone previews list missing
+category paths in `targets[].createParents`, from the nearest existing ancestor
+toward the repository. Applying the plan creates and binds those folders along
+with the selected clone. Existing parent folders require matching verified
+bindings.
 
 `orphan remove ID --workspace ID --keep-files|--quarantine` is device-local,
 requires an explicit non-interactive policy, and supports preview/direct

@@ -142,14 +142,17 @@ Conflicting portable values require an explicit local/remote choice. Structural
 conflicts can require choosing a complete local or remote catalog. Accepting a
 catalog does not mean its physical layout has been applied.
 
-On a receiving computer, assign local roots, place parent categories first, and
-preview missing clones individually or select a batch in **Projects**. In
-**Local folder placement**, search by a repository name or path and use
+On a receiving computer, assign local roots and preview missing clones
+individually or select a batch in **Projects**. The preview lists the missing
+parent folders for each selected repository. Applying it creates and binds
+those folders as their repositories are placed. A folder already present
+without a matching verified binding needs explicit review.
+
+In **Local folder placement**, search by a repository name or path and use
 **All work types** to narrow the pending list before opening a preview. Browse
-matching tasks 20 at a time with **Previous** and **Next**. Existing
-bound repositories use separately reviewed placement plans. Unselected missing
-repositories remain uncloned. Local-only repositories need an explicitly verified
-existing copy. Matching names or GitHub URLs never authorize adoption/overwrite.
+matching tasks 20 at a time with **Previous** and **Next**. Use separate placement
+plans for moving existing bindings or creating folders by themselves. Local-only
+repositories need an explicitly verified existing copy.
 
 Remote removals retain local folders as orphans. Decide on this computer whether
 to retain the association, unlink while keeping files, or explicitly quarantine.

@@ -44,7 +44,7 @@
     plan?: { id: string; state: string; conflicts: Conflict[]; actions?: unknown[] };
     configuration?: Configuration;
     root?: string;
-    targets?: { path: string; repository: { directoryName: string }; error: Problem | null }[];
+    targets?: { path: string; createParents?: string[]; repository: { directoryName: string }; error: Problem | null }[];
     workspaces?: CatalogWorkspace[];
     physicalPlacementIsSeparate?: boolean;
   }
@@ -459,7 +459,14 @@
             <li>
               <strong>{target.repository.directoryName}</strong>
               <div class="root-path">{target.path}</div>
-              {#if target.error}<p class="error">{target.error.message}</p>{/if}
+              {#if target.error}
+                <p class="error">{target.error.message}</p>
+              {:else if target.createParents?.length}
+                <p>{$i18n.t('ui:git.createParents')}</p>
+                <ul>
+                  {#each target.createParents as folder (folder)}<li class="root-path">{folder}</li>{/each}
+                </ul>
+              {/if}
             </li>
           {/each}
         </ul>

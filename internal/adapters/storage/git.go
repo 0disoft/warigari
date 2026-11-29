@@ -27,6 +27,7 @@ type GitTarget struct {
 	Identity       string             `json:"identity"`
 	Evidence       string             `json:"evidence"`
 	ParentIdentity string             `json:"parentIdentity"`
+	CreateParents  []string           `json:"createParents,omitempty"`
 	Status         gitclient.Status   `json:"status"`
 	Error          *domain.Diagnostic `json:"error"`
 }
@@ -44,12 +45,13 @@ type GitPlan struct {
 	Draft        domain.Snapshot `json:"draft"`
 }
 type GitItem struct {
-	EntityID      string             `json:"entityId"`
-	State         string             `json:"status"`
-	Error         *domain.Diagnostic `json:"error"`
-	Status        *gitclient.Status  `json:"gitStatus"`
-	StageIdentity string             `json:"stageIdentity"`
-	Published     bool               `json:"published"`
+	EntityID              string             `json:"entityId"`
+	State                 string             `json:"status"`
+	Error                 *domain.Diagnostic `json:"error"`
+	Status                *gitclient.Status  `json:"gitStatus"`
+	StageIdentity         string             `json:"stageIdentity"`
+	ParentStageIdentities []string           `json:"parentStageIdentities,omitempty"`
+	Published             bool               `json:"published"`
 }
 type GitBatch struct {
 	Format    string    `json:"format"`
@@ -139,6 +141,7 @@ func (s *Store) validateGitPlan(p GitPlan) error {
 		return domain.Fail("SCHEMA_INVALID", "Git plan metadata associations do not match its draft.")
 	}
 	desired := domain.WorkspacePaths(*w)
+	categories := cloneCategoryPaths(w, desired)
 	seen := map[string]bool{}
 	for i, t := range p.Targets {
 		if e := fileops.Relative(t.Path, false); e != nil {
@@ -150,9 +153,11 @@ func (s *Store) validateGitPlan(p GitPlan) error {
 		}
 		seen[t.Repository.ID] = true
 		if p.Command == "repo.clone" {
-			if t.Path != desired[t.Repository.ID] || p.Plan.Actions[i]["to"] != t.Path {
-				return domain.Fail("SCHEMA_INVALID", "Clone placement differs from its planned action.")
+			if t.Path != desired[t.Repository.ID] || p.Plan.Actions[i]["to"] != t.Path || !validCloneParents(p, local, categories, t) {
+				return domain.Fail("SCHEMA_INVALID", "Clone placement differs from its planned action or category bindings.")
 			}
+		} else if len(t.CreateParents) != 0 {
+			return domain.Fail("SCHEMA_INVALID", "Only clone plans can create parent categories.")
 		} else if t.Error == nil {
 			binding := binding(local, t.Repository.ID)
 			if binding == nil || binding.DirectoryIdentity == nil || binding.ActualPath != t.Path || *binding.DirectoryIdentity != domain.Digest([]byte(t.Identity)) {
@@ -212,7 +217,7 @@ func (s *Store) decodeGitBatch(raw []byte, id string) (GitBatch, error) {
 		return GitBatch{}, err
 	}
 	for i, item := range b.Items {
-		if item.EntityID != b.Plan.Targets[i].Repository.ID {
+		if item.EntityID != b.Plan.Targets[i].Repository.ID || len(item.ParentStageIdentities) > len(b.Plan.Targets[i].CreateParents) || (len(item.ParentStageIdentities) > 0 && item.StageIdentity == "") {
 			return GitBatch{}, domain.Fail("SCHEMA_INVALID", "Git selection identity changed.")
 		}
 	}
@@ -361,6 +366,7 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 	}
 	seen := map[string]bool{}
 	desired := domain.WorkspacePaths(*w)
+	categories := cloneCategoryPaths(w, desired)
 	for _, id := range ids {
 		if seen[id] {
 			return p, domain.Fail("INVALID_ARGUMENT", "Duplicate repository selection.")
@@ -379,23 +385,9 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 				t.Error = gitProblem(domain.Fail("PATH_CONFLICT", "An existing binding must be inspected or explicitly removed before cloning."))
 			} else if _, e := root.Lstat(filepath.FromSlash(t.Path)); !errors.Is(e, os.ErrNotExist) {
 				t.Error = gitProblem(domain.Fail("PATH_CONFLICT", "The clone destination is occupied or inaccessible."))
-			}
-			parent := path.Dir(t.Path)
-			t.ParentIdentity, e = fileops.ID(root, parent)
-			if e != nil {
+			} else {
+				t.ParentIdentity, t.CreateParents, e = planCloneParents(root, local, categories, path.Dir(t.Path), p.RootIdentity)
 				t.Error = gitProblem(e)
-			}
-			if parent != "." {
-				valid := false
-				for _, c := range w.Categories {
-					if desired[c.ID] == parent {
-						b := binding(local, c.ID)
-						valid = b != nil && b.DirectoryIdentity != nil && *b.DirectoryIdentity == domain.Digest([]byte(t.ParentIdentity)) && b.ActualPath == parent
-					}
-				}
-				if !valid {
-					t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "Clone parent must be a verified category at its intended placement."))
-				}
 			}
 		} else if b == nil || b.DirectoryIdentity == nil || b.Orphaned {
 			t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "Explicitly verify this repository binding first."))
@@ -420,7 +412,7 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 		if change.Command == "repo.clone" {
 			action["kind"] = "clone"
 			action["to"] = t.Path
-			p.Plan.Preconditions = append(p.Plan.Preconditions, map[string]any{"actionId": action["id"], "kind": "destination-absent", "evidence": domain.Hash([]string{t.Path, t.ParentIdentity})})
+			p.Plan.Preconditions = append(p.Plan.Preconditions, map[string]any{"actionId": action["id"], "kind": "destination-absent", "evidence": domain.Hash(append([]string{t.Path, t.ParentIdentity}, t.CreateParents...))})
 		} else if change.Command == "repo.pull" || change.Command == "repo.push" {
 			p.Plan.Preconditions = append(p.Plan.Preconditions, map[string]any{"actionId": action["id"], "kind": "git-head", "evidence": domain.Hash(t.Status.Head)})
 		}
@@ -962,19 +954,14 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 		if e = s.Validator.CheckTyped("catalog", view.Snapshot.Catalog, nil); e != nil {
 			return e
 		}
-		parentID, e := fileops.ID(root, path.Dir(t.Path))
-		if e != nil || parentID != t.ParentIdentity {
-			return domain.Fail("PLAN_STALE", "The clone parent directory changed.")
+		desired := domain.WorkspacePaths(*w)
+		if desired[t.Repository.ID] != t.Path {
+			return domain.Fail("PLAN_STALE", "The catalog clone destination changed.")
 		}
-		sourceParent, e := fileops.ID(root, path.Dir(stage))
-		if e != nil {
+		if e = s.publishClone(ctx, data, root, current, index, &item, local, cloneCategoryPaths(w, desired), stage); e != nil {
 			return e
 		}
-		if e = fileops.Move(root, stage, t.Path, identity, map[string]string{path.Dir(stage): sourceParent, path.Dir(t.Path): parentID}); e != nil {
-			return e
-		}
-		// The durable staged identity also proves a rename whose metadata publication was interrupted.
-		return s.bindCloned(data, view, b, t, identity)
+		return s.bindCloned(data, view, b, t, item)
 	})
 	if e != nil {
 		return fail(e)
@@ -989,7 +976,7 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	}
 	return item
 }
-func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, identity string) error {
+func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, item GitItem) error {
 	target := domain.Clone(view.Snapshot)
 	w, local := target.Find(b.Plan.Plan.WorkspaceID)
 	if w == nil || local == nil || local.Root != b.Plan.Root {
@@ -999,7 +986,7 @@ func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, id
 		w.Repositories = append(w.Repositories, t.Repository)
 	}
 	if old := binding(local, t.Repository.ID); old != nil {
-		if old.ActualPath == t.Path && old.DirectoryIdentity != nil && *old.DirectoryIdentity == domain.Digest([]byte(identity)) {
+		if old.ActualPath == t.Path && old.DirectoryIdentity != nil && *old.DirectoryIdentity == domain.Digest([]byte(item.StageIdentity)) {
 			return nil
 		}
 		return domain.Fail("BINDING_AMBIGUOUS", "Another clone binding exists.")
@@ -1011,7 +998,10 @@ func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, id
 			local.Bindings[i].AppliedRevision = &revision
 		}
 	}
-	hash := domain.Digest([]byte(identity))
+	if err := bindCloneParents(local, cloneCategoryPaths(w, domain.WorkspacePaths(*w)), t, item.ParentStageIdentities, revision); err != nil {
+		return err
+	}
+	hash := domain.Digest([]byte(item.StageIdentity))
 	local.Bindings = append(local.Bindings, domain.Binding{EntityID: t.Repository.ID, Kind: "repository", ActualPath: t.Path, DirectoryIdentity: &hash, AppliedRevision: &revision})
 	local.TargetRevision = &revision
 	target.Refresh()
@@ -1304,7 +1294,13 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) (bool, error) {
 		if e != nil {
 			continue
 		}
-		stageID, stageErr := fileops.ID(root, cloneStagePath(b.ID, t.Repository.ID))
+		stage := cloneStagePath(b.ID, t.Repository.ID)
+		if folders := cloneParentSuffix(t, item.ParentStageIdentities); len(folders) > 0 {
+			if stagedID, err := fileops.ID(root, wrappedClonePath(stage, folders[0], t.Path)); err == nil && stagedID == item.StageIdentity {
+				continue
+			}
+		}
+		stageID, stageErr := fileops.ID(root, stage)
 		if stageErr != nil || stageID != item.StageIdentity {
 			// Older operations staged each repository under its full operation ID.
 			stageID, stageErr = fileops.ID(root, cloneStages+"/"+b.ID+"/"+t.Repository.ID)
@@ -1323,7 +1319,10 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) (bool, error) {
 		if e != nil {
 			return false, e
 		}
-		if e = s.bindCloned(data, view, *b, t, actual); e != nil {
+		if e = verifyPublishedCloneParents(root, t, item.ParentStageIdentities); e != nil {
+			return false, e
+		}
+		if e = s.bindCloned(data, view, *b, t, item); e != nil {
 			return false, e
 		}
 		b.Items[i].Published = true

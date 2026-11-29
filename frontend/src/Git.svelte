@@ -10,7 +10,7 @@
   interface Plan {
     command: `repo.${'clone' | 'fetch' | 'pull' | 'push'}`;
     plan: { id: string };
-    targets: { repository: { id: string; directoryName: string }; path: string; error: { message: string } | null }[];
+    targets: { repository: { id: string; directoryName: string }; path: string; createParents?: string[]; error: { message: string } | null }[];
   }
   interface Totals { repositoryCount: number; incomingKnown: number; outgoingKnown: number; unknownCount: number }
   interface Batch {
@@ -163,7 +163,14 @@
         {#each preview.targets as target}
           <li>
             <span class="root-path">{target.path}</span>
-            {#if target.error}<p class="error">{$i18n.t('ui:git.itemBlocked', { error_message: target.error.message })}</p>{/if}
+            {#if target.error}
+              <p class="error">{$i18n.t('ui:git.itemBlocked', { error_message: target.error.message })}</p>
+            {:else if target.createParents?.length}
+              <p>{$i18n.t('ui:git.createParents')}</p>
+              <ul>
+                {#each target.createParents as folder (folder)}<li class="root-path">{folder}</li>{/each}
+              </ul>
+            {/if}
           </li>
         {/each}
       </ul>

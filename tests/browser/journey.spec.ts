@@ -391,15 +391,9 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await expect(firstPlacement).toBeFocused();
     await expect(placementType).toHaveValue('');
     await expect(placementSearch).toHaveValue('');
-    for (const name of ['Empty', 'Personal']) {
-      const row = second
-        .locator('#catalog-sync .sync-row')
-        .filter({ has: second.getByText(name, { exact: true }) });
-      await expect(row).toBeVisible();
-      await row.getByRole('button', { name: 'Preview folder placement' }).click();
-      await row.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
-      await expect(row).toHaveCount(0);
-    }
+    await firstPlacement.getByRole('button', { name: 'Preview folder placement' }).click();
+    await firstPlacement.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
+    await expect(firstPlacement).toHaveCount(0);
     await placementType.selectOption('repo.clone');
     await placementSearch.fill('PERSONAL\\PROJECT');
     await localPlacement.getByRole('button', { name: 'Search', exact: true }).click();
@@ -410,8 +404,12 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
       .filter({ has: second.getByText('Personal/project', { exact: true }) })
       .getByRole('button', { name: 'Preview clone' })
       .click();
+    await expect(localPlacement.getByText('Folders this clone can create')).toBeVisible();
+    await expect(localPlacement.getByText('Personal', { exact: true })).toBeVisible();
+    expect(existsSync(path.join(b.workspaceRoot, 'Personal'))).toBe(false);
     await second.getByRole('button', { name: 'Apply reviewed sync or placement plan' }).click();
     await expect(localPlacement.getByText('0 of 1 pending items', { exact: true })).toBeVisible();
+    expect(existsSync(path.join(b.workspaceRoot, 'Personal', 'project', '.git'))).toBe(true);
     await localPlacement.getByRole('button', { name: 'Clear filters', exact: true }).click();
     await expect(
       second.locator('#catalog-sync').getByRole('button', { name: 'Preview clone' })
