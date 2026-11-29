@@ -63,6 +63,7 @@ test('the browser previews and registers selected discoveries while retaining pr
     await expect(page.getByText('No results match these filters.')).toBeVisible();
     await page.getByRole('button', { name: 'Preview registration (1)', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Review selected registration' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Review selected registration' })).toBeFocused();
     await expect(page.getByText('Resulting registered paths (2)')).toBeVisible();
     await page.screenshot({
       path: 'test-results/phase-4-registration-preview.png',

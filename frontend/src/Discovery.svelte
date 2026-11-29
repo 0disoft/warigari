@@ -3,7 +3,7 @@
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { command, commandOutcome } from './api';
   import { useToasts } from './toasts';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   interface Diagnostic { path: string; code: string; message: string }
   interface Candidate { id: string; relativePath: string; kind: string; structure: string; github: { owner: string; name: string } | null; existingEntityId: string | null; registerable: boolean; diagnostics: Diagnostic[] }
   interface Scan { id: string; complete: boolean; visitedEntries: number; omittedDiagnostics: number; candidates: Candidate[]; diagnostics: Diagnostic[] }
@@ -28,6 +28,8 @@
   let kind = $state('');
   let registration = $state('');
   const selectionLimit = 128;
+  let reviewPanel = $state<HTMLElement>();
+  let registrationTrigger = $state<HTMLButtonElement>();
   const canRegister = (candidate: Candidate) => candidate.registerable && !candidate.existingEntityId;
   const visible = $derived.by(() => {
     const search = query.trim().toLocaleLowerCase().replaceAll('\\', '/');
@@ -85,8 +87,11 @@
   async function prepare() {
     if (!report || !selected.length) return;
     busy = true; error = ''; message = ''; preview = null;
-    try { preview = await command<Plan>('scan.register', { scanId: report.id, candidateIds: selected }, workspaceId, 'plan'); }
-    catch (cause) { error = describe(cause); }
+    try {
+      preview = await command<Plan>('scan.register', { scanId: report.id, candidateIds: selected }, workspaceId, 'plan');
+      await tick();
+      reviewPanel?.focus();
+    } catch (cause) { error = describe(cause); }
     finally { busy = false; }
   }
   async function apply() {
@@ -113,9 +118,15 @@
   async function cancelPlan() {
     if (!preview) return;
     busy = true;
-    try { await command('plan.cancel', { planId: preview.plan.id }); preview = null; }
-    catch (cause) { error = describe(cause); }
+    try {
+      await command('plan.cancel', { planId: preview.plan.id });
+      preview = null;
+    } catch (cause) { error = describe(cause); }
     finally { busy = false; }
+    if (!preview) {
+      await tick();
+      registrationTrigger?.focus();
+    }
   }
 </script>
 
@@ -196,8 +207,8 @@
     </div>
     {#if !report.candidates.length}<p>{$i18n.t('ui:discovery.noCandidates')}</p>{/if}
     {#if report.diagnostics.length}<section class="scan-notes"><h3>{$i18n.t('ui:discovery.scanDiagnostics', { diagnostics_length: report.diagnostics.length })}</h3><ul class="scan-diagnostics">{#each report.diagnostics as diagnostic}<li><span class="root-path">{diagnostic.path}</span> · {diagnostic.message}</li>{/each}</ul>{#if report.omittedDiagnostics}<p>{$i18n.t('ui:discovery.omittedDiagnostics', { omittedDiagnostics: report.omittedDiagnostics })}</p>{/if}</section>{/if}
-    <button onclick={prepare} disabled={busy || !selected.length}>{$i18n.t('ui:discovery.previewRegistration', { length: selected.length })}</button>
-    {#if preview}<div class="plan-preview"><h3>{$i18n.t('ui:discovery.reviewRegistration')}</h3><p>{$i18n.t('ui:discovery.reviewRegistrationHint')}</p><h4>{$i18n.t('ui:discovery.resultingPaths', { resultingPaths_length: preview.resultingPaths.length })}</h4><ul>{#each preview.resultingPaths as path}<li class="root-path">{path}</li>{/each}</ul><div class="workspace-actions"><button class="primary-button" onclick={apply} disabled={busy}>{$i18n.t('ui:discovery.applyRegistration')}</button><button onclick={cancelPlan} disabled={busy}>{$i18n.t('ui:discovery.cancelRegistration')}</button></div></div>{/if}
+    <button bind:this={registrationTrigger} onclick={prepare} disabled={busy || !selected.length}>{$i18n.t('ui:discovery.previewRegistration', { length: selected.length })}</button>
+    {#if preview}<section class="plan-preview" aria-label={$i18n.t('ui:discovery.reviewRegistration')} bind:this={reviewPanel} tabindex="-1"><h3>{$i18n.t('ui:discovery.reviewRegistration')}</h3><p>{$i18n.t('ui:discovery.reviewRegistrationHint')}</p><h4>{$i18n.t('ui:discovery.resultingPaths', { resultingPaths_length: preview.resultingPaths.length })}</h4><ul>{#each preview.resultingPaths as path}<li class="root-path">{path}</li>{/each}</ul><div class="workspace-actions"><button class="primary-button" onclick={apply} disabled={busy}>{$i18n.t('ui:discovery.applyRegistration')}</button><button onclick={cancelPlan} disabled={busy}>{$i18n.t('ui:discovery.cancelRegistration')}</button></div></section>{/if}
   {/if}
 </section>
 

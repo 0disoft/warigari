@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -49,7 +49,7 @@
   }
   interface Preview {
     command: string;
-    plan?: { id: string; state: string; conflicts: Conflict[]; actions?: { kind: string; path?: string }[] };
+    plan?: { id: string; state: string; conflicts: Conflict[]; actions?: { kind: string; path?: string; from?: string; to?: string; target?: string }[] };
     configuration?: Configuration;
     root?: string;
     targets?: CloneTarget[];
@@ -187,6 +187,8 @@
   let transport = $state('https');
   let creating = $state(false);
   let review = $state<Review | null>(null);
+  let reviewPanel = $state<HTMLElement>();
+  let reviewOrigin: HTMLElement | null = null;
   let alternate = $state<AlternatePlacement | null>(null);
   let decisions = $state<Record<string, string>>({});
   let roots = $state<Record<string, string>>({});
@@ -297,6 +299,46 @@
     }
   }
 
+  async function focusReview() {
+    await tick();
+    reviewPanel?.focus();
+  }
+
+  async function restoreReviewFocus(slot: string) {
+    const origin = reviewOrigin;
+    reviewOrigin = null;
+    await tick();
+    if (origin?.isConnected && !origin.closest('[hidden]') && !origin.matches(':disabled')) origin.focus();
+    else document.getElementById(restoring ? 'restore-step-title'
+      : slot === 'connection' || slot.startsWith('sync.') ? 'sync-title' : 'sync-local-title')?.focus();
+  }
+
+  function dismissReview(slot: string) {
+    clearReview(slot);
+    void restoreReviewFocus(slot);
+  }
+
+  const diagnosticKeys = {
+    PATH_CONFLICT: 'ui:sync.diagnosticPath',
+    BINDING_AMBIGUOUS: 'ui:sync.diagnosticBinding',
+    PLAN_STALE: 'ui:sync.diagnosticStale',
+    CATALOG_CONFLICT: 'ui:sync.diagnosticMerge',
+    DELETE_MODIFY_CONFLICT: 'ui:sync.diagnosticMerge',
+    GIT_FAILED: 'ui:sync.diagnosticGit',
+    GIT_STRUCTURE_UNSUPPORTED: 'ui:sync.diagnosticUnsupported',
+    AUTH_REQUIRED: 'ui:sync.diagnosticAuth',
+    ACCESS_DENIED: 'ui:sync.diagnosticAccess'
+  } as const;
+  const actionKeys = {
+    mkdir: 'ui:sync.actionMkdir', move: 'ui:sync.actionMove', bind: 'ui:sync.actionBind',
+    unbind: 'ui:sync.actionUnbind', quarantine: 'ui:sync.actionQuarantine', restore: 'ui:sync.actionRestore',
+    'catalog-write': 'ui:sync.actionCatalog', 'local-state-write': 'ui:sync.actionLocal'
+  } as const;
+  function explainProblem(problem: { code?: string; message?: string; field?: string }) {
+    const key = diagnosticKeys[problem.code as keyof typeof diagnosticKeys];
+    return ($i18n.locale === 'ko' && key ? $i18n.t(key) : problem.message) || problem.field || problem.code || '';
+  }
+
   function editConnection() {
     if (!connected) return;
     owner = connected.repository.owner;
@@ -309,6 +351,8 @@
   }
 
   async function plan(name: string, args: Record<string, unknown>, slot = name, workspaceId?: string, clonePlacement?: ClonePlacement) {
+    const activeElement = document.activeElement;
+    if (activeElement instanceof HTMLElement && !activeElement.closest('.sync-preview')) reviewOrigin = activeElement;
     busy = true;
     error = '';
     message = '';
@@ -318,6 +362,7 @@
     try {
       const preview = await command<Preview>(name, args, workspaceId, 'plan');
       review = { slot, preview, workspaceId, clonePlacement };
+      void focusReview();
     } catch (cause) {
       error = feedback('ui:sync.planError', cause);
     } finally {
@@ -454,7 +499,7 @@
         cloneCompletion = { workspaceId: current.workspaceId, result: outcome.data };
       }
       if (!outcome.ok) {
-        error = feedback('ui:status.commandFailed', outcome.errors.map(e => e.message).join(' '));
+        error = feedback('ui:status.commandFailed', outcome.errors.map(explainProblem).join(' '));
       } else if (current.slot === 'connection') {
         message = feedback('ui:sync.connectionSaved');
         editing = false;
@@ -480,6 +525,8 @@
         placementPage = 1;
       }
       await plan('repo.clone', { repositoryIds: current.clonePlacement.repositoryIds }, current.slot, current.workspaceId);
+    } else {
+      await restoreReviewFocus(current.slot);
     }
   }
 
@@ -499,6 +546,7 @@
       });
       review = { ...current, preview };
       decisions = {};
+      void focusReview();
     } catch (cause) {
       error = feedback('ui:sync.conflictError', cause);
     } finally {
@@ -561,6 +609,19 @@
   onMount(() => watchChanges(() => refresh(true), () => busy));
 </script>
 
+{#snippet reviewValue(data: unknown, title: string)}
+  {#if data === null || data === undefined}
+    {$i18n.t('ui:sync.noPlanValue')}
+  {:else if typeof data === 'string' || typeof data === 'number'}
+    <span class="root-path">{data}</span>
+  {:else}
+    <details>
+      <summary>{$i18n.t('ui:sync.showPlanData')}</summary>
+      {@render reviewData(data, title)}
+    </details>
+  {/if}
+{/snippet}
+
 {#snippet reviewData(data: unknown, title: string)}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard scrolling in the bounded preview.) -->
   <pre class="sync-json" role="region" tabindex="0" aria-label={title}>{JSON.stringify(data, null, 2)}</pre>
@@ -619,7 +680,7 @@
     {@const batchParents = slot === placementBatchSlot
       ? [...new Set(preview.targets?.flatMap(target => target.createParents ?? []) ?? [])]
       : []}
-    <section class="plan-preview sync-preview" aria-label={$i18n.t('ui:sync.reviewPlan')}>
+    <section class="plan-preview sync-preview" aria-label={$i18n.t('ui:sync.reviewPlan')} bind:this={reviewPanel} tabindex="-1">
       <h4>{current.clonePlacement?.kind === 'verify'
         ? $i18n.t('ui:sync.verifyCloneParent')
         : commandTitle(preview.command)}</h4>
@@ -664,7 +725,7 @@
                     ? $i18n.t('ui:sync.cloneParentBlocked', {
                         path: preview.root ? localPath(preview.root, blockingCategory.desiredPath) : blockingCategory.desiredPath
                       })
-                    : target.error.code === 'PATH_CONFLICT' ? $i18n.t('ui:sync.clonePathBlocked') : target.error.message}
+                    : target.error.code === 'PATH_CONFLICT' ? $i18n.t('ui:sync.clonePathBlocked') : explainProblem(target.error)}
                 </p>
                 {#if current.workspaceId && ['PATH_CONFLICT', 'BINDING_AMBIGUOUS'].includes(target.error.code ?? '')}
                   <div class="sync-actions">
@@ -717,16 +778,16 @@
       {#if preview.plan?.state === 'blocked'}
         {#each conflicts as conflict}
           <div class="sync-conflict">
-            <p class="error">{conflict.message ?? conflict.field ?? conflict.code}</p>
+            <p class="error">{explainProblem(conflict)}</p>
             {#if conflict.local !== undefined || conflict.remote !== undefined}
               <dl class="sync-values">
                 <div>
                   <dt>{$i18n.t('ui:sync.thisComputer')}</dt>
-                  <dd>{@render reviewData(conflict.local, $i18n.t('ui:sync.thisComputer'))}</dd>
+                  <dd>{@render reviewValue(conflict.local, $i18n.t('ui:sync.thisComputer'))}</dd>
                 </div>
                 <div>
                   <dt>GitHub</dt>
-                  <dd>{@render reviewData(conflict.remote, 'GitHub')}</dd>
+                  <dd>{@render reviewValue(conflict.remote, 'GitHub')}</dd>
                 </div>
               </dl>
             {/if}
@@ -765,7 +826,20 @@
           </ul>
         {:else if preview.plan?.actions?.length && slot !== placementBatchSlot}
           <h5>{$i18n.t('ui:sync.reviewActions')}</h5>
-          {@render reviewData(preview.plan.actions, $i18n.t('ui:sync.reviewActions'))}
+          <ul class="preview-list">
+            {#each preview.plan.actions as action}
+              {@const key = actionKeys[action.kind as keyof typeof actionKeys]}
+              <li>
+                <strong>{key ? $i18n.t(key) : $i18n.t('ui:sync.actionOther')}</strong>
+                {#if action.from}<span class="root-path">{action.from} → {action.to ?? action.path}</span>
+                {:else if action.path ?? action.to ?? action.target}<span class="root-path">{action.path ?? action.to ?? action.target}</span>{/if}
+              </li>
+            {/each}
+          </ul>
+          <details>
+            <summary>{$i18n.t('ui:sync.showPlanData')}</summary>
+            {@render reviewData(preview.plan.actions, $i18n.t('ui:sync.reviewActions'))}
+          </details>
         {/if}
         {#if !current.clonePlacement}
           <p>{slot === 'connection'
@@ -787,6 +861,7 @@
           </details>
         {/if}
       {/if}
+      <button type="button" onclick={() => dismissReview(slot)} disabled={busy}>{$i18n.t('ui:projects.closePreview')}</button>
     </section>
   {/if}
 {/snippet}
@@ -936,7 +1011,7 @@
   {:else}
     <div class="sync-columns">
       <section aria-labelledby="sync-title">
-        <h2 id="sync-title">{$i18n.t('ui:sync.repository')}</h2>
+        <h2 id="sync-title" tabindex="-1">{$i18n.t('ui:sync.repository')}</h2>
         {#if connected}
           <p class="sync-copy">{$i18n.t('ui:sync.repositoryHint')}</p>
           <div class="sync-connection">

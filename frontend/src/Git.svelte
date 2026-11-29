@@ -83,7 +83,7 @@
   let abort = $state<AbortController | null>(null);
   let request = 0;
   let reviewSection = $state<HTMLElement>();
-  let cloneTrigger: HTMLButtonElement | null = null;
+  let reviewTrigger: HTMLElement | null = null;
 
   const batchLimit = 128;
   const canPreview = $derived(
@@ -135,6 +135,7 @@
 
   async function prepare(event: SubmitEvent, clone = false) {
     event.preventDefault();
+    if (event.submitter instanceof HTMLElement) reviewTrigger = event.submitter;
     if (busy || (clone ? !githubSource || (!canCreateClone && !existing) : !canPreview)) return;
     busy = true;
     error = '';
@@ -152,6 +153,7 @@
             }
           : { repositoryIds: [existing?.id], transport };
       preview = await command<Plan>(`repo.${clone ? 'clone' : verb}`, args, workspaceId, 'plan');
+      await focusReview();
     } catch (cause) {
       error = feedback('ui:git.planError', cause);
     } finally {
@@ -163,17 +165,21 @@
     return plan.command !== 'repo.clone' || plan.targets.some(target => !target.error);
   }
 
+  async function focusReview() {
+    await tick();
+    reviewSection?.focus();
+  }
+
   async function prepareRepositoryClone(id: string, trigger: HTMLButtonElement) {
     if (busy || paused) return;
     busy = true;
     error = '';
     batch = null;
     preview = null;
-    cloneTrigger = trigger;
+    reviewTrigger = trigger;
     try {
       preview = await command<Plan>('repo.clone', { repositoryIds: [id] }, workspaceId, 'plan');
-      await tick();
-      reviewSection?.focus();
+      await focusReview();
     } catch (cause) {
       error = feedback('ui:git.planError', cause);
     } finally {
@@ -184,17 +190,19 @@
   async function closeReview() {
     preview = null;
     await tick();
-    if (cloneTrigger?.isConnected) cloneTrigger.focus();
-    cloneTrigger = null;
+    if (reviewTrigger?.isConnected) reviewTrigger.focus();
+    reviewTrigger = null;
   }
 
-  async function prepareFailedRetry() {
+  async function prepareFailedRetry(trigger: HTMLButtonElement) {
     if (!batch || busy || failedIds.length === 0) return;
+    reviewTrigger = trigger;
     busy = true;
     error = '';
     try {
       const next = await command<Plan>('operation.retry', { operationId: batch.id, repositoryIds: failedIds }, undefined, 'plan');
       preview = { ...next, retry: true };
+      await focusReview();
     } catch (cause) {
       error = feedback('ui:gitHistory.retryError', cause);
     } finally {
@@ -344,7 +352,7 @@
       {#key batch.id}<CloneCompletion result={batch} {workspaceId} />{/key}
       <div class="workspace-actions">
         {#if failedIds.length > 0 && batch.state !== 'running' && batch.state !== 'interrupted'}
-          <button onclick={prepareFailedRetry} disabled={busy}>{$i18n.t('ui:git.retryFailed')}</button>
+          <button onclick={event => prepareFailedRetry(event.currentTarget)} disabled={busy}>{$i18n.t('ui:git.retryFailed')}</button>
         {/if}
         <a href={'#/history?operation=' + encodeURIComponent(batch.id)}>{$i18n.t('ui:git.viewOperation')}</a>
       </div>

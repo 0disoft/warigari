@@ -35,6 +35,7 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     await panel.locator('.git-repository input[type=checkbox]').check();
     await panel.getByRole('button', { name: 'Preview selected Git work' }).click();
     await expect(panel.getByRole('heading', { name: 'Review Git work' })).toBeVisible();
+    await expect(panel.getByRole('region', { name: 'Review Git work' })).toBeFocused();
     expect(statusRequests).toEqual([true, false]);
     statusRequests.length = 0;
     let deliver: () => void;
