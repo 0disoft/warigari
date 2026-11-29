@@ -36,7 +36,7 @@ test('manual synchronization shows connection setup alongside separate local pla
   }
 });
 
-test('startup downloads the catalog and presents placement for separate review', async ({ page }) => {
+test('startup downloads the catalog and presents placement for separate review', async ({ page, context }) => {
   const fixture = syncFixture();
   const run = (dataDirectory: string, ...args: string[]) => execFileSync(
     fixture.executable,
@@ -76,6 +76,18 @@ test('startup downloads the catalog and presents placement for separate review',
     const completed = sync.locator('details li').filter({ hasText: 'Changes applied' });
     await expect(completed.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
     await expect(completed.locator('code')).toHaveAttribute('title', /^[a-f0-9]{40}$/);
+    const sha = (await completed.locator('code').getAttribute('title'))!;
+    const remote = sync.getByRole('region', { name: 'GitHub catalog repository' });
+    const commit = remote.getByRole('link', { name: sha.slice(0, 7), exact: true });
+    await expect(commit).toHaveAttribute('href', 'https://github.com/developer/catalog/commit/' + sha);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await remote.getByRole('button', { name: 'Copy full SHA' }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(sha);
+    const transfers = sync.getByRole('region', { name: 'Transfer history' });
+    const automatic = transfers.locator('li').filter({ has: page.getByText('Automatic', { exact: true }) });
+    await expect(automatic.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+    await expect(automatic.getByRole('link', { name: sha.slice(0, 7), exact: true })).toBeVisible();
+    await expect(transfers.getByText('Manual', { exact: true })).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: 'Automatic catalog download complete.' })).toBeVisible();
     const placement = sync.getByRole('region', { name: 'Local folder placement' });
     await expect(placement.getByRole('textbox', { name: 'Local root for Shared development' })).toHaveValue('');

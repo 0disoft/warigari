@@ -9,6 +9,7 @@
   import WorkspaceFolderField from './WorkspaceFolderField.svelte';
   import CatalogCheckHistory from './CatalogCheckHistory.svelte';
   import CloneCompletion from './CloneCompletion.svelte';
+  import CommitReference from './CommitReference.svelte';
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
@@ -78,7 +79,10 @@
     state: string;
     metadataAccepted: boolean;
     commit: string;
-    plan: { command: string };
+    startedAt: string;
+    finishedAt: string | null;
+    trigger?: 'automatic' | 'manual';
+    plan: { command: string; configuration?: Configuration; remoteHead?: string };
     error: Problem | null;
   }
   interface Review {
@@ -189,6 +193,7 @@
   let orphanPolicies = $state<Record<string, string>>({});
   let orphanRisk = $state<Record<string, boolean>>({});
   let history = $state<Operation[] | null>(null);
+  const transferTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'medium', timeStyle: 'short' }));
   let abort = $state<AbortController | null>(null);
   let refreshRequest = 0;
   let placementInput = $state('');
@@ -951,7 +956,7 @@
                 <dt>{$i18n.t('ui:sync.commitLabel')}</dt>
                 <dd>
                   {#if connected.remoteRevision}
-                    <code title={connected.remoteRevision}>{connected.remoteRevision.slice(0, 7)}</code>
+                    <CommitReference revision={connected.remoteRevision} repository={connected.repository} />
                   {:else}
                     {$i18n.t('ui:sync.noAcceptedTransfer')}
                   {/if}
@@ -1173,11 +1178,17 @@
         <ul class="sync-list">
           {#each history as item (item.id)}
             {@const canInspect = item.state === 'running' || item.state === 'interrupted'}
+            {@const observedAt = item.finishedAt ?? item.startedAt}
+            {@const commit = item.commit || (item.metadataAccepted ? item.plan.remoteHead : '')}
             <li>
               <div class="sync-history-row">
                 <strong>{commandTitle(item.plan.command)}</strong>
                 <span>{item.metadataAccepted ? $i18n.t('ui:sync.metadataAccepted') : label($i18n.t, item.state)}</span>
-                {#if item.commit}<code title={item.commit}>{item.commit.slice(0, 7)}</code>{/if}
+                {#if item.trigger}
+                  <span>{$i18n.t(item.trigger === 'automatic' ? 'ui:sync.automaticTransfer' : 'ui:sync.manualTransfer')}</span>
+                {/if}
+                {#if observedAt}<time datetime={observedAt}>{transferTime.format(new Date(observedAt))}</time>{/if}
+                {#if commit}<CommitReference revision={commit} repository={item.plan.configuration?.repository} />{/if}
               </div>
               {#if item.error || canInspect}
                 <p class="root-path">{item.id}</p>
@@ -1308,7 +1319,7 @@
   .sync-history li { padding-block: 0.625rem; }
   .sync-history li + li { border-block-start: 1px solid var(--line); }
   .sync-history-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.375rem 1rem; }
-  .sync-history-row > :is(span, code) { color: var(--text-muted); }
+  .sync-history-row > :is(span, time) { color: var(--text-muted); }
   .sync-history-row > span { padding-inline-start: 1rem; border-inline-start: 1px solid var(--line); }
   .sync-connection-form { margin-block-start: 1.25rem; display: grid; gap: 0.875rem; }
   .sync-fields, .sync-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }

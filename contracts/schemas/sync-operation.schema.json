@@ -23,6 +23,9 @@
     "requestDigest": {
       "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
     },
+    "trigger": {
+      "enum": ["manual", "automatic"]
+    },
     "state": {
       "enum": [
         "running",

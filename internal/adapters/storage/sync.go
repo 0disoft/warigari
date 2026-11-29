@@ -50,6 +50,15 @@ type SyncOperation struct {
 	Error     *domain.Diagnostic `json:"error"`
 }
 
+var automaticCatalogDownloadDigest = domain.Hash("automatic catalog download")
+
+func (operation SyncOperation) Trigger() string {
+	if operation.Plan.Command == "sync.download" && operation.Digest == automaticCatalogDownloadDigest {
+		return "automatic"
+	}
+	return "manual"
+}
+
 func (s *Store) syncCache(ctx context.Context) (*flock.Flock, string, error) {
 	var lease *flock.Flock
 	var cache string
@@ -312,7 +321,7 @@ func (s *Store) AutoDownload(ctx context.Context) (AutomaticCatalogCheck, error)
 	change := Change{
 		Command:       "sync.download",
 		RequestID:     domain.ID("req"),
-		RequestDigest: domain.Hash("automatic catalog download"),
+		RequestDigest: automaticCatalogDownloadDigest,
 		Arguments:     map[string]any{},
 	}
 	plan, err := s.prepareSync(ctx, change, false, true)

@@ -185,7 +185,15 @@ func dispatchOperation(ctx context.Context, request Request, store *storage.Stor
 		if e != nil {
 			return failResult(request.RequestID, e)
 		}
-		data["syncOperations"] = syncOps
+		type syncOperationView struct {
+			storage.SyncOperation
+			Trigger string `json:"trigger"`
+		}
+		views := make([]syncOperationView, 0, len(syncOps))
+		for _, operation := range syncOps {
+			views = append(views, syncOperationView{SyncOperation: operation, Trigger: operation.Trigger()})
+		}
+		data["syncOperations"] = views
 	}
 	return Success(request.RequestID, data)
 }
