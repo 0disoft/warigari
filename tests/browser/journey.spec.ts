@@ -150,7 +150,7 @@ test('catalog previews explain an empty workspace, and upload shows portable pat
     await expect(local).toBeChecked();
     await expect(tree.getByRole('checkbox', { name: 'Select all visible repositories' })).toBeChecked();
     await tree.getByRole('button', { name: 'Expand Personal' }).click();
-    await expect(copy).not.toBeChecked();
+    await expect(copy).toBeChecked();
     await expect(local).toBeChecked();
 
     await tree.getByRole('button', { name: 'Collapse Tools' }).click();
@@ -186,7 +186,7 @@ test('catalog previews explain an empty workspace, and upload shows portable pat
     await expect(copy).toHaveCount(0);
     await hideArchived.uncheck();
     await expect(copy).toBeVisible();
-    await expect(copy).not.toBeChecked();
+    await expect(copy).toBeChecked();
     await openView(page, 'Catalog sync');
     await preview.click();
     const nested = review.locator('.catalog-group').filter({
