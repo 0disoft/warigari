@@ -433,6 +433,7 @@
   "sync.changesPlacement": "This plan can change the explicitly selected local placement or association. Existing destinations are preserved.",
   "sync.choose": "Choose explicitly",
   "sync.clone": "Clone repository",
+  "sync.clonePathBlocked": "The local path is occupied or cannot be verified. Check the destination and its parent folders before cloning.",
   "sync.commitLabel": "Last accepted commit",
   "sync.confirmConnection": "Use this repository for catalog sync.",
   "sync.confirmCreate": "Create this private repository and connect it for catalog sync.",

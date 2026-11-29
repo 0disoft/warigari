@@ -14,7 +14,7 @@
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { useToasts } from './toasts';
 
-  interface Problem { message: string }
+  interface Problem { code?: string; entityId?: string; message: string }
   type Configuration = NonNullable<SyncStatus['configuration']>;
   interface Conflict {
     id?: string;
@@ -321,8 +321,17 @@
     placementPage = 1;
   }
 
+  function cloneCanApply(preview: Preview) {
+    return preview.command !== 'repo.clone' || !!preview.targets?.some(target => !target.error);
+  }
+
+  function localPath(root: string, relative: string) {
+    const separator = root.includes('\\') ? '\\' : '/';
+    return root.replace(/[\\/]+$/, '') + separator + relative.replaceAll('/', separator);
+  }
+
   async function apply(current: Review) {
-    if (busy || current !== review) return;
+    if (busy || current !== review || !cloneCanApply(current.preview)) return;
     busy = true;
     error = '';
     message = '';
@@ -511,7 +520,7 @@
         </dl>
         {#if conflicts.length}<p class="directory-note">{$i18n.t('ui:sync.provisionalChanges')}</p>{/if}
       {/if}
-      {#if preview.root}
+      {#if preview.root && preview.command !== 'repo.clone'}
         <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: preview.root })}</p>
       {/if}
       {#if preview.targets?.length}
@@ -519,9 +528,11 @@
           {#each preview.targets as target}
             <li>
               <strong>{target.repository.directoryName}</strong>
-              <div class="root-path">{target.path}</div>
+              <div class="root-path">{preview.root && target.error ? localPath(preview.root, target.path) : target.path}</div>
               {#if target.error}
-                <p class="error">{target.error.message}</p>
+                <p class="error">
+                  {target.error.code === 'PATH_CONFLICT' ? $i18n.t('ui:sync.clonePathBlocked') : target.error.message}
+                </p>
               {:else if target.createParents?.length}
                 <p>{$i18n.t('ui:git.createParents')}</p>
                 <ul>
@@ -581,7 +592,8 @@
         <p>{slot === 'connection'
           ? $i18n.t(current.createArgs ? 'ui:sync.confirmCreate' : 'ui:sync.confirmConnection')
           : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
-        <button class="primary-button" onclick={() => apply(current)} disabled={busy || (!preview.plan?.id && !current.createArgs)}>
+        <button class="primary-button" onclick={() => apply(current)}
+          disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)}>
           {preview.command === 'repo.clone'
             ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
             : $i18n.t(applyLabels[preview.command as keyof typeof applyLabels] ?? 'ui:sync.apply')}

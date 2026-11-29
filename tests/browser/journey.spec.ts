@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
@@ -440,11 +440,19 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await localPlacement.getByRole('button', { name: 'Search', exact: true }).click();
     await expect(localPlacement.getByText('1 of 3 pending items', { exact: true })).toBeVisible();
     await expect(localPlacement.getByText('Personal/other', { exact: true })).toHaveCount(0);
-    await second
-      .locator('#catalog-sync .sync-row')
-      .filter({ has: second.getByText('Personal/project', { exact: true }) })
-      .getByRole('button', { name: 'Preview clone' })
-      .click();
+    const pendingClone = second.locator('#catalog-sync .sync-row')
+      .filter({ has: second.getByText('Personal/project', { exact: true }) });
+    const occupiedParent = path.join(b.workspaceRoot, 'Personal');
+    const existingContent = path.join(occupiedParent, 'keep.txt');
+    mkdirSync(occupiedParent);
+    writeFileSync(existingContent, 'current local files');
+    await pendingClone.getByRole('button', { name: 'Preview clone' }).click();
+    await expect(pendingClone.getByRole('button', { name: 'Clone 1 repository' })).toBeDisabled();
+    await expect(pendingClone.getByText(path.join(occupiedParent, 'project'), { exact: true })).toBeVisible();
+    expect(readFileSync(existingContent, 'utf8')).toBe('current local files');
+    unlinkSync(existingContent);
+    rmdirSync(occupiedParent);
+    await pendingClone.getByRole('button', { name: 'Preview clone' }).click();
     await expect(localPlacement.getByText('Folders this clone can create')).toBeVisible();
     await expect(localPlacement.getByText('Personal', { exact: true })).toBeVisible();
     expect(existsSync(path.join(b.workspaceRoot, 'Personal'))).toBe(false);

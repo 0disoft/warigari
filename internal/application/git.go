@@ -36,7 +36,7 @@ func (s *Service) OpenRepositoryFolder(ctx context.Context, workspaceID, reposit
 }
 
 func gitPlanData(p storage.GitPlan, persisted bool) map[string]any {
-	return map[string]any{"plan": p.Plan, "command": p.Command, "arguments": p.Arguments, "targets": p.Targets, "persisted": persisted, "projectFilesChanged": false, "willChangeProjectFiles": p.Command == "repo.clone" || p.Command == "repo.pull"}
+	return map[string]any{"plan": p.Plan, "command": p.Command, "arguments": p.Arguments, "root": p.Root, "targets": p.Targets, "persisted": persisted, "projectFilesChanged": false, "willChangeProjectFiles": p.Command == "repo.clone" || p.Command == "repo.pull"}
 }
 func gitResult(id string, b storage.GitBatch) Result {
 	r := Success(id, b)

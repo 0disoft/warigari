@@ -125,8 +125,12 @@
     }
   }
 
+  function canApply(plan: Plan) {
+    return plan.command !== 'repo.clone' || plan.targets.some(target => !target.error);
+  }
+
   async function apply() {
-    if (!preview || busy) return;
+    if (!preview || busy || !canApply(preview)) return;
     busy = true;
     error = '';
     const finish = toasts.start(preview.command);
@@ -176,7 +180,7 @@
       </ul>
       <p>{$i18n.t('ui:git.reviewHint')}</p>
       <div class="workspace-actions">
-        <button class="primary-button" onclick={apply} disabled={busy}>{$i18n.t('ui:git.applyGit')}</button>
+        <button class="primary-button" onclick={apply} disabled={busy || !canApply(preview)}>{$i18n.t('ui:git.applyGit')}</button>
         {#if abort}
           <button onclick={() => abort?.abort()}>{$i18n.t('ui:git.cancelGit')}</button>
         {:else}
