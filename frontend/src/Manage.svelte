@@ -10,6 +10,7 @@
   import ProjectTree, { type Category, type Repository, type GitStatus } from './ProjectTree.svelte';
   import { i18n } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
+  import { useToasts } from './toasts';
 
   interface Catalog { categories: Category[]; repositories: Repository[] }
   interface Conflict { id: string; message: string; choices: string[] }
@@ -30,6 +31,7 @@
     onchanged: () => Promise<void>;
   } = $props();
 
+  const toasts = useToasts();
   let catalog = $state<Catalog | null>(null);
   let statuses = $state<GitStatus[]>([]);
   let fileBusy = $state(false);
@@ -37,6 +39,17 @@
   let gitBusy = $state(false);
   const busy = $derived(fileBusy || scanBusy || gitBusy);
   let panel = $state<'scan' | 'clone' | 'file' | null>(null);
+  let lastRequestedRepo = $state<string | null>(null);
+  $effect(() => {
+    if (requestedRepository && requestedRepository !== lastRequestedRepo) {
+      lastRequestedRepo = requestedRepository;
+      panel = null;
+      preview = null;
+      error = '';
+    } else if (!requestedRepository) {
+      lastRequestedRepo = null;
+    }
+  });
   let trigger: HTMLButtonElement | undefined;
   let error = $state<Feedback>('');
   let catalogError = $state<Feedback>('');
@@ -67,8 +80,29 @@
   const canEditRepository = $derived(repositoryPlacementChanged || tagsChanged || descriptionChanged);
   const metadataOnlyEdit = $derived(mode === 'repo.edit' && !repositoryPlacementChanged);
   const editingStatus = $derived(statuses.find(item => item.repositoryId === editingRepository?.id));
+  const selectableParents = $derived.by(() => {
+    const categories = catalog?.categories ?? [];
+    if (mode !== 'category.edit' || !selected || 'directoryName' in selected) return categories;
+    const excluded = new Set<string>([selected.id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const item of categories) {
+        if (item.parentId && excluded.has(item.parentId) && !excluded.has(item.id)) {
+          excluded.add(item.id);
+          grew = true;
+        }
+      }
+    }
+    return categories.filter(item => !excluded.has(item.id));
+  });
   const conflict = $derived(preview?.plan.conflicts[0]);
   const describe = (cause: unknown) => feedback('ui:manage.error', cause);
+  function formatObserved(value: string | null | undefined, fallbackKey: 'ui:git.notRecorded' | 'ui:git.notFetched') {
+    if (!value) return $i18n.t(fallbackKey);
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? value : pathsObservationTime.format(parsed);
+  }
 
   async function refresh(silent = false) {
     const request = ++refreshRequest;
@@ -189,6 +223,15 @@
       }
     }
     try {
+      if (metadataOnlyEdit) {
+        await command('repo.edit', args, workspace.id, 'execute');
+        await refresh(true);
+        await onchanged();
+        toasts.completed('project.details');
+        fileBusy = false;
+        await close();
+        return;
+      }
       showPlan(await command<Preview>(mode, args, workspace.id, 'plan'));
       resolutionName = name;
     } catch (cause) {
@@ -292,8 +335,8 @@
         </dl>
         {#if selected.actualPath !== null && editingStatus}
           <p class="directory-note">{$i18n.t('ui:git.statusDates', {
-            value: editingStatus.observedAt ?? $i18n.t('ui:git.notRecorded'),
-            value_2: editingStatus.fetchedAt ?? $i18n.t('ui:git.notFetched')
+            value: formatObserved(editingStatus.observedAt, 'ui:git.notRecorded'),
+            value_2: formatObserved(editingStatus.fetchedAt, 'ui:git.notFetched')
           })} · {label($i18n.t, editingStatus.state)}</p>
           <p class="directory-note">{$i18n.t('ui:projects.upstream', {
             upstream: editingStatus.upstream ?? $i18n.t('ui:git.noUpstream')
@@ -344,7 +387,7 @@
               <span>{$i18n.t('ui:manage.parent')}</span>
               <select bind:value={parent} onchange={() => preview = null} disabled={busy}>
                 <option value="root">{$i18n.t('ui:manage.root')}</option>
-                {#each catalog.categories as item (item.id)}
+                {#each selectableParents as item (item.id)}
                   <option value={item.id}>{item.desiredPath}</option>
                 {/each}
               </select>
@@ -364,14 +407,14 @@
             </div>
             <div class="form-field">
               <label for="project-description"><span>{$i18n.t('ui:manage.description')}</span></label>
-              <input id="project-description" bind:value={description} oninput={() => preview = null} aria-describedby="project-description-hint" disabled={busy} />
-              <small id="project-description-hint">{$i18n.t('ui:manage.descriptionHint')}</small>
+              <input id="project-description" bind:value={description} maxlength="160" oninput={() => preview = null} aria-describedby="project-description-hint" disabled={busy} />
+              <small id="project-description-hint">{$i18n.t('ui:manage.descriptionHint')} ({description.length}/160)</small>
             </div>
           {/if}
           {#if mode.endsWith('.edit') && !metadataOnlyEdit}<p class="directory-note">{$i18n.t('ui:manage.moveHint')}</p>{/if}
         {/if}
         <button type="submit" disabled={busy || (mode === 'repo.edit' && !canEditRepository)}>
-          {$i18n.t(metadataOnlyEdit ? 'ui:manage.previewDetails' : 'ui:manage.preview')}
+          {$i18n.t(metadataOnlyEdit ? 'ui:manage.saveDetails' : 'ui:manage.preview')}
         </button>
       </form>
       {#if preview}
@@ -433,10 +476,10 @@
           <time datetime={pathsObservedAt}>{pathsObservationTime.format(new Date(pathsObservedAt))}</time></span>
       {/if}
     {/snippet}
-    {#snippet children(selection, onselection, onclone)}
+    {#snippet children(selection, onselection, onclone, onquickfetch)}
       {#if catalog}
         <ProjectTree workspaceId={workspace.id} {archiveRefresh} categories={catalog.categories} repositories={catalog.repositories} {statuses}
-          selected={selection} {busy} {requestedRepository} onedit={edit} {onselection} {onclone} />
+          selected={selection} {busy} {requestedRepository} onedit={edit} {onselection} {onclone} {onquickfetch} />
       {/if}
     {/snippet}
   </Git>

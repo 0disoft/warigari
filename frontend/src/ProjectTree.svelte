@@ -44,7 +44,7 @@
   type GitFilter = '' | 'outgoing' | 'incoming' | 'dirty';
 
   let {
-    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onselection, onclone
+    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onselection, onclone, onquickfetch
   }: {
     workspaceId: string;
     archiveRefresh: number;
@@ -57,6 +57,7 @@
     onedit: (kind: Row['kind'], item: Category | Repository, trigger: HTMLButtonElement) => void;
     onselection: (ids: string[]) => void;
     onclone: (id: string, trigger: HTMLButtonElement) => void;
+    onquickfetch?: (id: string) => void;
   } = $props();
 
   let tree: HTMLTableElement;
@@ -522,6 +523,9 @@
                         target="_blank" rel="noopener noreferrer" onclick={() => { openMenuId = null; }}>{$i18n.t('ui:projectTree.viewGitHub')}</a>
                     {/if}
                     {#if canOpenFolder(repo)}
+                      {#if onquickfetch}
+                        <button type="button" role="menuitem" onclick={() => { openMenuId = null; onquickfetch(repo.id); }} disabled={busy}>{$i18n.t('ui:projectTree.quickFetch')}</button>
+                      {/if}
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'terminal')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openTerminal')}</button>
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'editor')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openEditor')}</button>
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'path')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.copyPath')}</button>

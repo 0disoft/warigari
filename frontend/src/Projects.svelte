@@ -52,7 +52,7 @@
     {/key}
   {:else}
     {@render workspacePicker(false)}
-    <p class="section-copy">{$i18n.t('ui:workspaces.needsRoot')} <a href="#/catalog-sync">{$i18n.t('ui:workspaces.assignRoot')}</a>.</p>
+    <p class="section-copy">{$i18n.t('ui:workspaces.needsRoot')} <a href={`#/catalog-sync?workspace=${encodeURIComponent(workspace.id)}&task=root`}>{$i18n.t('ui:workspaces.assignRoot')}</a>.</p>
   {/if}
 </section>
 {/if}

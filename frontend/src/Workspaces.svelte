@@ -10,16 +10,19 @@
   import { watchChanges } from './changes';
   import { i18n } from './i18n';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
+  import { useToasts } from './toasts';
 
-  type Action = 'workspace.create' | 'workspace.select' | 'workspace.set-root';
-  type Editor = { kind: 'create' } | { kind: 'root'; workspaceId: string };
+  type Action = 'workspace.create' | 'workspace.select' | 'workspace.set-root' | 'workspace.remove';
+  type Editor = { kind: 'create' } | { kind: 'root'; workspaceId: string } | { kind: 'remove'; workspaceId: string };
   interface Preview {
-    name: string;
-    root: string;
+    name?: string;
+    root?: string;
+    willChangeProjectFiles?: boolean;
     plan: { id: string; state: string; workspaceId: string };
   }
   interface Review { action: Action; data: Preview }
 
+  const toasts = useToasts();
   let { listing = $bindable(null), active = false }: { listing: WorkspaceListing | null; active?: boolean } = $props();
   const primary = $derived(listing?.workspaces.find(workspace => workspace.id === listing?.activeWorkspaceId));
   const others = $derived(listing?.workspaces.filter(workspace => workspace.id !== primary?.id) ?? []);
@@ -32,6 +35,8 @@
   let name = $state('Default');
   let root = $state('');
   let reconcileRoot = $state(false);
+  let removePolicy = $state<'keep-files' | 'quarantine'>('keep-files');
+  let removeRisk = $state(false);
   let nameInput = $state<HTMLInputElement>();
   let rootInput = $state<HTMLInputElement>();
   let trigger: HTMLButtonElement | undefined;
@@ -91,13 +96,33 @@
 
   async function create(button: HTMLButtonElement) {
     editor = { kind: 'create' };
-    name = 'Default';
+    name = listing?.workspaces.length ? '' : 'Default';
     root = '';
     trigger = button;
     invalidate();
     message = '';
     await tick();
     nameInput?.focus();
+  }
+
+  async function startRemove(workspace: Workspace, button: HTMLButtonElement) {
+    editor = { kind: 'remove', workspaceId: workspace.id };
+    removePolicy = 'keep-files';
+    removeRisk = false;
+    trigger = button;
+    invalidate();
+    message = '';
+    await tick();
+    document.getElementById('workspace-remove-title')?.focus();
+  }
+
+  async function copyRootPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      toasts.completed('path.copy');
+    } catch {
+      actionError = feedback('ui:workspaces.error');
+    }
   }
 
   async function closeEditor() {
@@ -123,11 +148,28 @@
   }
 
   async function makeDefault(workspace: Workspace, button: HTMLButtonElement) {
+    if (busy) return;
     editor = null;
     trigger = button;
-    await prepare('workspace.select', {}, workspace.id);
-    await tick();
-    document.getElementById('workspace-review-title')?.focus();
+    busy = true;
+    invalidate();
+    message = '';
+    actionTarget = workspace.id;
+    let applied = false;
+    try {
+      await command('workspace.select', {}, workspace.id, 'execute');
+      await readListing();
+      toasts.completed('workspace.default');
+      applied = true;
+    } catch (cause) {
+      actionError = describe(cause);
+    } finally {
+      busy = false;
+    }
+    if (applied) {
+      await tick();
+      document.getElementById('default-workspace-title')?.focus();
+    }
   }
 
   async function apply() {
@@ -140,10 +182,14 @@
       await command('plan.apply', { planId: data.plan.id }, data.plan.workspaceId);
       review = null;
       editor = null;
-      name = 'Default';
+      name = listing?.workspaces.length ? '' : 'Default';
       root = '';
       await readListing();
-      message = feedback('ui:workspaces.saved');
+      if (action === 'workspace.remove') {
+        toasts.completed('workspace.remove');
+      } else {
+        message = feedback('ui:workspaces.saved');
+      }
       applied = true;
     } catch (cause) {
       review = null;
@@ -204,18 +250,24 @@
 {#snippet reviewPlan(chosen: Review, previous?: Workspace)}
   <section class="workspace-review" aria-labelledby="workspace-review-title">
     <h3 id="workspace-review-title" tabindex="-1">{$i18n.t('ui:workspaces.review')}</h3>
-    <p><strong>{chosen.data.name}</strong></p>
+    {#if chosen.data.name ?? previous?.name}
+      <p><strong>{chosen.data.name ?? previous?.name}</strong></p>
+    {/if}
     {#if chosen.action === 'workspace.set-root' && previous}
       <dl class="review-paths">
         <div><dt>{$i18n.t('ui:workspaces.currentRoot')}</dt><dd>{previous.root}</dd></div>
         <div><dt>{$i18n.t('ui:workspaces.newRoot')}</dt><dd>{chosen.data.root}</dd></div>
       </dl>
-    {:else}
+    {:else if chosen.data.root}
       <p class="root-path">{chosen.data.root}</p>
     {/if}
-    <p class="directory-note">{$i18n.t(chosen.action === 'workspace.select'
-      ? 'ui:workspaces.reviewDefault' : 'ui:workspaces.saveHint')}</p>
-    <p class="directory-note root-path">{$i18n.t('ui:workspaces.planId', { plan_id: chosen.data.plan.id })}</p>
+    <p class="directory-note">{$i18n.t(
+      chosen.action === 'workspace.select'
+        ? 'ui:workspaces.reviewDefault'
+        : chosen.action === 'workspace.remove'
+          ? (chosen.data.willChangeProjectFiles ? 'ui:manage.changesFolders' : 'ui:manage.removeWorkspaceHint')
+          : 'ui:workspaces.saveHint'
+    )}</p>
     <div class="workspace-actions">
       <button class="primary-button" onclick={apply} disabled={busy || chosen.data.plan.state !== 'ready'}>
         {$i18n.t('ui:workspaces.apply')}
@@ -240,7 +292,7 @@
       <div class="form-field">
         <label for="workspace-name">{$i18n.t('ui:workspaces.name')}</label>
         <input id="workspace-name" bind:this={nameInput} bind:value={name} oninput={invalidate}
-          required maxlength="160" disabled={busy} />
+          placeholder={$i18n.t('ui:workspaces.namePlaceholder')} required maxlength="160" disabled={busy} />
       </div>
     {/if}
     <WorkspaceFolderField id="workspace-root" bind:element={rootInput} bind:value={root} onedit={invalidate}
@@ -297,15 +349,59 @@
           <button onclick={event => edit(workspace, event.currentTarget)} disabled={busy}>
             {$i18n.t('ui:workspaces.changeRoot')}
           </button>
+          <button type="button" onclick={() => copyRootPath(workspace.root)} disabled={busy}>
+            {$i18n.t('ui:workspaces.copyPath')}
+          </button>
         {:else}
-          <a class="button-link" href="#/catalog-sync">{$i18n.t('ui:workspaces.assign')}</a>
+          <a class="button-link" href={`#/catalog-sync?workspace=${encodeURIComponent(workspace.id)}&task=root`}>{$i18n.t('ui:workspaces.assign')}</a>
         {/if}
+        <button type="button" onclick={event => startRemove(workspace, event.currentTarget)} disabled={busy}>
+          {$i18n.t('ui:workspaces.remove')}
+        </button>
       </div>
     </div>
     {#if editor?.kind === 'root' && editor.workspaceId === workspace.id}
       <section class="workspace-editor" aria-label={$i18n.t('ui:workspaces.changeHeading')}>
         <h3>{$i18n.t('ui:workspaces.changeHeading')}</h3>
         {@render workspaceForm(workspace)}
+      </section>
+    {:else if editor?.kind === 'remove' && editor.workspaceId === workspace.id}
+      <section class="workspace-editor" aria-labelledby="workspace-remove-title">
+        <h3 id="workspace-remove-title" tabindex="-1">{$i18n.t('ui:workspaces.removeHeading')}</h3>
+        <form class="workspace-form" onsubmit={event => {
+          event.preventDefault();
+          void prepare('workspace.remove', {
+            removalPolicy: workspace.root ? removePolicy : 'keep-files',
+            acknowledgeRisk: workspace.root && removePolicy === 'quarantine' ? removeRisk : false
+          }, workspace.id);
+        }}>
+          <p class="directory-note">{$i18n.t('ui:manage.removeWorkspaceHint')}</p>
+          {#if workspace.root}
+            <label class="form-field">
+              <span>{$i18n.t('ui:manage.folderPolicy')}</span>
+              <select bind:value={removePolicy} onchange={() => { removeRisk = false; invalidate(); }} disabled={busy}>
+                <option value="keep-files">{$i18n.t('ui:manage.keepFolders')}</option>
+                <option value="quarantine">{$i18n.t('ui:manage.quarantine')}</option>
+              </select>
+            </label>
+            {#if removePolicy === 'quarantine'}
+              <label class="risk-option">
+                <input type="checkbox" bind:checked={removeRisk} onchange={invalidate} disabled={busy} />
+                {$i18n.t('ui:manage.risk')}
+              </label>
+            {/if}
+          {/if}
+          {@render actionAlert()}
+          <div class="workspace-actions">
+            <button type="submit" class="primary-button" disabled={busy}>{$i18n.t('ui:manage.preview')}</button>
+            {#if !review}
+              <button type="button" onclick={closeEditor} disabled={busy}>{$i18n.t('ui:workspaces.closeEditor')}</button>
+            {/if}
+          </div>
+        </form>
+        {#if review?.action === 'workspace.remove'}
+          {@render reviewPlan(review, workspace)}
+        {/if}
       </section>
     {:else if !editor && actionTarget === workspace.id}
       {@render actionAlert()}

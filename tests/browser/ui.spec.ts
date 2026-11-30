@@ -269,7 +269,6 @@ test('workspace previews, CLI refresh, root reassociation, and recovery work in 
     await expect(page.getByLabel('Workspace to manage').locator('option:checked')).toHaveText('Second');
     await openView(page, 'Workspaces');
     await second.getByRole('button', { name: 'Use as default' }).click();
-    await page.getByRole('button', { name: 'Apply plan', exact: true }).click();
     const defaultWorkspace = page.getByRole('region', { name: 'Default workspace', exact: true });
     await expect(defaultWorkspace.getByText('Second', { exact: true })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Other workspaces', exact: true })

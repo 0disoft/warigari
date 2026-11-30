@@ -38,10 +38,11 @@
     onclose: () => void;
     actions: Snippet;
     refreshPaths: Snippet;
-    children: Snippet<[string[], (ids: string[]) => void, (id: string, trigger: HTMLButtonElement) => void]>;
+    children: Snippet<[string[], (ids: string[]) => void, (id: string, trigger: HTMLButtonElement) => void, (id: string) => void]>;
   } = $props();
   const toasts = useToasts();
 
+  let statusBusy = $state(false);
   let selected = $state<string[]>([]);
   const ids = $derived(new Set(repositories.map(repo => repo.id)));
   const selection = $derived(selected.filter(id => ids.has(id)));
@@ -78,14 +79,28 @@
   });
   let cloneName = $state('');
   let category = $state('root');
-  let transport = $state('https');
-  let concurrency = $state<number | undefined>(4);
+  const savedTransport = typeof localStorage !== 'undefined' ? localStorage.getItem('warigari.cloneTransport') : null;
+  const savedConcurrency = typeof localStorage !== 'undefined' ? Number(localStorage.getItem('warigari.gitConcurrency')) : NaN;
+  let transport = $state(savedTransport === 'ssh' ? 'ssh' : 'https');
+  let concurrency = $state<number | undefined>(
+    Number.isInteger(savedConcurrency) && savedConcurrency >= 1 && savedConcurrency <= 16 ? savedConcurrency : 4
+  );
+  $effect(() => {
+    try { localStorage.setItem('warigari.cloneTransport', transport); } catch {}
+  });
+  $effect(() => {
+    if (concurrency !== undefined && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16) {
+      try { localStorage.setItem('warigari.gitConcurrency', String(concurrency)); } catch {}
+    }
+  });
   let abort = $state<AbortController | null>(null);
   let request = 0;
   let reviewSection = $state<HTMLElement>();
   let reviewTrigger: HTMLElement | null = null;
 
   const batchLimit = 128;
+  const clonedIds = $derived(repositories.filter(repo => repo.actualPath !== null).map(repo => repo.id));
+  const quickFetchTargets = $derived(selection.length > 0 ? selection : clonedIds.slice(0, batchLimit));
   const canPreview = $derived(
     selection.length > 0 && selection.length <= batchLimit &&
     concurrency !== undefined && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16
@@ -103,7 +118,7 @@
   async function refresh(silent = false, showCache = false) {
     const current = ++request;
     if (!silent) {
-      busy = true;
+      statusBusy = true;
       preview = null;
     }
     try {
@@ -124,7 +139,37 @@
     } catch (cause) {
       if (current === request) statusError = feedback('ui:git.statusError', cause);
     } finally {
-      if (!silent) busy = false;
+      if (!silent) statusBusy = false;
+    }
+  }
+
+  async function quickFetch(targetIds: string[]) {
+    if (busy || paused || !targetIds.length || targetIds.length > batchLimit) return;
+    busy = true;
+    error = '';
+    preview = null;
+    batch = null;
+    const finish = toasts.start('repo.fetch');
+    const controller = new AbortController();
+    abort = controller;
+    try {
+      const result = await commandOutcome<Batch>(
+        'repo.fetch',
+        { repositoryIds: targetIds, concurrency: concurrency ?? 4 },
+        workspaceId,
+        'execute',
+        controller.signal
+      );
+      finish(result);
+      if (result.data?.id) batch = result.data;
+      if (!result.ok) error = feedback('ui:status.commandFailed', result.errors.map(item => item.message).join(' '));
+      await refresh(true);
+    } catch (cause) {
+      finish('unconfirmed');
+      error = feedback('ui:git.applyError', cause);
+    } finally {
+      abort = null;
+      busy = false;
     }
   }
 
@@ -341,15 +386,17 @@
   {/if}
   {#if batch && !preview?.retry}
     <section class="plan-preview git-preview">
-      <h3>{$i18n.t('ui:git.gitResult', { state: label($i18n.t, batch.state) })}</h3>
-      <p class="root-path">{batch.id}</p>
+      <div class="section-heading">
+        <h3>{$i18n.t('ui:git.gitResult', { state: label($i18n.t, batch.state) })}</h3>
+        <button type="button" onclick={() => { batch = null; }} disabled={busy}>{$i18n.t('ui:git.dismissResult')}</button>
+      </div>
       <p>{$i18n.t('ui:git.batchCounts', {
         succeeded: batch.items.filter(item => item.status === 'succeeded').length,
         failed: failedIds.length,
         cancelled: batch.items.filter(item => item.status === 'cancelled').length
       })}</p>
       {@render batchItems(batch)}
-      {#key batch.id}<CloneCompletion result={batch} {workspaceId} />{/key}
+      {#key batch.id}<CloneCompletion result={batch} {workspaceId} dismiss={() => { batch = null; }} />{/key}
       <div class="workspace-actions">
         {#if failedIds.length > 0 && batch.state !== 'running' && batch.state !== 'interrupted'}
           <button onclick={event => prepareFailedRetry(event.currentTarget)} disabled={busy}>{$i18n.t('ui:git.retryFailed')}</button>
@@ -445,8 +492,13 @@
       <button class:primary-button={canPreview} disabled={busy || paused || !canPreview}>{$i18n.t('ui:git.previewSelected')}</button>
     </form>
     <div class="project-actions">
+      {#if quickFetchTargets.length}
+        <button type="button" onclick={() => quickFetch(quickFetchTargets)} disabled={busy || paused}>
+          {$i18n.t(selection.length > 0 ? 'ui:git.fetchNow' : 'ui:git.fetchAll')}
+        </button>
+      {/if}
       {#if repositories.length}
-        <button onclick={() => refresh()} disabled={busy || paused} title={$i18n.t('ui:git.refreshStatusHint')}>{$i18n.t('ui:git.refreshStatus')}</button>
+        <button onclick={() => refresh()} disabled={busy || statusBusy || paused} title={$i18n.t('ui:git.refreshStatusHint')}>{$i18n.t('ui:git.refreshStatus')}</button>
       {/if}
       {@render actions()}
     </div>
@@ -456,7 +508,7 @@
   {/if}
   {#if !cloning && !paused}{@render outcome()}{/if}
   {#if statusError}<p class="error" role="alert">{renderFeedback($i18n, statusError)}</p>{/if}
-  {@render children(selection, select, prepareRepositoryClone)}
+  {@render children(selection, select, prepareRepositoryClone, id => void quickFetch([id]))}
   <div class="project-meta">
     <div>
       {#if latestGitObservation}

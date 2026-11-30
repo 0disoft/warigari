@@ -17,7 +17,10 @@ export const toastActions = {
   'trash.restore': 'ui:toast.restore',
   'operation.retry': 'ui:toast.gitRetry',
   'tool.preferences': 'ui:toast.toolPreferences',
-  'path.copy': 'ui:toast.pathCopied'
+  'path.copy': 'ui:toast.pathCopied',
+  'workspace.default': 'ui:toast.workspaceDefault',
+  'workspace.remove': 'ui:toast.workspaceRemove',
+  'project.details': 'ui:toast.projectDetails'
 } as const;
 
 export const toastStatuses = {

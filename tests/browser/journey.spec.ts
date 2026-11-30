@@ -264,14 +264,12 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await sourceProject.getByRole('button', { name: 'Edit repository', exact: true }).click();
     await page.getByLabel('Tags (optional)', { exact: true }).fill('cli, oss');
     await page.getByLabel('One-line description (optional)', { exact: true }).fill('Developer workspace tool');
-    await page.getByRole('button', { name: 'Preview project details', exact: true }).click();
-    await page.getByRole('button', { name: 'Apply project details', exact: true }).click();
+    await page.getByRole('button', { name: 'Save project details', exact: true }).click();
     await expect(sourceProject.getByText('Developer workspace tool', { exact: true })).toBeVisible();
     const otherProject = page.locator('.project-entry[data-path="Personal/other"]');
     await otherProject.getByRole('button', { name: 'Edit repository', exact: true }).click();
     await page.getByLabel('Tags (optional)', { exact: true }).fill('client, oss');
-    await page.getByRole('button', { name: 'Preview project details', exact: true }).click();
-    await page.getByRole('button', { name: 'Apply project details', exact: true }).click();
+    await page.getByRole('button', { name: 'Save project details', exact: true }).click();
     await expect(otherProject.getByText('client', { exact: true })).toBeVisible();
     const desktop = page.viewportSize()!;
     for (const viewport of [desktop, { width: 390, height: 844 }]) {

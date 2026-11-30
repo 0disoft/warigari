@@ -818,10 +818,6 @@
           <p>{$i18n.t('ui:sync.blocked')}</p>
         {/if}
       {:else}
-        {#if preview.workspaces && slot !== 'connection' && preview.command !== 'sync.download'}
-          <h5>{$i18n.t('ui:sync.reviewCatalog')}</h5>
-          {@render transferCatalog(preview.workspaces, slot === 'sync.upload')}
-        {/if}
         {#if preview.command === 'category.place' && slot === placementBatchSlot && !current.clonePlacement}
           <h5>{$i18n.t('ui:sync.batchFoldersToCreate')}</h5>
           <ul class="preview-list">
@@ -851,22 +847,32 @@
             ? $i18n.t(current.createArgs ? 'ui:sync.confirmCreate' : 'ui:sync.confirmConnection')
             : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
         {/if}
-        <button class="primary-button" onclick={() => apply(current)}
-          disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)}>
-          {preview.command === 'repo.clone'
-            ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
-            : current.clonePlacement?.kind === 'verify'
-              ? $i18n.t('ui:sync.applyVerifiedFolder')
-              : $i18n.t(applyLabels[preview.command as keyof typeof applyLabels] ?? 'ui:sync.apply')}
-        </button>
-        {#if preview.command === 'sync.download' && preview.workspaces}
-          <details class="catalog-details">
-            <summary>{$i18n.t('ui:sync.showFullCatalog')}</summary>
-            {@render transferCatalog(preview.workspaces, false)}
-          </details>
+        <div class="workspace-actions">
+          <button class="primary-button" onclick={() => apply(current)}
+            disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)}>
+            {preview.command === 'repo.clone'
+              ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
+              : current.clonePlacement?.kind === 'verify'
+                ? $i18n.t('ui:sync.applyVerifiedFolder')
+                : $i18n.t(applyLabels[preview.command as keyof typeof applyLabels] ?? 'ui:sync.apply')}
+          </button>
+          <button type="button" onclick={() => dismissReview(slot)} disabled={busy}>{$i18n.t('ui:projects.closePreview')}</button>
+        </div>
+        {#if preview.workspaces && slot !== 'connection'}
+          {#if preview.command === 'sync.download'}
+            <details class="catalog-details">
+              <summary>{$i18n.t('ui:sync.showFullCatalog')}</summary>
+              {@render transferCatalog(preview.workspaces, false)}
+            </details>
+          {:else}
+            <h5>{$i18n.t('ui:sync.reviewCatalog')}</h5>
+            {@render transferCatalog(preview.workspaces, slot === 'sync.upload')}
+          {/if}
         {/if}
       {/if}
-      <button type="button" onclick={() => dismissReview(slot)} disabled={busy}>{$i18n.t('ui:projects.closePreview')}</button>
+      {#if conflicts.length}
+        <button type="button" onclick={() => dismissReview(slot)} disabled={busy}>{$i18n.t('ui:projects.closePreview')}</button>
+      {/if}
     </section>
   {/if}
 {/snippet}
