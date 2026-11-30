@@ -319,7 +319,8 @@ test('workspace previews, CLI refresh, root reassociation, and recovery work in 
     await expect(backups.getByRole('heading', { name: 'Confirm metadata recovery' })).toBeVisible();
     await backups.getByRole('button', { name: 'Close preview' }).click();
     await openView(page, 'Overview');
-    await overview.getByRole('link', { name: 'Open projects' }).click();
+    await overview.getByRole('region', { name: 'Default workspace', exact: true })
+      .getByRole('link', { name: 'Open projects', exact: true }).click();
     await expect(page.getByLabel('Workspace to manage').locator('option:checked')).toHaveText('Second');
     await openView(page, 'Workspaces');
     await page.evaluate(() => window.scrollTo(0, 0));

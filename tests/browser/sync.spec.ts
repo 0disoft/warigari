@@ -132,8 +132,9 @@ test('pending placements page through search results and open the right page fro
     const pages = local.getByRole('navigation', { name: 'Pending placement pages' });
     const rows = local.locator('.sync-placements > li');
     await expect(rows).toHaveCount(20);
-    await expect(pages.getByRole('status')).toHaveText('Page 1 of 2');
-    await pages.getByRole('button', { name: 'Next' }).click();
+    await expect(pages.getByRole('status')).toHaveText(['Page 1 of 2', 'Page 1 of 2']);
+    await pages.last().getByRole('button', { name: 'Next' }).click();
+    await expect(pages.getByRole('status')).toHaveText(['Page 2 of 2', 'Page 2 of 2']);
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('Folder 21');
 
@@ -146,7 +147,7 @@ test('pending placements page through search results and open the right page fro
     await openView(page, 'Overview');
     await page.locator('#overview li').filter({ hasText: 'Second workspace' })
       .getByRole('link', { name: 'Review placement' }).click();
-    await expect(pages.getByRole('status')).toHaveText('Page 2 of 2');
+    await expect(pages.getByRole('status')).toHaveText(['Page 2 of 2', 'Page 2 of 2']);
     await expect(rows.filter({ hasText: 'Folder 21' })).toBeFocused();
     await expect(search).toHaveValue('');
   } finally {
