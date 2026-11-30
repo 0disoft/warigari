@@ -1,6 +1,6 @@
 {
   "name": "warigari",
-  "version": "0.1.0-dev.1",
+  "version": "0.1.0-dev.2",
   "description": "Portable project layouts across laptops",
   "license": "MIT",
   "type": "module",
@@ -19,12 +19,12 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "optionalDependencies": {
-    "@warigari/cli-linux-x64": "0.1.0-dev.1",
-    "@warigari/cli-linux-arm64": "0.1.0-dev.1",
-    "@warigari/cli-darwin-x64": "0.1.0-dev.1",
-    "@warigari/cli-darwin-arm64": "0.1.0-dev.1",
-    "@warigari/cli-win32-x64": "0.1.0-dev.1",
-    "@warigari/cli-win32-arm64": "0.1.0-dev.1"
+    "@warigari/cli-linux-x64": "0.1.0-dev.2",
+    "@warigari/cli-linux-arm64": "0.1.0-dev.2",
+    "@warigari/cli-darwin-x64": "0.1.0-dev.2",
+    "@warigari/cli-darwin-arm64": "0.1.0-dev.2",
+    "@warigari/cli-win32-x64": "0.1.0-dev.2",
+    "@warigari/cli-win32-arm64": "0.1.0-dev.2"
   },
   "warigariSchemaVersion": 1,
   "warigariApiVersion": 1
