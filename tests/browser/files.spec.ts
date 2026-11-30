@@ -133,17 +133,20 @@ test('finished history pages contain up to 20 operations and keep recovery actio
     );
     const removed = cli('category', 'remove', folder.id, '--workspace', workspaceId, '--quarantine', '--yes').receipt;
     await page.getByRole('button', { name: 'Refresh operation history' }).click();
-    const previous = navigation.getByRole('button', { name: 'Previous' });
-    const next = navigation.getByRole('button', { name: 'Next' });
-    await expect(navigation.getByRole('status')).toHaveText('Page 1 of 2');
-    await expect(previous).toBeDisabled();
+    await expect(navigation).toHaveCount(2);
+    const topNavigation = navigation.first();
+    const bottomNavigation = navigation.last();
+    await expect(navigation.getByRole('status')).toHaveText(['Page 1 of 2', 'Page 1 of 2']);
+    await expect(topNavigation.getByRole('button', { name: 'Previous' })).toBeDisabled();
+    await expect(bottomNavigation.getByRole('button', { name: 'Previous' })).toBeDisabled();
     await expect(entries).toHaveCount(20);
     await expect(entries.first()).toHaveAttribute('data-operation', removed.operationId);
     await expect(entries.last()).toHaveAttribute('data-operation', createdIds[1]);
 
-    await next.click();
-    await expect(navigation.getByRole('status')).toHaveText('Page 2 of 2');
-    await expect(next).toBeDisabled();
+    await bottomNavigation.getByRole('button', { name: 'Next' }).click();
+    await expect(navigation.getByRole('status')).toHaveText(['Page 2 of 2', 'Page 2 of 2']);
+    await expect(topNavigation.getByRole('button', { name: 'Next' })).toBeDisabled();
+    await expect(bottomNavigation.getByRole('button', { name: 'Next' })).toBeDisabled();
     await expect(entries).toHaveCount(1);
     await expect(entries.first()).toHaveAttribute('data-operation', createdIds[0]);
     await expect(page.getByRole('region', { name: 'Needs attention' })
@@ -152,9 +155,9 @@ test('finished history pages contain up to 20 operations and keep recovery actio
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ko');
     const koreanNavigation = page.getByRole('navigation', { name: '종료된 작업 페이지' });
-    await expect(koreanNavigation.getByRole('status')).toHaveText('2 / 2페이지');
-    await koreanNavigation.getByRole('button', { name: '이전', exact: true }).click();
-    await expect(koreanNavigation.getByRole('status')).toHaveText('1 / 2페이지');
+    await expect(koreanNavigation.getByRole('status')).toHaveText(['2 / 2페이지', '2 / 2페이지']);
+    await koreanNavigation.first().getByRole('button', { name: '이전', exact: true }).click();
+    await expect(koreanNavigation.getByRole('status')).toHaveText(['1 / 2페이지', '1 / 2페이지']);
     await expect(page.getByRole('region', { name: '종료된 작업', exact: true }).locator('[data-operation]')).toHaveCount(20);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally {

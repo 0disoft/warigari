@@ -73,7 +73,7 @@ test('catalog previews explain an empty workspace, and upload shows portable pat
     try {
       const koreanReview = page.getByRole('region', { name: '변경 계획 검토' });
       await koreanReview.getByRole('button', { name: '프로젝트 목록 올리기' }).click();
-      await expect(page.getByRole('status').filter({ hasText: '카탈로그 업로드 중…' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: '목록 업로드 중…' })).toBeVisible();
       await page.getByRole('combobox', { name: '언어', exact: true }).selectOption('en');
       await openView(page, 'Overview');
       await expect(page.getByRole('status').filter({ hasText: 'Catalog upload in progress…' })).toBeVisible();
