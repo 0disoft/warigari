@@ -10,6 +10,7 @@ test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser
   page,
   context
 }) => {
+  const version = JSON.parse(execFileSync(binary, ['version', '--json'], { encoding: 'utf8' })).data;
   const runtime = await startRuntime();
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));
@@ -23,8 +24,12 @@ test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser
     await expect(page.getByTestId('app-version')).toHaveText(runtime.result.data.version);
     const activity = page.getByRole('region', { name: 'Background activity' });
     await expect(activity.getByText('Catalog automatic check')).toBeVisible();
-    await expect(activity.getByText('Automatic app updates')).toBeVisible();
-    await expect(activity.getByText('Unavailable for this installation')).toBeVisible();
+    const archiveStatus = activity.locator('dl > div').filter({
+      has: page.getByText('Automatic app updates', { exact: true })
+    });
+    await expect(archiveStatus.locator('dd')).toHaveText(
+      version.archiveUpdates ? 'Disabled' : 'Unavailable for this installation'
+    );
     await expect(activity.getByRole('button', { name: 'Recheck login startup' })).toBeEnabled();
     const paths = page.getByRole('region', { name: 'Application directory locations' });
     await expect(paths.getByText(runtime.dataDirectory, { exact: true })).toBeVisible();
