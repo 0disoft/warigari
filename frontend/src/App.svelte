@@ -51,6 +51,9 @@
     (syncStatus?.orphanBindings.length ?? 0)
   );
   const syncAlert = $derived(autoSync?.state === 'conflict' || autoSync?.state === 'failed');
+  const syncNavDescription = $derived(autoSync?.state === 'conflict' ? $i18n.t('ui:overview.autoSyncConflict')
+    : autoSync?.state === 'failed' ? $i18n.t('ui:overview.autoSyncFailed')
+    : syncBadgeCount > 0 ? $i18n.t('ui:app.catalogSyncReviewCount', { count: syncBadgeCount }) : undefined);
   const scrollPositions = new Map<View, number>();
   let connected = $state(false);
   let sessionInstance = $state('');
@@ -347,13 +350,17 @@
     <nav aria-label={$i18n.t('ui:app.navigationLabel')}>
       <div class="nav-links">
         {#each navigation as item (item.id)}
-          <a href={`#/${item.id}`} aria-current={section === item.id ? 'page' : undefined}>
+          <a href={`#/${item.id}`} aria-current={section === item.id ? 'page' : undefined}
+            aria-describedby={item.id === 'catalog-sync' && syncNavDescription ? 'catalog-sync-nav-description' : undefined}>
             <item.icon class="nav-icon" size={iconSize} aria-hidden="true" />
             <span>{$i18n.t(item.label)}</span>
             {#if item.id === 'catalog-sync' && (syncBadgeCount > 0 || syncAlert)}
-              <span class="nav-badge" class:nav-badge-alert={syncAlert}>{syncAlert ? '!' : syncBadgeCount}</span>
+              <span class="nav-badge" class:nav-badge-alert={syncAlert} aria-hidden="true">{syncAlert ? '!' : syncBadgeCount}</span>
             {/if}
           </a>
+          {#if item.id === 'catalog-sync' && syncNavDescription}
+            <span id="catalog-sync-nav-description" hidden>{syncNavDescription}</span>
+          {/if}
         {/each}
       </div>
       <div class="toolbar-picker mobile-menu">

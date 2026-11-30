@@ -2,6 +2,7 @@
   "app.appDirectories": "Application directory locations",
   "app.appearance": "Appearance",
   "app.catalogSync": "Catalog sync",
+  "app.catalogSyncReviewCount": "{count} to review",
   "app.checking": "Checking…",
   "app.connectTitle": "Connect your local session",
   "app.connected": "Connected locally",

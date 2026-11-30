@@ -90,6 +90,7 @@ test('startup downloads the catalog and presents placement for separate review',
     await expect(transfers.getByText('Manual', { exact: true })).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: 'Automatic catalog download complete.' })).toBeVisible();
     const placement = sync.getByRole('region', { name: 'Local folder placement' });
+    await expect(page.getByRole('link', { name: 'Catalog sync', exact: true })).toHaveAccessibleDescription('1 to review');
     await expect(placement.getByRole('textbox', { name: 'Local root for Shared development' })).toHaveValue('');
     await expect(placement.getByRole('button', { name: 'Preview local root assignment' })).toBeDisabled();
     await openView(page, 'Workspaces');

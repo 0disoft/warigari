@@ -663,8 +663,8 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await placementType.selectOption({ label: 'Repository relocation' });
     await expect(localPlacement.getByRole('button', { name: 'Preview repository relocation' }).first()).toBeVisible();
     await second.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ko');
-    await expect(second.getByRole('option', { name: '저장소 리배치', exact: true })).toHaveCount(1);
-    await expect(second.getByRole('button', { name: '저장소 리배치 미리 보기', exact: true }).first()).toBeVisible();
+    await expect(second.getByRole('option', { name: '저장소 재배치', exact: true })).toHaveCount(1);
+    await expect(second.getByRole('button', { name: '저장소 재배치 미리 보기', exact: true }).first()).toBeVisible();
     await second.getByRole('combobox', { name: '언어', exact: true }).selectOption('en');
     await localPlacement.getByRole('button', { name: 'Clear filters', exact: true }).click();
     const placement = second
