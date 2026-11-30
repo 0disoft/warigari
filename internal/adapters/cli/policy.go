@@ -2,12 +2,51 @@ package cli
 
 import (
 	"encoding/json"
-	"github.com/spf13/cobra"
 	"strings"
+	"sync"
 	"warigari"
 	"warigari/internal/application"
 	"warigari/internal/domain"
+
+	"github.com/spf13/cobra"
 )
+
+type commandMeta struct {
+	ID     string
+	Words  string
+	Scope  string
+	Effect string
+}
+
+var (
+	commandMetaOnce    sync.Once
+	commandMetaByWords map[string]commandMeta
+	commandMetaByID    map[string]commandMeta
+)
+
+func loadCommandMeta() {
+	commandMetaOnce.Do(func() {
+		commandMetaByWords = map[string]commandMeta{}
+		commandMetaByID = map[string]commandMeta{}
+		var inventory struct {
+			Commands []commandMeta
+		}
+		raw, _ := json.Marshal(warigari.Contracts()["commands"])
+		_ = json.Unmarshal(raw, &inventory)
+		for _, c := range inventory.Commands {
+			commandMetaByWords[c.Words] = c
+			commandMetaByID[c.ID] = c
+		}
+	})
+}
+
+func commandScope(id string) string {
+	loadCommandMeta()
+	if meta, ok := commandMetaByID[id]; ok {
+		return meta.Scope
+	}
+	return "global"
+}
 
 func validateFlags(cmd *cobra.Command, workspace, requestID string, jsonMode bool) error {
 	if requestID != "" && !application.ValidRequestID(requestID) {
@@ -26,16 +65,10 @@ func validateFlags(cmd *cobra.Command, workspace, requestID string, jsonMode boo
 		}
 		return nil
 	}
-	var inventory struct {
-		Commands []struct{ ID, Words, Scope, Effect string }
-	}
-	raw, _ := json.Marshal(warigari.Contracts()["commands"])
-	_ = json.Unmarshal(raw, &inventory)
+	loadCommandMeta()
 	scope, effect := "global", "read"
-	for _, c := range inventory.Commands {
-		if c.Words == name {
-			scope, effect = c.Scope, c.Effect
-		}
+	if meta, ok := commandMetaByWords[name]; ok {
+		scope, effect = meta.Scope, meta.Effect
 	}
 	optionalWorkspace := name == "plan apply" || name == "plan show" || name == "plan cancel" || name == "plan resolve"
 	if scope == "global" && !optionalWorkspace && cmd.Flags().Changed("workspace") {

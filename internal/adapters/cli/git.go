@@ -8,13 +8,18 @@ import (
 )
 
 func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInteractive, jsonMode *bool, diagnostics io.Writer) {
+	groupShorts := map[string]string{
+		"auth":   "Inspect and select GitHub CLI authentication",
+		"github": "List and create private GitHub repositories",
+		"repo":   "List, organize, and run Git operations on repositories",
+	}
 	group := func(name string) *cobra.Command {
 		for _, c := range root.Commands() {
 			if c.Name() == name {
 				return c
 			}
 		}
-		c := &cobra.Command{Use: name}
+		c := &cobra.Command{Use: name, Short: groupShorts[name]}
 		root.AddCommand(c)
 		return c
 	}

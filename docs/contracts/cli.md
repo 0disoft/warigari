@@ -59,12 +59,22 @@ Workspace/classification mutations, restoration, and selected scan registration 
 `--dry-run` (return a preview without storing it). Read-only commands reject
 irrelevant mutation flags. `--plan` and `--dry-run` are mutually exclusive.
 
-Phase 3 selects workspaces by ID in both interactive and automated use. Future
-interactive flows may accept names only when unambiguous. Automation uses IDs and
-an explicit workspace for workspace-scoped commands. An active workspace is a
-human convenience, never an implicit selection in non-interactive mutation.
-An explicit plan ID already binds its workspace/device, so `plan apply` does
-not require repeating `--workspace` and rejects a conflicting supplied value.
+In a terminal with terminal input and output, workspace-scoped commands accept
+an ID or an unambiguous name via `--workspace` (`-w`). Without the flag, selection
+uses `WARIGARI_WORKSPACE`, the nearest workspace root containing the current
+directory, the active workspace, then the only workspace if one exists. A
+configured workspace name or ID that cannot be resolved is an error.
+In this mode, workspace root flags also accept relative paths.
+
+With `--json` (`-j`), `--non-interactive`, or redirected input or output,
+workspace-scoped commands require an explicit workspace ID. An explicit plan ID
+already binds its workspace and device. `plan apply` rejects a conflicting
+workspace ID when supplied.
+
+Selected status and listing commands show concise summaries or tables in a
+terminal. Redirected output retains the existing JSON data output.
+`--json` always emits the structured result envelope. `--yes` has the shorthand
+`-y`.
 
 Batch commands take repeated `--repo <id>` or explicit `--all` within the
 selected workspace; never silently select every repository. Category selection
@@ -127,7 +137,7 @@ wrgr scan register --workspace ws_<uuid> --scan scan_<uuid> \
 wrgr plan apply plan_<uuid> --json
 ```
 
-`scan` requires an explicit workspace and produces a saved private result. It
+`scan` uses the workspace selection rules above and produces a saved private result. It
 never changes discovered folders. `complete: false` indicates errors or resource
 limits while retaining healthy candidates and diagnostics. Selection registration
 requires `--scan` and repeated `--candidate` IDs, at most 128; it includes required
@@ -279,11 +289,12 @@ cancellation uses 130. Do not blindly create a new plan after a lost reply.
 ## Implemented phase-6 Git and GitHub interface
 
 See [phase 6](../phase-6.md#cli-and-local-ui) for executable command examples.
-Repository mutations use repeated `--repo ID` or `--all`, explicit workspace,
+Repository mutations use repeated `--repo ID` or `--all`, a selected workspace,
 `--concurrency 1..16` (default 4), and `--plan`/`--dry-run`/direct `--yes`.
 Maximum selection is 128. Status defaults to all registered repositories in the
-explicit workspace, can filter with the same IDs, and supports `--cached`.
-Status inspection is bounded sequential work; concurrency controls mutation batches.
+selected workspace, can filter with the same IDs, and supports `--cached`.
+Status inspection uses bounded parallel work. The concurrency flag controls
+mutation batches.
 
 Clone alternatively accepts `--github owner/repository`, optional `--name`,
 `--category ID|root`, and `--transport https|ssh`. The preview lists every selected

@@ -6,13 +6,19 @@ import (
 )
 
 func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInteractive *bool) {
+	groupShorts := map[string]string{
+		"category":  "List and organize project categories",
+		"repo":      "List, organize, and run Git operations on repositories",
+		"operation": "Inspect, resume, retry, or cancel recorded operations",
+		"trash":     "Inspect and restore quarantined folders",
+	}
 	group := func(name string) *cobra.Command {
 		for _, cmd := range root.Commands() {
 			if cmd.Name() == name {
 				return cmd
 			}
 		}
-		cmd := &cobra.Command{Use: name}
+		cmd := &cobra.Command{Use: name, Short: groupShorts[name]}
 		root.AddCommand(cmd)
 		return cmd
 	}

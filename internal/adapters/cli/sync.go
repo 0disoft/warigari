@@ -7,13 +7,17 @@ import (
 )
 
 func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInteractive *bool) {
+	groupShorts := map[string]string{
+		"sync":   "Connect, upload, and download the private project catalog",
+		"orphan": "Review and remove device-local orphan bindings",
+	}
 	group := func(name string) *cobra.Command {
 		for _, c := range root.Commands() {
 			if c.Name() == name {
 				return c
 			}
 		}
-		c := &cobra.Command{Use: name}
+		c := &cobra.Command{Use: name, Short: groupShorts[name]}
 		root.AddCommand(c)
 		return c
 	}

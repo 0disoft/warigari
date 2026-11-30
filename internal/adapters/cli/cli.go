@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/spf13/cobra"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"warigari/internal/adapters/httpui"
@@ -17,10 +18,12 @@ import (
 )
 
 type commandDispatcher struct {
-	app       *application.Service
-	write     func(application.Result)
-	workspace *string
-	requestID *string
+	app         *application.Service
+	write       func(application.Result)
+	workspace   *string
+	requestID   *string
+	interactive func() bool
+	lastCommand *string
 }
 
 func (d commandDispatcher) effectiveRequestID() string {
@@ -31,11 +34,28 @@ func (d commandDispatcher) effectiveRequestID() string {
 }
 
 func (d commandDispatcher) run(cmd *cobra.Command, name, mode string, args map[string]any) {
+	if d.lastCommand != nil {
+		*d.lastCommand = name
+	}
+	wsID := *d.workspace
+	if commandScope(name) == "workspace" {
+		var err error
+		wsID, err = resolveWorkspaceID(cmd.Context(), d.app, wsID, d.interactive())
+		if err != nil {
+			var fault *domain.Fault
+			if errors.As(err, &fault) {
+				d.write(application.Failure(d.effectiveRequestID(), fault.Code, fault.Message))
+			} else {
+				d.write(application.Failure(d.effectiveRequestID(), "IO_FAILED", "Could not resolve the local workspace."))
+			}
+			return
+		}
+	}
 	d.write(d.app.Dispatch(cmd.Context(), application.Request{
 		APIVersion:  application.APIVersion,
 		RequestID:   d.effectiveRequestID(),
 		Command:     name,
-		WorkspaceID: *d.workspace,
+		WorkspaceID: wsID,
 		Mode:        mode,
 		Arguments:   args,
 	}))
@@ -47,12 +67,12 @@ func jsonRequested(args []string) bool {
 		if arg == "--" {
 			break
 		}
-		if arg == "--json" {
+		if arg == "--json" || arg == "-j" {
 			value = true
 		}
-		if strings.HasPrefix(arg, "--json=") {
+		if flag, raw, hasValue := strings.Cut(arg, "="); hasValue && (flag == "--json" || flag == "-j") {
 			value = true
-			if parsed, err := strconv.ParseBool(strings.TrimPrefix(arg, "--json=")); err == nil {
+			if parsed, err := strconv.ParseBool(raw); err == nil {
 				value = parsed
 			}
 		}
@@ -61,11 +81,17 @@ func jsonRequested(args []string) bool {
 }
 
 func Execute(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, app *application.Service) int {
+	terminal, ok := output.(*os.File)
+	return execute(ctx, args, input, output, diagnostics, app, ok && terminalInput(input) && terminalInput(terminal))
+}
+
+func execute(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, app *application.Service, attachedToTerminal bool) int {
 	ctx, cancelOutput := context.WithCancel(ctx)
 	defer cancelOutput()
 	jsonMode := jsonRequested(args)
 	nonInteractive, yes, versionFlag := false, false, false
-	workspace, requestID := "", ""
+	interactive := func() bool { return attachedToTerminal && !nonInteractive && !jsonMode }
+	workspace, requestID, lastCommand := "", "", ""
 	emitted := false
 	foreground := false
 	outputFailed := false
@@ -94,6 +120,17 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 			}
 			return
 		}
+		if interactive() {
+			if handled, err := formatHumanOutput(output, lastCommand, result.Data); handled {
+				if err != nil {
+					outputFailed = true
+					cancelOutput()
+					status = 5
+					_, _ = fmt.Fprintln(diagnostics, "IO_FAILED: The result output could not be written.")
+				}
+				return
+			}
+		}
 		data, _ := json.MarshalIndent(result.Data, "", "  ")
 		if _, err := fmt.Fprintln(output, string(data)); err != nil {
 			outputFailed = true
@@ -106,14 +143,16 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	root.SetOut(output)
 	root.SetErr(diagnostics)
 	root.SetArgs(args)
-	root.PersistentFlags().BoolVar(&jsonMode, "json", jsonMode, "Write one machine-readable JSON result")
+	root.PersistentFlags().BoolVarP(&jsonMode, "json", "j", jsonMode, "Write one machine-readable JSON result")
 	root.PersistentFlags().BoolVar(&nonInteractive, "non-interactive", false, "Never wait for input or open a login flow")
-	root.PersistentFlags().BoolVar(&yes, "yes", false, "Confirm explicit choices; never bypass deletion or conflict rules")
-	root.PersistentFlags().StringVar(&workspace, "workspace", "", "Explicit workspace ID for scoped commands")
+	root.PersistentFlags().BoolVarP(&yes, "yes", "y", false, "Confirm explicit choices; never bypass deletion or conflict rules")
+	root.PersistentFlags().StringVarP(&workspace, "workspace", "w", "", "Workspace ID (or name in interactive mode) for scoped commands")
 	root.PersistentFlags().StringVar(&requestID, "request-id", "", "Stable req_UUID for an idempotent mutation retry")
+	_ = root.RegisterFlagCompletionFunc("workspace", workspaceCompletionFunc(app))
 	root.Flags().BoolVar(&versionFlag, "version", false, "Show the application version")
 	root.RunE = func(cmd *cobra.Command, args []string) error {
 		if versionFlag {
+			lastCommand = "version"
 			write(app.Execute(application.ID("req"), "version"))
 			return nil
 		}
@@ -130,6 +169,7 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	for _, name := range []string{"version", "doctor", "schema"} {
 		name := name
 		root.AddCommand(&cobra.Command{Use: name, Short: map[string]string{"version": "Show build and contract versions", "doctor": "Inspect dependencies and platform paths without writing", "schema": "Show contracts and implemented capabilities"}[name], Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+			lastCommand = name
 			write(app.Execute(application.ID("req"), name))
 			return nil
 		}})
@@ -142,7 +182,7 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	}
 	addRequestCommand(root, app, write, &yes)
 	addUpgradeCommands(root, app, write, &yes)
-	dispatch := commandDispatcher{app: app, write: write, workspace: &workspace, requestID: &requestID}
+	dispatch := commandDispatcher{app: app, write: write, workspace: &workspace, requestID: &requestID, interactive: interactive, lastCommand: &lastCommand}
 	addWorkspaceCommands(root, dispatch, &yes)
 	addDiscoveryCommands(root, dispatch, &yes)
 	addFileCommands(root, dispatch, &yes, &nonInteractive)
@@ -200,6 +240,7 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	ui.Flags().BoolVar(&noAutoUpdate, "no-auto-update", false, "Disable automatic executable updates for this UI process")
 	ui.AddCommand(
 		&cobra.Command{Use: "status", Short: "Check whether the local UI server is running", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+			lastCommand = "ui.status"
 			info, err := httpui.QueryInstance(ctx, app)
 			if err != nil {
 				write(application.Failure(application.ID("req"), "IO_FAILED", err.Error()))
@@ -236,68 +277,73 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 		}},
 	)
 	root.AddCommand(ui)
-	root.AddCommand(&cobra.Command{Use: "completion [bash|zsh|fish|powershell]", Short: "Generate shell completion", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		var script bytes.Buffer
-		var err error
-		switch args[0] {
-		case "bash":
-			err = root.GenBashCompletionV2(&script, true)
-		case "zsh":
-			err = root.GenZshCompletion(&script)
-		case "fish":
-			err = root.GenFishCompletion(&script, true)
-		case "powershell":
-			err = root.GenPowerShellCompletionWithDesc(&script)
-		default:
-			write(application.Failure(application.ID("req"), "INVALID_ARGUMENT", "Choose bash, zsh, fish, or powershell."))
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		generated := script.String()
-		switch args[0] {
-		case "bash":
-			generated += "\ncomplete -o default -F __start_warigari wrgr\n"
-		case "zsh":
-			generated = strings.ReplaceAll(generated, "#compdef warigari", "#compdef warigari wrgr")
-			generated = strings.ReplaceAll(generated, "compdef _warigari warigari", "compdef _warigari warigari wrgr")
-		case "fish":
-			for _, line := range strings.Split(generated, "\n") {
-				if strings.Contains(line, "complete -c warigari ") {
-					generated += "\n" + strings.Replace(line, "complete -c warigari ", "complete -c wrgr ", 1)
+	root.AddCommand(&cobra.Command{
+		Use:       "completion [bash|zsh|fish|powershell]",
+		Short:     "Generate shell completion",
+		Long:      "Generate shell completion scripts for bash, zsh, fish, or powershell (registers both warigari and wrgr).\n\nExamples:\n  PowerShell: wrgr completion powershell | Out-String | Invoke-Expression\n  Bash:       source <(wrgr completion bash)\n  Zsh:        source <(wrgr completion zsh)\n  Fish:       wrgr completion fish | source",
+		ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
+		Args:      cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var script bytes.Buffer
+			var err error
+			switch args[0] {
+			case "bash":
+				err = root.GenBashCompletionV2(&script, true)
+			case "zsh":
+				err = root.GenZshCompletion(&script)
+			case "fish":
+				err = root.GenFishCompletion(&script, true)
+			case "powershell":
+				err = root.GenPowerShellCompletionWithDesc(&script)
+			default:
+				write(application.Failure(application.ID("req"), "INVALID_ARGUMENT", "Choose bash, zsh, fish, or powershell."))
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			generated := script.String()
+			switch args[0] {
+			case "bash":
+				generated += "\ncomplete -o default -F __start_warigari wrgr\n"
+			case "zsh":
+				generated = strings.ReplaceAll(generated, "#compdef warigari", "#compdef warigari wrgr")
+				generated = strings.ReplaceAll(generated, "compdef _warigari warigari", "compdef _warigari warigari wrgr")
+			case "fish":
+				for _, line := range strings.Split(generated, "\n") {
+					if strings.Contains(line, "complete -c warigari ") {
+						generated += "\n" + strings.Replace(line, "complete -c warigari ", "complete -c wrgr ", 1)
+					}
+				}
+			case "powershell":
+				generated = strings.ReplaceAll(generated, "-CommandName 'warigari'", "-CommandName 'warigari', 'wrgr'")
+			}
+			if jsonMode {
+				write(application.Success(application.ID("req"), map[string]any{"shell": args[0], "script": generated}))
+			} else {
+				emitted = true
+				_, err = io.WriteString(output, generated)
+				if err != nil {
+					return domain.Fail("IO_FAILED", "The completion output could not be written.")
 				}
 			}
-		case "powershell":
-			generated = strings.ReplaceAll(generated, "-CommandName 'warigari'", "-CommandName 'warigari', 'wrgr'")
-		}
-		if jsonMode {
-			write(application.Success(application.ID("req"), map[string]any{"shell": args[0], "script": generated}))
-		} else {
-			emitted = true
-			_, err = io.WriteString(output, generated)
-			if err != nil {
-				return domain.Fail("IO_FAILED", "The completion output could not be written.")
-			}
-		}
-		return err
-	}})
-	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error { return fmt.Errorf("invalid flags") })
-	_, err := root.ExecuteContextC(ctx)
+			return err
+		}})
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return domain.Fail("INVALID_ARGUMENT", sanitizeFlagError(cmd, err))
+	})
+	cmd, err := root.ExecuteContextC(ctx)
 	if err != nil {
-		code, message := "INVALID_ARGUMENT", "Invalid command arguments. Run wrgr --help."
+		if cmd == nil {
+			cmd = root
+		}
+		code, message := "INVALID_ARGUMENT", sanitizeFlagError(cmd, err)
 		var fault *domain.Fault
 		if errors.As(err, &fault) {
 			code, message = fault.Code, fault.Message
 		}
 		if strings.HasPrefix(err.Error(), "unknown command") {
 			code, message = "UNKNOWN_COMMAND", "Unknown command. Run wrgr --help."
-			for _, name := range []string{"workspace", "scan", "category", "repo", "sync", "plan", "operation", "trash", "auth", "upgrade"} {
-				if strings.HasPrefix(err.Error(), fmt.Sprintf("unknown command %q", name)) {
-					code, message = "FEATURE_UNAVAILABLE", "This command is specified but is not implemented in this build."
-					break
-				}
-			}
 		}
 		result := application.Failure(application.ID("req"), code, message)
 		if !emitted {

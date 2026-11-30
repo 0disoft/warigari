@@ -160,13 +160,43 @@ func (s *Service) UISessionCache() (string, error) {
 	return filepath.Join(cache, "warigari", "ui-sessions", key), nil
 }
 
+func missingToolHint(osName, tool string) string {
+	switch tool {
+	case "git":
+		switch osName {
+		case "windows":
+			return "Install Git for Git/GitHub operations (e.g. `winget install Git.Git`)."
+		case "darwin":
+			return "Install Git for Git/GitHub operations (e.g. `xcode-select --install` or `brew install git`)."
+		default:
+			return "Install Git for Git/GitHub operations using your system package manager."
+		}
+	case "gh":
+		switch osName {
+		case "windows":
+			return "Install GitHub CLI for GitHub sync and listings (e.g. `winget install GitHub.cli`)."
+		case "darwin":
+			return "Install GitHub CLI for GitHub sync and listings (e.g. `brew install gh`)."
+		default:
+			return "Install GitHub CLI (gh) for GitHub sync and listings."
+		}
+	case "ssh":
+		if osName == "windows" {
+			return "Install OpenSSH Client for SSH Git remotes (Windows Optional Features)."
+		}
+		return "Install OpenSSH client for SSH Git remotes."
+	default:
+		return "Install this tool for Git/GitHub operations."
+	}
+}
+
 func (s *Service) Doctor() map[string]any {
 	checks := []Check{}
 	ready := true
 	for _, tool := range []string{"git", "gh", "ssh"} {
 		location, err := s.Lookup(tool)
 		if err != nil {
-			checks = append(checks, Check{tool, "missing", "", "Install this tool for Git/GitHub operations."})
+			checks = append(checks, Check{tool, "missing", "", missingToolHint(s.OS, tool)})
 			ready = false
 		} else {
 			checks = append(checks, Check{tool, "available", location, "Executable found. Authentication is not inspected by diagnostics."})

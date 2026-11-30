@@ -42,7 +42,7 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 			}
 			args := map[string]any{}
 			if name != "select" {
-				args["root"] = path
+				args["root"] = normalizeInteractiveRoot(path, dispatch.interactive())
 			}
 			if name == "create" {
 				args["name"] = label
@@ -64,8 +64,12 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	}
 	root.AddCommand(plans)
 	store := &cobra.Command{Use: "storage", Short: "Inspect and explicitly recover private metadata"}
+	storeShorts := map[string]string{
+		"status":  "Inspect private metadata store health and revision status",
+		"backups": "List saved private metadata snapshot backups",
+	}
 	for _, name := range []string{"status", "backups"} {
-		store.AddCommand(&cobra.Command{Use: name, Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "storage."+name, "execute", map[string]any{}, false) }})
+		store.AddCommand(&cobra.Command{Use: name, Short: storeShorts[name], Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "storage."+name, "execute", map[string]any{}, false) }})
 	}
 	var backup, expected string
 	var missing, dry bool
