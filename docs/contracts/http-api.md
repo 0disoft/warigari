@@ -42,6 +42,8 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | `GET /api/v1/auto-sync`                       | Read the local catalog download worker's activity            |
 | `GET /api/v1/archive-update`                  | Read the local application update worker's activity          |
 | `GET /api/v1/login-startup`                    | Inspect the current user's matching Windows logon tasks      |
+| `GET /api/v1/tool-preferences`                 | Read preferred terminal and editor presets and availability  |
+| `PUT /api/v1/tool-preferences`                 | Save preferred terminal and editor presets for this profile  |
 | `GET /api/v1/repository-archives?workspaceId=…`  | Look up archived GitHub repositories in one workspace        |
 | `POST /api/v1/repository-folder`               | Open or copy the path of a verified repository folder |
 | `POST /api/v1/workspace-folder`                | Choose, inspect, or create a workspace folder               |

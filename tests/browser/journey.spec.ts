@@ -575,16 +575,16 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     expect(folder.method()).toBe('POST');
     expect(folder.postDataJSON()).toEqual({ workspaceId: ws.id, repositoryId: await cloned.getAttribute('data-entity') });
     await cloned.getByLabel('More actions for project', { exact: true }).click();
-    await expect(cloned.getByRole('link', { name: 'View on GitHub' })).toHaveAttribute('href', new RegExp('^https://github[.]com/'));
+    await expect(cloned.getByRole('menuitem', { name: 'View on GitHub' })).toHaveAttribute('href', new RegExp('^https://github[.]com/'));
+    await expect(cloned.getByRole('menuitem', { name: 'Open in editor' })).toBeVisible();
+    await expect(cloned.getByRole('menuitem', { name: 'Copy local path' })).toBeVisible();
     await second.route('**/api/v1/repository-folder', route => route.fulfill({
       json: { ok: true, data: { opened: true } }
     }), { times: 1 });
     const terminalRequest = second.waitForRequest(request => request.url().endsWith('/api/v1/repository-folder'));
-    await cloned.getByRole('button', { name: 'Open terminal here' }).click();
+    await cloned.getByRole('menuitem', { name: 'Open terminal here' }).click();
     expect((await terminalRequest).postDataJSON()).toMatchObject({ action: 'terminal', workspaceId: ws.id, repositoryId: repository.id });
-    await expect(cloned.getByRole('button', { name: 'Open in VS Code' })).toBeVisible();
-    await expect(cloned.getByRole('button', { name: 'Copy local path' })).toBeVisible();
-    await cloned.getByLabel('More actions for project', { exact: true }).click();
+    await expect(cloned.getByRole('menuitem', { name: 'Open in editor' })).toHaveCount(0);
     await unbound.getByRole('button', { name: 'Edit repository', exact: true }).click();
     await second.getByRole('combobox', { name: 'Language', exact: true }).selectOption('ko');
     const unboundEditor = second.getByRole('region', { name: '프로젝트 변경', exact: true });

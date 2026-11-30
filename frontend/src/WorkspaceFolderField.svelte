@@ -52,7 +52,11 @@
     choosing = true;
     error = '';
     try {
-      const { path } = await requestWorkspaceFolder<{ path: string }>({ action: 'choose' }, controller.signal);
+      const initial = (asParent ? parent : value)?.trim();
+      const { path } = await requestWorkspaceFolder<{ path: string }>(
+        { action: 'choose', ...(initial ? { path: initial } : {}) },
+        controller.signal
+      );
       if (!path) return;
       if (asParent) {
         parent = path;
@@ -98,11 +102,11 @@
 
   async function startCreation() {
     creating = true;
-    parent = '';
+    parent = value?.trim() ?? '';
     name = '';
     error = '';
     await tick();
-    document.getElementById(id + '-parent')?.focus();
+    document.getElementById(id + (parent ? '-name' : '-parent'))?.focus();
   }
 
   onDestroy(() => { chooser?.abort(); inspection?.abort(); });

@@ -11,6 +11,7 @@
   import { i18n } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { accessRepositoryFolder, readRepositoryArchives } from './api';
+  import { useToasts } from './toasts';
 
   interface Placement {
     id: string;
@@ -246,12 +247,33 @@
     onselection(checked ? [...selected, id] : selected.filter(value => value !== id));
   }
 
+  const toasts = useToasts();
+  let openMenuId = $state<string | null>(null);
+
+  $effect(() => {
+    if (!openMenuId) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('.row-menu')) openMenuId = null;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') openMenuId = null;
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  });
+
   function canOpenFolder(repo: Repository) {
     return repo.actualPath !== null && repo.identityVerified;
   }
 
   async function openFolder(repo: Repository, action?: 'terminal' | 'editor' | 'path') {
     if (busy || openingFolder || !canOpenFolder(repo)) return;
+    openMenuId = null;
     openingFolder = repo.id;
     folderError = null;
     folderNotice = null;
@@ -260,7 +282,7 @@
       if (action === 'path' && result.path) {
         try {
           await navigator.clipboard.writeText(result.path);
-          folderNotice = { repositoryId: repo.id };
+          toasts.completed('path.copy');
         } catch {
           folderNotice = { repositoryId: repo.id, path: result.path };
         }
@@ -486,22 +508,27 @@
             </button>
             {#if row.kind === 'repo' && (row.item.github || canOpenFolder(row.item))}
               {@const repo = row.item}
-              <details class="row-menu" name="project-row-actions">
-                <summary aria-label={$i18n.t('ui:projectTree.moreActions', { name: repo.directoryName })}>
+              {@const menuOpen = openMenuId === repo.id}
+              <div class="row-menu">
+                <button type="button" class="row-menu-trigger" aria-expanded={menuOpen} aria-haspopup="menu"
+                  aria-label={$i18n.t('ui:projectTree.moreActions', { name: repo.directoryName })}
+                  onclick={() => { openMenuId = menuOpen ? null : repo.id; }}>
                   <Ellipsis size={17} aria-hidden="true" />
-                </summary>
-                <div class="row-menu-items">
-                  {#if repo.github?.host.toLowerCase() === 'github.com'}
-                    <a href={'https://github.com/' + encodeURIComponent(repo.github.owner) + '/' + encodeURIComponent(repo.github.name)}
-                      target="_blank" rel="noopener noreferrer">{$i18n.t('ui:projectTree.viewGitHub')}</a>
-                  {/if}
-                  {#if canOpenFolder(repo)}
-                    <button type="button" onclick={() => openFolder(repo, 'terminal')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openTerminal')}</button>
-                    <button type="button" onclick={() => openFolder(repo, 'editor')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openEditor')}</button>
-                    <button type="button" onclick={() => openFolder(repo, 'path')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.copyPath')}</button>
-                  {/if}
-                </div>
-              </details>
+                </button>
+                {#if menuOpen}
+                  <div class="row-menu-items" role="menu">
+                    {#if repo.github?.host.toLowerCase() === 'github.com'}
+                      <a role="menuitem" href={'https://github.com/' + encodeURIComponent(repo.github.owner) + '/' + encodeURIComponent(repo.github.name)}
+                        target="_blank" rel="noopener noreferrer" onclick={() => { openMenuId = null; }}>{$i18n.t('ui:projectTree.viewGitHub')}</a>
+                    {/if}
+                    {#if canOpenFolder(repo)}
+                      <button type="button" role="menuitem" onclick={() => openFolder(repo, 'terminal')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openTerminal')}</button>
+                      <button type="button" role="menuitem" onclick={() => openFolder(repo, 'editor')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openEditor')}</button>
+                      <button type="button" role="menuitem" onclick={() => openFolder(repo, 'path')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.copyPath')}</button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
             {/if}
           </div>
         </td>
@@ -598,9 +625,8 @@
   .actual-path { display: block; margin-block-start: 0.1875rem; font-size: var(--text-secondary); font-weight: 400; }
   .row-action { text-align: end; }
   .row-menu { position: relative; }
-  .row-menu summary { box-sizing: border-box; display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid var(--line); border-radius: .4rem; cursor: pointer; list-style: none; }
-  .row-menu summary::-webkit-details-marker { display: none; }
-  .row-menu-items { position: absolute; z-index: 2; inset-inline-end: 0; display: grid; min-width: 10rem; gap: .25rem; padding: .45rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--bg); text-align: start; }
+  .row-menu-trigger { box-sizing: border-box; display: grid; place-items: center; width: 2rem; min-height: 2rem; padding: 0; border: 1px solid var(--line); border-radius: .4rem; cursor: pointer; }
+  .row-menu-items { position: absolute; z-index: 12; inset-inline-end: 0; inset-block-start: calc(100% + 0.25rem); display: grid; min-width: 11rem; gap: .25rem; padding: .45rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--bg); text-align: start; }
   .row-menu-items :is(a, button) { justify-content: flex-start; padding: .35rem .55rem; white-space: nowrap; }
   .row-menu-items button { border: 0; }
   .row-menu-items a { display: block; }

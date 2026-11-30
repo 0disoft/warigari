@@ -151,12 +151,40 @@ export interface LoginStartupStatus {
   entries?: { name: string; enabled: boolean }[];
 }
 
+export interface ToolOption {
+  id: string;
+  label: string;
+  available: boolean;
+}
+
+export interface ToolPreferences {
+  terminal: string;
+  editor: string;
+  terminals: ToolOption[];
+  editors: ToolOption[];
+}
+
 export async function readArchiveUpdate(signal: AbortSignal): Promise<ArchiveUpdateActivity> {
   return read(await fetch('/api/v1/archive-update', { credentials: 'same-origin', signal }));
 }
 
 export async function readLoginStartup(signal: AbortSignal): Promise<LoginStartupStatus> {
   return read(await fetch('/api/v1/login-startup', { credentials: 'same-origin', signal }));
+}
+
+export async function readToolPreferences(signal?: AbortSignal): Promise<ToolPreferences> {
+  return read(await fetch('/api/v1/tool-preferences', { credentials: 'same-origin', signal }));
+}
+
+export async function saveToolPreferences(update: { terminal?: string; editor?: string }): Promise<ToolPreferences> {
+  return read(
+    await fetch('/api/v1/tool-preferences', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+      body: JSON.stringify(update)
+    })
+  );
 }
 
 export async function renewSession(signal: AbortSignal): Promise<boolean> {

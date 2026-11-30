@@ -10,16 +10,26 @@ import (
 )
 
 func openFolder(ctx context.Context, directory string) error {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	program := "xdg-open"
-	args := []string{"."}
-	if runtime.GOOS == "darwin" {
-		program = "/usr/bin/open"
-		args = []string{"-a", "Finder", "."}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	cmd := exec.CommandContext(ctx, program, args...)
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/usr/bin/open", "-a", "Finder", ".")
+		cmd.Dir = directory
+		return cmd.Run()
+	}
+	program, err := exec.LookPath("xdg-open")
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(program, ".")
 	// The operating system must enter the directory before starting the opener.
 	cmd.Dir = directory
-	return cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }

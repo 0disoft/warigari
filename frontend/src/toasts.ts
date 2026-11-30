@@ -15,7 +15,9 @@ export const toastActions = {
   'scan': 'ui:toast.scan',
   'scan.register': 'ui:toast.registration',
   'trash.restore': 'ui:toast.restore',
-  'operation.retry': 'ui:toast.gitRetry'
+  'operation.retry': 'ui:toast.gitRetry',
+  'tool.preferences': 'ui:toast.toolPreferences',
+  'path.copy': 'ui:toast.pathCopied'
 } as const;
 
 export const toastStatuses = {

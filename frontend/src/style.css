@@ -293,6 +293,21 @@ small { font-size: var(--text-small); }
 .sync-json { max-height: 24rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--text-small); }
 
 /* Diagnostics and session */
+.tool-preference-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 22rem));
+  gap: 1rem;
+  margin-block: 1rem 1.5rem;
+}
+.tool-preference-fields select {
+  width: 100%;
+  min-height: 2.5rem;
+  border: 1px solid var(--control-line);
+  border-radius: 0.4375rem;
+  background: var(--surface);
+  padding: 0.45rem 0.6875rem;
+  color: var(--text);
+}
 .diagnostics-overview {
   --diagnostics-gap: clamp(1.25rem, 2.65vw, 2.25rem);
   display: grid;

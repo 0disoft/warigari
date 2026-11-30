@@ -45,6 +45,8 @@ type Server struct {
 	openFolder             func(context.Context, string) error
 	openRepositoryTool     func(context.Context, string, string) error
 	pickingWorkspaceFolder bool
+	toolPrefs              ToolPreferences
+	toolPrefsLoaded        bool
 }
 
 func secret() string {
@@ -63,10 +65,20 @@ func New(origin string, assets fs.FS, app *application.Service) (*Server, error)
 	if err := VerifyAssets(assets); err != nil {
 		return nil, err
 	}
-	return &Server{
+	server := &Server{
 		origin: origin, host: address.Host, port: address.Port(), instance: application.ID("req"),
-		assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now, openFolder: openFolder, openRepositoryTool: openRepositoryTool,
-	}, nil
+		assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now, openFolder: openFolder,
+		toolPrefs: defaultToolPreferences(),
+	}
+	server.openRepositoryTool = func(ctx context.Context, tool, directory string) error {
+		prefs := server.currentToolPreferences()
+		preferred := prefs.Terminal
+		if tool == "editor" {
+			preferred = prefs.Editor
+		}
+		return openRepositoryToolWithPreference(ctx, tool, preferred, directory)
+	}
+	return server, nil
 }
 
 // VerifyAssets checks the embedded UI build before serving or verifying an upgrade.
@@ -226,6 +238,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.write(w, 200, application.Success(application.ID("req"), readLoginStartup(r.Context())))
+	case "/api/v1/tool-preferences":
+		s.toolPreferencesHandler(w, r)
 	case "/api/v1/repository-archives":
 		if r.Method != http.MethodGet {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET to check repository archives.")

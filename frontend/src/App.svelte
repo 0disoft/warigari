@@ -29,7 +29,7 @@
   import Sync from './Sync.svelte';
   import Toasts from './Toasts.svelte';
   import { provideToasts } from './toasts';
-  import { connect, command, disconnect, readAutoSync, renewSession, type AutoSyncActivity, type Version, type Doctor, type SyncStatus, type WorkspaceListing } from './api';
+  import { connect, command, disconnect, readAutoSync, readToolPreferences, renewSession, saveToolPreferences, type AutoSyncActivity, type Version, type Doctor, type SyncStatus, type ToolPreferences, type WorkspaceListing } from './api';
 
   const toasts = provideToasts();
   let appliedDownloads = 0;
@@ -38,6 +38,9 @@
   let listing = $state<WorkspaceListing | null>(null);
   let syncStatus = $state<SyncStatus | null>(null);
   let autoSync = $state<AutoSyncActivity | null>(null);
+  let toolPreferences = $state<ToolPreferences | null>(null);
+  let savingTools = $state(false);
+  let toolPrefsError = $state<Feedback>('');
   let version = $state<Version | null>(null);
   let availableVersion = $state<string | null>(null);
   let doctor = $state<Doctor | null>(null);
@@ -201,9 +204,27 @@
   async function refreshDiagnostics() {
     busy = true;
     error = '';
-    try { doctor = await command<Doctor>('doctor'); }
+    try {
+      const [nextDoctor, nextTools] = await Promise.all([command<Doctor>('doctor'), readToolPreferences().catch(() => null)]);
+      doctor = nextDoctor;
+      if (nextTools) toolPreferences = nextTools;
+    }
     catch (cause) { error = feedback('ui:app.diagnosticsError', cause); }
     finally { busy = false; }
+  }
+
+  async function updateToolPreference(update: { terminal?: string; editor?: string }) {
+    if (savingTools) return;
+    savingTools = true;
+    toolPrefsError = '';
+    try {
+      toolPreferences = await saveToolPreferences(update);
+      toasts.completed('tool.preferences');
+    } catch (cause) {
+      toolPrefsError = feedback('ui:app.toolPreferencesError', cause);
+    } finally {
+      savingTools = false;
+    }
   }
 
   async function endSession() {
@@ -231,13 +252,17 @@
       ended = false;
       try {
         const instance = await connect();
-        const [nextVersion, nextDoctor] = await Promise.all([command<Version>('version'), command<Doctor>('doctor')]);
+        const [nextVersion, nextDoctor, nextTools] = await Promise.all([
+          command<Version>('version'),
+          command<Doctor>('doctor'),
+          readToolPreferences().catch(() => null)
+        ]);
         if (disposed || attempt !== generation) return;
         if (nextVersion.version !== build) {
           error = feedback('ui:app.versionMismatch');
           return;
         }
-        version = nextVersion; doctor = nextDoctor; sessionInstance = instance; connected = true;
+        version = nextVersion; doctor = nextDoctor; toolPreferences = nextTools; sessionInstance = instance; connected = true;
       } catch (cause) { if (!disposed && attempt === generation) error = feedback('ui:app.connectionError', cause); }
       finally { if (!disposed && attempt === generation) busy = false; }
     }
@@ -359,6 +384,47 @@
         <div id="environment" hidden={section !== 'environment'}>
           <Updates installed={version.version} packaged={version.packaged ?? false} archiveUpdates={version.archiveUpdates ?? false} bind:availableVersion />
           <RuntimeStatus active={section === 'environment'} {autoSync} runningVersion={version.version} />
+          {#if toolPreferences}
+            <section aria-labelledby="preferred-tools-title">
+              <div class="section-heading diagnostics-heading">
+                <h2 id="preferred-tools-title">{$i18n.t('ui:app.preferredTools')}</h2>
+              </div>
+              <p class="section-copy">{$i18n.t('ui:app.preferredToolsHint')}</p>
+              {#if toolPrefsError}<p class="error" role="alert">{renderFeedback($i18n, toolPrefsError)}</p>{/if}
+              <div class="tool-preference-fields">
+                <label class="form-field">
+                  <span>{$i18n.t('ui:app.preferredEditor')}</span>
+                  <select value={toolPreferences.editor} disabled={savingTools}
+                    onchange={event => updateToolPreference({ editor: event.currentTarget.value })}>
+                    {#each toolPreferences.editors as option (option.id)}
+                      <option value={option.id}>
+                        {option.id === 'auto'
+                          ? $i18n.t('ui:app.toolAuto')
+                          : option.available
+                            ? option.label
+                            : $i18n.t('ui:app.toolUnavailable', { name: option.label })}
+                      </option>
+                    {/each}
+                  </select>
+                </label>
+                <label class="form-field">
+                  <span>{$i18n.t('ui:app.preferredTerminal')}</span>
+                  <select value={toolPreferences.terminal} disabled={savingTools}
+                    onchange={event => updateToolPreference({ terminal: event.currentTarget.value })}>
+                    {#each toolPreferences.terminals as option (option.id)}
+                      <option value={option.id}>
+                        {option.id === 'auto'
+                          ? $i18n.t('ui:app.toolAuto')
+                          : option.available
+                            ? option.label
+                            : $i18n.t('ui:app.toolUnavailable', { name: option.label })}
+                      </option>
+                    {/each}
+                  </select>
+                </label>
+              </div>
+            </section>
+          {/if}
           <div class="diagnostics-overview">
             <section aria-labelledby="environment-title">
               <div class="section-heading diagnostics-heading">
