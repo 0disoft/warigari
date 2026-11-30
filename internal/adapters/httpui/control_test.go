@@ -6,13 +6,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestControlEndpointsRequireTokenAndMintFreshLaunchURL(t *testing.T) {
 	s := fixture(t)
 	s.controlToken = secret()
-	stopped := false
-	s.stopFunc = func() { stopped = true }
+	stopped := make(chan struct{})
+	s.stopFunc = func() { close(stopped) }
 
 	// Browser/unauthenticated requests must be rejected.
 	if request(s, "GET", "/api/v1/control/status", "", "", nil, "").Code != 403 {
@@ -62,8 +63,11 @@ func TestControlEndpointsRequireTokenAndMintFreshLaunchURL(t *testing.T) {
 	if stopResp.Code != 200 {
 		t.Fatalf("control stop failed: %d %s", stopResp.Code, stopResp.Body)
 	}
-	// stopFunc runs asynchronously; verify channel/state cleanly.
-	_ = stopped
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("control stop did not invoke the stop callback")
+	}
 }
 
 func TestManualAutoSyncTriggerEndpoint(t *testing.T) {
