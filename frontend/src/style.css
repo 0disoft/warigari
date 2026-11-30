@@ -104,7 +104,7 @@ h1 { font-size: 1.75rem; font-weight: 700; }
 h2 { font-size: 1.25rem; font-weight: 700; }
 h3 { font-size: 1.0625rem; font-weight: 700; }
 p { overflow-wrap: anywhere; }
-code, dd, .root-path, .sync-json { font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace; }
+code, .root-path, .sync-json { font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace; }
 code { background: var(--subtle); padding: 0.125rem 0.3125rem; border-radius: 0.25rem; font-size: 0.9em; }
 
 /* Navigation and persistent workbench controls */

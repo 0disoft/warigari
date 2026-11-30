@@ -2,18 +2,21 @@
   import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
   import ArrowRight from '@lucide/svelte/icons/arrow-right';
   import Folder from '@lucide/svelte/icons/folder';
-  import type { SyncStatus, WorkspaceListing } from './api';
+  import type { AutoSyncActivity, SyncStatus, WorkspaceListing } from './api';
   import { i18n } from './i18n';
 
-  let { listing, syncStatus }: {
+  let { listing, syncStatus, autoSync = null }: {
     listing: WorkspaceListing | null;
     syncStatus: SyncStatus | null;
+    autoSync?: AutoSyncActivity | null;
   } = $props();
 
   const workspaces = $derived(listing?.workspaces ?? []);
   const defaultWorkspace = $derived(workspaces.find(item => item.id === listing?.activeWorkspaceId && item.root));
   const workspace = $derived(defaultWorkspace ?? workspaces.find(item => item.root));
+  const otherConfigured = $derived(workspaces.filter(item => item.root && item.id !== workspace?.id));
   const unassigned = $derived(workspaces.filter(item => !item.root));
+  const autoSyncProblem = $derived(autoSync?.state === 'conflict' || autoSync?.state === 'failed' ? autoSync.state : null);
   const catalog = $derived(syncStatus?.connected ? syncStatus.configuration?.repository : null);
   const placements = $derived.by(() => {
     const counts = new Map<string, number>();
@@ -76,10 +79,40 @@
       </section>
     {/if}
 
-    {#if unassigned.length || placements.length}
+    {#if otherConfigured.length}
+      <section class="overview-attention" aria-labelledby="overview-others-title">
+        <h2 id="overview-others-title">{$i18n.t('ui:workspaces.otherHeading')}</h2>
+        <ul>
+          {#each otherConfigured as item (item.id)}
+            <li class="overview-row default-row">
+              {@render workspaceName(item.name)}
+              <p class="workspace-path">{item.root}</p>
+              <p>{$i18n.t('ui:overview.workspaceCounts', { categories: item.categoryCount, repositories: item.repositoryCount })}</p>
+              <div class="overview-actions">
+                <a class="button-link" href={`#/projects?workspace=${encodeURIComponent(item.id)}`}>
+                  {$i18n.t('ui:overview.openProjects')}
+                </a>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    {#if unassigned.length || placements.length || autoSyncProblem}
       <section class="overview-attention" aria-labelledby="overview-attention-title">
         <h2 id="overview-attention-title">{$i18n.t('ui:overview.attention')}</h2>
         <ul>
+          {#if autoSyncProblem}
+            <li class="overview-row attention-row">
+              <div class="workspace-name">
+                <ArrowLeftRight size={20} strokeWidth={1.7} aria-hidden="true" />
+                <strong>{$i18n.t('ui:app.catalogSync')}</strong>
+              </div>
+              <p class="unassigned">{$i18n.t(autoSyncProblem === 'conflict' ? 'ui:overview.autoSyncConflict' : 'ui:overview.autoSyncFailed')}</p>
+              <a class="button-link" href="#/catalog-sync">{$i18n.t('ui:overview.reviewSync')}</a>
+            </li>
+          {/if}
           {#each unassigned as item (item.id)}
             <li class="overview-row attention-row">
               {@render workspaceName(item.name)}

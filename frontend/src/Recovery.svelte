@@ -359,6 +359,12 @@
                   <p>{$i18n.t('ui:gitHistory.recoveryHint')}</p>
                   <button onclick={() => operate(batch.id, 'cancel', 'ui:gitHistory.stopError')} disabled={busy || stopping}>{stopping ? $i18n.t('ui:gitHistory.stopRequested') : $i18n.t('ui:gitHistory.stop')}</button>
                 {:else if gitCanRetry(batch)}
+                  {@const retryable = batch.items.filter(item => item.status !== 'succeeded').map(item => item.entityId)}
+                  {#if retryable.length > 1 && (selected[batch.id]?.length ?? 0) < retryable.length}
+                    <button type="button" onclick={() => { selected = { ...selected, [batch.id]: retryable }; }} disabled={busy}>
+                      {$i18n.t('ui:gitHistory.selectAllFailed')}
+                    </button>
+                  {/if}
                   <button onclick={() => prepareRetry(batch)} disabled={busy || !selected[batch.id]?.length}>{$i18n.t('ui:gitHistory.previewRetry')}</button>
                 {/if}
               </div>
@@ -432,6 +438,12 @@
           </li>
         {/each}
       </ul>
+      {#if finishedPageCount > 1}
+        <div class="section-heading">
+          <Pagination page={finishedPage} pageCount={finishedPageCount} label={$i18n.t('ui:operations.finishedPages')}
+            onpage={page => finishedPage = page} />
+        </div>
+      {/if}
     {:else if history && !history.recoveryIssue}
       <p class="section-copy">{$i18n.t('ui:operations.finishedEmpty')}</p>
     {/if}

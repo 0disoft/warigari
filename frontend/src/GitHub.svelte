@@ -214,7 +214,12 @@
           </div>
         {/if}
         {#if repositoryError}<p class="error" role="alert">{renderFeedback($i18n, repositoryError)}</p>{/if}
-        {#if repositoryMessage}<p class="success-message" role="status">{renderFeedback($i18n, repositoryMessage)}</p>{/if}
+        {#if repositoryMessage}
+          <p class="success-message" role="status">
+            {renderFeedback($i18n, repositoryMessage)}
+            <a href="#/catalog-sync">{$i18n.t('ui:gitHub.goToSync')}</a>
+          </p>
+        {/if}
         {#if repositoryListing}
           {@const repositories = repositoryListing.repositories}
           <section class="github-results" aria-labelledby="github-results-title">
@@ -223,7 +228,10 @@
               <p class="directory-note" role="status">{$i18n.t('ui:gitHub.resultCount', { count: repositories.length })}</p>
               <ul class="github-repository-list">
                 {#each repositories as repository (repository.nameWithOwner)}
-                  <li>{$i18n.t('ui:gitHub.repository', { nameWithOwner: repository.nameWithOwner, viewerPermission: label($i18n.t, repository.viewerPermission) })}</li>
+                  <li>
+                    <a href={'https://github.com/' + repository.nameWithOwner.split('/').map(encodeURIComponent).join('/')}
+                      target="_blank" rel="noopener noreferrer">{$i18n.t('ui:gitHub.repository', { nameWithOwner: repository.nameWithOwner, viewerPermission: label($i18n.t, repository.viewerPermission) })}</a>
+                  </li>
                 {/each}
               </ul>
               {#if repositoryListing.mayHaveMore}<p class="directory-note">{$i18n.t('ui:gitHub.listLimit')}</p>{/if}

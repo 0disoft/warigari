@@ -420,10 +420,10 @@
             <a href="#/environment">{$i18n.t('ui:updates.availableBanner', { latestVersion: availableVersion })}</a>
           </div>
         {/if}
-        <div id="overview" hidden={section !== 'overview'}><Overview {listing} {syncStatus} /></div>
+        <div id="overview" hidden={section !== 'overview'}><Overview {listing} {syncStatus} {autoSync} /></div>
         <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing active={section === 'workspaces'} /></div>
         <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} {requestedRepository} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
-        <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} active={section === 'catalog-sync'} /></div>
+        <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {listing} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} active={section === 'catalog-sync'} /></div>
         <div id="history" hidden={section !== 'history'}><Recovery active={section === 'history'} requestedOperation={section === 'history' ? routeParams.get('operation') : null}
           showBackups={section === 'history' && routeParams.has('backups')} /></div>
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>

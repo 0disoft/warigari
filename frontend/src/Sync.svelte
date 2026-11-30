@@ -13,7 +13,7 @@
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
-  import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace } from './api';
+  import { command, commandOutcome, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -128,8 +128,9 @@
   } as const;
   type PlacementType = keyof typeof placementTypes;
   const toasts = useToasts();
-  let { status = $bindable(null), autoSync, targetWorkspaceId, targetTask, restoring, active }: {
+  let { status = $bindable(null), listing = null, autoSync, targetWorkspaceId, targetTask, restoring, active }: {
     status: SyncStatus | null;
+    listing?: WorkspaceListing | null;
     autoSync: AutoSyncActivity | null;
     targetWorkspaceId: string | null;
     targetTask: 'root' | 'placement' | null;
@@ -202,24 +203,64 @@
   let placementInput = $state('');
   let placementQuery = $state('');
   let placementFilter = $state<PlacementType | ''>('');
+  let placementWorkspace = $state('');
   const placementPageSize = 20;
   let placementPage = $state(1);
   const placementBatchSlot = 'placement-batch';
   const placementBatchLimit = 128;
   let selectedPlacements = $state<string[]>([]);
   const pendingPlacements = $derived(status?.pendingPlacements ?? []);
+  const workspaceNames = $derived(new Map((listing?.workspaces ?? []).map(ws => [ws.id, ws.name])));
+  const placementWorkspaces = $derived(
+    [...new Set(pendingPlacements.map(item => item.workspaceId))].map(id => ({ id, name: workspaceNames.get(id) ?? id }))
+  );
   const selectedItems = $derived(pendingPlacements.filter(item => batchPlacementType(item) && selectedPlacements.includes(item.entityId)));
   const batchWorkspace = $derived(selectedItems[0]?.workspaceId);
   const selectedCategories = $derived(selectedItems.filter(item => batchPlacementType(item) === 'category.place'));
   const selectedClones = $derived(selectedItems.filter(item => batchPlacementType(item) === 'repo.clone'));
 
   const matchingPlacements = $derived(pendingPlacements.filter(item =>
+    (!placementWorkspace || item.workspaceId === placementWorkspace) &&
     (!placementFilter || placementType(item) === placementFilter) &&
     item.desiredPath.toLocaleLowerCase().includes(placementQuery)
   ));
   const placementPageCount = $derived(Math.max(1, Math.ceil(matchingPlacements.length / placementPageSize)));
   const placementStart = $derived((placementPage - 1) * placementPageSize);
   const visiblePlacements = $derived(matchingPlacements.slice(placementStart, placementStart + placementPageSize));
+  const selectableVisiblePlacements = $derived.by(() => {
+    const targetWs = batchWorkspace ?? visiblePlacements.find(item => batchPlacementType(item))?.workspaceId;
+    if (!targetWs) return [];
+    return visiblePlacements.filter(item => item.workspaceId === targetWs && batchPlacementType(item));
+  });
+
+  function selectVisiblePlacements() {
+    if (!selectableVisiblePlacements.length) return;
+    const next = [...selectedPlacements];
+    for (const item of selectableVisiblePlacements) {
+      if (next.length >= placementBatchLimit) break;
+      if (!next.includes(item.entityId)) next.push(item.entityId);
+    }
+    selectedPlacements = next;
+    clearReview(placementBatchSlot);
+  }
+
+  function applyBulkConflictChoice(conflicts: Conflict[], choice: 'keep-local' | 'use-remote') {
+    const next = { ...decisions };
+    for (const conflict of conflicts) {
+      if (conflict.id && conflict.choices?.includes(choice)) next[conflict.id] = choice;
+    }
+    decisions = next;
+  }
+
+  function handleOwnerInput(value: string) {
+    clearReview('connection');
+    const trimmed = value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/^git@github\.com:/i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+    const parts = trimmed.split('/');
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      owner = parts[0];
+      repository = parts[1];
+    }
+  }
 
   $effect(() => {
     if (placementPage > placementPageCount) placementPage = placementPageCount;
@@ -781,6 +822,16 @@
         </ul>
       {/if}
       {#if preview.plan?.state === 'blocked'}
+        {#if resolvable(conflicts) && conflicts.length > 1}
+          <div class="sync-actions">
+            <button type="button" onclick={() => applyBulkConflictChoice(conflicts, 'keep-local')} disabled={busy}>
+              {$i18n.t('ui:sync.keepAllLocal')}
+            </button>
+            <button type="button" onclick={() => applyBulkConflictChoice(conflicts, 'use-remote')} disabled={busy}>
+              {$i18n.t('ui:sync.useAllRemote')}
+            </button>
+          </div>
+        {/if}
         {#each conflicts as conflict}
           <div class="sync-conflict">
             <p class="error">{explainProblem(conflict)}</p>
@@ -896,7 +947,7 @@
     {/if}
     <label class="form-field">
       <span>{$i18n.t('ui:sync.owner')}</span>
-      <input bind:value={owner} oninput={() => clearReview('connection')} required disabled={busy} />
+      <input bind:value={owner} oninput={event => handleOwnerInput(event.currentTarget.value)} required disabled={busy} />
     </label>
     <label class="form-field">
       <span>{$i18n.t('ui:sync.name')}</span>
@@ -1117,7 +1168,8 @@
                 <input type="search" bind:value={placementInput} aria-label={$i18n.t('ui:sync.searchPlacements')}
                   placeholder={$i18n.t('ui:sync.placementSearchPlaceholder')}
                   oninput={event => {
-                    if (!event.currentTarget.value.trim()) { placementQuery = ''; placementPage = 1; }
+                    placementQuery = event.currentTarget.value.trim().toLocaleLowerCase();
+                    placementPage = 1;
                   }} />
                 <button type="submit">
                   <Search size={17} aria-hidden="true" />
@@ -1125,14 +1177,27 @@
                 </button>
               </div>
               <div class="placement-filters">
+                {#if placementWorkspaces.length > 1}
+                  <select bind:value={placementWorkspace} onchange={() => placementPage = 1} aria-label={$i18n.t('ui:sync.filterWorkspace')}>
+                    <option value="">{$i18n.t('ui:sync.allWorkspaces')}</option>
+                    {#each placementWorkspaces as ws (ws.id)}
+                      <option value={ws.id}>{ws.name}</option>
+                    {/each}
+                  </select>
+                {/if}
                 <select bind:value={placementFilter} onchange={() => placementPage = 1} aria-label={$i18n.t('ui:sync.placementType')}>
                   <option value="">{$i18n.t('ui:sync.allPlacementTypes')}</option>
                   {#each Object.entries(placementTypes) as [value, { label }] (value)}
                     <option {value}>{$i18n.t(label)}</option>
                   {/each}
                 </select>
-                {#if placementInput || placementQuery || placementFilter}
-                  <button type="button" onclick={clearPlacementFilters}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>
+                {#if selectableVisiblePlacements.length}
+                  <button type="button" onclick={selectVisiblePlacements} disabled={busy || selectedPlacements.length >= placementBatchLimit}>
+                    {$i18n.t('ui:sync.selectVisiblePlacements')}
+                  </button>
+                {/if}
+                {#if placementInput || placementQuery || placementFilter || placementWorkspace}
+                  <button type="button" onclick={() => { placementWorkspace = ''; clearPlacementFilters(); }}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>
                 {/if}
               </div>
             </form>
@@ -1191,7 +1256,10 @@
                       {/if}
                     <div>
                       <strong>{item.desiredPath}</strong>
-                      <p>{$i18n.t(isRepository ? 'ui:sync.repositoryKind' : 'ui:sync.folderKind')}</p>
+                      <p>
+                        {$i18n.t(isRepository ? 'ui:sync.repositoryKind' : 'ui:sync.folderKind')}
+                        {#if placementWorkspaces.length > 1 && workspaceNames.get(item.workspaceId)} · {workspaceNames.get(item.workspaceId)}{/if}
+                      </p>
                       {#if type === 'local-binding'}
                         <p>{$i18n.t('ui:sync.localOnly')}</p>
                       {/if}
@@ -1206,6 +1274,12 @@
                 </li>
               {/each}
             </ul>
+            {#if placementPageCount > 1}
+              <div class="placement-summary">
+                <Pagination page={placementPage} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
+                  onpage={page => placementPage = page} disabled={busy} />
+              </div>
+            {/if}
             {:else}
               <p class="sync-empty">{$i18n.t('ui:sync.noPlacementMatches')}</p>
             {/if}
