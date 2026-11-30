@@ -3,9 +3,32 @@ package updates
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
+
+// CleanupPreviousExecutables removes leftover backup binaries renamed during prior Windows upgrades.
+func CleanupPreviousExecutables() {
+	executable, err := os.Executable()
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(executable)
+	prefix := filepath.Base(executable) + ".previous-"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".exe") {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+}
 
 func moveExecutable(from, to string) error {
 	source, err := windows.UTF16PtrFromString(from)

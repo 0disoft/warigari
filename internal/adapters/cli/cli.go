@@ -198,6 +198,43 @@ func Execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	ui.Flags().BoolVar(&noOpen, "no-open", false, "Keep the browser closed; open the private launch file manually")
 	ui.Flags().BoolVar(&noAutoSync, "no-auto-sync", false, "Disable periodic catalog downloads for this UI process")
 	ui.Flags().BoolVar(&noAutoUpdate, "no-auto-update", false, "Disable automatic executable updates for this UI process")
+	ui.AddCommand(
+		&cobra.Command{Use: "status", Short: "Check whether the local UI server is running", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+			info, err := httpui.QueryInstance(ctx, app)
+			if err != nil {
+				write(application.Failure(application.ID("req"), "IO_FAILED", err.Error()))
+				return nil
+			}
+			write(application.Success(application.ID("req"), info))
+			return nil
+		}},
+		&cobra.Command{Use: "open", Short: "Open a running local UI server in the browser with a fresh session link", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+			handoff, running, err := httpui.RequestLaunch(ctx, app)
+			if err != nil {
+				write(application.Failure(application.ID("req"), "IO_FAILED", err.Error()))
+				return nil
+			}
+			if !running {
+				write(application.Failure(application.ID("req"), "RESOURCE_NOT_FOUND", "No running local UI server was found. Start one with wrgr ui."))
+				return nil
+			}
+			if err := httpui.OpenBrowser(ctx, handoff.LaunchURL); err != nil {
+				write(application.Failure(application.ID("req"), "IO_FAILED", "The browser could not be opened."))
+				return nil
+			}
+			write(application.Success(application.ID("req"), map[string]any{"opened": true, "url": handoff.URL, "version": handoff.Version}))
+			return nil
+		}},
+		&cobra.Command{Use: "stop", Short: "Stop a running local UI server cleanly", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+			stopped, err := httpui.RequestStop(ctx, app)
+			if err != nil {
+				write(application.Failure(application.ID("req"), "IO_FAILED", err.Error()))
+				return nil
+			}
+			write(application.Success(application.ID("req"), map[string]any{"stopped": stopped}))
+			return nil
+		}},
+	)
 	root.AddCommand(ui)
 	root.AddCommand(&cobra.Command{Use: "completion [bash|zsh|fish|powershell]", Short: "Generate shell completion", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		var script bytes.Buffer

@@ -1,0 +1,225 @@
+package httpui
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"time"
+	"warigari/internal/application"
+)
+
+const instanceFile = "instance.json"
+
+type UIInstance struct {
+	Origin       string `json:"origin"`
+	ControlToken string `json:"controlToken"`
+	PID          int    `json:"pid"`
+	Version      string `json:"version"`
+}
+
+type InstanceStatus struct {
+	Running bool   `json:"running"`
+	URL     string `json:"url,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
+type LaunchHandoff struct {
+	URL       string `json:"url"`
+	LaunchURL string `json:"launchUrl"`
+	Version   string `json:"version"`
+}
+
+func saveInstance(cache *os.Root, info UIInstance) error {
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	temporary := ".instance-" + secret()
+	if err := createSessionFile(cache, temporary, raw); err != nil {
+		return err
+	}
+	defer cache.Remove(temporary)
+	return cache.Rename(temporary, instanceFile)
+}
+
+func readInstance(cache *os.Root) (UIInstance, bool) {
+	raw, err := readSessionFile(cache, instanceFile)
+	if err != nil {
+		return UIInstance{}, false
+	}
+	var info UIInstance
+	if json.Unmarshal(raw, &info) != nil || info.Origin == "" || info.ControlToken == "" {
+		return UIInstance{}, false
+	}
+	return info, true
+}
+
+func clearInstance(cache *os.Root, token string) {
+	if cache == nil {
+		return
+	}
+	current, ok := readInstance(cache)
+	if !ok || subtle.ConstantTimeCompare([]byte(current.ControlToken), []byte(token)) != 1 {
+		return
+	}
+	_ = cache.Remove(instanceFile)
+}
+
+func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	expected := s.controlToken
+	stopFunc := s.stopFunc
+	s.mu.Unlock()
+	provided := r.Header.Get("X-Warigari-Control")
+	if expected == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+		s.fail(w, http.StatusForbidden, "ORIGIN_REJECTED", "A valid local control token is required.")
+		return
+	}
+	switch r.URL.Path {
+	case "/api/v1/control/status":
+		if r.Method != http.MethodGet {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for control status.")
+			return
+		}
+		s.write(w, 200, application.Success(application.ID("req"), InstanceStatus{
+			Running: true,
+			URL:     s.origin,
+			PID:     os.Getpid(),
+			Version: s.app.Version()["version"].(string),
+		}))
+	case "/api/v1/control/launch":
+		if r.Method != http.MethodPost {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST for launch handoff.")
+			return
+		}
+		s.mu.Lock()
+		s.bootstrap = secret()
+		launchURL := s.origin + "/#bootstrap=" + s.bootstrap
+		s.mu.Unlock()
+		s.write(w, 200, application.Success(application.ID("req"), LaunchHandoff{
+			URL:       s.origin,
+			LaunchURL: launchURL,
+			Version:   s.app.Version()["version"].(string),
+		}))
+	case "/api/v1/control/stop":
+		if r.Method != http.MethodPost {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to stop the local UI server.")
+			return
+		}
+		s.write(w, 200, application.Success(application.ID("req"), map[string]bool{"stopping": true}))
+		if stopFunc != nil {
+			go stopFunc()
+		}
+	default:
+		s.fail(w, 404, "RESOURCE_NOT_FOUND", "This control resource is not available.")
+	}
+}
+
+func controlClient() *http.Client {
+	return &http.Client{Timeout: 3 * time.Second}
+}
+
+func loadInstance(app *application.Service) (*os.Root, UIInstance, error) {
+	cacheDir, err := app.UISessionCache()
+	if err != nil {
+		return nil, UIInstance{}, err
+	}
+	cache, err := openSessionCache(cacheDir)
+	if err != nil {
+		return nil, UIInstance{}, err
+	}
+	info, ok := readInstance(cache)
+	if !ok {
+		_ = cache.Close()
+		return nil, UIInstance{}, fs.ErrNotExist
+	}
+	return cache, info, nil
+}
+
+func callControl[T any](ctx context.Context, info UIInstance, method, endpoint string) (T, error) {
+	var zero T
+	req, err := http.NewRequestWithContext(ctx, method, info.Origin+endpoint, nil)
+	if err != nil {
+		return zero, err
+	}
+	req.Header.Set("X-Warigari-Control", info.ControlToken)
+	resp, err := controlClient().Do(req)
+	if err != nil {
+		return zero, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return zero, fmt.Errorf("local UI control request returned status %d", resp.StatusCode)
+	}
+	var envelope struct {
+		OK   bool `json:"ok"`
+		Data T    `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil || !envelope.OK {
+		return zero, errors.New("invalid local UI control response")
+	}
+	return envelope.Data, nil
+}
+
+// QueryInstance checks whether a Warigari UI server is currently running for this data profile.
+func QueryInstance(ctx context.Context, app *application.Service) (InstanceStatus, error) {
+	cache, info, err := loadInstance(app)
+	if errors.Is(err, fs.ErrNotExist) {
+		return InstanceStatus{Running: false}, nil
+	}
+	if err != nil {
+		return InstanceStatus{}, err
+	}
+	defer cache.Close()
+	status, err := callControl[InstanceStatus](ctx, info, http.MethodGet, "/api/v1/control/status")
+	if err != nil {
+		return InstanceStatus{Running: false}, nil
+	}
+	return status, nil
+}
+
+// RequestLaunch requests a fresh one-time launch URL from a running Warigari UI server.
+func RequestLaunch(ctx context.Context, app *application.Service) (LaunchHandoff, bool, error) {
+	cache, info, err := loadInstance(app)
+	if errors.Is(err, fs.ErrNotExist) {
+		return LaunchHandoff{}, false, nil
+	}
+	if err != nil {
+		return LaunchHandoff{}, false, err
+	}
+	defer cache.Close()
+	handoff, err := callControl[LaunchHandoff](ctx, info, http.MethodPost, "/api/v1/control/launch")
+	if err != nil {
+		return LaunchHandoff{}, false, nil
+	}
+	return handoff, true, nil
+}
+
+// RequestStop asks a running Warigari UI server to shut down gracefully.
+func RequestStop(ctx context.Context, app *application.Service) (bool, error) {
+	cache, info, err := loadInstance(app)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer cache.Close()
+	_, err = callControl[map[string]bool](ctx, info, http.MethodPost, "/api/v1/control/stop")
+	if err != nil {
+		clearInstance(cache, info.ControlToken)
+		return false, nil
+	}
+	return true, nil
+}
+
+// OpenBrowser opens the target URL using the platform default browser.
+func OpenBrowser(ctx context.Context, target string) error {
+	return openBrowser(ctx, target)
+}

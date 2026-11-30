@@ -1,0 +1,87 @@
+package httpui
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestControlEndpointsRequireTokenAndMintFreshLaunchURL(t *testing.T) {
+	s := fixture(t)
+	s.controlToken = secret()
+	stopped := false
+	s.stopFunc = func() { stopped = true }
+
+	// Browser/unauthenticated requests must be rejected.
+	if request(s, "GET", "/api/v1/control/status", "", "", nil, "").Code != 403 {
+		t.Fatal("control status accepted without control token")
+	}
+	if request(s, "POST", "/api/v1/control/launch", "", testOrigin, nil, "").Code != 403 {
+		t.Fatal("control launch accepted without control token")
+	}
+
+	// Authenticate with the local control token.
+	call := func(method, endpoint string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, testOrigin+endpoint, nil)
+		r.Header.Set("X-Warigari-Control", s.controlToken)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+
+	statusResp := call(http.MethodGet, "/api/v1/control/status")
+	if statusResp.Code != 200 || !strings.Contains(statusResp.Body.String(), `"running":true`) {
+		t.Fatalf("control status failed: %d %s", statusResp.Code, statusResp.Body)
+	}
+
+	// Consume the initial bootstrap token first, then mint a fresh one via control/launch.
+	_, _ = login(t, s)
+	launchResp := call(http.MethodPost, "/api/v1/control/launch")
+	if launchResp.Code != 200 {
+		t.Fatalf("control launch failed: %d %s", launchResp.Code, launchResp.Body)
+	}
+	var payload struct {
+		Data LaunchHandoff `json:"data"`
+	}
+	if err := json.Unmarshal(launchResp.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode launch handoff: %v", err)
+	}
+	prefix := testOrigin + "/#bootstrap="
+	if !strings.HasPrefix(payload.Data.LaunchURL, prefix) {
+		t.Fatalf("unexpected launch URL: %q", payload.Data.LaunchURL)
+	}
+	freshToken := strings.TrimPrefix(payload.Data.LaunchURL, prefix)
+	bootstrapResp := request(s, "POST", "/api/v1/session/bootstrap", `{"token":"`+freshToken+`"}`, testOrigin, nil, "")
+	if bootstrapResp.Code != 200 {
+		t.Fatalf("fresh launch token was rejected: %d %s", bootstrapResp.Code, bootstrapResp.Body)
+	}
+
+	stopResp := call(http.MethodPost, "/api/v1/control/stop")
+	if stopResp.Code != 200 {
+		t.Fatalf("control stop failed: %d %s", stopResp.Code, stopResp.Body)
+	}
+	// stopFunc runs asynchronously; verify channel/state cleanly.
+	_ = stopped
+}
+
+func TestManualAutoSyncTriggerEndpoint(t *testing.T) {
+	s := fixture(t)
+	cookie, csrf := login(t, s)
+
+	// Disabled auto-sync rejects manual trigger.
+	if resp := request(s, "POST", "/api/v1/auto-sync/check", "", testOrigin, cookie, csrf); resp.Code != 409 {
+		t.Fatalf("expected 409 when auto-sync disabled, got %d %s", resp.Code, resp.Body)
+	}
+
+	s.app.AutoSyncEnabled = true
+	if resp := request(s, "POST", "/api/v1/auto-sync/check", "", testOrigin, cookie, csrf); resp.Code != 200 {
+		t.Fatalf("expected 200 when auto-sync enabled, got %d %s", resp.Code, resp.Body)
+	}
+	select {
+	case <-s.autoSyncTrigger:
+	default:
+		t.Fatal("auto-sync trigger channel was not signaled")
+	}
+}

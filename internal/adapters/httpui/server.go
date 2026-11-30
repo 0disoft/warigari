@@ -47,6 +47,9 @@ type Server struct {
 	pickingWorkspaceFolder bool
 	toolPrefs              ToolPreferences
 	toolPrefsLoaded        bool
+	controlToken           string
+	stopFunc               func()
+	autoSyncTrigger        chan struct{}
 }
 
 func secret() string {
@@ -68,7 +71,7 @@ func New(origin string, assets fs.FS, app *application.Service) (*Server, error)
 	server := &Server{
 		origin: origin, host: address.Host, port: address.Port(), instance: application.ID("req"),
 		assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now, openFolder: openFolder,
-		toolPrefs: defaultToolPreferences(),
+		toolPrefs: defaultToolPreferences(), autoSyncTrigger: make(chan struct{}, 1),
 	}
 	server.openRepositoryTool = func(ctx context.Context, tool, directory string) error {
 		prefs := server.currentToolPreferences()
@@ -157,6 +160,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.static(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/control/") {
+		s.handleControl(w, r)
+		return
+	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 		s.fail(w, http.StatusForbidden, "ORIGIN_REJECTED", "Cross-origin local API requests are not accepted.")
 		return
@@ -226,6 +233,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.write(w, 200, application.Success(application.ID("req"), s.autoSyncStatus()))
+	case "/api/v1/auto-sync/check":
+		if r.Method != http.MethodPost {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to trigger a catalog check.")
+			return
+		}
+		if !s.app.AutoSyncEnabled {
+			s.fail(w, 409, "PRECONDITION_FAILED", "Automatic catalog checks are disabled for this UI session.")
+			return
+		}
+		s.triggerAutoSync()
+		s.write(w, 200, application.Success(application.ID("req"), map[string]bool{"triggered": true}))
 	case "/api/v1/archive-update":
 		if r.Method != http.MethodGet {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for this resource.")

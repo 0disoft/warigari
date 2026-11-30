@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"warigari/internal/domain"
 )
@@ -23,6 +25,55 @@ const (
 	githubDownloads   = "https://github.com/0disoft/warigari/releases/download"
 	maxArchiveSize    = 128 << 20
 )
+
+type releaseCacheEntry struct {
+	etag     string
+	releases []githubRelease
+}
+
+var (
+	releaseCacheMu sync.Mutex
+	releaseCache   = map[string]releaseCacheEntry{}
+)
+
+func fetchReleases(ctx context.Context, client *http.Client, endpoint string) ([]githubRelease, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, domain.Fail("NETWORK_FAILED", "Update metadata could not be requested.")
+	}
+	req.Header.Set("Accept", "application/json")
+	releaseCacheMu.Lock()
+	cached, hasCached := releaseCache[endpoint]
+	releaseCacheMu.Unlock()
+	if hasCached && cached.etag != "" {
+		req.Header.Set("If-None-Match", cached.etag)
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, domain.Fail("NETWORK_FAILED", "The update registry could not be reached.")
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotModified && hasCached {
+		return cached.releases, nil
+	}
+	if response.StatusCode == http.StatusNotFound {
+		return nil, missing
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, domain.Fail("NETWORK_FAILED", "The registry did not return update metadata.")
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 512*1024+1))
+	var releases []githubRelease
+	if err != nil || len(raw) > 512*1024 || json.Unmarshal(raw, &releases) != nil {
+		return nil, domain.Fail("SCHEMA_INVALID", "Release metadata is invalid or exceeds its size limit.")
+	}
+	if etag := strings.TrimSpace(response.Header.Get("ETag")); etag != "" {
+		releaseCacheMu.Lock()
+		releaseCache[endpoint] = releaseCacheEntry{etag: etag, releases: releases}
+		releaseCacheMu.Unlock()
+	}
+	return releases, nil
+}
 
 type releaseAsset struct {
 	Name   string `json:"name"`
@@ -63,8 +114,8 @@ func checkArchive(ctx context.Context, endpoint, installed, osName, arch string)
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	var releases []githubRelease
-	if err := get(ctx, client, endpoint, &releases); err != nil {
+	releases, err := fetchReleases(ctx, client, endpoint)
+	if err != nil {
 		if errors.Is(err, missing) {
 			err = domain.Fail("NETWORK_FAILED", "The Warigari GitHub release list is unavailable.")
 		}

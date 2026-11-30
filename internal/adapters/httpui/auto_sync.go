@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"time"
+	"warigari/internal/domain"
 )
 
 const (
@@ -14,11 +15,13 @@ const (
 )
 
 type autoSyncCheck struct {
-	StartedAt  time.Time `json:"startedAt"`
-	FinishedAt time.Time `json:"finishedAt"`
-	State      string    `json:"state"`
-	Commit     string    `json:"commit,omitempty"`
-	InstanceID string    `json:"instanceId"`
+	StartedAt    time.Time `json:"startedAt"`
+	FinishedAt   time.Time `json:"finishedAt"`
+	State        string    `json:"state"`
+	Commit       string    `json:"commit,omitempty"`
+	ErrorCode    string    `json:"errorCode,omitempty"`
+	ErrorMessage string    `json:"errorMessage,omitempty"`
+	InstanceID   string    `json:"instanceId"`
 }
 
 type autoSyncActivity struct {
@@ -76,6 +79,13 @@ func (s *Server) saveAutoSyncHistory(name string, history []autoSyncCheck) {
 	_ = s.sessionCache.Rename(temporary, name)
 }
 
+func (s *Server) triggerAutoSync() {
+	select {
+	case s.autoSyncTrigger <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Server) runAutoSync(ctx context.Context, interval time.Duration) {
 	historyFile := "catalog-checks-" + s.port + ".json"
 	history, save := s.loadAutoSyncHistory(historyFile)
@@ -94,10 +104,22 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration) {
 		attempt, cancel := context.WithTimeout(ctx, time.Minute)
 		outcome, err := s.app.AutoDownloadCatalog(attempt)
 		cancel()
+		var errorCode, errorMessage string
 		if err != nil {
 			outcome.State = "failed"
+			var fault *domain.Fault
+			if errors.As(err, &fault) {
+				errorCode = fault.Code
+				errorMessage = fault.Message
+			} else {
+				errorCode = "IO_FAILED"
+				errorMessage = "Automatic catalog check failed."
+			}
 		}
-		check := autoSyncCheck{StartedAt: started, FinishedAt: time.Now().UTC(), State: outcome.State, Commit: outcome.Commit, InstanceID: s.instance}
+		check := autoSyncCheck{
+			StartedAt: started, FinishedAt: time.Now().UTC(), State: outcome.State, Commit: outcome.Commit,
+			ErrorCode: errorCode, ErrorMessage: errorMessage, InstanceID: s.instance,
+		}
 		// Publish a replacement slice so concurrent HTTP responses can encode their snapshot safely.
 		history = append([]autoSyncCheck{check}, history[:min(len(history), autoSyncHistoryLimit-1)]...)
 		if save {
@@ -115,6 +137,9 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.autoSyncTrigger:
+			scheduled = time.Now()
+			ticker.Reset(interval)
 		case scheduled = <-ticker.C:
 		}
 	}
