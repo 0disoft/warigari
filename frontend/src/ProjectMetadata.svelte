@@ -4,7 +4,10 @@
     description?: string;
   }
 
-  let { tags, description }: RepositoryMetadata = $props();
+  let { tags, description, activeTag = '', onselecttag }: RepositoryMetadata & {
+    activeTag?: string;
+    onselecttag?: (tag: string) => void;
+  } = $props();
 </script>
 
 {#if description}
@@ -13,7 +16,12 @@
 {#if tags?.length}
   <span class="project-tags">
     {#each tags as tag (tag)}
-      <span class="project-tag">{tag}</span>
+      {#if onselecttag}
+        <button type="button" class="project-tag project-tag-button" class:active={activeTag === tag}
+          aria-pressed={activeTag === tag} onclick={() => onselecttag(activeTag === tag ? '' : tag)}>{tag}</button>
+      {:else}
+        <span class="project-tag">{tag}</span>
+      {/if}
     {/each}
   </span>
 {/if}
@@ -37,5 +45,20 @@
     font-size: var(--text-small);
     font-weight: 500;
     overflow-wrap: anywhere;
+  }
+  .project-tag-button {
+    min-height: 0;
+    background: transparent;
+    cursor: pointer;
+    line-height: 1.4;
+  }
+  .project-tag-button:hover {
+    border-color: var(--control-line);
+    color: var(--text);
+  }
+  .project-tag-button.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-edge);
+    color: var(--accent-ink);
   }
 </style>

@@ -44,6 +44,14 @@
   let version = $state<Version | null>(null);
   let availableVersion = $state<string | null>(null);
   let doctor = $state<Doctor | null>(null);
+  let refreshingWorkbench = $state(false);
+  const syncBadgeCount = $derived(
+    (syncStatus?.pendingPlacements.length ?? 0) +
+    (syncStatus?.unconfiguredWorkspaces.length ?? 0) +
+    (syncStatus?.orphanBindings.length ?? 0)
+  );
+  const syncAlert = $derived(autoSync?.state === 'conflict' || autoSync?.state === 'failed');
+  const scrollPositions = new Map<View, number>();
   let connected = $state(false);
   let sessionInstance = $state('');
   let busy = $state(true);
@@ -227,6 +235,21 @@
     }
   }
 
+  function handleRefreshWorkbench() {
+    if (refreshingWorkbench) return;
+    refreshingWorkbench = true;
+    refreshWorkbench();
+    toasts.completed('workbench.refresh');
+    setTimeout(() => { refreshingWorkbench = false; }, 500);
+  }
+
+  async function copyDirectoryPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      toasts.completed('path.copy');
+    } catch {}
+  }
+
   async function endSession() {
     sessionError = '';
     sessionEnding = true;
@@ -275,13 +298,32 @@
       }
       const next = readPage();
       if (next === section) return;
+      scrollPositions.set(section, window.scrollY);
       section = next;
       await tick();
       if (disposed) return;
-      window.scrollTo(0, 0);
+      const savedScroll = routeParams.size > 0 ? 0 : (scrollPositions.get(next) ?? 0);
+      window.scrollTo(0, savedScroll);
       main?.focus({ preventScroll: true });
     };
+    const onGlobalKey = async (event: KeyboardEvent) => {
+      if (!connected || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const editingText = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable));
+      const isPalette = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
+      const isSlash = !event.ctrlKey && !event.metaKey && event.key === '/' && !editingText;
+      if (!isPalette && !isSlash) return;
+      event.preventDefault();
+      if (section !== 'projects') {
+        location.hash = '/projects';
+        await tick();
+      }
+      const searchBox = document.querySelector<HTMLInputElement>('#projects input[type="search"]');
+      searchBox?.focus();
+      searchBox?.select();
+    };
     window.addEventListener('hashchange', onHash);
+    window.addEventListener('keydown', onGlobalKey);
     const onSystemTheme = (event: MediaQueryListEvent) => { systemDark = event.matches; };
     systemTheme.addEventListener('change', onSystemTheme);
     systemDark = systemTheme.matches;
@@ -290,6 +332,7 @@
     return () => {
       disposed = true;
       window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('keydown', onGlobalKey);
       systemTheme.removeEventListener('change', onSystemTheme);
       disconnectTranslations?.();
     };
@@ -306,7 +349,10 @@
         {#each navigation as item (item.id)}
           <a href={`#/${item.id}`} aria-current={section === item.id ? 'page' : undefined}>
             <item.icon class="nav-icon" size={iconSize} aria-hidden="true" />
-            {$i18n.t(item.label)}
+            <span>{$i18n.t(item.label)}</span>
+            {#if item.id === 'catalog-sync' && (syncBadgeCount > 0 || syncAlert)}
+              <span class="nav-badge" class:nav-badge-alert={syncAlert}>{syncAlert ? '!' : syncBadgeCount}</span>
+            {/if}
           </a>
         {/each}
       </div>
@@ -330,7 +376,7 @@
         <div class="topbar-controls">
           <span class="connection" class:online={connected}><span aria-hidden="true"></span>{connected ? $i18n.t('ui:app.connected') : busy ? $i18n.t('ui:app.connecting') : $i18n.t('ui:app.disconnected')}</span>
           {#if connected}
-            <button class="refresh-button" onclick={refreshWorkbench}>
+            <button class="refresh-button" class:refreshing={refreshingWorkbench} onclick={handleRefreshWorkbench} disabled={refreshingWorkbench}>
               <RefreshCw size={16} aria-hidden="true" />
               {$i18n.t('ui:app.refresh')}
             </button>
@@ -463,7 +509,12 @@
                     {@const path = doctor.directories[name]}
                     <div>
                       <dt>{label($i18n.t, name)}</dt>
-                      <dd class:directory-unavailable={!path}>{path || label($i18n.t, 'unavailable')}</dd>
+                      <dd class:directory-unavailable={!path}>
+                        <span class="root-path">{path || label($i18n.t, 'unavailable')}</span>
+                        {#if path}
+                          <button type="button" class="inline-copy" onclick={() => copyDirectoryPath(path)}>{$i18n.t('ui:workspaces.copyPath')}</button>
+                        {/if}
+                      </dd>
                       {#each doctor.checks.filter(check => check.name === name) as issue}
                         <dd class="directory-note">{issue.message}</dd>
                       {/each}

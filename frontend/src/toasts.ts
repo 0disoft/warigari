@@ -20,7 +20,8 @@ export const toastActions = {
   'path.copy': 'ui:toast.pathCopied',
   'workspace.default': 'ui:toast.workspaceDefault',
   'workspace.remove': 'ui:toast.workspaceRemove',
-  'project.details': 'ui:toast.projectDetails'
+  'project.details': 'ui:toast.projectDetails',
+  'workbench.refresh': 'ui:toast.workbenchRefresh'
 } as const;
 
 export const toastStatuses = {

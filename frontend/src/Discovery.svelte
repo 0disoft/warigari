@@ -23,6 +23,8 @@
   let message = $state<Feedback>('');
   let exclude = $state('');
   let includeDefaults = $state('');
+  let rulesDirty = $state(false);
+  let exclusionsOpen = $state(false);
   let preview = $state<Plan | null>(null);
   let query = $state('');
   let kind = $state('');
@@ -57,13 +59,25 @@
   }
   let controller = $state<AbortController | null>(null);
   onDestroy(() => controller?.abort());
-  function invalidate() { report = null; preview = null; selected = []; }
+  function markRulesDirty() {
+    if (report) rulesDirty = true;
+    preview = null;
+  }
+  function excludePath(relativePath: string) {
+    const existingLines = exclude.split('\n').map(line => line.trim()).filter(Boolean);
+    if (!existingLines.includes(relativePath)) {
+      exclude = [...existingLines, relativePath].join('\n');
+    }
+    selected = selected.filter(id => report?.candidates.find(c => c.id === id)?.relativePath !== relativePath);
+    exclusionsOpen = true;
+    markRulesDirty();
+  }
   let scannedWorkspace = $state('');
   const describe = (cause: unknown) => feedback('ui:discovery.error', cause);
-  $effect(() => { if (workspaceId !== scannedWorkspace) { report = null; preview = null; selected = []; error = ''; message = ''; } });
+  $effect(() => { if (workspaceId !== scannedWorkspace) { report = null; preview = null; selected = []; rulesDirty = false; error = ''; message = ''; } });
   async function scan() {
     const id = workspaceId;
-    busy = true; error = ''; message = ''; preview = null; report = null; selected = [];
+    busy = true; error = ''; message = ''; preview = null; report = null; selected = []; rulesDirty = false;
     query = ''; kind = ''; registration = '';
     controller = new AbortController();
     const signal = controller.signal;
@@ -141,18 +155,19 @@
       <p><strong>{$i18n.t('ui:discovery.scanRoot')}</strong> <code class="root-path">{workspaceRoot}</code></p>
     {/if}
     <button class="primary-button" disabled={busy}>{busy ? $i18n.t('ui:discovery.working') : $i18n.t('ui:projects.startScan')}</button>
-    <details>
+    <details bind:open={exclusionsOpen}>
       <summary>{$i18n.t('ui:discovery.exclusions')}</summary>
       <label class="form-field">
         <span>{$i18n.t('ui:discovery.ignorePatterns')}</span>
-        <textarea bind:value={exclude} oninput={invalidate} disabled={busy} rows="2" placeholder="temporary/**"></textarea>
+        <textarea bind:value={exclude} oninput={markRulesDirty} disabled={busy} rows="2" placeholder="temporary/**"></textarea>
       </label>
       <label class="form-field">
         <span>{$i18n.t('ui:discovery.includeDefaults')}</span>
-        <input bind:value={includeDefaults} oninput={invalidate} disabled={busy} placeholder="node_modules, vendor" />
+        <input bind:value={includeDefaults} oninput={markRulesDirty} disabled={busy} placeholder="node_modules, vendor" />
       </label>
       <p class="directory-note">{$i18n.t('ui:discovery.ignoreHint')}</p>
     </details>
+    {#if rulesDirty}<p class="directory-note" role="status">{$i18n.t('ui:discovery.rulesChangedHint')}</p>{/if}
   </form>
   {#if busy && controller}<button onclick={() => controller?.abort()}>{$i18n.t('ui:discovery.cancelScan')}</button>{/if}
   {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
@@ -186,29 +201,41 @@
       <label class="scan-select"><input type="checkbox" checked={allVisible}
         indeterminate={selectedVisible > 0 && !allVisible} disabled={busy || !visibleIds.length || (!selectedVisible && selected.length >= selectionLimit)}
         onchange={event => chooseVisible(event.currentTarget.checked)} /> {$i18n.t('ui:discovery.selectVisible')}</label>
+      {#if selected.length >= selectionLimit}
+        <p class="directory-note" role="status">{$i18n.t('ui:discovery.selectionLimitReached', { limit: selectionLimit })}</p>
+      {/if}
       {#if !visible.length}<p role="status">{$i18n.t('ui:discovery.noFilteredResults')}</p>{/if}
     {/if}
     <div class="scan-candidates">
       {#each visible as candidate (candidate.id)}
         <div class="scan-candidate">
-          <label>
-            <input type="checkbox" value={candidate.id} checked={selected.includes(candidate.id)}
-              onchange={event => choose(candidate.id, event.currentTarget.checked)}
-              disabled={busy || !canRegister(candidate) || (!selected.includes(candidate.id) && selected.length >= selectionLimit)} />
-            <span>
-              <strong class="root-path">{candidate.relativePath}</strong>
-              <small>{label($i18n.t, candidate.kind)} · {label($i18n.t, candidate.structure)}{candidate.github ? ` · ${candidate.github.owner}/${candidate.github.name}` : ''}</small>
-              {#if candidate.existingEntityId}<small class="scan-existing">{$i18n.t('ui:discovery.alreadyRegistered')}</small>{/if}
-            </span>
-          </label>
+          <div class="scan-candidate-row">
+            <label>
+              <input type="checkbox" value={candidate.id} checked={selected.includes(candidate.id)}
+                onchange={event => choose(candidate.id, event.currentTarget.checked)}
+                disabled={busy || !canRegister(candidate) || (!selected.includes(candidate.id) && selected.length >= selectionLimit)} />
+              <span>
+                <strong class="root-path">{candidate.relativePath}</strong>
+                <small>{label($i18n.t, candidate.kind)} · {label($i18n.t, candidate.structure)}{candidate.github ? ` · ${candidate.github.owner}/${candidate.github.name}` : ''}</small>
+                {#if candidate.existingEntityId}<small class="scan-existing">{$i18n.t('ui:discovery.alreadyRegistered')}</small>{/if}
+              </span>
+            </label>
+            {#if !candidate.existingEntityId}
+              <button type="button" class="scan-exclude-button" onclick={() => excludePath(candidate.relativePath)} disabled={busy}>
+                {$i18n.t('ui:discovery.excludeCandidate')}
+              </button>
+            {/if}
+          </div>
           {#each candidate.diagnostics as diagnostic}<p class="directory-note">{diagnostic.message}</p>{/each}
         </div>
       {/each}
     </div>
     {#if !report.candidates.length}<p>{$i18n.t('ui:discovery.noCandidates')}</p>{/if}
-    {#if report.diagnostics.length}<section class="scan-notes"><h3>{$i18n.t('ui:discovery.scanDiagnostics', { diagnostics_length: report.diagnostics.length })}</h3><ul class="scan-diagnostics">{#each report.diagnostics as diagnostic}<li><span class="root-path">{diagnostic.path}</span> · {diagnostic.message}</li>{/each}</ul>{#if report.omittedDiagnostics}<p>{$i18n.t('ui:discovery.omittedDiagnostics', { omittedDiagnostics: report.omittedDiagnostics })}</p>{/if}</section>{/if}
-    <button bind:this={registrationTrigger} onclick={prepare} disabled={busy || !selected.length}>{$i18n.t('ui:discovery.previewRegistration', { length: selected.length })}</button>
+    <div class="workspace-actions">
+      <button bind:this={registrationTrigger} onclick={prepare} disabled={busy || !selected.length}>{$i18n.t('ui:discovery.previewRegistration', { length: selected.length })}</button>
+    </div>
     {#if preview}<section class="plan-preview" aria-label={$i18n.t('ui:discovery.reviewRegistration')} bind:this={reviewPanel} tabindex="-1"><h3>{$i18n.t('ui:discovery.reviewRegistration')}</h3><p>{$i18n.t('ui:discovery.reviewRegistrationHint')}</p><h4>{$i18n.t('ui:discovery.resultingPaths', { resultingPaths_length: preview.resultingPaths.length })}</h4><ul>{#each preview.resultingPaths as path}<li class="root-path">{path}</li>{/each}</ul><div class="workspace-actions"><button class="primary-button" onclick={apply} disabled={busy}>{$i18n.t('ui:discovery.applyRegistration')}</button><button onclick={cancelPlan} disabled={busy}>{$i18n.t('ui:discovery.cancelRegistration')}</button></div></section>{/if}
+    {#if report.diagnostics.length}<section class="scan-notes"><h3>{$i18n.t('ui:discovery.scanDiagnostics', { diagnostics_length: report.diagnostics.length })}</h3><ul class="scan-diagnostics">{#each report.diagnostics as diagnostic}<li><span class="root-path">{diagnostic.path}</span> · {diagnostic.message}</li>{/each}</ul>{#if report.omittedDiagnostics}<p>{$i18n.t('ui:discovery.omittedDiagnostics', { omittedDiagnostics: report.omittedDiagnostics })}</p>{/if}</section>{/if}
   {/if}
 </section>
 
@@ -224,4 +251,7 @@
   .scan-filters { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
   .scan-select { display: inline-flex; align-items: center; gap: .45rem; margin-block: .25rem; }
   .scan-existing { display: block; color: var(--text-muted); }
+  .scan-candidate-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+  .scan-candidate-row label { flex: 1; min-width: 0; }
+  .scan-exclude-button { flex: none; min-height: 2rem; padding: 0.2rem 0.55rem; font-size: var(--text-small); }
 </style>

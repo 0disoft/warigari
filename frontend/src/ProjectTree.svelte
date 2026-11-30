@@ -1,7 +1,25 @@
+<script module lang="ts">
+  type SavedSortBy = '' | 'name' | 'branch' | 'incoming' | 'outgoing' | 'status';
+  type SavedGitFilter = '' | 'outgoing' | 'incoming' | 'dirty';
+  interface WorkspaceTreeState {
+    query: string;
+    attention: boolean;
+    tag: string;
+    gitFilter: SavedGitFilter;
+    hideArchived: boolean;
+    collapsed: string[];
+    sortBy: SavedSortBy;
+    sortDir: 'asc' | 'desc';
+  }
+  const workspaceTreeStates = new Map<string, WorkspaceTreeState>();
+</script>
+
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import Download from '@lucide/svelte/icons/download';
   import Folder from '@lucide/svelte/icons/folder';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -62,17 +80,21 @@
 
   let tree: HTMLTableElement;
   let focusedRepository: string | null = null;
-  let query = $state('');
-  let attention = $state(false);
-  let tag = $state('');
-  let gitFilter = $state<GitFilter>('');
-  let hideArchived = $state(false);
+  const savedState = workspaceTreeStates.get(untrack(() => workspaceId));
+  let query = $state(savedState?.query ?? '');
+  let attention = $state(savedState?.attention ?? false);
+  let tag = $state(savedState?.tag ?? '');
+  let gitFilter = $state<GitFilter>(savedState?.gitFilter ?? '');
+  let hideArchived = $state(savedState?.hideArchived ?? false);
+  let sortBy = $state<SavedSortBy>(savedState?.sortBy ?? '');
+  let sortDir = $state<'asc' | 'desc'>(savedState?.sortDir ?? 'asc');
   let archiveState = $state<'loading' | 'ready' | 'partial' | 'failed'>('ready');
   let archivedIds = $state(new Set<string>());
   let archiveRetry = $state(0);
   let openingFolder = $state<string | null>(null);
   let folderError = $state<{ repositoryId: string; message: Feedback } | null>(null);
   let folderNotice = $state<{ repositoryId: string; path?: string } | null>(null);
+  const hasActiveFilters = $derived(Boolean(query.trim() || tag || gitFilter || attention || hideArchived || sortBy));
   const archiveTargets = $derived(repositories.flatMap(repo =>
     repo.github?.host.toLowerCase() === 'github.com' ? [`${repo.id}/${repo.github.owner}/${repo.github.name}`] : []
   ).sort().join('\n'));
@@ -98,8 +120,20 @@
     );
     return () => controller.abort();
   });
-  let collapsed = $state(new Set<string>());
+  let collapsed = $state(new Set<string>(savedState?.collapsed ?? []));
   let filteredCollapsed = $state(new Set<string>());
+  $effect(() => {
+    workspaceTreeStates.set(workspaceId, {
+      query,
+      attention,
+      tag,
+      gitFilter,
+      hideArchived,
+      collapsed: [...collapsed],
+      sortBy,
+      sortDir
+    });
+  });
   const search = $derived(query.trim().toLocaleLowerCase());
   const filtering = $derived(Boolean(search || tag || attention || gitFilter));
   const closed = $derived(filtering ? filteredCollapsed : collapsed);
@@ -141,7 +175,9 @@
     for (const repo of visibleRepositories) children(repo.categoryId).repositories.push(repo);
 
     const matchesAttention = (item: Placement) => !attention || item.unapplied;
-    const matchesPath = (item: Placement) => item.desiredPath.toLocaleLowerCase().includes(search);
+    const matchesPath = (item: Placement) =>
+      item.desiredPath.toLocaleLowerCase().includes(search) ||
+      (item.actualPath?.toLocaleLowerCase().includes(search) ?? false);
     function matchesGitFilter(repo: Repository) {
       if (!gitFilter) return true;
       const status = statusById.get(repo.id);
@@ -150,9 +186,40 @@
       const count = status[gitFilter];
       return count !== null && count > 0;
     }
+    function compareRepos(a: Repository, b: Repository): number {
+      if (!sortBy) return 0;
+      const dir = sortDir === 'asc' ? 1 : -1;
+      const statusA = statusById.get(a.id);
+      const statusB = statusById.get(b.id);
+      switch (sortBy) {
+        case 'name':
+          return dir * a.directoryName.localeCompare(b.directoryName);
+        case 'branch':
+          return dir * (statusA?.branch ?? '').localeCompare(statusB?.branch ?? '');
+        case 'incoming':
+          return dir * ((statusA?.incoming ?? -1) - (statusB?.incoming ?? -1));
+        case 'outgoing':
+          return dir * ((statusA?.outgoing ?? -1) - (statusB?.outgoing ?? -1));
+        case 'status': {
+          const rank = (repo: Repository, status?: GitStatus) =>
+            repo.actualPath === null ? 0 : repo.unapplied ? 1 : status?.dirty ? 2 : ((status?.incoming ?? 0) + (status?.outgoing ?? 0)) > 0 ? 3 : 4;
+          return dir * (rank(a, statusA) - rank(b, statusB));
+        }
+        default:
+          return 0;
+      }
+    }
     function collectRepositories(repos: Repository[], depth: number, rows: Row[]) {
-      for (const repo of repos) {
-        const matchesSearch = matchesPath(repo) || repo.tags?.some(value => value.toLocaleLowerCase().includes(search));
+      const ordered = sortBy ? [...repos].sort(compareRepos) : repos;
+      for (const repo of ordered) {
+        const status = statusById.get(repo.id);
+        const githubSlug = repo.github ? `${repo.github.owner}/${repo.github.name}`.toLocaleLowerCase() : '';
+        const matchesSearch = !search ||
+          matchesPath(repo) ||
+          (repo.description?.toLocaleLowerCase().includes(search) ?? false) ||
+          (status?.branch?.toLocaleLowerCase().includes(search) ?? false) ||
+          githubSlug.includes(search) ||
+          (repo.tags?.some(value => value.toLocaleLowerCase().includes(search)) ?? false);
         if ((!tag || repo.tags?.includes(tag)) && matchesAttention(repo) && matchesSearch && matchesGitFilter(repo)) {
           rows.push({ kind: 'repo', item: repo, depth });
         }
@@ -244,6 +311,29 @@
     filteredCollapsed = new Set();
   }
 
+  function clearAllFilters() {
+    query = '';
+    tag = '';
+    gitFilter = '';
+    attention = false;
+    hideArchived = false;
+    sortBy = '';
+    sortDir = 'asc';
+    filteredCollapsed = new Set();
+  }
+
+  function toggleSort(column: Exclude<SavedSortBy, ''>) {
+    if (sortBy !== column) {
+      sortBy = column;
+      sortDir = column === 'incoming' || column === 'outgoing' ? 'desc' : 'asc';
+    } else if (sortDir === 'asc') {
+      sortDir = 'desc';
+    } else {
+      sortBy = '';
+      sortDir = 'asc';
+    }
+  }
+
   function choose(id: string, checked: boolean) {
     onselection(checked ? [...selected, id] : selected.filter(value => value !== id));
   }
@@ -307,7 +397,8 @@
       <span class="actual-path">{$i18n.t('ui:git.actual', { value: row.item.actualPath })}</span>
     {/if}
     {#if row.kind === 'repo'}
-      <ProjectMetadata tags={row.item.tags} description={row.item.description} />
+      <ProjectMetadata tags={row.item.tags} description={row.item.description} activeTag={tag}
+        onselecttag={next => { tag = next; resetFiltersView(); }} />
     {/if}
   </span>
 {/snippet}
@@ -348,6 +439,11 @@
       <input type="checkbox" bind:checked={hideArchived} onchange={resetFiltersView} disabled={busy} />
       <span>{$i18n.t('ui:projectTree.hideArchived')}</span>
     </label>
+  {/if}
+  {#if hasActiveFilters}
+    <button type="button" class="tree-toggle" onclick={clearAllFilters} disabled={busy}>
+      {$i18n.t('ui:projectTree.clearFilters')}
+    </button>
   {/if}
   {#if folderIds.length}
     <div class="tree-actions">
@@ -402,11 +498,36 @@
             disabled={busy || !visibleIds.length} />
         </span>
       </th>
-      <th scope="col" role="columnheader"><span class="project-title">{$i18n.t('ui:app.projects')}</span></th>
-      <th scope="col" role="columnheader">{$i18n.t('ui:projects.branch')}</th>
-      <th scope="col" role="columnheader">{$i18n.t('ui:projects.incoming')}</th>
-      <th scope="col" role="columnheader">{$i18n.t('ui:projects.outgoing')}</th>
-      <th scope="col" role="columnheader">{$i18n.t('ui:projects.status')}</th>
+      <th scope="col" role="columnheader" aria-sort={sortBy === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" class="sort-header" onclick={() => toggleSort('name')} aria-label={$i18n.t('ui:projectTree.sortBy', { column: $i18n.t('ui:app.projects') })}>
+          <span class="project-title">{$i18n.t('ui:app.projects')}</span>
+          <ArrowUpDown size={13} aria-hidden="true" />
+        </button>
+      </th>
+      <th scope="col" role="columnheader" aria-sort={sortBy === 'branch' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" class="sort-header" onclick={() => toggleSort('branch')} aria-label={$i18n.t('ui:projectTree.sortBy', { column: $i18n.t('ui:projects.branch') })}>
+          <span>{$i18n.t('ui:projects.branch')}</span>
+          <ArrowUpDown size={13} aria-hidden="true" />
+        </button>
+      </th>
+      <th scope="col" role="columnheader" aria-sort={sortBy === 'incoming' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" class="sort-header" onclick={() => toggleSort('incoming')} aria-label={$i18n.t('ui:projectTree.sortBy', { column: $i18n.t('ui:projects.incoming') })}>
+          <span>{$i18n.t('ui:projects.incoming')}</span>
+          <ArrowUpDown size={13} aria-hidden="true" />
+        </button>
+      </th>
+      <th scope="col" role="columnheader" aria-sort={sortBy === 'outgoing' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" class="sort-header" onclick={() => toggleSort('outgoing')} aria-label={$i18n.t('ui:projectTree.sortBy', { column: $i18n.t('ui:projects.outgoing') })}>
+          <span>{$i18n.t('ui:projects.outgoing')}</span>
+          <ArrowUpDown size={13} aria-hidden="true" />
+        </button>
+      </th>
+      <th scope="col" role="columnheader" aria-sort={sortBy === 'status' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" class="sort-header" onclick={() => toggleSort('status')} aria-label={$i18n.t('ui:projectTree.sortBy', { column: $i18n.t('ui:projects.status') })}>
+          <span>{$i18n.t('ui:projects.status')}</span>
+          <ArrowUpDown size={13} aria-hidden="true" />
+        </button>
+      </th>
       <th scope="col" role="columnheader" aria-label={$i18n.t('ui:projects.rowActions')}></th>
     </tr>
   </thead>
@@ -499,7 +620,7 @@
               <button type="button" class="open-folder" title={$i18n.t('ui:projectTree.rowClone')}
                 aria-label={$i18n.t('ui:projectTree.previewCloneFor', { name: row.item.directoryName })}
                 disabled={busy} onclick={event => onclone(item.id, event.currentTarget)}>
-                <GitBranch size={16} aria-hidden="true" />
+                <Download size={16} aria-hidden="true" />
                 <span>{$i18n.t('ui:projectTree.rowClone')}</span>
               </button>
             {/if}
@@ -588,11 +709,26 @@
   .row-leading { display: flex; flex: none; align-items: center; min-block-size: 1lh; }
   .project-title { display: block; }
   .select-column { width: 2.875rem; }
-  .branch-column { width: 13%; }
-  .count-column { width: 10%; }
-  .status-column { width: 17%; }
+  .branch-column { width: 12%; }
+  .count-column { width: 6.25rem; }
+  .status-column { width: 16%; }
   .action-column { width: 5rem; }
   .action-column.has-folder-actions { width: 12.5rem; }
+  .sort-header {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  .sort-header :global(svg) { opacity: 0.55; flex: none; }
+  th[aria-sort='ascending'] .sort-header :global(svg),
+  th[aria-sort='descending'] .sort-header :global(svg) { opacity: 1; color: var(--accent-edge); }
   .project-name {
     display: grid;
     grid-template-columns: 1rem 1.25rem minmax(0, 1fr);
