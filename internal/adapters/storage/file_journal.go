@@ -791,6 +791,22 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 			}
 		}
 		if err = fileops.Move(workspace, step.From, step.To, step.Identity, parents); err != nil {
+			if !anyDone && index == 0 {
+				if actual, idErr := fileops.ID(workspace, step.From); idErr == nil && actual == step.Identity {
+					op.Operation.State = "failed"
+					op.Pending = -1
+					now := time.Now().UTC().Format(time.RFC3339Nano)
+					op.Operation.Finished = &now
+					var fault *domain.Fault
+					if !errors.As(err, &fault) {
+						fault = &domain.Fault{Code: "IO_FAILED", Message: "File work failed before moving the folder."}
+					}
+					op.Operation.Errors = []domain.Diagnostic{{Code: fault.Code, Message: fault.Message}}
+					s.event(op, index, "failed", step.From)
+					_ = s.saveOperation(root, *op)
+					return domain.Receipt{}, operationError(*op, err)
+				}
+			}
 			return stop(err)
 		}
 		if s.Fault != nil {

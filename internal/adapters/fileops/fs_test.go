@@ -3,8 +3,10 @@ package fileops
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -91,5 +93,68 @@ func TestCrossVolumeRenameDoesNotCopyOrRemoveTheSource(t *testing.T) {
 	}
 	if _, err = target.Lstat("target"); !os.IsNotExist(err) {
 		t.Fatal("cross-volume failure created a destination copy")
+	}
+}
+
+func TestInspectSkipsMassiveGeneratedDirectoriesInsideRepositories(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "app")
+	if err := os.MkdirAll(filepath.Join(repo, "node_modules", "pkg"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("git", "init", "--template=", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, output)
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	first, err := Inspect(context.Background(), root, "app")
+	if err != nil {
+		t.Fatalf("Inspect failed: %v", err)
+	}
+	// Adding transient cache files inside node_modules should not invalidate move evidence.
+	if err := os.WriteFile(filepath.Join(repo, "node_modules", "pkg", "transient.js"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Inspect(context.Background(), root, "app")
+	if err != nil {
+		t.Fatalf("Inspect second pass failed: %v", err)
+	}
+	if first.Evidence != second.Evidence || first.Repositories != 1 {
+		t.Fatalf("expected stable evidence across node_modules changes: %+v vs %+v", first, second)
+	}
+}
+
+func TestLockedFolderOnWindowsReturnsActionableMessage(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows file locking test")
+	}
+	base := t.TempDir()
+	dir := filepath.Join(base, "locked-project")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	id, err := ID(root, "locked-project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Move(root, "locked-project", "renamed-project", id)
+	if err == nil {
+		t.Fatal("expected Move to fail while directory handle is held open")
+	}
+	if !strings.Contains(err.Error(), "open in another application") {
+		t.Fatalf("expected actionable lock message, got: %v", err)
 	}
 }

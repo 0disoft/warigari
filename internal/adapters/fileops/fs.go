@@ -90,6 +90,21 @@ type Observation struct {
 	Repositories int
 }
 
+var opaqueRepoDirectories = map[string]bool{
+	"node_modules": true,
+	"vendor":       true,
+	".venv":        true,
+	"venv":         true,
+	"__pycache__":  true,
+	".cache":       true,
+	".svelte-kit":  true,
+	".next":        true,
+	".nuxt":        true,
+	"dist":         true,
+	"build":        true,
+	"target":       true,
+}
+
 func Inspect(ctx context.Context, root *os.Root, start string) (Observation, error) {
 	if err := Relative(start, true); err != nil {
 		return Observation{}, err
@@ -98,16 +113,21 @@ func Inspect(ctx context.Context, root *os.Root, start string) (Observation, err
 	if err != nil {
 		return Observation{}, domain.Fail("RESOURCE_NOT_FOUND", "The selected directory is missing or linked.")
 	}
+	type item struct {
+		path   string
+		inRepo bool
+	}
 	facts := []string{identity}
-	queue := []string{start}
+	queue := []item{{path: start, inRepo: false}}
 	entries := 0
 	repositories := 0
 	for len(queue) > 0 {
 		if ctx.Err() != nil {
 			return Observation{}, domain.Fail("CANCELLED", "File inspection was cancelled or reached its time limit.")
 		}
-		p := queue[len(queue)-1]
+		current := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
+		p := current.path
 		relative := strings.TrimPrefix(strings.TrimPrefix(p, start), "/")
 		if len(strings.Split(relative, "/")) > 64 {
 			return Observation{}, domain.Fail("PRECONDITION_FAILED", "The selected tree exceeds the 64-level inspection limit.")
@@ -124,10 +144,12 @@ func Inspect(ctx context.Context, root *os.Root, start string) (Observation, err
 		if err != nil {
 			return Observation{}, domain.Fail("PRECONDITION_FAILED", "The selected tree could not be inspected safely.")
 		}
+		inRepo := current.inRepo
 		if observed.Kind == "repository" {
 			if !observed.Registerable || !(observed.Structure == "github" || observed.Structure == "local-only" || observed.Structure == "unsupported-remote") {
 				return Observation{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Special or unrecognized Git structures require manual inspection.")
 			}
+			inRepo = true
 			repositories++
 			facts = append(facts, observed.Evidence)
 			marker, err := FirstGitMarker(root, p)
@@ -204,7 +226,18 @@ func Inspect(ctx context.Context, root *os.Root, start string) (Observation, err
 				continue
 			}
 			if entry.IsDir() {
-				queue = append(queue, child)
+				if inRepo && opaqueRepoDirectories[domain.Fold(entry.Name())] {
+					childID, err := ID(root, child)
+					if err != nil {
+						return Observation{}, domain.Fail("PLAN_STALE", "A directory changed or became linked during inspection.")
+					}
+					if Volume(childID) != Volume(identity) {
+						return Observation{}, domain.Fail("PRECONDITION_FAILED", "Nested volumes cannot be relocated automatically.")
+					}
+					facts = append(facts, strings.TrimPrefix(child, start), childID, "opaque-cache")
+					continue
+				}
+				queue = append(queue, item{path: child, inRepo: inRepo})
 			}
 		}
 	}
