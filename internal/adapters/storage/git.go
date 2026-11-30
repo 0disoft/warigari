@@ -1105,6 +1105,11 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 			ids = append(ids, repository.ID)
 		}
 	}
+	for _, id := range ids {
+		if repositories[id] == nil {
+			return nil, domain.Fail("RESOURCE_NOT_FOUND", "A selected repository is outside this workspace.")
+		}
+	}
 	bindings := make(map[string]*domain.Binding, len(local.Bindings))
 	for i := range local.Bindings {
 		b := &local.Bindings[i]
@@ -1115,63 +1120,145 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 		return nil, e
 	}
 	defer root.Close()
-	rows := make([]gitclient.Status, 0, len(ids))
-	incoming, outgoing, known := 0, 0, 0
-	for _, id := range ids {
+
+	type statusJob struct {
+		index         int
+		id            string
+		repository    domain.Repository
+		path          string
+		identity      string
+		observedCache []byte
+		previous      *gitclient.Status
+		result        gitclient.Status
+		needsPublish  bool
+	}
+
+	rows := make([]gitclient.Status, len(ids))
+	jobs := make([]*statusJob, 0, len(ids))
+	for i, id := range ids {
 		if ctx.Err() != nil {
 			return nil, domain.Fail("CANCELLED", "Repository status inspection was cancelled.")
 		}
-		repository := repositories[id]
-		if repository == nil {
-			return nil, domain.Fail("RESOURCE_NOT_FOUND", "A selected repository is outside this workspace.")
-		}
+		rows[i] = gitclient.Unknown(id, domain.Fail("BINDING_AMBIGUOUS", "A verified local binding is required."))
 		b := bindings[id]
-		st := gitclient.Unknown(id, domain.Fail("BINDING_AMBIGUOUS", "A verified local binding is required."))
 		if b != nil && b.DirectoryIdentity != nil && !b.Orphaned {
 			identity, err := fileops.ID(root, b.ActualPath)
 			if err == nil && *b.DirectoryIdentity == domain.Digest([]byte(identity)) {
-				var observedCache []byte
-				err = s.locked(ctx, false, func(data *os.Root) error {
-					var e error
-					observedCache, e = readGitCache(data, id)
-					return e
+				jobs = append(jobs, &statusJob{
+					index:      i,
+					id:         id,
+					repository: *repositories[id],
+					path:       b.ActualPath,
+					identity:   identity,
 				})
-				if err != nil {
-					return nil, err
-				}
-				previous, err := s.matchingGitStatus(observedCache, id, identity)
-				if err != nil {
-					return nil, err
-				}
-				if cached {
-					if previous != nil {
-						st = *previous
-						st.State = "stale"
-					}
-				} else {
-					t := GitTarget{Repository: *repository, Path: b.ActualPath, Identity: identity}
-					st, err = s.gitSafe(ctx, root, t)
-					if err != nil && st.RepositoryID == "" {
-						st = gitclient.Unknown(id, err)
-					}
-					if err == nil && previous != nil && previous.FetchedAt != nil &&
-						st.Remote == previous.Remote && st.MergeRef == previous.MergeRef &&
-						st.Upstream != nil && previous.Upstream != nil && *st.Upstream == *previous.Upstream {
-						st = st.WithFetchTime(previous.FetchedAt)
-					}
-					if err != nil && previous != nil && st.State == "unavailable" && st.Branch == nil {
-						st = *previous
-						st.State = "stale"
-						st.Error = gitProblem(err)
-					}
-					st, err = s.publishGitObservation(ctx, st, identity, observedCache)
-					if err != nil {
-						return nil, err
-					}
-				}
 			}
 		}
-		rows = append(rows, st)
+	}
+
+	if len(jobs) > 0 {
+		// Read all existing cache files under a single shared store lock.
+		if err := s.locked(ctx, false, func(data *os.Root) error {
+			for _, job := range jobs {
+				raw, err := readGitCache(data, job.id)
+				if err != nil {
+					return err
+				}
+				job.observedCache = raw
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		for _, job := range jobs {
+			previous, err := s.matchingGitStatus(job.observedCache, job.id, job.identity)
+			if err != nil {
+				return nil, err
+			}
+			job.previous = previous
+		}
+		if cached {
+			for _, job := range jobs {
+				if job.previous != nil {
+					st := *job.previous
+					st.State = "stale"
+					rows[job.index] = st
+				}
+			}
+		} else {
+			workers := min(4, len(jobs))
+			workCh := make(chan *statusJob, len(jobs))
+			for _, job := range jobs {
+				workCh <- job
+			}
+			close(workCh)
+			var wg sync.WaitGroup
+			for wIndex := 0; wIndex < workers; wIndex++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for job := range workCh {
+						if ctx.Err() != nil {
+							continue
+						}
+						t := GitTarget{Repository: job.repository, Path: job.path, Identity: job.identity}
+						st, err := s.gitSafe(ctx, root, t)
+						if err != nil && st.RepositoryID == "" {
+							st = gitclient.Unknown(job.id, err)
+						}
+						if err == nil && job.previous != nil && job.previous.FetchedAt != nil &&
+							st.Remote == job.previous.Remote && st.MergeRef == job.previous.MergeRef &&
+							st.Upstream != nil && job.previous.Upstream != nil && *st.Upstream == *job.previous.Upstream {
+							st = st.WithFetchTime(job.previous.FetchedAt)
+						}
+						if err != nil && job.previous != nil && st.State == "unavailable" && st.Branch == nil {
+							st = *job.previous
+							st.State = "stale"
+							st.Error = gitProblem(err)
+						}
+						job.result = st
+						job.needsPublish = true
+					}
+				}()
+			}
+			wg.Wait()
+			if ctx.Err() != nil {
+				return nil, domain.Fail("CANCELLED", "Repository status inspection was cancelled.")
+			}
+			// Batch-publish all observations under a single exclusive store lock.
+			if err := s.locked(ctx, true, func(data *os.Root) error {
+				for _, job := range jobs {
+					if !job.needsPublish {
+						continue
+					}
+					current, err := readGitCache(data, job.id)
+					if err != nil {
+						return err
+					}
+					if (current == nil) == (job.observedCache == nil) && bytes.Equal(current, job.observedCache) {
+						if err := s.writeGitStatus(data, job.result, job.identity); err != nil {
+							return err
+						}
+						rows[job.index] = job.result
+						continue
+					}
+					latest, err := s.matchingGitStatus(current, job.id, job.identity)
+					if err != nil {
+						return err
+					}
+					if latest == nil {
+						return domain.Fail("PLAN_STALE", "The cached repository binding changed during status inspection.")
+					}
+					rows[job.index] = *latest
+				}
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	incoming, outgoing, known := 0, 0, 0
+	for _, st := range rows {
 		if st.Incoming != nil && st.Outgoing != nil {
 			incoming += *st.Incoming
 			outgoing += *st.Outgoing

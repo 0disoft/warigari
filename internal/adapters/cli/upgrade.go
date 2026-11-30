@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/spf13/cobra"
 	"path/filepath"
+	"warigari"
 	"warigari/frontend"
 	"warigari/internal/adapters/httpui"
 	"warigari/internal/adapters/storage"
@@ -30,6 +31,40 @@ func addUpgradeCommands(root *cobra.Command, app *application.Service, write fun
 			return
 		}
 		if !filepath.IsAbs(app.Env("WARIGARI_PACKAGE_LAUNCH")) {
+			if app.SupportsArchiveUpdates() {
+				if cmd.Flags().Changed("target") {
+					status := app.UpdateStatus(cmd.Context(), id)
+					if !status.OK {
+						write(status)
+						return
+					}
+					release := status.Data.(updates.Status)
+					if release.Latest == nil || *release.Latest != target {
+						write(application.Failure(id, "PLAN_STALE", "The latest release differs from the reviewed target. Check for updates again."))
+						return
+					}
+				}
+				installed, err := app.AutoUpgradeArchive(cmd.Context())
+				if err != nil {
+					var fault *domain.Fault
+					if errors.As(err, &fault) {
+						write(application.Failure(id, fault.Code, fault.Message))
+					} else {
+						write(application.Failure(id, "IO_FAILED", err.Error()))
+					}
+					return
+				}
+				if installed == "" {
+					write(app.UpdateStatus(cmd.Context(), id))
+					return
+				}
+				write(application.Success(id, map[string]any{
+					"installedVersion": warigari.Version(),
+					"upgradedTo":       installed,
+					"restartRequired":  true,
+				}))
+				return
+			}
 			write(application.Failure(id, "INSTALLATION_AMBIGUOUS", "For a direct binary, download the matching release archive, verify its checksum, stop the UI, and replace the executable manually."))
 			return
 		}
