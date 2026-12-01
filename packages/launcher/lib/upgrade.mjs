@@ -278,11 +278,11 @@ export function jsonRequested(args) {
   let value = false;
   for (const arg of args) {
     if (arg === '--') break;
-    if (arg === '--json') value = true;
-    if (arg.startsWith('--json=')) {
-      // Match Go's Boolean flag syntax, including JSON errors for invalid values.
-      value = !['0', 'f', 'F', 'false', 'False', 'FALSE'].includes(arg.slice('--json='.length));
-    }
+    const equal = arg.indexOf('=');
+    const flag = equal < 0 ? arg : arg.slice(0, equal);
+    if (flag !== '--json' && flag !== '-j') continue;
+    // Match Go's Boolean flag syntax, including JSON errors for invalid values.
+    value = equal < 0 || !['0', 'f', 'F', 'false', 'False', 'FALSE'].includes(arg.slice(equal + 1));
   }
   return value;
 }

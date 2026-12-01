@@ -59,13 +59,19 @@ test('launcher selects only the exact supported package/version, with actionable
 });
 
 test('a missing platform package still produces one valid JSON result', () => {
-  const result = spawnSync(
-    process.execPath,
-    [path.join(root, 'packages/launcher/bin/warigari.mjs'), 'version', '--json'],
-    { encoding: 'utf8' }
-  );
-  assert.equal(result.status, 5);
-  assert.deepEqual(validateContract('result', JSON.parse(result.stdout)), []);
+  const launcher = path.join(root, 'packages/launcher/bin/warigari.mjs');
+  for (const flags of [['--json'], ['-j'], ['-j=true'], ['-j=invalid'], ['-j=false', '--json']]) {
+    const result = spawnSync(process.execPath, [launcher, 'version', ...flags], { encoding: 'utf8' });
+    assert.equal(result.status, 5, String(flags));
+    assert.deepEqual(validateContract('result', JSON.parse(result.stdout)), []);
+    assert.equal(result.stderr, '', String(flags));
+  }
+  for (const flags of [['-j=false'], ['--json', '-j=0'], ['--', '-j']]) {
+    const result = spawnSync(process.execPath, [launcher, 'version', ...flags], { encoding: 'utf8' });
+    assert.equal(result.status, 5, String(flags));
+    assert.equal(result.stdout, '', String(flags));
+    assert.match(result.stderr, /platform package is missing/);
+  }
 });
 
 test('a present but unstartable platform binary produces a structured error', () => {
