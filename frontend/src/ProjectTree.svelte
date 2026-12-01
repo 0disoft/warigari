@@ -323,11 +323,12 @@
   }
 
   function toggleSort(column: Exclude<SavedSortBy, ''>) {
+    const firstDirection = column === 'incoming' || column === 'outgoing' ? 'desc' : 'asc';
     if (sortBy !== column) {
       sortBy = column;
-      sortDir = column === 'incoming' || column === 'outgoing' ? 'desc' : 'asc';
-    } else if (sortDir === 'asc') {
-      sortDir = 'desc';
+      sortDir = firstDirection;
+    } else if (sortDir === firstDirection) {
+      sortDir = firstDirection === 'asc' ? 'desc' : 'asc';
     } else {
       sortBy = '';
       sortDir = 'asc';

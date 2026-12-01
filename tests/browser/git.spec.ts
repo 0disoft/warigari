@@ -221,6 +221,19 @@ test('project status filters distinguish outgoing, incoming, and uncommitted wor
     const statuses = panel.getByRole('combobox', { name: 'Filter by Git status' });
     await expect(panel.getByText(/Incoming known: 1 · Outgoing known: 1 · Unknown: 1/)).toBeVisible();
     await expect(repoRows).toHaveCount(4);
+    for (const [column, highest] of [['Incoming', 'Tools/needs-pull'], ['Outgoing', 'Tools/needs-push']]) {
+      const header = table.getByRole('columnheader', { name: 'Sort by ' + column });
+      const sort = header.getByRole('button');
+      const nested = table.locator('.git-repository[data-path^="Tools/"]');
+      await sort.click();
+      await expect(header).toHaveAttribute('aria-sort', 'descending');
+      await expect(nested.first()).toHaveAttribute('data-path', highest);
+      await sort.click();
+      await expect(header).toHaveAttribute('aria-sort', 'ascending');
+      await expect(nested.last()).toHaveAttribute('data-path', highest);
+      await sort.click();
+      await expect(header).toHaveAttribute('aria-sort', 'none');
+    }
     await table.getByRole('button', { name: 'Collapse Tools', exact: true }).click();
 
     await statuses.selectOption({ label: 'Has outgoing commits' });
