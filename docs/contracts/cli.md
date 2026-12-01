@@ -414,20 +414,22 @@ envelope. Shell-internal completion is a raw protocol, rejected under JSON;
 
 Runtime metadata reports phase 10. `upgrade --check` and `update-status` return
 the typed update observation. The latter is also the `update.status` request
-command. Only the global package
-launcher can delegate installation with `upgrade --yes`. Add `--target VERSION`
-to require the latest version observed previously. The direct executable returns
-manual replacement instructions for explicit upgrade execution. Official ZIP
-builds report `archiveUpdates: true` in version metadata and check GitHub
-Releases for compatible updates. While their UI process runs, they install a
-verified update for the next launch.
+command. The global package launcher delegates `upgrade --yes` to the installed
+package manager. Official ZIP builds with `archiveUpdates: true` can run
+`upgrade --yes` to install a verified GitHub release for the next launch. Add
+`--target VERSION` to require the exact version previously reviewed. Archive
+upgrades install the candidate from that check. The same ZIP builds also check
+and apply compatible GitHub releases while the UI is running. Other direct
+executables return manual replacement instructions.
 
 On Windows, a pnpm upgrade launched by `cmd.exe` returns
 `USER_SELECTION_REQUIRED` before changing the installation. Use the pnpm
 PowerShell shim for the upgrade.
 
 Execution is guarded by the installation/profile leases and current store
-validation. A successful upgrade returns the verified installed version, prior
-version, selected manager, and backup ID. Invalid compatibility evidence, stale
+validation. A successful upgrade returns `state: "upgraded"`, the verified
+installed version, and the prior version. Package upgrades include the manager.
+Archive upgrades set `restartRequired: true`. The result includes a backup ID
+when the upgrade saved a metadata snapshot. Invalid compatibility evidence, stale
 targets, busy state, missing dependencies, and manager failures use the normal
 error envelope and appropriate exit class. See the [install guide](../install.md).

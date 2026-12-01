@@ -78,77 +78,128 @@ func (s *Service) AutoUpgradeArchive(ctx context.Context) (string, error) {
 	if !s.SupportsArchiveUpdates() {
 		return "", nil
 	}
+	status, err := s.upgradeArchive(ctx, nil)
+	if err != nil || status.State != "upgraded" {
+		return "", err
+	}
+	return status.Installed, nil
+}
+
+func (s *Service) UpgradeArchive(ctx context.Context, id string, expected *string) Result {
+	if !s.SupportsArchiveUpdates() {
+		return Failure(id, "INSTALLATION_AMBIGUOUS", "The current executable does not support archive updates.")
+	}
+	status, err := s.upgradeArchive(ctx, expected)
+	if err != nil {
+		return failResult(id, err)
+	}
+	return Success(id, status)
+}
+
+func (s *Service) upgradeArchive(ctx context.Context, expected *string) (updates.Status, error) {
 	current := updates.Executable{
 		Version: warigari.Version(), API: APIVersion, Schema: 1,
 		OS: s.OS, Arch: s.Arch, ReleaseBuild: true,
 	}
-	_, candidate, err := updates.CheckArchive(ctx, current.Version, s.OS, s.Arch)
-	if err != nil || candidate == nil {
-		return "", err
+	status, candidate, err := updates.CheckArchive(ctx, current.Version, s.OS, s.Arch)
+	if err != nil {
+		return status, err
 	}
+	var install func() (string, *string, error)
+	if candidate != nil {
+		install = func() (string, *string, error) {
+			return s.applyArchiveCandidate(ctx, candidate, current, expected)
+		}
+	}
+	return applyArchiveObservation(status, expected, install)
+}
+
+func applyArchiveObservation(status updates.Status, expected *string, install func() (string, *string, error)) (updates.Status, error) {
+	if expected != nil && (status.Latest == nil || *status.Latest != *expected) {
+		return status, domain.Fail("PLAN_STALE", "The latest release differs from the reviewed target. Check for updates again.")
+	}
+	if install == nil {
+		return status, nil
+	}
+	installed, backup, err := install()
+	if err != nil {
+		return status, err
+	}
+	status.Previous = status.Installed
+	status.Installed = installed
+	status.BackupID = backup
+	status.State = "upgraded"
+	status.RestartRequired = true
+	return status, nil
+}
+
+func (s *Service) applyArchiveCandidate(ctx context.Context, candidate *updates.ArchiveUpdate, current updates.Executable, expected *string) (string, *string, error) {
 	target, err := updates.CurrentExecutable()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	cache, err := s.CacheDir()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	lock, err := storage.Lifecycle(filepath.Join(cache, "warigari"), target+".archive-update", true)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer lock.Close()
 	identity, err := os.Lstat(target)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !identity.Mode().IsRegular() {
-		return "", domain.Fail("PLAN_STALE", "The installation path no longer refers to a regular executable.")
+		return "", nil, domain.Fail("PLAN_STALE", "The installation path no longer refers to a regular executable.")
 	}
 	onDisk, err := updates.InspectExecutable(ctx, target)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !onDisk.Compatible(current) {
 		advanced := current
 		advanced.Version = onDisk.Version
-		if onDisk.Compatible(advanced) && onDisk.NewerThan(current.Version) {
-			return onDisk.Version, nil
+		if onDisk.Compatible(advanced) && onDisk.NewerThan(current.Version) && (expected == nil || onDisk.Version == *expected) {
+			return onDisk.Version, nil, nil
 		}
-		return "", domain.Fail("PLAN_STALE", "The installed executable no longer matches the running archive build.")
+		return "", nil, domain.Fail("PLAN_STALE", "The installed executable no longer matches the reviewed archive upgrade.")
 	}
-	return s.installArchiveUpdate(ctx, candidate, current, target, identity)
+	backup, err := s.installArchiveUpdate(ctx, candidate, current, target, identity)
+	return candidate.Version(), backup, err
 }
 
-func (s *Service) installArchiveUpdate(ctx context.Context, candidate *updates.ArchiveUpdate, current updates.Executable, target string, identity os.FileInfo) (string, error) {
+func (s *Service) installArchiveUpdate(ctx context.Context, candidate *updates.ArchiveUpdate, current updates.Executable, target string, identity os.FileInfo) (*string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	staged, err := candidate.Stage(ctx, target, s.OS)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer os.Remove(staged)
 	actual, err := updates.InspectExecutable(ctx, staged)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	expected := current
 	expected.Version = candidate.Version()
 	if !actual.Compatible(expected) {
-		return "", domain.Fail("SCHEMA_UNSUPPORTED", "The release version, platform, archive support, or data contract could not be verified.")
+		return nil, domain.Fail("SCHEMA_UNSUPPORTED", "The release version, platform, archive support, or data contract could not be verified.")
 	}
 	store, err := s.stateStore()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if err := store.WithUpgrade(ctx, func(*string) error {
+	var backupID *string
+	if err := store.WithUpgrade(ctx, func(backup *string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		backupID = backup
 		return updates.PublishExecutable(target, staged, identity, current.Version)
 	}); err != nil {
-		return "", err
+		return nil, err
 	}
-	return candidate.Version(), nil
+	return backupID, nil
 }

@@ -21,10 +21,13 @@ var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[
 var numeric = regexp.MustCompile(`^[0-9]+$`)
 
 type Status struct {
-	Installed string  `json:"installedVersion"`
-	Latest    *string `json:"latestVersion"`
-	State     string  `json:"state"`
-	CheckedAt string  `json:"checkedAt"`
+	Installed       string  `json:"installedVersion"`
+	Latest          *string `json:"latestVersion"`
+	State           string  `json:"state"`
+	CheckedAt       string  `json:"checkedAt"`
+	Previous        string  `json:"previousVersion,omitempty"`
+	BackupID        *string `json:"backupId,omitempty"`
+	RestartRequired bool    `json:"restartRequired,omitempty"`
 }
 
 func registry(override string) (string, error) {

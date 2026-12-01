@@ -32,6 +32,9 @@
     "previousVersion": {
       "type": "string"
     },
+    "restartRequired": {
+      "type": "boolean"
+    },
     "manager": {
       "enum": [
         "npm",
