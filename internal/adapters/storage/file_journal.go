@@ -413,7 +413,6 @@ func applyFileCheckpointSteps(local, baseLocal *domain.LocalWorkspace, removed [
 
 func checkpoint(op FileOperation) domain.Snapshot {
 	target := domain.Clone(op.Plan.Draft)
-	target.Receipts = domain.Clone(op.Base.Receipts)
 	_, baseLocal := op.Base.Find(op.Operation.WorkspaceID)
 	w, local := target.Find(op.Operation.WorkspaceID)
 	if local == nil && baseLocal != nil {
@@ -582,6 +581,12 @@ func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (
 	target.Refresh()
 	hash := domain.Hash(target)
 	if hash != *view.Digest {
+		if len(target.Receipts) != 0 {
+			if err := s.compactReceiptHistory(root, &target); err != nil {
+				return view, err
+			}
+			hash = domain.Hash(target)
+		}
 		if !hasID(op.Accepted, hash) {
 			op.Accepted = append(op.Accepted, hash)
 		}
@@ -613,7 +618,9 @@ func (s *Store) reconcileFiles(root *os.Root, view View, ops []FileOperation, un
 		if op.Operation.DeviceID != view.Snapshot.Local.DeviceID {
 			return view, domain.Fail("PLAN_DEVICE_MISMATCH", "A pending journal belongs to another device.")
 		}
-		if r := receiptByPlan(view.Snapshot, op.Plan.Plan.ID); r != nil {
+		if r, err := s.findReceipt(root, view.Snapshot, op.Plan.Plan.ID); err != nil {
+			return view, err
+		} else if r != nil {
 			for _, action := range op.Plan.Plan.Actions {
 				if actionState(op, action["id"].(string)) != "succeeded" {
 					s.actionEvent(&op, action["id"].(string), "succeeded", "")
@@ -691,12 +698,14 @@ func (s *Store) internalDirectory(root *os.Root, name string) error {
 }
 
 func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan WorkspacePlan, requestID, digest string) (domain.Receipt, error) {
-	if r, err := receiptByRequest(view.Snapshot, requestID, digest); err != nil {
+	if r, err := s.receiptByRequest(root, view.Snapshot, requestID, digest); err != nil {
 		return domain.Receipt{}, err
 	} else if r != nil {
 		return *r, nil
 	}
-	if r := receiptByPlan(view.Snapshot, plan.Plan.ID); r != nil {
+	if r, err := s.findReceipt(root, view.Snapshot, plan.Plan.ID); err != nil {
+		return domain.Receipt{}, err
+	} else if r != nil {
 		if err := s.guardOperations(root, plan.Plan.WorkspaceID); err != nil {
 			return domain.Receipt{}, err
 		}
@@ -736,7 +745,7 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 	if fresh.Plan.State != "ready" || domain.Hash(fresh.File) != domain.Hash(plan.File) || domain.Hash(fresh.Plan.Actions) != domain.Hash(plan.Plan.Actions) || domain.Hash(fresh.Plan.Preconditions) != domain.Hash(plan.Plan.Preconditions) || fresh.Draft.CatalogRevision() != plan.Draft.CatalogRevision() || fresh.Draft.Local.Revision != plan.Draft.Local.Revision {
 		return domain.Receipt{}, domain.Fail("PLAN_STALE", "File observations, actions, or staged metadata changed. Create a fresh plan.")
 	}
-	op := FileOperation{Format: "warigari.file-operation", Version: 1, Operation: Operation{Format: "warigari.operation", Version: 1, ID: plan.File.OperationID, PlanID: plan.Plan.ID, DeviceID: plan.Plan.DeviceID, WorkspaceID: plan.Plan.WorkspaceID, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano), Selected: []string{}, Entries: []OperationEntry{}, Errors: []domain.Diagnostic{}}, Plan: plan, Base: domain.Clone(view.Snapshot), RequestID: requestID, RequestDigest: digest, Steps: domain.Clone(plan.File.Steps), Pending: -1, Accepted: []string{*view.Digest}, Parents: domain.Clone(plan.File.Parents)}
+	op := FileOperation{Format: "warigari.file-operation", Version: 1, Operation: Operation{Format: "warigari.operation", Version: 1, ID: plan.File.OperationID, PlanID: plan.Plan.ID, DeviceID: plan.Plan.DeviceID, WorkspaceID: plan.Plan.WorkspaceID, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano), Selected: []string{}, Entries: []OperationEntry{}, Errors: []domain.Diagnostic{}}, Plan: plan, Base: snapshotForPlan(view.Snapshot), RequestID: requestID, RequestDigest: digest, Steps: domain.Clone(plan.File.Steps), Pending: -1, Accepted: []string{*view.Digest}, Parents: domain.Clone(plan.File.Parents)}
 	for _, step := range op.Steps {
 		if !hasID(op.Operation.Selected, step.EntityID) {
 			op.Operation.Selected = append(op.Operation.Selected, step.EntityID)
@@ -930,7 +939,9 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 	// No filesystem step is repeated to repair a lost metadata-publication reply.
 	receipt := domain.Receipt{PlanID: op.Plan.Plan.ID, RequestID: op.RequestID, RequestDigest: op.RequestDigest, Command: op.Plan.Command, WorkspaceID: op.Plan.Plan.WorkspaceID, CatalogRevision: view.Snapshot.CatalogRevision(), LocalRevision: view.Snapshot.Local.Revision, OperationID: op.Operation.ID, ProjectFilesChanged: len(op.Steps) > 0}
 	target := domain.Clone(view.Snapshot)
-	target.Receipts = append(target.Receipts, receipt)
+	if err = s.addReceipt(root, &target, receipt); err != nil {
+		return stop(err)
+	}
 	target.Refresh()
 	hash := domain.Hash(target)
 	if !hasID(op.Accepted, hash) {

@@ -216,27 +216,18 @@ func (s *Store) plans(root *os.Root) ([]WorkspacePlan, error) {
 	}
 	return result, nil
 }
-func receiptByRequest(snapshot domain.Snapshot, id, digest string) (*domain.Receipt, error) {
-	for _, r := range snapshot.Receipts {
-		if r.RequestID == id {
-			if r.RequestDigest != digest {
-				return nil, domain.Fail("REQUEST_ID_REUSED", "This request ID was already used with different input.")
-			}
-			if r.Reverted {
-				return nil, domain.Fail("USER_SELECTION_REQUIRED", "This request predates an explicit recovery. Review the restored state and use a new request ID.")
-			}
-			return &r, nil
-		}
+func (s *Store) receiptByRequest(root *os.Root, snapshot domain.Snapshot, id, digest string) (*domain.Receipt, error) {
+	r, err := s.findReceipt(root, snapshot, id)
+	if err != nil || r == nil {
+		return r, err
 	}
-	return nil, nil
-}
-func receiptByPlan(snapshot domain.Snapshot, id string) *domain.Receipt {
-	for _, r := range snapshot.Receipts {
-		if r.PlanID == id {
-			return &r
-		}
+	if r.RequestDigest != digest {
+		return nil, domain.Fail("REQUEST_ID_REUSED", "This request ID was already used with different input.")
 	}
-	return nil
+	if r.Reverted {
+		return nil, domain.Fail("USER_SELECTION_REQUIRED", "This request predates an explicit recovery. Review the restored state and use a new request ID.")
+	}
+	return r, nil
 }
 
 func (s *Store) recordPlanReplay(root *os.Root, view View, receipt domain.Receipt, requestID, digest, recoveryMessage string) (domain.Receipt, error) {
@@ -246,7 +237,9 @@ func (s *Store) recordPlanReplay(root *os.Root, view View, receipt domain.Receip
 	receipt.RequestID = requestID
 	receipt.RequestDigest = digest
 	target := domain.Clone(view.Snapshot)
-	target.Receipts = append(target.Receipts, receipt)
+	if err := s.addReceipt(root, &target, receipt); err != nil {
+		return domain.Receipt{}, err
+	}
 	if err := s.commit(root, view, target); err != nil {
 		return domain.Receipt{}, err
 	}
@@ -257,7 +250,7 @@ func (s *Store) prepare(ctx context.Context, root *os.Root, view View, plans []W
 	if err := s.guardOperations(root, change.WorkspaceID); err != nil {
 		return WorkspacePlan{}, err
 	}
-	if receipt, err := receiptByRequest(view.Snapshot, change.RequestID, change.RequestDigest); err != nil {
+	if receipt, err := s.receiptByRequest(root, view.Snapshot, change.RequestID, change.RequestDigest); err != nil {
 		return WorkspacePlan{}, err
 	} else if receipt != nil {
 		return WorkspacePlan{}, domain.Fail("REQUEST_ID_REUSED", "This request has already committed. Query the workspace list or reuse the execution request.")
@@ -291,6 +284,7 @@ func (s *Store) prepare(ctx context.Context, root *os.Root, view View, plans []W
 	}
 	actions := metadataActions(base, target)
 	target.Receipts = []domain.Receipt{}
+	target.ReceiptIndex = ""
 	draft, _ := domain.Encode(target)
 	if _, err := s.snapshot(draft); err != nil {
 		return WorkspacePlan{}, err
@@ -334,12 +328,14 @@ func (s *Store) apply(ctx context.Context, root *os.Root, view View, plan Worksp
 	if err := s.guardOperations(root, plan.Plan.WorkspaceID); err != nil {
 		return domain.Receipt{}, err
 	}
-	if r, err := receiptByRequest(view.Snapshot, requestID, digest); err != nil {
+	if r, err := s.receiptByRequest(root, view.Snapshot, requestID, digest); err != nil {
 		return domain.Receipt{}, err
 	} else if r != nil {
 		return *r, nil
 	}
-	if r := receiptByPlan(view.Snapshot, plan.Plan.ID); r != nil {
+	if r, err := s.findReceipt(root, view.Snapshot, plan.Plan.ID); err != nil {
+		return domain.Receipt{}, err
+	} else if r != nil {
 		return s.recordPlanReplay(root, view, *r, requestID, digest, "This plan was superseded by recovery.")
 	}
 	if plan.Plan.State != "ready" {
@@ -371,7 +367,9 @@ func (s *Store) apply(ctx context.Context, root *os.Root, view View, plan Worksp
 		return domain.Receipt{}, domain.Fail("PLAN_BLOCKED", "The saved actions differ from the validated metadata change.")
 	}
 	receipt := domain.Receipt{PlanID: plan.Plan.ID, RequestID: requestID, RequestDigest: digest, Command: plan.Command, WorkspaceID: plan.Plan.WorkspaceID, CatalogRevision: target.CatalogRevision(), LocalRevision: target.Local.Revision}
-	target.Receipts = append(domain.Clone(base.Receipts), receipt)
+	if err := s.addReceipt(root, &target, receipt); err != nil {
+		return domain.Receipt{}, err
+	}
 	if err := s.commit(root, view, target); err != nil {
 		return domain.Receipt{}, err
 	}
@@ -385,7 +383,7 @@ func (s *Store) Execute(ctx context.Context, change Change) (domain.Receipt, err
 		if err != nil {
 			return err
 		}
-		if r, err := receiptByRequest(view.Snapshot, change.RequestID, change.RequestDigest); err != nil {
+		if r, err := s.receiptByRequest(root, view.Snapshot, change.RequestID, change.RequestDigest); err != nil {
 			return err
 		} else if r != nil {
 			receipt = *r
@@ -447,7 +445,9 @@ func (s *Store) Cancel(ctx context.Context, planID string, workspaceIDs ...strin
 		if err != nil {
 			return err
 		}
-		if receiptByPlan(view.Snapshot, planID) != nil {
+		if receipt, err := s.findReceipt(root, view.Snapshot, planID); err != nil {
+			return err
+		} else if receipt != nil {
 			return domain.Fail("PLAN_BLOCKED", "An applied plan cannot be cancelled.")
 		}
 		ops, err := s.operations(root)
@@ -489,7 +489,9 @@ func (s *Store) Plans(ctx context.Context) ([]WorkspacePlan, error) {
 			return err
 		}
 		for i := range plans {
-			if receiptByPlan(view.Snapshot, plans[i].Plan.ID) != nil {
+			if receipt, err := s.findReceipt(root, view.Snapshot, plans[i].Plan.ID); err != nil {
+				return err
+			} else if receipt != nil {
 				plans[i].Plan.State = "applied"
 			}
 		}

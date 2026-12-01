@@ -616,6 +616,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	}
 	target.Refresh()
 	target.Receipts = []domain.Receipt{}
+	target.ReceiptIndex = ""
 	if _, err = s.snapshotBytes(target); err != nil {
 		return WorkspacePlan{}, err
 	}

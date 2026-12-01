@@ -100,10 +100,14 @@ func TestFileMoveRecoveryAfterWorkerExit(t *testing.T) {
 		t.Fatalf("the recovered binding points to %q", actual)
 	}
 	count := 0
-	for _, saved := range view.Snapshot.Receipts {
-		if saved.PlanID == plan.Plan.ID {
-			count++
-		}
+	if err := reopened.locked(ctx, false, func(root *os.Root) error {
+		return reopened.visitReceiptEntries(root, view.Snapshot, make(map[string]bool), func(key string, saved domain.Receipt) {
+			if key == saved.RequestID && saved.PlanID == plan.Plan.ID {
+				count++
+			}
+		})
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if count != 1 {
 		t.Fatalf("recovery and replay left %d receipts for one plan", count)

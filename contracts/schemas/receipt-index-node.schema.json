@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:receipt-index-node:1",
+  "title": "Warigari receipt index node v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "entries": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 32,
+      "propertyNames": {
+        "anyOf": [
+          { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" },
+          { "$ref": "urn:warigari:schema:common:1#/$defs/planId" }
+        ]
+      },
+      "additionalProperties": { "$ref": "urn:warigari:schema:snapshot:1#/properties/receipts/items" }
+    },
+    "children": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "type": "string", "pattern": "^[0-9a-f]$" },
+      "additionalProperties": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" }
+    }
+  },
+  "oneOf": [
+    { "properties": { "entries": {} }, "required": ["entries"] },
+    { "properties": { "children": {} }, "required": ["children"] }
+  ]
+}

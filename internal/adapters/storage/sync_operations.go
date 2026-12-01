@@ -198,7 +198,7 @@ func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest strin
 				return nil
 			}
 		}
-		if receipt, e := receiptByRequest(view.Snapshot, request, digest); e != nil {
+		if receipt, e := s.receiptByRequest(root, view.Snapshot, request, digest); e != nil {
 			return e
 		} else if receipt != nil {
 			return domain.Fail("INTERRUPTED", "This request already has an acceptance receipt. Inspect its original operation instead of replaying it.")
@@ -306,7 +306,9 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 		if e != nil {
 			return e
 		}
-		if r := receiptByPlan(view.Snapshot, op.Plan.ID); r != nil {
+		if r, e := s.findReceipt(root, view.Snapshot, op.Plan.ID); e != nil {
+			return e
+		} else if r != nil {
 			if r.Reverted {
 				return domain.Fail("PLAN_BLOCKED", "Metadata recovery superseded this transfer.")
 			}
@@ -432,7 +434,9 @@ func (s *Store) acceptSyncCatalog(ctx context.Context, op SyncOperation) (bool, 
 		}
 		target.Refresh()
 		receipt := domain.Receipt{PlanID: op.Plan.ID, RequestID: op.RequestID, RequestDigest: op.Digest, Command: op.Plan.Command, CatalogRevision: target.CatalogRevision(), LocalRevision: target.Local.Revision, OperationID: op.ID}
-		target.Receipts = append(target.Receipts, receipt)
+		if e := s.addReceipt(root, &target, receipt); e != nil {
+			return e
+		}
 		intentAttempted, e = s.commitWithIntent(root, view, target)
 		return e
 	})
@@ -497,7 +501,10 @@ func (s *Store) SyncOperations(ctx context.Context, id, action string) ([]SyncOp
 				if err != nil {
 					return err
 				}
-				receipt := receiptByPlan(view.Snapshot, op.Plan.ID)
+				receipt, err := s.findReceipt(root, view.Snapshot, op.Plan.ID)
+				if err != nil {
+					return err
+				}
 				if receipt != nil && !receipt.Reverted && view.Snapshot.Local.DeviceID == op.Plan.DeviceID &&
 					receipt.OperationID == op.ID && receipt.RequestID == op.RequestID &&
 					receipt.RequestDigest == op.Digest && receipt.Command == op.Plan.Command {

@@ -114,12 +114,13 @@ type Receipt struct {
 	ProjectFilesChanged bool   `json:"projectFilesChanged,omitempty"`
 }
 type Snapshot struct {
-	SyncBase *Catalog   `json:"syncBase,omitempty"`
-	Format   string     `json:"format"`
-	Version  int        `json:"schemaVersion"`
-	Catalog  Catalog    `json:"catalog"`
-	Local    LocalState `json:"localState"`
-	Receipts []Receipt  `json:"receipts"`
+	SyncBase     *Catalog   `json:"syncBase,omitempty"`
+	Format       string     `json:"format"`
+	Version      int        `json:"schemaVersion"`
+	Catalog      Catalog    `json:"catalog"`
+	Local        LocalState `json:"localState"`
+	Receipts     []Receipt  `json:"receipts"`
+	ReceiptIndex string     `json:"receiptIndex,omitempty"`
 }
 
 func Empty(deviceID string) Snapshot {

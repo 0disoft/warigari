@@ -352,6 +352,9 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 				return View{}, err
 			}
 		}
+		if err := s.checkReceiptIndex(root, snapshot); err != nil {
+			return View{}, err
+		}
 		if !recover {
 			return View{}, domain.Fail("STATE_LOCKED", "A committed write requires recovery before previewing another change.")
 		}
@@ -373,6 +376,10 @@ func (s *Store) loadBase(root *os.Root, recover bool) (View, error) {
 		exists = true
 	} else if !errors.Is(journalErr, os.ErrNotExist) {
 		return View{}, domain.Fail("IO_FAILED", "The write journal is unreadable. No defaults will be saved.")
+	} else if exists {
+		if err := s.checkReceiptIndex(root, snapshot); err != nil {
+			return View{}, err
+		}
 	}
 	if !exists {
 		if _, err := read(root, "initialized"); err == nil {
@@ -453,6 +460,9 @@ func (s *Store) commitWithIntent(root *os.Root, base View, target domain.Snapsho
 		return false, err
 	}
 	if _, err := s.snapshot(data); err != nil {
+		return false, err
+	}
+	if err := s.checkReceiptIndex(root, target); err != nil {
 		return false, err
 	}
 	if base.Initialized {

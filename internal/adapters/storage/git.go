@@ -310,7 +310,7 @@ func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (g
 	return s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(target.Path)), target.Repository.ID, nil)
 }
 func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed *GitPlan) (GitPlan, error) {
-	p := GitPlan{Format: "warigari.git-plan", Version: 1, Command: change.Command, Arguments: change.Arguments, RequestID: change.RequestID, Digest: change.RequestDigest, Targets: []GitTarget{}, Draft: domain.Clone(view.Snapshot)}
+	p := GitPlan{Format: "warigari.git-plan", Version: 1, Command: change.Command, Arguments: change.Arguments, RequestID: change.RequestID, Digest: change.RequestDigest, Targets: []GitTarget{}, Draft: snapshotForPlan(view.Snapshot)}
 	w, local := p.Draft.Find(change.WorkspaceID)
 	if w == nil || local == nil {
 		return p, domain.Fail("RESOURCE_NOT_FOUND", "Select an explicitly configured workspace.")
@@ -565,6 +565,8 @@ func (s *Store) GitPlan(ctx context.Context, id string) (*GitPlan, error) {
 func gitFingerprint(p GitPlan) string {
 	p = domain.Clone(p)
 	p.Plan.CreatedAt = ""
+	p.Draft.Receipts = []domain.Receipt{}
+	p.Draft.ReceiptIndex = ""
 	for i := range p.Targets {
 		p.Targets[i].Status.ObservedAt = ""
 		p.Targets[i].Status.FetchedAt = nil
@@ -1055,6 +1057,9 @@ func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, it
 	local.Bindings = append(local.Bindings, domain.Binding{EntityID: t.Repository.ID, Kind: "repository", ActualPath: t.Path, DirectoryIdentity: &hash, AppliedRevision: &revision})
 	local.TargetRevision = &revision
 	target.Refresh()
+	if e := s.compactReceiptHistory(data, &target); e != nil {
+		return e
+	}
 	return s.commit(data, view, target)
 }
 

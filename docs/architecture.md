@@ -131,6 +131,18 @@ The single data-store lock covers these short local transactions; fine-grained
 workspace/repository locks are added when file/network operations require them.
 See the [phase record](phase-3.md) for evidence and platform limits.
 
+The current snapshot records a content-addressed root for execution receipts.
+The receipt index stores bounded nodes under `receipt-index/` and supports
+direct request and plan lookup. A commit writes and verifies the new nodes
+before publishing the snapshot through the existing write journal. Earlier
+snapshots with inline receipts remain readable. The first state mutation
+migrates those records and keeps the old snapshot intact.
+
+Preserve `receipt-index/` alongside `state.json` and `backups/` when copying
+the data directory. Backup snapshots reference immutable nodes in that
+directory. Recovery keeps later request IDs as reverted so they cannot execute
+again. Use a build that understands the receipt index when opening migrated data.
+
 ## Phase-4 discovery implementation
 
 `internal/adapters/discovery` provides bounded rooted reads, native directory

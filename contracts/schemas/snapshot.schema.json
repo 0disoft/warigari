@@ -120,6 +120,9 @@
     },
     "syncBase": {
       "$ref": "urn:warigari:schema:catalog:1"
+    },
+    "receiptIndex": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
     }
   },
   "required": [
@@ -128,5 +131,12 @@
     "catalog",
     "localState",
     "receipts"
-  ]
+  ],
+  "if": {
+    "properties": { "receiptIndex": {} },
+    "required": ["receiptIndex"]
+  },
+  "then": {
+    "properties": { "receipts": { "type": "array", "maxItems": 0 } }
+  }
 }

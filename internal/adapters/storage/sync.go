@@ -378,7 +378,7 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 			// The background check uses a fresh request and keeps no preview.
 			return nil
 		}
-		if r, e := receiptByRequest(view.Snapshot, c.RequestID, c.RequestDigest); e != nil {
+		if r, e := s.receiptByRequest(root, view.Snapshot, c.RequestID, c.RequestDigest); e != nil {
 			return e
 		} else if r != nil {
 			return domain.Fail("REQUEST_ID_REUSED", "This request has committed; inspect its original operation or use a fresh planning ID.")
@@ -462,7 +462,7 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 	if c.Command == "sync.download" && !present {
 		return p, domain.Fail("RESOURCE_NOT_FOUND", "This branch has no catalog.json. Upload a reviewed initial catalog first.")
 	}
-	p = SyncPlan{Format: "warigari.sync-plan", Version: 1, ID: domain.ID("plan"), DeviceID: view.Snapshot.Local.DeviceID, Command: c.Command, State: "ready", Created: time.Now().UTC().Format(time.RFC3339Nano), RequestID: c.RequestID, Digest: c.RequestDigest, Arguments: c.Arguments, Initialized: view.Initialized, Before: domain.Clone(view.Snapshot), Configuration: configuration, RemoteHead: head, RemotePresent: present, Remote: remote, Target: view.Snapshot.Catalog.Canonical(), Decisions: map[string]string{}, Conflicts: []domain.MergeConflict{}}
+	p = SyncPlan{Format: "warigari.sync-plan", Version: 1, ID: domain.ID("plan"), DeviceID: view.Snapshot.Local.DeviceID, Command: c.Command, State: "ready", Created: time.Now().UTC().Format(time.RFC3339Nano), RequestID: c.RequestID, Digest: c.RequestDigest, Arguments: c.Arguments, Initialized: view.Initialized, Before: snapshotForPlan(view.Snapshot), Configuration: configuration, RemoteHead: head, RemotePresent: present, Remote: remote, Target: view.Snapshot.Catalog.Canonical(), Decisions: map[string]string{}, Conflicts: []domain.MergeConflict{}}
 	if c.Command != "sync.connect" {
 		base := domain.EmptyCatalog()
 		if view.Snapshot.SyncBase != nil {

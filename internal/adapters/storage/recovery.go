@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/domain"
 )
@@ -64,7 +65,11 @@ func (s *Store) finishRecovery(root *os.Root) error {
 	if err != nil || domain.Digest(target) != pending.Target {
 		return domain.Fail("IO_FAILED", "The approved recovery snapshot is unavailable.")
 	}
-	if _, err = s.snapshot(target); err != nil {
+	snapshot, err := s.snapshot(target)
+	if err != nil {
+		return err
+	}
+	if err := s.checkReceiptIndex(root, snapshot); err != nil {
 		return err
 	}
 	if !targetMatches {
@@ -133,6 +138,9 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 		if err != nil {
 			return err
 		}
+		if err := s.checkReceiptIndex(root, target); err != nil {
+			return err
+		}
 		ops, err := s.operations(root)
 		if err != nil {
 			return err
@@ -170,7 +178,7 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 			return domain.Fail("IO_FAILED", "The current file cannot be preserved safely.")
 		}
 		var observed *string
-		var currentReceipts []domain.Receipt
+		var currentSnapshot domain.Snapshot
 		if exists {
 			hash := domain.Digest(current)
 			observed = &hash
@@ -180,7 +188,7 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 				return currentValidation
 			}
 			if currentValidation == nil {
-				currentReceipts = snapshot.Receipts
+				currentSnapshot = snapshot
 			}
 		}
 		result = map[string]any{"backupId": backupID, "currentDigest": observed, "workspaceCount": len(target.Catalog.Workspaces), "requiresConfirmation": true, "restored": false}
@@ -192,19 +200,24 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 		}
 		// Preserve every known historical request as reverted, so explicit rollback
 		// cannot cause an old execution request to run for a second time.
-		known := map[string]domain.Receipt{}
-		for _, r := range target.Receipts {
-			known[r.RequestID] = r
+		known := make(map[string]domain.Receipt)
+		seen := make(map[string]bool)
+		if err := s.visitReceiptEntries(root, target, seen, func(key string, r domain.Receipt) {
+			known[key] = r
+		}); err != nil {
+			return err
 		}
-		rememberReverted := func(receipts []domain.Receipt) {
-			for _, r := range receipts {
-				if _, exists := known[r.RequestID]; !exists {
+		rememberReverted := func(snapshot domain.Snapshot) error {
+			return s.visitReceiptEntries(root, snapshot, seen, func(key string, r domain.Receipt) {
+				if _, exists := known[key]; key == r.RequestID && !exists {
 					r.Reverted = true
-					known[r.RequestID] = r
+					known[key] = r
 				}
-			}
+			})
 		}
-		rememberReverted(currentReceipts)
+		if err := rememberReverted(currentSnapshot); err != nil {
+			return err
+		}
 		entries, err := list(root, "backups")
 		if err != nil {
 			return err
@@ -214,20 +227,26 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 				continue
 			}
 			raw, err := read(root, "backups/"+entry.Name())
-			if err != nil {
+			if err != nil || snapshotName(domain.Digest(raw)) != "backups/"+entry.Name() {
 				continue
 			}
 			old, err := s.snapshot(raw)
 			if err != nil {
 				continue
 			}
-			rememberReverted(old.Receipts)
+			if err := rememberReverted(old); err != nil {
+				return err
+			}
 		}
-		target.Receipts = []domain.Receipt{}
-		for _, r := range known {
-			target.Receipts = append(target.Receipts, r)
+		for _, key := range slices.Sorted(maps.Keys(known)) {
+			r := known[key]
+			if key == r.RequestID {
+				rememberReceipt(known, r)
+			}
 		}
-		sortReceipts(target.Receipts)
+		if err := s.saveReceiptEntries(root, &target, known); err != nil {
+			return err
+		}
 		target.Refresh()
 		if err = directory(root, "preserved"); err != nil {
 			return err
@@ -276,8 +295,4 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 		return nil
 	})
 	return result, err
-}
-
-func sortReceipts(receipts []domain.Receipt) {
-	sort.Slice(receipts, func(i, j int) bool { return receipts[i].RequestID < receipts[j].RequestID })
 }
