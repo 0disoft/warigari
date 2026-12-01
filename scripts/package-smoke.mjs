@@ -23,7 +23,7 @@ const report = {
 let registry;
 let latest = index.version;
 let incompatible = false;
-const fixtureVersion = '99.0.0-test.1';
+const fixtureVersion = index.version.split('+', 1)[0].includes('-') ? '99.0.0-test.1' : '99.0.0';
 let next;
 const entries = () => [
   ...index.packages.map((entry) => ({ ...entry, directory: artifactDir, version: index.version })),

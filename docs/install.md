@@ -97,3 +97,9 @@ original installation and reinstall the desired exact version there. Device
 metadata recovery is available through `wrgr storage backups` and the reviewed
 restore flow. Read the repository automation guide for exit codes and recovery
 semantics.
+
+Warigari 0.2.0 migrates inline execution receipts on the first state mutation.
+For a backup, copy the full Warigari data directory, including
+`receipt-index/` once it exists. Opening migrated data requires Warigari
+0.2.0 or a later build that supports the receipt index. Keep a pre-upgrade
+copy of the data directory if you may need to return to an earlier build.
