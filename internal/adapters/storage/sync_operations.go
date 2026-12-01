@@ -54,19 +54,6 @@ func (s *Store) syncOperations(root *os.Root) ([]SyncOperation, error) {
 	return out, nil
 }
 
-func (s *Store) readSyncOperation(root *os.Root, id string) (SyncOperation, error) {
-	var op SyncOperation
-	name := id + ".json"
-	if !operationFile.MatchString(name) {
-		return op, domain.Fail("SCHEMA_INVALID", "Invalid sync operation identity.")
-	}
-	raw, e := read(root, "sync-operations/"+name)
-	if e != nil {
-		return op, e
-	}
-	return s.decodeSyncOperation(raw, id, false)
-}
-
 // decodeSyncOperation may reuse validation only for identical journal bytes and identity.
 func (s *Store) decodeSyncOperation(raw []byte, id string, validated bool) (SyncOperation, error) {
 	var op SyncOperation
@@ -94,7 +81,11 @@ func (s *Store) decodeSyncOperation(raw []byte, id string, validated bool) (Sync
 }
 
 func (s *Store) syncCancellationRequested(ctx context.Context, id string) (bool, error) {
-	var stop bool
+	name := id + ".json"
+	if !operationFile.MatchString(name) {
+		return false, domain.Fail("SCHEMA_INVALID", "Invalid sync operation identity.")
+	}
+	var raw []byte
 	e := s.locked(ctx, false, func(root *os.Root) error {
 		if root == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "The original sync operation is unavailable.")
@@ -106,11 +97,16 @@ func (s *Store) syncCancellationRequested(ctx context.Context, id string) (bool,
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return domain.Fail("IO_FAILED", "A private metadata directory cannot be a link.")
 		}
-		op, e := s.readSyncOperation(root, id)
-		stop = op.Cancel
+		raw, e = read(root, "sync-operations/"+name)
 		return e
 	})
-	return stop, e
+	if e != nil {
+		return false, e
+	}
+	// Validation can rebuild a large catalog comparison. Release the metadata
+	// lock before inspecting these journal bytes.
+	op, e := s.decodeSyncOperation(raw, id, false)
+	return op.Cancel, e
 }
 
 func (s *Store) guardSync(root *os.Root) error {
@@ -273,6 +269,10 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 				return
 			case <-timer.C:
 				stop, e := s.syncCancellationRequested(work, op.ID)
+				var fault *domain.Fault
+				if errors.As(e, &fault) && fault.Code == "STATE_LOCKED" {
+					continue
+				}
 				if e != nil || stop {
 					cancel()
 					return

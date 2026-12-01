@@ -944,7 +944,7 @@ func TestSyncCancelledBeforePushAdmissionDoesNotPush(t *testing.T) {
 }
 
 func TestSyncCancellationPollStopsBlockedTransport(t *testing.T) {
-	for _, scenario := range []string{"cancel requested", "journal missing"} {
+	for _, scenario := range []string{"cancel requested", "journal missing", "store busy before cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			f := syncRemotes(t)
@@ -974,6 +974,19 @@ func TestSyncCancellationPollStopsBlockedTransport(t *testing.T) {
 				}
 				if id == "" {
 					t.Fatal("missing running journal before transport")
+				}
+				if scenario == "store busy before cancel" {
+					err := s.locked(ctx, true, func(*os.Root) error {
+						select {
+						case <-work.Done():
+							t.Error("metadata lock contention cancelled catalog transport")
+						case <-time.After(5500 * time.Millisecond):
+						}
+						return nil
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
 				}
 				if scenario == "journal missing" {
 					err = s.locked(ctx, true, func(root *os.Root) error {
