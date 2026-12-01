@@ -254,7 +254,7 @@ func (s *Store) recordPlanReplay(root *os.Root, view View, receipt domain.Receip
 }
 
 func (s *Store) prepare(ctx context.Context, root *os.Root, view View, plans []WorkspacePlan, change Change, persist bool) (WorkspacePlan, error) {
-	if err := s.guardOperations(root); err != nil {
+	if err := s.guardOperations(root, change.WorkspaceID); err != nil {
 		return WorkspacePlan{}, err
 	}
 	if receipt, err := receiptByRequest(view.Snapshot, change.RequestID, change.RequestDigest); err != nil {
@@ -313,7 +313,7 @@ func (s *Store) prepare(ctx context.Context, root *os.Root, view View, plans []W
 func (s *Store) Prepare(ctx context.Context, change Change, persist bool) (WorkspacePlan, error) {
 	var result WorkspacePlan
 	err := s.locked(ctx, persist, func(root *os.Root) error {
-		view, err := s.load(root, false)
+		view, err := s.loadBase(root, false)
 		if err != nil {
 			return err
 		}
@@ -331,7 +331,7 @@ func (s *Store) apply(ctx context.Context, root *os.Root, view View, plan Worksp
 	if plan.File != nil {
 		return s.applyFiles(ctx, root, view, plan, requestID, digest)
 	}
-	if err := s.guardOperations(root); err != nil {
+	if err := s.guardOperations(root, plan.Plan.WorkspaceID); err != nil {
 		return domain.Receipt{}, err
 	}
 	if r, err := receiptByRequest(view.Snapshot, requestID, digest); err != nil {

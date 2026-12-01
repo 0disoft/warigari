@@ -115,11 +115,8 @@ func (s *Store) Catalog(ctx context.Context, workspaceID string) (map[string]any
 func (s *Store) Resolve(ctx context.Context, planID, requestID, digest string, resolutions []map[string]any, persist bool, workspaceIDs ...string) (WorkspacePlan, error) {
 	var result WorkspacePlan
 	err := s.locked(ctx, persist, func(root *os.Root) error {
-		view, err := s.load(root, false)
+		view, err := s.loadBase(root, false)
 		if err != nil {
-			return err
-		}
-		if err = s.guardOperations(root); err != nil {
 			return err
 		}
 		plans, err := s.plans(root)
@@ -134,6 +131,9 @@ func (s *Store) Resolve(ctx context.Context, planID, requestID, digest string, r
 				if plan.RequestDigest != digest {
 					return domain.Fail("REQUEST_ID_REUSED", "This request ID belongs to another plan.")
 				}
+				if err := s.guardOperations(root, plan.Plan.WorkspaceID); err != nil {
+					return err
+				}
 				result = plan
 				return nil
 			}
@@ -144,6 +144,9 @@ func (s *Store) Resolve(ctx context.Context, planID, requestID, digest string, r
 			}
 			if len(workspaceIDs) > 0 && workspaceIDs[0] != "" && workspaceIDs[0] != plan.Plan.WorkspaceID {
 				return domain.Fail("PLAN_BLOCKED", "The plan belongs to another workspace.")
+			}
+			if err := s.guardOperations(root, plan.Plan.WorkspaceID); err != nil {
+				return err
 			}
 			if plan.File == nil || plan.Plan.State != "blocked" {
 				return domain.Fail("PLAN_BLOCKED", "Only a blocked file plan can be resolved here.")

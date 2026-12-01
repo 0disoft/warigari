@@ -219,8 +219,8 @@ func (s *Store) saveOperation(root *os.Root, op FileOperation) error {
 func active(op FileOperation) bool {
 	return op.Operation.State == "running" || op.Operation.State == "interrupted" || op.Operation.State == "partially-succeeded"
 }
-func (s *Store) guardOperations(root *os.Root) error {
-	if err := s.guardFileOperations(root); err != nil {
+func (s *Store) guardOperations(root *os.Root, workspaceIDs ...string) error {
+	if err := s.guardFileOperations(root, workspaceIDs...); err != nil {
 		return err
 	}
 	if err := s.guardGit(root); err != nil {
@@ -228,13 +228,15 @@ func (s *Store) guardOperations(root *os.Root) error {
 	}
 	return s.guardSync(root)
 }
-func (s *Store) guardFileOperations(root *os.Root) error {
+func (s *Store) guardFileOperations(root *os.Root, workspaceIDs ...string) error {
 	ops, err := s.fileOperations(root, true)
 	if err != nil {
 		return err
 	}
-	if len(ops) > 0 {
-		return &OperationError{Fault: &domain.Fault{Code: "STATE_LOCKED", Message: "An interrupted file operation must be resumed or explicitly cancelled before another mutation."}, OperationID: ops[0].Operation.ID}
+	for _, op := range ops {
+		if len(workspaceIDs) == 0 || workspaceIDs[0] == "" || workspaceIDs[0] == op.Operation.WorkspaceID {
+			return &OperationError{Fault: &domain.Fault{Code: "STATE_LOCKED", Message: "An interrupted file operation must be resumed or explicitly cancelled before another mutation."}, OperationID: op.Operation.ID}
+		}
 	}
 	return nil
 }
@@ -267,8 +269,14 @@ func (s *Store) event(op *FileOperation, index int, state, actual string) {
 	}
 }
 
-func (s *Store) workspaceForOperation(op FileOperation) (*os.Root, error) {
-	canonical, _, err := VerifyRoot(op.Plan.File.Root, s.Directory, nil)
+func (s *Store) workspaceForOperation(op FileOperation, snapshot domain.Snapshot) (*os.Root, error) {
+	var others []string
+	for _, item := range snapshot.Local.Workspaces {
+		if item.WorkspaceID != op.Operation.WorkspaceID {
+			others = append(others, item.Root)
+		}
+	}
+	canonical, _, err := VerifyRoot(op.Plan.File.Root, s.Directory, others)
 	if err != nil {
 		return nil, err
 	}
@@ -490,11 +498,87 @@ func checkpoint(op FileOperation) domain.Snapshot {
 	target.Refresh()
 	return target
 }
-func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (View, error) {
-	if view.Digest == nil || !hasID(op.Accepted, *view.Digest) {
-		return view, domain.Fail("STATE_LOCKED", "Metadata changed outside the journal's authorized checkpoints. No recovery overwrite was attempted.")
+func (s *Store) checkpointAuthorized(root *os.Root, view View, op *FileOperation) (bool, error) {
+	if view.Digest == nil {
+		return false, nil
 	}
-	target := checkpoint(*op)
+	if hasID(op.Accepted, *view.Digest) {
+		return true, nil
+	}
+	current, err := read(root, snapshotName(*view.Digest))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if domain.Digest(current) != *view.Digest {
+		return false, domain.Fail("IO_FAILED", "The current snapshot backup failed its integrity check.")
+	}
+	currentWorkspace, currentLocal := view.Snapshot.Find(op.Operation.WorkspaceID)
+	// Accept the unchanged workspace of a verified checkpoint after an
+	// unrelated workspace commits to the shared snapshot.
+	for _, digest := range slices.Backward(op.Accepted) {
+		raw, err := read(root, snapshotName(digest))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // An intent can be durable before its snapshot is written.
+		}
+		if err != nil {
+			return false, err
+		}
+		if domain.Digest(raw) != digest {
+			return false, domain.Fail("IO_FAILED", "A file checkpoint backup failed its integrity check.")
+		}
+		prior, err := s.snapshot(raw)
+		if err != nil {
+			return false, err
+		}
+		w, local := prior.Find(op.Operation.WorkspaceID)
+		if prior.Local.DeviceID == view.Snapshot.Local.DeviceID &&
+			domain.Hash(prior.Local.Sync) == domain.Hash(view.Snapshot.Local.Sync) &&
+			domain.Hash(prior.SyncBase) == domain.Hash(view.Snapshot.SyncBase) &&
+			domain.Hash(w) == domain.Hash(currentWorkspace) && domain.Hash(local) == domain.Hash(currentLocal) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (View, error) {
+	ok, err := s.checkpointAuthorized(root, view, op)
+	if err != nil {
+		return view, err
+	}
+	if !ok {
+		return view, domain.Fail("STATE_LOCKED", "Workspace metadata changed outside the journal's authorized checkpoints. No recovery overwrite was attempted.")
+	}
+	id := op.Operation.WorkspaceID
+	planned := checkpoint(*op)
+	w, local := planned.Find(id)
+	target := domain.Clone(view.Snapshot)
+	target.Catalog.Workspaces = slices.DeleteFunc(target.Catalog.Workspaces, func(w domain.Workspace) bool { return w.ID == id })
+	target.Local.Workspaces = slices.DeleteFunc(target.Local.Workspaces, func(w domain.LocalWorkspace) bool { return w.WorkspaceID == id })
+	if w != nil {
+		target.Catalog.Workspaces = append(target.Catalog.Workspaces, *w)
+	}
+	if local != nil {
+		revision := target.CatalogRevision()
+		local.TargetRevision = &revision
+		for i := range local.Bindings {
+			if local.Bindings[i].AppliedRevision != nil {
+				local.Bindings[i].AppliedRevision = &revision
+			}
+		}
+		target.Local.Workspaces = append(target.Local.Workspaces, *local)
+	}
+	if active := target.Local.ActiveID; active != nil && *active == id && local == nil {
+		target.Local.ActiveID = nil
+		if len(target.Local.Workspaces) != 0 {
+			target.Local.ActiveID = &target.Local.Workspaces[0].WorkspaceID
+		}
+	} else if active == nil && local != nil && planned.Local.ActiveID != nil && *planned.Local.ActiveID == id {
+		target.Local.ActiveID = &id
+	}
 	target.Refresh()
 	hash := domain.Hash(target)
 	if hash != *view.Digest {
@@ -510,8 +594,9 @@ func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (
 		}
 		view = View{Initialized: true, Snapshot: target, Digest: &hash}
 	}
+	desired, _ := op.Plan.Draft.Find(id)
 	for _, action := range op.Plan.Plan.Actions {
-		if action["kind"] == "catalog-write" && view.Snapshot.CatalogRevision() == op.Plan.Plan.TargetCatalogRevision && actionState(*op, action["id"].(string)) != "succeeded" {
+		if action["kind"] == "catalog-write" && domain.Hash(w) == domain.Hash(desired) && actionState(*op, action["id"].(string)) != "succeeded" {
 			s.actionEvent(op, action["id"].(string), "succeeded", "")
 			if err := s.saveOperation(root, *op); err != nil {
 				return view, err
@@ -520,7 +605,7 @@ func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (
 	}
 	return view, nil
 }
-func (s *Store) reconcileFiles(root *os.Root, view View, ops []FileOperation) (View, error) {
+func (s *Store) reconcileFiles(root *os.Root, view View, ops []FileOperation, unavailable func(string, error)) (View, error) {
 	for _, op := range ops {
 		if !active(op) {
 			continue
@@ -543,14 +628,23 @@ func (s *Store) reconcileFiles(root *os.Root, view View, ops []FileOperation) (V
 			}
 			continue
 		}
-		workspace, err := s.workspaceForOperation(op)
+		workspace, err := s.workspaceForOperation(op, view.Snapshot)
 		if err != nil {
+			if unavailable != nil {
+				unavailable(op.Operation.ID, err)
+				continue
+			}
 			return view, operationError(op, err)
 		}
 		pending := op.Pending
 		err = s.inferStep(workspace, &op)
 		workspace.Close()
 		if err != nil {
+			var fault *domain.Fault
+			if unavailable != nil && errors.As(err, &fault) && fault.Code == "PRECONDITION_FAILED" {
+				unavailable(op.Operation.ID, err)
+				continue
+			}
 			return view, operationError(op, err)
 		}
 		done := false
@@ -603,7 +697,7 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 		return *r, nil
 	}
 	if r := receiptByPlan(view.Snapshot, plan.Plan.ID); r != nil {
-		if err := s.guardOperations(root); err != nil {
+		if err := s.guardOperations(root, plan.Plan.WorkspaceID); err != nil {
 			return domain.Receipt{}, err
 		}
 		return s.recordPlanReplay(root, view, *r, requestID, digest, "Recovery superseded this plan.")
@@ -623,7 +717,7 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 			return domain.Receipt{}, operationError(op, domain.Fail("INTERRUPTED", "Inspect the recorded operation and resume it explicitly."))
 		}
 	}
-	if err = s.guardOperations(root); err != nil {
+	if err = s.guardOperations(root, plan.Plan.WorkspaceID); err != nil {
 		return domain.Receipt{}, err
 	}
 	if plan.Plan.State != "ready" {
@@ -648,7 +742,7 @@ func (s *Store) applyFiles(ctx context.Context, root *os.Root, view View, plan W
 			op.Operation.Selected = append(op.Operation.Selected, step.EntityID)
 		}
 	}
-	workspace, err := s.workspaceForOperation(op)
+	workspace, err := s.workspaceForOperation(op, view.Snapshot)
 	if err != nil {
 		return domain.Receipt{}, err
 	}
@@ -715,7 +809,7 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 	if op.Operation.DeviceID != view.Snapshot.Local.DeviceID {
 		return domain.Receipt{}, domain.Fail("PLAN_DEVICE_MISMATCH", "This operation belongs to another device.")
 	}
-	workspace, err := s.workspaceForOperation(*op)
+	workspace, err := s.workspaceForOperation(*op, view.Snapshot)
 	if err != nil {
 		return domain.Receipt{}, operationError(*op, err)
 	}
@@ -909,8 +1003,28 @@ func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any,
 				}
 			}
 		}
-		if slices.ContainsFunc(ops, active) {
-			view, err = s.reconcileFiles(root, view, ops)
+		recoveryOps := ops
+		issues := make(map[string]domain.Diagnostic)
+		var unavailable func(string, error)
+		if inspecting {
+			unavailable = func(opID string, err error) {
+				var fault *domain.Fault
+				if errors.As(err, &fault) {
+					issues[opID] = domain.Diagnostic{Code: fault.Code, Message: fault.Message}
+				} else {
+					issues[opID] = domain.Diagnostic{Code: "IO_FAILED", Message: "The workspace cannot be opened for recovery."}
+				}
+				if result["recoveryIssue"] == nil {
+					result["recoveryIssue"] = map[string]any{"message": "File operation " + opID + ": " + issues[opID].Message}
+				}
+			}
+		}
+		if action != "list" {
+			// Recover the selected journal independently of other roots.
+			recoveryOps = slices.DeleteFunc(slices.Clone(ops), func(op FileOperation) bool { return op.Operation.ID != id })
+		}
+		if slices.ContainsFunc(recoveryOps, active) {
+			view, err = s.reconcileFiles(root, view, recoveryOps, unavailable)
 			if err != nil {
 				if !inspecting {
 					return err
@@ -921,6 +1035,11 @@ func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any,
 			ops, err = s.operations(root)
 			if err != nil {
 				return err
+			}
+		}
+		for i := range ops {
+			if issue, ok := issues[ops[i].Operation.ID]; ok {
+				ops[i].Operation.Errors = append(ops[i].Operation.Errors, issue)
 			}
 		}
 		if action == "list" {

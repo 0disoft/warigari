@@ -546,7 +546,10 @@ func (s *Store) load(root *os.Root, recover bool) (View, error) {
 		if err != nil {
 			return view, err
 		}
-		return s.reconcileFiles(root, view, ops)
+		return s.reconcileFiles(root, view, ops, func(string, error) {
+			// Keep the last stored checkpoint readable. The operation's
+			// workspace remains guarded until recovery or cancellation.
+		})
 	}
 	return view, s.guardOperations(root)
 }
