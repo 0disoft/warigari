@@ -457,8 +457,8 @@ func TestQuarantineIncludesDetachedBindingsWithSimilarPaths(t *testing.T) {
 }
 
 func TestDetachedQuarantineReceiptsRestoreInEitherOrder(t *testing.T) {
-	for _, first := range []string{"parent", "child"} {
-		t.Run(first+" first", func(t *testing.T) {
+	for _, orderName := range []string{"parent first", "child first", "legacy parent first"} {
+		t.Run(orderName, func(t *testing.T) {
 			ctx := context.Background()
 			s, root, workspace := registeredFixture(t)
 			group := addCategory(t, s, workspace, "Group", nil)
@@ -488,14 +488,60 @@ func TestDetachedQuarantineReceiptsRestoreInEitherOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			order := []string{group, child}
-			if first == "child" {
+			if orderName == "child first" {
 				order = []string{child, group}
 			}
 			for _, id := range order {
-				if _, err := s.Execute(ctx, change("trash.restore", workspace, map[string]any{
+				restored, err := s.Execute(ctx, change("trash.restore", workspace, map[string]any{
 					"operationId": receipt.OperationID, "entityId": id,
-				})); err != nil {
+				}))
+				if err != nil {
 					t.Fatal(err)
+				}
+				if orderName == "legacy parent first" && id == group {
+					if err := s.locked(ctx, true, func(store *os.Root) error {
+						view, err := s.load(store, true)
+						if err != nil {
+							return err
+						}
+						// Simulate a previous build which published the detached
+						// child and its descendant without their local bindings.
+						ops, err := s.operations(store)
+						if err != nil {
+							return err
+						}
+						target := domain.Clone(view.Snapshot)
+						w, _ := target.Find(workspace)
+						for _, op := range ops {
+							if op.Operation.ID == receipt.OperationID {
+								original, _ := op.Base.Find(workspace)
+								w.Categories = append(w.Categories, *editCategory(original, child), *editCategory(original, nested))
+							}
+						}
+						target.Refresh()
+						for _, op := range ops {
+							if op.Operation.ID == restored.OperationID {
+								op.Plan.Draft = domain.Clone(target)
+								op.Plan.Draft.Receipts = []domain.Receipt{}
+								op.Plan.Plan.TargetCatalogRevision = target.CatalogRevision()
+								op.Plan.Plan.TargetLocalRevision = target.Local.Revision
+								for _, action := range op.Plan.Plan.Actions {
+									switch action["kind"] {
+									case "catalog-write":
+										action["targetRevision"] = op.Plan.Plan.TargetCatalogRevision
+									case "local-state-write":
+										action["targetStateRevision"] = op.Plan.Plan.TargetLocalRevision
+									}
+								}
+								if err := s.saveOperation(store, op); err != nil {
+									return err
+								}
+							}
+						}
+						return s.commit(store, view, target)
+					}); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			view, err := s.Load(ctx)

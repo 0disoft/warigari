@@ -72,6 +72,36 @@ func gitWorkspace(t *testing.T) (*Store, string, string, string) {
 	return s, root, workspace, w.Repositories[0].ID
 }
 
+func TestExplicitSamePathRepositoryBindingClearsOrphan(t *testing.T) {
+	ctx := context.Background()
+	s, _, workspace, repo := gitWorkspace(t)
+	if err := s.locked(ctx, true, func(root *os.Root) error {
+		view, err := s.load(root, true)
+		if err != nil {
+			return err
+		}
+		target := domain.Clone(view.Snapshot)
+		_, local := target.Find(workspace)
+		b := binding(local, repo)
+		b.Orphaned, b.AppliedRevision = true, nil
+		return s.commit(root, view, target)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Execute(ctx, change("repo.bind", workspace, map[string]any{"repositoryId": repo, "relativePath": "project"})); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, local := view.Snapshot.Find(workspace)
+	b := binding(local, repo)
+	if b == nil || b.Orphaned || b.AppliedRevision == nil || b.ActualPath != "project" {
+		t.Fatalf("explicit rebind did not recover verified placement: %+v", b)
+	}
+}
+
 func TestGitStatusReadsWorkspaceAboveBatchLimit(t *testing.T) {
 	s, _, workspace, tracked := gitWorkspace(t)
 	ctx := context.Background()

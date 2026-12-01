@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
@@ -78,6 +79,46 @@ func (s *Store) restoreWorkspaceBase(root *os.Root, base domain.Snapshot, change
 	base.Refresh()
 	return base, nil
 }
+func (s *Store) legacyRestoreEntries(root *os.Root, source FileOperation, entityID string) (map[string]string, error) {
+	ops, err := s.operations(root)
+	if err != nil {
+		return nil, err
+	}
+	entries := map[string]string{}
+	for _, op := range ops {
+		file := op.Plan.File
+		if op.Operation.WorkspaceID != source.Operation.WorkspaceID ||
+			op.Operation.DeviceID != source.Operation.DeviceID ||
+			op.Plan.Command != "trash.restore" || file.RestoreOperation != source.Operation.ID ||
+			file.RestoreEntity == entityID || !slices.ContainsFunc(op.Steps, func(step FileStep) bool {
+			return step.Kind == "restore" && step.EntityID == file.RestoreEntity && step.Done
+		}) {
+			continue
+		}
+		workspace, local := op.Plan.Draft.Find(source.Operation.WorkspaceID)
+		if workspace == nil {
+			continue
+		}
+		bound := bindingsByID(local)
+		before, _ := op.Base.Find(source.Operation.WorkspaceID)
+		var oldPaths map[string]string
+		if before != nil {
+			oldPaths = domain.WorkspacePaths(*before)
+		}
+		for _, c := range workspace.Categories {
+			if bound[c.ID] == nil && oldPaths[c.ID] == "" {
+				entries[c.ID] = domain.Hash(c)
+			}
+		}
+		for _, r := range workspace.Repositories {
+			if bound[r.ID] == nil && oldPaths[r.ID] == "" {
+				entries[r.ID] = domain.Hash(r)
+			}
+		}
+	}
+	return entries, nil
+}
+
 func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, target domain.Snapshot, change Change, draft FileDraft) (domain.Snapshot, FileDraft, string, string, error) {
 	operationID, entityID := argString(change.Arguments, "operationId"), argString(change.Arguments, "entityId")
 	op, step, err := s.sourceOperation(root, operationID, change.WorkspaceID, entityID)
@@ -158,17 +199,46 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 		}
 		return parentID
 	}
+	// Earlier versions published a detached child's catalog entry when
+	// restoring its parent. Reclaim only unchanged entries from that receipt.
+	boundNow := bindingsByID(tl)
+	var legacy map[string]string
+	reclaim := map[string]bool{}
+	checkExisting := func(owner, id string, entry any) error {
+		if owner == change.WorkspaceID && boundNow[id] == nil {
+			if legacy == nil {
+				var err error
+				legacy, err = s.legacyRestoreEntries(root, op, entityID)
+				if err != nil {
+					return err
+				}
+			}
+			if legacy[id] == domain.Hash(entry) {
+				reclaim[id] = true
+				return nil
+			}
+		}
+		return domain.Fail("NAME_CONFLICT", "A restored identity is already present in the catalog.")
+	}
 	for _, current := range target.Catalog.Workspaces {
 		for _, c := range current.Categories {
 			if ids[c.ID] {
-				return target, draft, "", "", domain.Fail("NAME_CONFLICT", "A restored identity is already present in the catalog.")
+				if err := checkExisting(current.ID, c.ID, c); err != nil {
+					return target, draft, "", "", err
+				}
 			}
 		}
 		for _, r := range current.Repositories {
 			if ids[r.ID] {
-				return target, draft, "", "", domain.Fail("NAME_CONFLICT", "A restored identity is already present in the catalog.")
+				if err := checkExisting(current.ID, r.ID, r); err != nil {
+					return target, draft, "", "", err
+				}
 			}
 		}
+	}
+	if len(reclaim) != 0 {
+		tw.Categories = slices.DeleteFunc(tw.Categories, func(c domain.Category) bool { return reclaim[c.ID] })
+		tw.Repositories = slices.DeleteFunc(tw.Repositories, func(r domain.Repository) bool { return reclaim[r.ID] })
 	}
 	for _, c := range original.Categories {
 		if !ids[c.ID] {
