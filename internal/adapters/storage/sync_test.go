@@ -819,6 +819,9 @@ func TestRemovedWorkspaceOrphanQuarantineCanRestoreItsWorkspaceShell(t *testing.
 	if w == nil || local == nil || binding(local, cat) == nil {
 		t.Fatal("workspace shell or native binding not restored")
 	}
+	if restored := binding(local, cat); restored.Orphaned || restored.AppliedRevision == nil {
+		t.Fatalf("restored binding is not verified: %+v", restored)
+	}
 	if raw, _ := os.ReadFile(filepath.Join(broot, "Work", "keep")); string(raw) != "keep" {
 		t.Fatal("orphan restore lost files")
 	}

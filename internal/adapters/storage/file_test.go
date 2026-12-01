@@ -456,6 +456,67 @@ func TestQuarantineIncludesDetachedBindingsWithSimilarPaths(t *testing.T) {
 	}
 }
 
+func TestDetachedQuarantineReceiptsRestoreInEitherOrder(t *testing.T) {
+	for _, first := range []string{"parent", "child"} {
+		t.Run(first+" first", func(t *testing.T) {
+			ctx := context.Background()
+			s, root, workspace := registeredFixture(t)
+			group := addCategory(t, s, workspace, "Group", nil)
+			child := addCategory(t, s, workspace, "Child", &group)
+			nested := addCategory(t, s, workspace, "Nested", &child)
+			if err := os.Rename(filepath.Join(root, "Group", "Child"), filepath.Join(root, "Group-extra")); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.locked(ctx, true, func(store *os.Root) error {
+				view, err := s.load(store, true)
+				if err != nil {
+					return err
+				}
+				_, local := view.Snapshot.Find(workspace)
+				for id, actual := range map[string]string{child: "Group-extra", nested: "Group-extra/Nested"} {
+					b := binding(local, id)
+					b.ActualPath, b.AppliedRevision = actual, nil
+				}
+				return s.commit(store, view, view.Snapshot)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := s.Execute(ctx, change("category.remove", workspace, map[string]any{
+				"categoryId": group, "removalPolicy": "quarantine",
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			order := []string{group, child}
+			if first == "child" {
+				order = []string{child, group}
+			}
+			for _, id := range order {
+				if _, err := s.Execute(ctx, change("trash.restore", workspace, map[string]any{
+					"operationId": receipt.OperationID, "entityId": id,
+				})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			view, err := s.Load(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, local := view.Snapshot.Find(workspace)
+			paths := domain.WorkspacePaths(*w)
+			for id, want := range map[string]string{group: "Group", child: "Group-extra", nested: "Group-extra/Nested"} {
+				b := binding(local, id)
+				if paths[id] != want || b == nil || b.ActualPath != want || b.Orphaned || b.AppliedRevision == nil {
+					t.Fatalf("wanted verified placement at %s, got %s and %+v", want, paths[id], b)
+				}
+				if info, err := os.Stat(filepath.Join(root, want)); err != nil || !info.IsDir() {
+					t.Fatalf("missing restored directory %s: %v", want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestSubtreeMovesQuarantineAndRestore(t *testing.T) {
 	s, root, workspace := registeredFixture(t)
 	ctx := context.Background()

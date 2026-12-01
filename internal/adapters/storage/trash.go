@@ -120,53 +120,77 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 		}
 	}
 	originalPaths := domain.WorkspacePaths(*original)
-	ids := []string{}
-	rootPath, exists := originalPaths[entityID]
-	if exists {
-		for id, p := range originalPaths {
-			if under(p, rootPath) {
-				ids = append(ids, id)
+	actualBindings := bindingsByID(oldLocal)
+	categoriesAt := make(map[string]string)
+	for _, b := range oldLocal.Bindings {
+		if b.Kind == "category" && under(b.ActualPath, step.From) {
+			categoriesAt[b.ActualPath] = b.EntityID
+		}
+	}
+	// A bound entity follows its physical receipt. An unbound catalog entry
+	// follows the closest category with a known physical location.
+	desiredIDs := make(map[string]string, len(originalPaths))
+	for id, p := range originalPaths {
+		desiredIDs[p] = id
+	}
+	ids := make(map[string]bool)
+	for id, p := range originalPaths {
+		for ; p != "."; p = path.Dir(p) {
+			if b := actualBindings[desiredIDs[p]]; b != nil {
+				ids[id] = under(b.ActualPath, step.From)
+				break
 			}
 		}
 	}
-	for _, b := range oldLocal.Bindings {
-		if under(b.ActualPath, step.From) && !hasID(ids, b.EntityID) {
-			ids = append(ids, b.EntityID)
+	restoredParent := func(id string, oldParent *string) *string {
+		if id == entityID {
+			return parentID
 		}
+		if oldParent != nil && ids[*oldParent] {
+			return oldParent
+		}
+		if b := actualBindings[id]; b != nil {
+			for p := path.Dir(b.ActualPath); under(p, step.From); p = path.Dir(p) {
+				if candidate := categoriesAt[p]; ids[candidate] {
+					return &candidate
+				}
+			}
+		}
+		return parentID
 	}
 	for _, current := range target.Catalog.Workspaces {
 		for _, c := range current.Categories {
-			if hasID(ids, c.ID) {
+			if ids[c.ID] {
 				return target, draft, "", "", domain.Fail("NAME_CONFLICT", "A restored identity is already present in the catalog.")
 			}
 		}
 		for _, r := range current.Repositories {
-			if hasID(ids, r.ID) {
+			if ids[r.ID] {
 				return target, draft, "", "", domain.Fail("NAME_CONFLICT", "A restored identity is already present in the catalog.")
 			}
 		}
 	}
 	for _, c := range original.Categories {
-		if !hasID(ids, c.ID) {
+		if !ids[c.ID] {
 			continue
 		}
 		copy := c
+		copy.ParentID = restoredParent(c.ID, c.ParentID)
 		if c.ID == entityID {
-			copy.ParentID = parentID
 			copy.Name = path.Base(destination)
 		}
 		tw.Categories = append(tw.Categories, copy)
 	}
 	for _, r := range original.Repositories {
-		if !hasID(ids, r.ID) {
+		if !ids[r.ID] {
 			continue
 		}
 		copy := r
+		copy.CategoryID = restoredParent(r.ID, r.CategoryID)
 		if r.ID == entityID {
-			copy.CategoryID = parentID
 			copy.DirectoryName = path.Base(destination)
 		}
-		b := binding(oldLocal, r.ID)
+		b := actualBindings[r.ID]
 		if b != nil && under(b.ActualPath, step.From) {
 			actual := step.To + strings.TrimPrefix(b.ActualPath, step.From)
 			observed, e := discovery.Observe(ctx, workspace, actual)
@@ -177,10 +201,16 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 		tw.Repositories = append(tw.Repositories, copy)
 	}
 	for _, b := range oldLocal.Bindings {
-		if under(b.ActualPath, step.From) {
+		if ids[b.EntityID] && under(b.ActualPath, step.From) {
+			quarantined := step.To + strings.TrimPrefix(b.ActualPath, step.From)
+			identity, e := fileops.ID(workspace, quarantined)
+			if e != nil || b.DirectoryIdentity == nil || *b.DirectoryIdentity != domain.Digest([]byte(identity)) {
+				return target, draft, "", "", domain.Fail("BINDING_AMBIGUOUS", "A quarantined folder no longer matches its recorded directory identity.")
+			}
 			copy := b
 			copy.ActualPath = destination + strings.TrimPrefix(b.ActualPath, step.From)
 			copy.AppliedRevision = nil
+			copy.Orphaned = false
 			tl.Bindings = append(tl.Bindings, copy)
 		}
 	}

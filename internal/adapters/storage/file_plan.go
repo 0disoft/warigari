@@ -384,14 +384,16 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				conflict = domain.Fail("BINDING_AMBIGUOUS", "The selected folder does not match this repository identity.")
 				break
 			}
-			if old := binding(tl, selected); old != nil && old.ActualPath != source {
-				if _, e := fsRoot.Lstat(old.ActualPath); !errors.Is(e, os.ErrNotExist) {
-					conflict = domain.Fail("BINDING_AMBIGUOUS", "The old bound folder still exists or cannot be inspected; it will not be silently abandoned.")
-					break
+			if old := binding(tl, selected); old != nil {
+				if old.ActualPath != source {
+					if _, e := fsRoot.Lstat(old.ActualPath); !errors.Is(e, os.ErrNotExist) {
+						conflict = domain.Fail("BINDING_AMBIGUOUS", "The old bound folder still exists or cannot be inspected; it will not be silently abandoned.")
+						break
+					}
 				}
 				old.ActualPath = source
 				old.Orphaned = false
-			} else if old == nil {
+			} else {
 				tl.Bindings = append(tl.Bindings, domain.Binding{EntityID: selected, Kind: "repository", ActualPath: source})
 			}
 			actionKind = "bind"
