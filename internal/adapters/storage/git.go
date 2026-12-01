@@ -437,42 +437,89 @@ func argParent(args map[string]any, key string) *string {
 }
 func (s *Store) GitPrepare(ctx context.Context, c Change, persist bool) (GitPlan, error) {
 	var result GitPlan
-	e := s.locked(ctx, persist, func(root *os.Root) error {
+	read := func(root *os.Root) (View, error) {
 		view, e := s.load(root, true)
 		if e != nil {
-			return e
+			return view, e
 		}
 		if e = s.guardSync(root); e != nil {
-			return e
+			return view, e
 		}
 		if e = s.guardFileOperations(root); e != nil {
-			return e
+			return view, e
 		}
+		return view, nil
+	}
+	replay := func(root *os.Root) (GitPlan, error) {
 		plans, e := s.gitPlans(root)
 		if e != nil {
-			return e
+			return GitPlan{}, e
 		}
 		for _, p := range plans {
-			if p.RequestID == c.RequestID {
-				if p.Digest != c.RequestDigest {
-					return domain.Fail("REQUEST_ID_REUSED", "This Git request ID has another body.")
-				}
-				result = p
-				return nil
+			if p.RequestID != c.RequestID {
+				continue
 			}
+			if p.Digest != c.RequestDigest {
+				return GitPlan{}, domain.Fail("REQUEST_ID_REUSED", "This Git request ID has another body.")
+			}
+			return p, nil
 		}
-		result, e = s.makeGitPlan(ctx, view, c, nil)
+		return GitPlan{}, nil
+	}
+	var view View
+	e := s.locked(ctx, persist, func(root *os.Root) error {
+		var err error
+		view, err = read(root)
+		if err != nil {
+			return err
+		}
+		result, err = replay(root)
+		return err
+	})
+	if e != nil || result.Plan.ID != "" {
+		return result, e
+	}
+	result, e = s.makeGitPlan(ctx, view, c, nil)
+	if e != nil {
+		return result, e
+	}
+	e = s.locked(ctx, persist, func(root *os.Root) error {
+		current, e := read(root)
 		if e != nil {
 			return e
 		}
-		if persist {
-			if e = directory(root, "git-plans"); e != nil {
-				return e
-			}
-			raw, _ := domain.Encode(result)
-			return atomic(root, "git-plans/"+result.Plan.ID+".json", raw)
+		prior, e := replay(root)
+		if e != nil {
+			return e
 		}
-		return nil
+		if prior.Plan.ID != "" {
+			result = prior
+			return nil
+		}
+		if result.Plan.DeviceID != current.Snapshot.Local.DeviceID ||
+			result.Plan.CatalogRevision != current.Snapshot.CatalogRevision() ||
+			result.Plan.LocalRevision != current.Snapshot.Local.Revision {
+			return domain.Fail("PLAN_STALE", "Workspace settings changed during Git planning. Review a fresh plan.")
+		}
+		workspace, e := os.OpenRoot(result.Root)
+		if e != nil {
+			return domain.Fail("PLAN_STALE", "The workspace root changed during Git planning. Review a fresh plan.")
+		}
+		defer workspace.Close()
+		if id, err := fileops.ID(workspace, "."); err != nil || id != result.RootIdentity {
+			return domain.Fail("PLAN_STALE", "The workspace root changed during Git planning. Review a fresh plan.")
+		}
+		if !persist {
+			return nil
+		}
+		if e = directory(root, "git-plans"); e != nil {
+			return e
+		}
+		raw, e := domain.Encode(result)
+		if e != nil {
+			return e
+		}
+		return atomic(root, "git-plans/"+result.Plan.ID+".json", raw)
 	})
 	return result, e
 }
@@ -759,6 +806,10 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 				return
 			case <-timer.C:
 				stop, e := s.gitCancellationRequested(workCtx, b.ID)
+				var fault *domain.Fault
+				if errors.As(e, &fault) && fault.Code == "STATE_LOCKED" {
+					continue
+				}
 				if e != nil || stop {
 					cancel()
 					return

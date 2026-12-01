@@ -373,6 +373,47 @@ func TestGitOperationReadsPreserveUnchangedJournals(t *testing.T) {
 	})
 }
 
+func TestGitPreviewReleasesStoreLockAndRechecksRevisions(t *testing.T) {
+	s, _, ws, id := gitWorkspace(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	started, release := make(chan struct{}), make(chan struct{})
+	var first syncatomic.Bool
+	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "status") && first.CompareAndSwap(false, true) {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return gitclient.Execute(ctx, tool, dir, args...)
+	}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.GitPrepare(ctx, change("repo.fetch", ws, map[string]any{"repositoryIds": []string{id}}), true)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("the preview did not reach its Git status check")
+	}
+	writeCtx, finish := context.WithTimeout(ctx, 3*time.Second)
+	defer finish()
+	if _, err := s.Execute(writeCtx, change("category.add", ws, map[string]any{"name": "Concurrent", "parentId": nil})); err != nil {
+		t.Fatalf("the preview blocked another write: %v", err)
+	}
+	close(release)
+	select {
+	case err := <-done:
+		requireCode(t, err, "PLAN_STALE")
+	case <-ctx.Done():
+		t.Fatal("the preview did not return")
+	}
+}
+
 func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 	s, _, ws, id := gitWorkspace(t)
 	ctx := context.Background()
@@ -384,7 +425,7 @@ func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	started := make(chan struct{})
+	started, stopped := make(chan struct{}), make(chan struct{})
 	var calls syncatomic.Int32
 	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
 		for _, arg := range args {
@@ -392,6 +433,7 @@ func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 				calls.Add(1)
 				close(started)
 				<-ctx.Done()
+				close(stopped)
 				return nil, domain.Fail("CANCELLED", "Fixture cancelled.")
 			}
 		}
@@ -419,6 +461,19 @@ func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 	requireCode(t, e, "STATE_LOCKED")
 	_, e = s.GitApply(ctx, overlap, domain.ID("req"), domain.Hash("duplicate"))
 	requireCode(t, e, "STATE_LOCKED")
+	// A busy store can delay reading the cancellation flag past a lock timeout.
+	// The worker must remain running until a cancellation is actually recorded.
+	e = s.locked(ctx, false, func(*os.Root) error {
+		select {
+		case <-stopped:
+			t.Error("lock contention cancelled the Git worker")
+		case <-time.After(5500 * time.Millisecond):
+		}
+		return nil
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
 	if _, e = s.GitOperations(ctx, batches[0].ID, "cancel"); e != nil {
 		t.Fatal(e)
 	}
