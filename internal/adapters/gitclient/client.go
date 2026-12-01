@@ -24,6 +24,7 @@ func New() *Client { return &Client{Run: Execute} }
 
 type buffer struct {
 	sync.Mutex
+	limit    int
 	data     []byte
 	exceeded bool
 }
@@ -32,7 +33,7 @@ func (b *buffer) Write(p []byte) (int, error) {
 	b.Lock()
 	defer b.Unlock()
 	n := len(p)
-	left := 1024*1024 - len(b.data)
+	left := b.limit - len(b.data)
 	if len(p) > left {
 		b.exceeded = true
 		p = p[:left]
@@ -57,7 +58,14 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 		cmd.Env = append(cmd.Env, entry)
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GCM_INTERACTIVE=never", "GH_PROMPT_DISABLED=1", "GH_HOST=github.com", "LC_ALL=C", "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
-	out, diagnostic := &buffer{}, &buffer{}
+	const commandOutputLimit = 1 << 20
+	outputLimit := commandOutputLimit
+	// The catalog blob is a document. Keep all other output, including
+	// diagnostics from this command, under the ordinary subprocess limit.
+	if n := len(args); tool == "git" && n >= 3 && args[n-3] == "cat-file" && args[n-2] == "blob" {
+		outputLimit = domain.MaxDocumentBytes
+	}
+	out, diagnostic := &buffer{limit: outputLimit}, &buffer{limit: commandOutputLimit}
 	cmd.Stdout = out
 	cmd.Stderr = diagnostic
 	cmd.Stdin = nil

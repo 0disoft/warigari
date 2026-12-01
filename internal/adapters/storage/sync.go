@@ -584,6 +584,13 @@ func (s *Store) SyncResolve(ctx context.Context, id, request, digest string, res
 
 // createSyncCommit writes the catalog object locally. The caller records its ID before pushing.
 func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op SyncOperation) (string, error) {
+	raw, err := domain.Encode(op.Plan.Target.Canonical())
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkDocument("catalog", raw); err != nil {
+		return "", err
+	}
 	if _, e := s.gitClient().CatalogGit(ctx, cache, "read-tree", "--empty"); e != nil {
 		return "", e
 	}
@@ -593,7 +600,6 @@ func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op Syn
 		}
 	}
 	temporary := filepath.Join(s.Directory, "sync-cache", "catalog-"+op.ID+".json")
-	raw, _ := domain.Encode(op.Plan.Target.Canonical())
 	e := s.locked(ctx, true, func(root *os.Root) error { return atomic(root, "sync-cache/catalog-"+op.ID+".json", raw) })
 	if e != nil {
 		return "", e

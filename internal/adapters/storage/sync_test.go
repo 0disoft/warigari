@@ -640,6 +640,56 @@ func TestSyncRequiresPrivateRepository(t *testing.T) {
 	_, e := s.SyncPrepare(context.Background(), change("sync.connect", "", map[string]any{"repository": map[string]any{"host": "github.com", "owner": "developer", "name": "catalog"}}), true)
 	requireCode(t, e, "SYNC_NOT_PRIVATE")
 }
+
+func TestCatalogLargerThanCommandOutputLimitSyncs(t *testing.T) {
+	ctx := context.Background()
+	f := syncRemotes(t)
+	source, root := syncDevice(t, f)
+	receiver, _ := syncDevice(t, f)
+	connectSync(t, source)
+	connectSync(t, receiver)
+	receipt, err := source.Execute(ctx, change("workspace.create", "", map[string]any{"name": "Large catalog", "root": root}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected string
+	err = source.locked(ctx, true, func(root *os.Root) error {
+		base, err := source.load(root, true)
+		if err != nil {
+			return err
+		}
+		target := domain.Clone(base.Snapshot)
+		workspace, _ := target.Find(receipt.WorkspaceID)
+		for i := range 3400 {
+			workspace.Repositories = append(workspace.Repositories, domain.Repository{
+				ID: domain.ID("repo"), DirectoryName: fmt.Sprintf("repo-%04d-%s", i, strings.Repeat("x", 100)),
+				Description: strings.Repeat("x", 160),
+			})
+		}
+		raw, err := domain.Encode(target.Catalog.Canonical())
+		if err != nil {
+			return err
+		}
+		if len(raw) <= 1<<20 {
+			t.Fatalf("catalog did not exceed the normal Git output limit: %d bytes", len(raw))
+		}
+		expected = domain.Hash(target.Catalog.Canonical())
+		return source.commit(root, base, target)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := syncChange(t, source, "sync.upload", map[string]any{})
+	syncChange(t, receiver, "sync.download", map[string]any{})
+	received, err := receiver.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if domain.Hash(received.Snapshot.Catalog.Canonical()) != expected || received.Snapshot.Local.Sync.RemoteRevision == nil ||
+		*received.Snapshot.Local.Sync.RemoteRevision != "git:"+upload.Commit || f.Pushes != 1 {
+		t.Fatal("large catalog transfer did not preserve the catalog and its accepted remote commit")
+	}
+}
 func TestDownloadedSelectiveClonesKeepPartialOutcomesAndRetrySelection(t *testing.T) {
 	f := syncRemotes(t)
 	a, aroot := syncDevice(t, f)
