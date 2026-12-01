@@ -4,6 +4,65 @@ import path from 'node:path';
 import { startRuntime } from '../support/runtime.mjs';
 import { fixture } from '../support/git-fixture.mjs';
 import { openView } from '../support/browser-navigation';
+
+test('Fetch all processes the repositories after the first bounded batch', async ({ page }) => {
+  const runtime = await startRuntime();
+  const requests: string[][] = [];
+  let releaseLast!: () => void;
+  const lastAllowed = new Promise<void>(resolve => { releaseLast = resolve; });
+  try {
+    const f = fixture(runtime);
+    const repositories = Array.from({ length: 129 }, (_, index) => ({
+      id: 'repo-fixture-' + index,
+      directoryName: 'project-' + index,
+      desiredPath: 'project-' + index,
+      actualPath: 'project-' + index,
+      categoryId: null,
+      identityVerified: true,
+      unapplied: false
+    }));
+    await page.route('**/api/v1/commands', async route => {
+      const request = route.request().postDataJSON();
+      if (request.workspaceId !== f.workspace) return route.continue();
+      const envelope = { apiVersion: 1, requestId: request.requestId, ok: true, status: 'succeeded', errors: [] };
+      if (request.command === 'category.list') {
+        const response = await route.fetch();
+        const result = await response.json();
+        return route.fulfill({ response, json: { ...result, data: { ...result.data, repositories } } });
+      }
+      if (request.command !== 'repo.fetch') return route.continue();
+      const ids: string[] = request.arguments.repositoryIds;
+      requests.push(ids);
+      const first = requests.length === 1;
+      if (!first) await lastAllowed;
+      return route.fulfill({ json: {
+        ...envelope,
+        ...(first ? { ok: false, status: 'partially-succeeded', errors: [{ code: 'PARTIAL_FAILURE', message: 'One fixture failed' }] } : {}),
+        data: {
+          id: 'op-fixture-' + requests.length,
+          state: first ? 'partially-succeeded' : 'succeeded',
+          items: ids.map((entityId, index) => ({ entityId, status: first && index === 0 ? 'failed' : 'succeeded', error: null }))
+        }
+      } });
+    });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByLabel('Workspace to manage').selectOption(f.workspace);
+    const panel = page.locator('#git-work');
+    await panel.getByRole('button', { name: 'Fetch all', exact: true }).click();
+    await expect(panel.getByText('128 of 129 repositories finished')).toBeVisible();
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests.map(ids => ids.length)).toEqual([128, 1]);
+    expect(requests.flat()).toEqual(repositories.map(repo => repo.id));
+    releaseLast();
+    await expect(panel.getByText('129 of 129 repositories finished')).toBeVisible();
+    await expect(panel.getByText('Succeeded: 128 · Failed: 1 · Cancelled: 0')).toBeVisible();
+  } finally {
+    releaseLast();
+    await runtime.stop();
+  }
+});
+
 test('the UI previews Git fetch, reports counts, and preserves dirty work on pull', async ({
   page
 }) => {

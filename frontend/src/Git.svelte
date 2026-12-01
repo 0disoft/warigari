@@ -56,6 +56,7 @@
   const observationTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
   let preview = $state<Plan | null>(null);
   let batch = $state<Batch | null>(null);
+  let fetchSummary = $state<{ total: number; completed: number; succeeded: number; failed: number; cancelled: number } | null>(null);
   let progress = $state<Batch | null>(null);
   let cancelling = $state(false);
   const failedIds = $derived(batch?.items.filter(item => item.status === 'failed').map(item => item.entityId) ?? []);
@@ -100,7 +101,7 @@
 
   const batchLimit = 128;
   const clonedIds = $derived(repositories.filter(repo => repo.actualPath !== null).map(repo => repo.id));
-  const quickFetchTargets = $derived(selection.length > 0 ? selection : clonedIds.slice(0, batchLimit));
+  const quickFetchTargets = $derived(selection.length > 0 ? selection : clonedIds);
   const canPreview = $derived(
     selection.length > 0 && selection.length <= batchLimit &&
     concurrency !== undefined && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16
@@ -112,6 +113,7 @@
     void paused;
     preview = null;
     batch = null;
+    fetchSummary = null;
     error = '';
   });
 
@@ -144,25 +146,52 @@
   }
 
   async function quickFetch(targetIds: string[]) {
-    if (busy || paused || !targetIds.length || targetIds.length > batchLimit) return;
+    if (busy || paused || !targetIds.length) return;
     busy = true;
     error = '';
     preview = null;
     batch = null;
+    const bulk = targetIds.length > batchLimit;
+    fetchSummary = bulk ? { total: targetIds.length, completed: 0, succeeded: 0, failed: 0, cancelled: 0 } : null;
     const finish = toasts.start('repo.fetch');
     const controller = new AbortController();
     abort = controller;
     try {
-      const result = await commandOutcome<Batch>(
-        'repo.fetch',
-        { repositoryIds: targetIds, concurrency: concurrency ?? 4 },
-        workspaceId,
-        'execute',
-        controller.signal
-      );
-      finish(result);
-      if (result.data?.id) batch = result.data;
-      if (!result.ok) error = feedback('ui:status.commandFailed', result.errors.map(item => item.message).join(' '));
+      const workspace = workspaceId;
+      const parallel = concurrency ?? 4;
+      for (let start = 0; start < targetIds.length; start += batchLimit) {
+        controller.signal.throwIfAborted();
+        const result = await commandOutcome<Batch>(
+          'repo.fetch',
+          { repositoryIds: targetIds.slice(start, start + batchLimit), concurrency: parallel },
+          workspace,
+          'execute',
+          controller.signal
+        );
+        if (!result.ok) error = feedback('ui:status.commandFailed', result.errors.map(item => item.message).join(' '));
+        if (!bulk) {
+          finish(result);
+          if (result.data?.id) batch = result.data;
+          break;
+        }
+        if (fetchSummary && result.data?.id) {
+          for (const item of result.data.items) {
+            if (ended.has(item.status) || item.status === 'skipped') fetchSummary.completed++;
+            if (item.status === 'succeeded') fetchSummary.succeeded++;
+            if (item.status === 'failed' || item.status === 'skipped') fetchSummary.failed++;
+            if (item.status === 'cancelled') fetchSummary.cancelled++;
+          }
+        }
+        // Failed items have durable outcomes. An interrupted or unconfirmed
+        // batch cannot authorize submitting more work.
+        if (!result.data?.id || result.status === 'interrupted' || result.status === 'cancelled') {
+          finish(result);
+          break;
+        }
+      }
+      if (fetchSummary?.completed === targetIds.length) {
+        finish(fetchSummary.failed ? (fetchSummary.succeeded ? 'partial' : 'failed') : 'completed');
+      }
       await refresh(true);
     } catch (cause) {
       finish('unconfirmed');
@@ -294,6 +323,7 @@
     error = '';
     const reviewed = preview;
     batch = null;
+    fetchSummary = null;
     const finish = toasts.start(reviewed.retry ? 'operation.retry' : reviewed.command);
     const controller = new AbortController();
     const polling = new AbortController();
@@ -382,6 +412,14 @@
       <p role="status">{$i18n.t('ui:git.progressCount', { completed: completedCount, total: progress.items.length })}</p>
       <progress max={progress.items.length} value={completedCount} aria-label={$i18n.t('ui:git.batchProgress')}></progress>
       {@render batchItems(progress)}
+    </section>
+  {/if}
+  {#if fetchSummary}
+    <section class="plan-preview git-preview" aria-label={$i18n.t('ui:git.batchProgress')}>
+      <p role="status">{$i18n.t('ui:git.progressCount', { completed: fetchSummary.completed, total: fetchSummary.total })}</p>
+      <progress max={fetchSummary.total} value={fetchSummary.completed} aria-label={$i18n.t('ui:git.batchProgress')}></progress>
+      <p>{$i18n.t('ui:git.batchCounts', fetchSummary)}</p>
+      {#if !busy}<a href="#/history">{$i18n.t('ui:app.history')}</a>{/if}
     </section>
   {/if}
   {#if batch && !preview?.retry}
