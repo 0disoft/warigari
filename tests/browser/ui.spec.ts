@@ -70,9 +70,15 @@ test('background diagnostics show enabled login startup and pending archive rest
     await expect(activity.getByText('Warigari', { exact: true })).toBeVisible();
     await expect(activity.getByText('Enabled · every 15 minutes')).toBeVisible();
     await expect(activity.getByText('Enabled · every 5 minutes')).toBeVisible();
-    archive = { state: 'restart-required', nextCheckAt: '', installedVersion: '0.3.0' };
+    const runningVersion = runtime.result.data.version;
+    const installedVersion = `${Number(runningVersion.split('.')[0]) + 1}.0.0`;
+    archive = { state: 'restart-required', nextCheckAt: '', installedVersion };
     await expect(activity.getByRole('status')).toHaveText('Restart Warigari to run the installed version.', { timeout: 10_000 });
-    await expect(activity.getByText('0.3.0', { exact: true })).toBeVisible();
+    const versions = activity.locator('dl > div').filter({
+      has: page.getByText('Installed version', { exact: true })
+    });
+    await expect(versions.locator('dd > code')).toHaveText(installedVersion);
+    await expect(versions.locator('small')).toHaveText(`Running version ${runningVersion}`);
   } finally {
     await runtime.stop();
   }
