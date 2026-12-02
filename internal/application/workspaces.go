@@ -151,7 +151,7 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 			_ = json.Unmarshal(raw, &value)
 			return value
 		}
-		report, err := store.Scan(ctx, request.WorkspaceID, discovery.Options{Exclude: stringsArg("exclude"), IncludeDefaults: stringsArg("includeDefaults"), ExcludeDefaults: stringsArg("excludeDefaults")})
+		report, err := store.Scan(ctx, request.WorkspaceID, discovery.Options{RepositoryID: getString("repositoryId"), Exclude: stringsArg("exclude"), IncludeDefaults: stringsArg("includeDefaults"), ExcludeDefaults: stringsArg("excludeDefaults")})
 		if err != nil {
 			return failResult(request.RequestID, err)
 		}

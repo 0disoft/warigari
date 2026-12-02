@@ -49,6 +49,7 @@
   }
   interface Preview {
     command: string;
+    arguments?: { repositoryId?: string };
     plan?: { id: string; state: string; conflicts: Conflict[]; actions?: { kind: string; path?: string; from?: string; to?: string; target?: string }[] };
     configuration?: Configuration;
     root?: string;
@@ -101,6 +102,7 @@
     'workspace.attach': 'ui:sync.assignRoots',
     'category.place': 'ui:sync.folderPlacement',
     'repo.place': 'ui:sync.repositoryPlacement',
+    'repo.bind': 'ui:label.repo.bind',
     'repo.edit': 'ui:sync.alternateClonePlacement',
     'repo.clone': 'ui:sync.clone',
     'orphan.remove': 'ui:sync.orphanPolicy'
@@ -113,6 +115,7 @@
     'workspace.attach': 'ui:sync.applyRoot',
     'category.place': 'ui:sync.applyFolder',
     'repo.place': 'ui:sync.applyRepository',
+    'repo.bind': 'ui:restore.bind',
     'repo.edit': 'ui:sync.saveClonePlacement',
     'orphan.remove': 'ui:sync.applyOrphan'
   } as const;
@@ -214,6 +217,37 @@
   const placementWorkspaces = $derived(
     [...new Set(pendingPlacements.map(item => item.workspaceId))].map(id => ({ id, name: workspaceNames.get(id) ?? id }))
   );
+  interface CheckoutCandidate {
+    relativePath: string;
+    directoryIdentity: string;
+    checkout?: { branch: string | null; dirty: boolean | null };
+  }
+  let checkoutSearch = $state<{ repositoryId: string; complete: boolean; matches: CheckoutCandidate[] } | null>(null);
+  let boundProject = $state<{ workspace: string; repository: string } | null>(null);
+
+  function previewFreshClone(item: PendingPlacement) {
+    return plan('repo.clone', { repositoryIds: [item.entityId] }, 'restore-project', item.workspaceId);
+  }
+
+  async function findCheckout(item: PendingPlacement) {
+    busy = true;
+    error = '';
+    boundProject = null;
+    checkoutSearch = null;
+    clearReview('restore-project');
+    try {
+      const scan = await command<{ complete: boolean; candidates: CheckoutCandidate[] }>(
+        'scan', { repositoryId: item.entityId }, item.workspaceId
+      );
+      if (restoreProject?.entityId !== item.entityId) return;
+      const matches = scan.candidates.filter(candidate => candidate.checkout);
+      if (!matches.length && scan.complete) await previewFreshClone(item);
+      else checkoutSearch = { repositoryId: item.entityId, complete: scan.complete, matches };
+    } catch (cause) {
+      error = feedback('ui:sync.planError', cause);
+    } finally { busy = false; }
+  }
+
   let restoreProjectId = $state('');
   const restoreProjects = $derived(pendingPlacements.filter(item => batchPlacementType(item) === 'repo.clone'));
   const restoreProject = $derived(restoreProjects.find(item => item.entityId === restoreProjectId));
@@ -543,6 +577,10 @@
       if (action === 'repo.clone' && current.workspaceId && outcome.data) {
         cloneCompletion = { workspaceId: current.workspaceId, result: outcome.data };
       }
+      if (outcome.ok && action === 'repo.bind' && current.workspaceId && current.preview.arguments?.repositoryId) {
+        boundProject = { workspace: current.workspaceId, repository: current.preview.arguments.repositoryId };
+        checkoutSearch = null;
+      }
       if (!outcome.ok) {
         error = feedback('ui:status.commandFailed', outcome.errors.map(explainProblem).join(' '));
       } else if (current.slot === 'connection') {
@@ -722,21 +760,48 @@
 {/snippet}
 
 {#snippet restorePicker()}
+  {#if boundProject}
+    <p role="status">{$i18n.t('ui:restore.bound')}
+      <a href={'#/projects?' + new URLSearchParams(boundProject)}>{$i18n.t('ui:overview.openProjects')}</a>
+    </p>
+  {/if}
   {#if restoreProjects.length}
     <label class="form-field">
       <span>{$i18n.t('ui:restore.project')}</span>
-      <select bind:value={restoreProjectId} disabled={busy} onchange={() => clearReview('restore-project')}>
+      <select bind:value={restoreProjectId} disabled={busy} onchange={() => { clearReview('restore-project'); checkoutSearch = null; boundProject = null; }}>
         <option value="">{$i18n.t('ui:restore.chooseProject')}</option>
         {#each restoreProjects as item (item.entityId)}
-          <option value={item.entityId}>{workspaceNames.get(item.workspaceId)} · {item.desiredPath}</option>
+          <option value={item.entityId}>{workspaceNames.get(item.workspaceId) ?? item.workspaceId} · {item.desiredPath}</option>
         {/each}
       </select>
     </label>
     {#if restoreProject}
-      <button disabled={busy} onclick={() => restoreProject && plan('repo.clone',
-        { repositoryIds: [restoreProject.entityId] }, 'restore-project', restoreProject.workspaceId)}>
+      {@const item = restoreProject}
+      <button disabled={busy} onclick={() => findCheckout(item)}>
         {$i18n.t('ui:restore.reviewProject')}
       </button>
+      {#if checkoutSearch?.repositoryId === item.entityId}
+        {#if !checkoutSearch.complete}<p role="status">{$i18n.t('ui:restore.partial')}</p>{/if}
+        {#if checkoutSearch.matches.length}
+          <h4>{$i18n.t('ui:restore.checkouts')}</h4>
+          <ul class="preview-list">
+            {#each checkoutSearch.matches as candidate (candidate.relativePath)}
+              {@const status = candidate.checkout}
+              <li>
+                <strong class="root-path">{candidate.relativePath}</strong>
+                <p>{status?.dirty == null ? $i18n.t('ui:restore.unknown') :
+                  (status.branch ?? $i18n.t('ui:projects.detached')) + ' · ' +
+                  $i18n.t(status.dirty ? 'ui:git.localChanges' : 'ui:restore.clean')}</p>
+                <button disabled={busy} onclick={() => plan('repo.bind', {
+                  repositoryId: item.entityId, relativePath: candidate.relativePath,
+                  expectedDirectoryIdentity: candidate.directoryIdentity
+                }, 'restore-project', item.workspaceId)}>{$i18n.t('ui:restore.reviewBind')}</button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <button disabled={busy} onclick={() => previewFreshClone(item)}>{$i18n.t('ui:restore.newClone')}</button>
+      {/if}
       {@render reviewAt('restore-project')}
     {/if}
   {/if}
@@ -781,6 +846,9 @@
       {/if}
       {#if preview.root && preview.command !== 'repo.clone' && !current.clonePlacement}
         <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: preview.root })}</p>
+      {/if}
+      {#if slot === 'restore-project' && preview.command === 'repo.bind'}
+        <p>{$i18n.t('ui:restore.bindHint')}</p>
       {/if}
       {#if slot === 'restore-project' && preview.targets && current.workspaceId}
         {@const ready = preview.targets.filter(target => !target.error)}
@@ -925,7 +993,7 @@
             {@render reviewData(preview.plan.actions, $i18n.t('ui:sync.reviewActions'))}
           </details>
         {/if}
-        {#if !current.clonePlacement}
+        {#if !current.clonePlacement && preview.command !== 'repo.bind'}
           <p>{slot === 'connection'
             ? $i18n.t(current.createArgs ? 'ui:sync.confirmCreate' : 'ui:sync.confirmConnection')
             : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
@@ -1085,6 +1153,7 @@
           {@render reviewAt('sync.download')}
         {:else if restoreStage === 'roots' && status}
           {@render rootAssignments(status.unconfiguredWorkspaces)}
+          {@render restorePicker()}
         {:else if restoreStage === 'done'}
           <p>{$i18n.t('ui:restore.doneHint')}</p>
           {@render restorePicker()}
@@ -1188,7 +1257,7 @@
           {$i18n.t('ui:sync.localHint')}
           <strong>{$i18n.t('ui:sync.separateReview')}</strong>
         </p>
-        {#if connected && restoreProjects.length}
+        {#if connected && (restoreProjects.length || boundProject)}
           <details>
             <summary>{$i18n.t('ui:restore.project')}</summary>
             {@render restorePicker()}

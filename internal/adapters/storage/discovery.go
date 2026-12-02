@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"warigari/internal/adapters/discovery"
+	"warigari/internal/adapters/fileops"
 	"warigari/internal/domain"
 )
 
@@ -29,6 +30,35 @@ func (s *Store) Scan(ctx context.Context, workspaceID string, options discovery.
 	report, err := discovery.Scan(ctx, canonical, *workspace, *local, options, discovery.DefaultLimits)
 	if err != nil {
 		return report, err
+	}
+	if options.RepositoryID != "" {
+		repository := editRepo(workspace, options.RepositoryID)
+		if repository == nil || repository.GitHub == nil {
+			return report, domain.Fail("RESOURCE_NOT_FOUND", "Select a catalog repository with a GitHub remote.")
+		}
+		root, err := os.OpenRoot(canonical)
+		if err != nil {
+			return report, err
+		}
+		defer root.Close()
+		statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		for i := range report.Candidates {
+			c := &report.Candidates[i]
+			if c.Kind != "repository" || !c.Registerable || c.ExistingID != nil || !domain.SameGitHub(c.GitHub, repository.GitHub) {
+				continue
+			}
+			c.Checkout = &discovery.Checkout{}
+			identity, err := fileops.ID(root, c.Path)
+			if err != nil || domain.Digest([]byte(identity)) != c.DirectoryIdentity || statusCtx.Err() != nil {
+				continue
+			}
+			status, _ := s.gitSafe(statusCtx, root, GitTarget{Repository: *repository, Path: c.Path, Identity: identity, Evidence: c.Evidence})
+			if status.Head != "" {
+				c.Checkout.Branch = status.Branch
+				c.Checkout.Dirty = &status.Dirty
+			}
+		}
 	}
 	report.DeviceID = view.Snapshot.Local.DeviceID
 	report.CatalogRevision = view.Snapshot.CatalogRevision()

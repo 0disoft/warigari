@@ -285,7 +285,7 @@ func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (g
 	if e != nil {
 		return gitclient.Status{}, e
 	}
-	if observed.Kind != "repository" || !observed.Registerable || !(observed.Structure == "github" || observed.Structure == "local-only" || observed.Structure == "unsupported-remote") || domain.Hash(observed.GitHub) != domain.Hash(target.Repository.GitHub) {
+	if observed.Kind != "repository" || !observed.Registerable || !(observed.Structure == "github" || observed.Structure == "local-only" || observed.Structure == "unsupported-remote") || !domain.SameGitHub(observed.GitHub, target.Repository.GitHub) {
 		return gitclient.Status{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Only a verified ordinary repository matching its catalog identity is supported.")
 	}
 	if target.Evidence != "" && observed.Evidence != target.Evidence {
@@ -965,7 +965,7 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	if ctx.Err() != nil {
 		return fail(cancelled)
 	}
-	if e != nil || observed.Kind != "repository" || domain.Hash(observed.GitHub) != domain.Hash(target) {
+	if e != nil || observed.Kind != "repository" || !domain.SameGitHub(observed.GitHub, target) {
 		return fail(domain.Fail("BINDING_AMBIGUOUS", "The staged clone identity could not be verified; it was preserved in reserved storage."))
 	}
 	e = s.locked(ctx, true, func(data *os.Root) error {
@@ -1454,7 +1454,7 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) (bool, error) {
 			return false, domain.Fail("PATH_CONFLICT", "The clone destination is occupied by another directory; staged data was preserved.")
 		}
 		observed, e := discovery.Observe(context.Background(), root, t.Path)
-		if e != nil || domain.Hash(observed.GitHub) != domain.Hash(t.Repository.GitHub) {
+		if e != nil || !domain.SameGitHub(observed.GitHub, t.Repository.GitHub) {
 			return false, domain.Fail("BINDING_AMBIGUOUS", "The interrupted published clone cannot be verified.")
 		}
 		view, e := s.loadBase(data, true)

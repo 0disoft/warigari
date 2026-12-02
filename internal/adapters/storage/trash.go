@@ -264,7 +264,7 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 		if b != nil && under(b.ActualPath, step.From) {
 			actual := step.To + strings.TrimPrefix(b.ActualPath, step.From)
 			observed, e := discovery.Observe(ctx, workspace, actual)
-			if e != nil || !observed.Registerable || domain.Hash(observed.GitHub) != domain.Hash(r.GitHub) {
+			if e != nil || !observed.Registerable || !domain.SameGitHub(observed.GitHub, r.GitHub) {
 				return target, draft, "", "", domain.Fail("BINDING_AMBIGUOUS", "A quarantined repository no longer matches its recorded identity.")
 			}
 		}

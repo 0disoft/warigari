@@ -433,3 +433,14 @@ Archive upgrades set `restartRequired: true`. The result includes a backup ID
 when the upgrade saved a metadata snapshot. Invalid compatibility evidence, stale
 targets, busy state, missing dependencies, and manager failures use the normal
 error envelope and appropriate exit class. See the [install guide](../install.md).
+
+
+### Reuse a checkout during restoration
+
+Use `scan --workspace WORKSPACE_ID --for-repository REPO_ID --json` to search
+the configured local root. Eligible unbound candidates for that repository
+include a `checkout` object with nullable branch and dirty fields. Check
+`complete` before interpreting an empty set of matches. Preview a binding with
+`repo bind REPO_ID --workspace WORKSPACE_ID --path RELATIVE_PATH --expect-directory-identity DIGEST --plan --json`,
+using the chosen candidate's `directoryIdentity`. Apply the reviewed plan to
+connect the folder in place. A replaced directory requires a fresh scan.

@@ -52,6 +52,14 @@ an unrelated workspace with the same name. Connect/download the shared catalog,
 then use **Assign local root** to attach each downloaded workspace to an existing
 folder in **Catalog sync**. Roots are local choices; another computer's absolute paths are never downloaded.
 
+After connecting a root, choose **Project to restore** in the restore guide or
+in **Catalog sync**. Select one repository and choose **Review this project**.
+Warigari searches the selected workspace root using its discovery exclusions.
+Matching unbound checkouts are listed with their paths, branch and local change
+status when available. Review and connect one to keep working at its current
+location. If you choose a new clone, review the destination, clone count and
+required parent folders before applying. An incomplete scan is marked explicitly.
+
 ## Discover and organize
 
 **Projects** opens the active workspace by default. Use the workspace selector

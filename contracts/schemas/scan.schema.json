@@ -212,6 +212,15 @@
               ]
             }
           },
+          "checkout": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "branch": { "type": ["string", "null"] },
+              "dirty": { "type": ["boolean", "null"] }
+            },
+            "required": ["branch", "dirty"]
+          },
           "directoryIdentity": {
             "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
           }

@@ -189,6 +189,9 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
           "exclude": {
             "type": "array",
             "maxItems": 1000,
@@ -574,6 +577,9 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "expectedDirectoryIdentity": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          },
           "repositoryId": {
             "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
           },

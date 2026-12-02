@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 type Fault struct {
@@ -34,6 +35,15 @@ type GitHub struct {
 	Owner string `json:"owner"`
 	Name  string `json:"name"`
 }
+
+// SameGitHub compares repository identity across URL spellings and transport protocols.
+func SameGitHub(a, b *GitHub) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return strings.EqualFold(a.Host, b.Host) && strings.EqualFold(a.Owner, b.Owner) && strings.EqualFold(a.Name, b.Name)
+}
+
 type Scan struct {
 	Disabled []string `json:"defaultExclusionsDisabled"`
 	Patterns []string `json:"ignorePatterns"`

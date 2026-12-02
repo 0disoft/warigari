@@ -36,6 +36,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				continue
 			}
 			var name, placement, relative, description string
+			var expectedIdentity string
 			var tags []string
 			var plan, dry, keep, quarantine, risk, clearTags, unplacedOnly bool
 			repoEdit := kind == "repo" && verb == "edit"
@@ -75,6 +76,9 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 					command.Flags().BoolVar(&clearTags, "clear-tags", false, "Remove all project tags")
 					command.MarkFlagsMutuallyExclusive("tag", "clear-tags")
 				}
+			}
+			if verb == "bind" {
+				command.Flags().StringVar(&expectedIdentity, "expect-directory-identity", "", "Require the native directory identity from discovery")
 			}
 			if verb == "bind" || (kind == "repo" && verb == "add") {
 				command.Flags().StringVar(&relative, "path", "", "Existing repository path relative to the workspace root")
@@ -134,6 +138,9 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				}
 				if verb == "bind" || (kind == "repo" && verb == "add") {
 					args["relativePath"] = relative
+					if expectedIdentity != "" {
+						args["expectedDirectoryIdentity"] = expectedIdentity
+					}
 				}
 				if verb == "remove" {
 					if *nonInteractive && !keep && !quarantine {

@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { root, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
@@ -39,20 +39,83 @@ async function restoreFixture() {
   }
 }
 
+async function reviewProject(page: Page, launchURL: string, id: string) {
+  await page.goto(launchURL);
+  await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
+  await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
+  await page.getByRole('combobox', { name: 'Project to restore', exact: true }).selectOption(id);
+  await page.getByRole('button', { name: 'Review this project' }).click();
+}
+
 test('restore one selected project into a fresh workspace', async ({ page }) => {
   const { fixture, runtime, project } = await restoreFixture();
   try {
-    await page.goto(runtime.launchURL);
-    await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
-    await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
-    await page.getByRole('combobox', { name: 'Project to restore', exact: true }).selectOption(project.id);
-    await page.getByRole('button', { name: 'Review this project' }).click();
+    await reviewProject(page, runtime.launchURL, project.id);
     await expect(page.getByText('Repositories in catalog: 4 · New clones: 1 · Folders to create: 2')).toBeVisible();
     const target = path.join(runtime.workspaceRoot, 'company', 'service', 'frontend');
     expect(existsSync(target)).toBe(false);
     await page.getByRole('button', { name: 'Clone 1 repository', exact: true }).click();
     await expect.poll(() => existsSync(path.join(target, 'committed.txt'))).toBe(true);
     expect(existsSync(path.join(runtime.workspaceRoot, 'personal'))).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('restore a chosen existing checkout with its branch and dirty files intact', async ({ page }) => {
+  const { fixture, runtime, project } = await restoreFixture();
+  try {
+    for (const name of ['work', 'backup']) {
+      fixture.git(runtime.workspaceRoot, 'clone', fixture.project, name);
+      const checkout = path.join(runtime.workspaceRoot, name);
+      fixture.git(checkout, 'remote', 'set-url', 'origin', 'git@github.com:Developer/Project.git');
+    }
+    const chosen = path.join(runtime.workspaceRoot, 'work');
+    fixture.git(chosen, 'switch', '-c', 'unfinished');
+    writeFileSync(path.join(chosen, 'draft.txt'), 'keep this draft');
+    await reviewProject(page, runtime.launchURL, project.id);
+    const work = page.locator('li').filter({ has: page.getByText('unfinished · Local changes', { exact: true }) });
+    await expect(page.getByText('main · Clean', { exact: true })).toBeVisible();
+    await work.getByRole('button', { name: 'Review this folder' }).click();
+    const review = page.getByRole('region', { name: 'Review planned changes' });
+    await expect(review.getByText('work', { exact: true })).toBeVisible();
+    await review.getByRole('button', { name: 'Connect this folder' }).click();
+    await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible();
+    const snapshot = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
+    const bindings = snapshot.localState.workspaces[0].bindings;
+    expect(bindings.map(b => [b.entityId, b.actualRelativePath])).toEqual([[project.id, 'work']]);
+    expect(fixture.git(chosen, 'branch', '--show-current')).toBe('unfinished');
+    expect(readFileSync(path.join(chosen, 'draft.txt'), 'utf8')).toBe('keep this draft');
+    expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('a single matching checkout must still have its reviewed directory identity', async ({ page }) => {
+  const { fixture, runtime, project } = await restoreFixture();
+  try {
+    const checkout = path.join(runtime.workspaceRoot, 'existing');
+    const clone = () => {
+      fixture.git(runtime.workspaceRoot, 'clone', fixture.project, 'existing');
+      fixture.git(checkout, 'remote', 'set-url', 'origin', 'https://github.com/developer/project.git');
+    };
+    clone();
+    await reviewProject(page, runtime.launchURL, project.id);
+    const choose = page.getByRole('button', { name: 'Review this folder' });
+    await expect(choose).toHaveCount(1);
+    renameSync(checkout, path.join(runtime.directory, 'previous'));
+    clone();
+    await choose.click();
+    await expect(page.getByText(/The selected checkout was replaced/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Connect this folder' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Review this project' }).click();
+    await choose.click();
+    await page.getByRole('button', { name: 'Connect this folder' }).click();
+    await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible();
+    expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
   } finally {
     await runtime.stop();
     fixture.stop();

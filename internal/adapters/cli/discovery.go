@@ -6,9 +6,13 @@ import (
 )
 
 func addDiscoveryCommands(root *cobra.Command, dispatch commandDispatcher, yes *bool) {
+	var repositoryID string
 	var exclude, includeDefaults, excludeDefaults []string
 	scan := &cobra.Command{Use: "scan", Short: "Preview existing folders and Git roots without changing them", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		args := map[string]any{}
+		if repositoryID != "" {
+			args["repositoryId"] = repositoryID
+		}
 		if len(exclude) > 0 {
 			args["exclude"] = exclude
 		}
@@ -20,6 +24,7 @@ func addDiscoveryCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 		}
 		dispatch.run(cmd, "scan", "execute", args)
 	}}
+	scan.Flags().StringVar(&repositoryID, "for-repository", "", "Find unbound checkouts matching this catalog repository and inspect their local Git status")
 	scan.Flags().StringArrayVar(&exclude, "exclude", nil, "Additional ordered Git-style ignore pattern; repeatable and device-local")
 	scan.Flags().StringArrayVar(&includeDefaults, "include-default", nil, "Include a normally excluded directory name; repeatable")
 	scan.Flags().StringArrayVar(&excludeDefaults, "exclude-default", nil, "Restore an excluded default name; repeatable")

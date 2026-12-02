@@ -38,7 +38,12 @@ type Policy struct {
 	Exclude      []string `json:"exclude"`
 	IgnoreDigest string   `json:"ignoreDigest"`
 }
+type Checkout struct {
+	Branch *string `json:"branch"`
+	Dirty  *bool   `json:"dirty"`
+}
 type Candidate struct {
+	Checkout          *Checkout      `json:"checkout,omitempty"`
 	ID                string         `json:"id"`
 	Path              string         `json:"relativePath"`
 	Parent            string         `json:"parentPath"`
@@ -70,7 +75,10 @@ type Report struct {
 	Candidates      []Candidate  `json:"candidates"`
 	Diagnostics     []Diagnostic `json:"diagnostics"`
 }
-type Options struct{ Exclude, IncludeDefaults, ExcludeDefaults []string }
+type Options struct {
+	Exclude, IncludeDefaults, ExcludeDefaults []string
+	RepositoryID                              string
+}
 
 // ReadFile refuses links in every component and bounds private metadata reads.
 func ReadFile(root *os.Root, name string, limit int64) ([]byte, error) {
@@ -388,7 +396,7 @@ func (v BindingCompatibility) Check(c Candidate, b domain.Binding) error {
 		return domain.Fail("BINDING_AMBIGUOUS", "The existing folder binding requires explicit reconciliation.")
 	}
 	if remote, exists := v.repositoryRemotes[b.EntityID]; c.Kind == "repository" && exists {
-		if (remote == nil) != (c.GitHub == nil) || (remote != nil && c.GitHub != nil && *remote != *c.GitHub) {
+		if !domain.SameGitHub(remote, c.GitHub) {
 			return domain.Fail("BINDING_AMBIGUOUS", "The bound repository remote identity changed.")
 		}
 	}

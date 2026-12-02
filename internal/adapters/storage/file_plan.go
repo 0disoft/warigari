@@ -380,9 +380,17 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				return WorkspacePlan{}, err
 			}
 			observed, e := discovery.Observe(ctx, fsRoot, source)
-			if e != nil || observed.Kind != "repository" || !observed.Registerable || domain.Hash(observed.GitHub) != domain.Hash(repository.GitHub) {
+			if e != nil || observed.Kind != "repository" || !observed.Registerable || !domain.SameGitHub(observed.GitHub, repository.GitHub) {
 				conflict = domain.Fail("BINDING_AMBIGUOUS", "The selected folder does not match this repository identity.")
 				break
+			}
+			if expected := argString(change.Arguments, "expectedDirectoryIdentity"); expected != "" && expected != observed.DirectoryIdentity {
+				return WorkspacePlan{}, domain.Fail("PLAN_STALE", "The selected checkout was replaced. Search again.")
+			}
+			for _, existing := range tl.Bindings {
+				if existing.EntityID != selected && domain.Fold(existing.ActualPath) == domain.Fold(source) {
+					return WorkspacePlan{}, domain.Fail("BINDING_AMBIGUOUS", "This directory is already bound to another entry.")
+				}
 			}
 			if old := binding(tl, selected); old != nil {
 				if old.ActualPath != source {
@@ -676,7 +684,7 @@ func (s *Store) verifyBoundTree(ctx context.Context, root *os.Root, workspace do
 		if b.Kind == "repository" {
 			repository := editRepo(&workspace, b.EntityID)
 			observed, e := discovery.Observe(ctx, root, b.ActualPath)
-			if repository == nil || e != nil || !observed.Registerable || domain.Hash(observed.GitHub) != domain.Hash(repository.GitHub) {
+			if repository == nil || e != nil || !observed.Registerable || !domain.SameGitHub(observed.GitHub, repository.GitHub) {
 				return domain.Fail("BINDING_AMBIGUOUS", "The bound repository no longer matches its recorded remote identity.")
 			}
 		}

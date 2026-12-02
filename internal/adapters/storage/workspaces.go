@@ -147,7 +147,7 @@ func (s *Store) derive(ctx context.Context, root *os.Root, base domain.Snapshot,
 				}
 				if b.Kind == "repository" && !b.Orphaned {
 					repository := editRepo(w, b.EntityID)
-					if repository == nil || domain.Hash(repository.GitHub) != domain.Hash(observed.GitHub) {
+					if repository == nil || !domain.SameGitHub(repository.GitHub, observed.GitHub) {
 						return target, "", domain.Fail("BINDING_AMBIGUOUS", "The repository identity differs at the proposed root.")
 					}
 				}
