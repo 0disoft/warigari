@@ -59,6 +59,7 @@ test('Fetch all processes the repositories after the first bounded batch', async
     await expect(panel.getByText('Succeeded: 128 · Failed: 1 · Cancelled: 0')).toBeVisible();
   } finally {
     releaseLast();
+    await page.unrouteAll({ behavior: 'wait' });
     await runtime.stop();
   }
 });
