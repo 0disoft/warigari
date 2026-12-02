@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"warigari/internal/domain"
 )
 
 func TestArchiveReleaseChannelAndPlatform(t *testing.T) {
@@ -97,6 +99,58 @@ func TestArchiveStagesOnlyVerifiedExecutable(t *testing.T) {
 	raw, err = os.ReadFile(target)
 	if err != nil || string(raw) != "existing executable" {
 		t.Fatalf("installed file was changed during staging: %q, %v", raw, err)
+	}
+}
+
+func TestArchiveDiscardsPartialExecutableOnMemberChecksumFailure(t *testing.T) {
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	member, err := writer.CreateHeader(&zip.FileHeader{Name: "warigari", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(member, "new executable contents"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := archive.Bytes()
+	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offset, err := reader.File[0].DataOffset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Preserve the published archive digest check, but make the member's CRC fail during extraction.
+	raw[offset] ^= 1
+	update := ArchiveUpdate{size: int64(len(raw)), digest: sha256.Sum256(raw)}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(raw) }))
+	defer server.Close()
+
+	directory := t.TempDir()
+	target := filepath.Join(directory, "warigari")
+	const original = "previous executable contents"
+	if err := os.WriteFile(target, []byte(original), 0700); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := update.stage(t.Context(), server.Client(), server.URL, target, "linux")
+	var fault *domain.Fault
+	if staged != "" || !errors.As(err, &fault) || fault.Code != "SCHEMA_INVALID" {
+		t.Fatalf("corrupt member returned staged=%q, err=%v", staged, err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != original {
+		t.Fatalf("installed executable changed: %q, %v", got, err)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(target) {
+		t.Fatalf("partial executable left alongside the installation: %v", entries)
 	}
 }
 
