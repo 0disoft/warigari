@@ -208,6 +208,31 @@ func (s *Store) syncView(root *os.Root, persist bool) (View, error) {
 	}
 	return view, nil
 }
+func syncConnection(arguments map[string]any, previous *domain.Sync, account string) domain.Sync {
+	configuration := domain.Sync{Account: account, Branch: argString(arguments, "branch"), Transport: argString(arguments, "transport")}
+	raw, _ := json.Marshal(arguments["repository"])
+	_ = json.Unmarshal(raw, &configuration.Repository)
+	if configuration.Branch == "" {
+		configuration.Branch = "main"
+	}
+	if configuration.Transport == "" {
+		configuration.Transport = "https"
+	}
+	if previous != nil && previous.Repository == configuration.Repository && previous.Branch == configuration.Branch {
+		configuration.AcceptedRevision = previous.AcceptedRevision
+		configuration.RemoteRevision = previous.RemoteRevision
+	}
+	return configuration
+}
+
+func (p SyncPlan) compareCatalog(v *domain.Validator) (domain.Catalog, []domain.MergeConflict, error) {
+	base := domain.EmptyCatalog()
+	if p.Before.SyncBase != nil {
+		base = *p.Before.SyncBase
+	}
+	return domain.MergeCatalog(base, p.Before.Catalog, p.Remote, p.Decisions, v)
+}
+
 func (s *Store) validateSyncPlan(p SyncPlan) error {
 	if p.DeviceID != p.Before.Local.DeviceID || p.ID == "" {
 		return domain.Fail("SCHEMA_INVALID", "Sync plan device associations do not match.")
@@ -219,23 +244,8 @@ func (s *Store) validateSyncPlan(p SyncPlan) error {
 		return e
 	}
 	if p.Command == "sync.connect" {
-		var repository domain.GitHub
-		raw, _ := json.Marshal(p.Arguments["repository"])
-		_ = json.Unmarshal(raw, &repository)
-		branch := argString(p.Arguments, "branch")
-		if branch == "" {
-			branch = "main"
-		}
-		transport := argString(p.Arguments, "transport")
-		if transport == "" {
-			transport = "https"
-		}
-		expected := domain.Sync{Repository: repository, Branch: branch, Transport: transport, Account: p.Configuration.Account}
-		if old := p.Before.Local.Sync; old != nil && old.Repository == repository && old.Branch == branch {
-			expected.AcceptedRevision = old.AcceptedRevision
-			expected.RemoteRevision = old.RemoteRevision
-		}
-		if domain.Hash(expected) != domain.Hash(p.Configuration) || p.Configuration.Repository != repository || p.Configuration.Branch != branch || p.Configuration.Transport != transport || p.Configuration.Account == "" || domain.Hash(p.Target) != domain.Hash(p.Before.Catalog.Canonical()) || len(p.Conflicts) != 0 {
+		expected := syncConnection(p.Arguments, p.Before.Local.Sync, p.Configuration.Account)
+		if domain.Hash(expected) != domain.Hash(p.Configuration) || p.Configuration.Repository != expected.Repository || p.Configuration.Branch != expected.Branch || p.Configuration.Transport != expected.Transport || p.Configuration.Account == "" || domain.Hash(p.Target) != domain.Hash(p.Before.Catalog.Canonical()) || len(p.Conflicts) != 0 {
 			return domain.Fail("SCHEMA_INVALID", "The connection plan does not match its typed intent.")
 		}
 		return nil
@@ -246,11 +256,7 @@ func (s *Store) validateSyncPlan(p SyncPlan) error {
 	if p.Before.Local.Sync == nil || domain.Hash(*p.Before.Local.Sync) != domain.Hash(p.Configuration) {
 		return domain.Fail("SCHEMA_INVALID", "The transfer configuration differs from its captured local state.")
 	}
-	base := domain.EmptyCatalog()
-	if p.Before.SyncBase != nil {
-		base = *p.Before.SyncBase
-	}
-	target, conflicts, e := domain.MergeCatalog(base, p.Before.Catalog, p.Remote, p.Decisions, s.Validator)
+	target, conflicts, e := p.compareCatalog(s.Validator)
 	if e != nil {
 		return e
 	}
@@ -403,24 +409,11 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 	}
 	configuration := domain.Sync{}
 	if c.Command == "sync.connect" {
-		raw, _ := json.Marshal(c.Arguments["repository"])
-		_ = json.Unmarshal(raw, &configuration.Repository)
-		configuration.Branch = argString(c.Arguments, "branch")
-		if configuration.Branch == "" {
-			configuration.Branch = "main"
-		}
-		configuration.Transport = argString(c.Arguments, "transport")
-		if configuration.Transport == "" {
-			configuration.Transport = "https"
-		}
-		if previous := view.Snapshot.Local.Sync; previous != nil && previous.Repository == configuration.Repository && previous.Branch == configuration.Branch {
-			configuration.AcceptedRevision = previous.AcceptedRevision
-			configuration.RemoteRevision = previous.RemoteRevision
-		}
-		configuration.Account, e = s.selectedGitHub(ctx)
+		account, e := s.selectedGitHub(ctx)
 		if e != nil {
 			return p, e
 		}
+		configuration = syncConnection(c.Arguments, view.Snapshot.Local.Sync, account)
 		if configuration.Account == "" {
 			return p, domain.Fail("USER_SELECTION_REQUIRED", "Authenticate and explicitly select a GitHub account before connecting.")
 		}
@@ -464,11 +457,7 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 	}
 	p = SyncPlan{Format: "warigari.sync-plan", Version: 1, ID: domain.ID("plan"), DeviceID: view.Snapshot.Local.DeviceID, Command: c.Command, State: "ready", Created: time.Now().UTC().Format(time.RFC3339Nano), RequestID: c.RequestID, Digest: c.RequestDigest, Arguments: c.Arguments, Initialized: view.Initialized, Before: snapshotForPlan(view.Snapshot), Configuration: configuration, RemoteHead: head, RemotePresent: present, Remote: remote, Target: view.Snapshot.Catalog.Canonical(), Decisions: map[string]string{}, Conflicts: []domain.MergeConflict{}}
 	if c.Command != "sync.connect" {
-		base := domain.EmptyCatalog()
-		if view.Snapshot.SyncBase != nil {
-			base = *view.Snapshot.SyncBase
-		}
-		p.Target, p.Conflicts, e = domain.MergeCatalog(base, p.Before.Catalog, remote, p.Decisions, s.Validator)
+		p.Target, p.Conflicts, e = p.compareCatalog(s.Validator)
 		if e != nil {
 			return p, e
 		}
@@ -559,11 +548,7 @@ func (s *Store) SyncResolve(ctx context.Context, id, request, digest string, res
 				}
 				p.Decisions[conflictID] = argString(r, "choice")
 			}
-			base := domain.EmptyCatalog()
-			if p.Before.SyncBase != nil {
-				base = *p.Before.SyncBase
-			}
-			p.Target, p.Conflicts, e = domain.MergeCatalog(base, p.Before.Catalog, p.Remote, p.Decisions, s.Validator)
+			p.Target, p.Conflicts, e = p.compareCatalog(s.Validator)
 			if e != nil {
 				return e
 			}
