@@ -1266,7 +1266,7 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 							st.Upstream != nil && job.previous.Upstream != nil && *st.Upstream == *job.previous.Upstream {
 							st = st.WithFetchTime(job.previous.FetchedAt)
 						}
-						if err != nil && job.previous != nil && st.State == "unavailable" && st.Branch == nil {
+						if err != nil && job.previous != nil && st.State == "unavailable" && st.Head == "" {
 							st = *job.previous
 							st.State = "stale"
 							st.Error = gitProblem(err)

@@ -281,6 +281,33 @@ func TestGitBatchOutcomeKeepsUnrecordedItemsInterrupted(t *testing.T) {
 	}
 }
 
+func TestGitStatusKeepsObservedDetachedWorktree(t *testing.T) {
+	ctx := context.Background()
+	s, root, workspace, id := gitWorkspace(t)
+	readStatus := func() gitclient.Status {
+		t.Helper()
+		result, err := s.GitStatus(ctx, workspace, []string{id}, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result["repositories"].([]gitclient.Status)[0]
+	}
+	before := readStatus()
+	if before.Branch == nil || before.Dirty || before.Outgoing == nil {
+		t.Fatal(before)
+	}
+	dir := filepath.Join(root, "project")
+	gitFixture(t, dir, "checkout", "--detach")
+	gitFixture(t, dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "detached commit")
+	if err := os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	current := readStatus()
+	if current.Branch != nil || current.Head != gitFixture(t, dir, "rev-parse", "HEAD") || !current.Dirty || current.Incoming != nil || current.Outgoing != nil || current.Error == nil || current.Error.Code != "GIT_DETACHED_HEAD" {
+		t.Fatalf("unexpected detached status: %+v", current)
+	}
+}
+
 func TestGitStatusDoesNotOverwriteConcurrentFetch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
