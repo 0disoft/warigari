@@ -202,7 +202,7 @@ func (st Status) WithFetchTime(fetchedAt *string) Status {
 	st.State = "stale"
 	if fetchedAt != nil {
 		when, e := time.Parse(time.RFC3339Nano, *fetchedAt)
-		if e == nil && time.Since(when) < 5*time.Minute {
+		if age := time.Since(when); e == nil && age >= 0 && age < 5*time.Minute {
 			st.State = "fresh"
 		}
 	}

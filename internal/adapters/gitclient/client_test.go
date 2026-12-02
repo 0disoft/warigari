@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"warigari/internal/domain"
 )
 
@@ -133,6 +134,24 @@ func TestSafeArgumentsAndAccountRedaction(t *testing.T) {
 	for _, required := range []string{"pull.rebase=false", "pull.ff=only", "pull.autostash=false", "merge.autostash=false", "rebase.autostash=false"} {
 		if !strings.Contains(joined, required) {
 			t.Fatal("unsafe Git defaults", joined)
+		}
+	}
+}
+
+func TestFetchFreshnessWindow(t *testing.T) {
+	now := time.Now()
+	for _, test := range []struct {
+		offset time.Duration
+		want   string
+	}{
+		{-time.Minute, "fresh"},
+		{-6 * time.Minute, "stale"},
+		{time.Hour, "stale"},
+	} {
+		stamp := now.Add(test.offset).UTC().Format(time.RFC3339Nano)
+		got := (Status{}).WithFetchTime(&stamp)
+		if got.State != test.want || got.FetchedAt == nil || *got.FetchedAt != stamp {
+			t.Errorf("fetch at offset %v: got %+v, want %s with original timestamp", test.offset, got, test.want)
 		}
 	}
 }
