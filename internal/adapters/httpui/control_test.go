@@ -230,3 +230,32 @@ func TestUIReadinessRequiresInstanceRegistration(t *testing.T) {
 		t.Fatalf("retry after repairing registration: ready=%t err=%v", ready, err)
 	}
 }
+
+func TestHandoffKeepsManualLaunchFileWhenBrowserIsUnavailable(t *testing.T) {
+	app, cache := isolatedControlProfile(t)
+	token := secret()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := "http://" + r.Host
+		_ = json.NewEncoder(w).Encode(application.Success(application.ID("req"), LaunchHandoff{URL: origin, LaunchURL: origin + "/#bootstrap=" + token, Version: "test"}))
+	}))
+	defer srv.Close()
+	if err := saveInstance(cache, UIInstance{Origin: srv.URL, ControlToken: secret()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePreferredPort(cache, srv.Listener.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	var ready Ready
+	var diagnostics strings.Builder
+	err := Run(t.Context(), app, 0, true, false, false, func(r Ready) { ready = r }, &diagnostics)
+	if err != nil || ready.LaunchFile == "" {
+		t.Fatalf("handoff failed: %v", err)
+	}
+	defer os.Remove(filepath.Dir(ready.LaunchFile))
+	defer os.Remove(ready.LaunchFile)
+	raw, err := os.ReadFile(ready.LaunchFile)
+	if err != nil || !strings.Contains(string(raw), srv.URL+"/#bootstrap="+token) || !strings.Contains(diagnostics.String(), "private launch file") {
+		t.Fatalf("manual launch fallback unavailable: %v", err)
+	}
+}

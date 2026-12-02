@@ -83,11 +83,13 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 				ready(Ready{URL: handoff.URL, LaunchFile: launchFile, Version: handoff.Version})
 				if !noOpen {
 					launchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-					if openErr := openBrowser(launchCtx, handoff.LaunchURL); openErr != nil {
-						_, _ = fmt.Fprintln(diagnostics, "The browser could not be opened. Open the private launch file shown above.")
-					}
+					openErr := openBrowser(launchCtx, handoff.LaunchURL)
 					cancel()
-					_ = os.RemoveAll(directory)
+					if openErr != nil {
+						_, _ = fmt.Fprintln(diagnostics, "The browser could not be opened. Open the private launch file shown above.")
+					} else {
+						_ = os.RemoveAll(directory)
+					}
 				}
 				return nil
 			}
