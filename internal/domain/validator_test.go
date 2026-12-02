@@ -150,3 +150,29 @@ func TestCanonicalCatalogAndStateHash(t *testing.T) {
 		t.Fatal("canonical catalog bytes changed")
 	}
 }
+
+func TestCanonicalCatalogIsIndependentOfSource(t *testing.T) {
+	source := benchmarkCatalog(2)
+	w := &source.Workspaces[0]
+	w.Categories = append(w.Categories, Category{ID: "child", ParentID: &w.Categories[0].ID, Name: "child"})
+	w.Scan.Disabled = []string{"vendor", "dist"}
+	w.Scan.Patterns = []string{"keep-order", "another"}
+	w.Repositories[0].Tags = []string{"work", "tools"}
+	before := Hash(source)
+	copy := source.Canonical()
+	cw := &copy.Workspaces[0]
+	cw.Scan.Disabled[0] = "changed"
+	cw.Scan.Patterns[0] = "changed"
+	for i := range cw.Categories {
+		if cw.Categories[i].ParentID != nil {
+			*cw.Categories[i].ParentID = "changed"
+		}
+	}
+	repo := &cw.Repositories[0]
+	*repo.CategoryID = "changed"
+	repo.GitHub.Owner = "changed"
+	repo.Tags[0] = "changed"
+	if Hash(source) != before {
+		t.Fatal("canonical snapshot modified or shares writable fields with its source")
+	}
+}

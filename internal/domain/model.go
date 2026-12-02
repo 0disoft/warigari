@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -170,15 +171,34 @@ func Clone[T any](value T) T {
 	return copy
 }
 
+func clonePtr[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	return new(*value)
+}
+
 func (c Catalog) Canonical() Catalog {
-	c = Clone(c)
+	c.Workspaces = slices.Clone(c.Workspaces)
 	sort.Slice(c.Workspaces, func(i, j int) bool { return c.Workspaces[i].ID < c.Workspaces[j].ID })
 	for i := range c.Workspaces {
 		w := &c.Workspaces[i]
+		w.Scan.Disabled = slices.Clone(w.Scan.Disabled)
+		w.Scan.Patterns = slices.Clone(w.Scan.Patterns)
+		w.Categories = slices.Clone(w.Categories)
+		for j := range w.Categories {
+			w.Categories[j].ParentID = clonePtr(w.Categories[j].ParentID)
+		}
+		w.Repositories = slices.Clone(w.Repositories)
 		sort.Slice(w.Categories, func(i, j int) bool { return w.Categories[i].ID < w.Categories[j].ID })
 		sort.Slice(w.Repositories, func(i, j int) bool { return w.Repositories[i].ID < w.Repositories[j].ID })
-		for i := range w.Repositories {
-			sort.Strings(w.Repositories[i].Tags)
+		for j := range w.Repositories {
+			r := &w.Repositories[j]
+			r.CategoryID = clonePtr(r.CategoryID)
+			r.GitHub = clonePtr(r.GitHub)
+			// Empty tags are omitted from the canonical representation.
+			r.Tags = append([]string(nil), r.Tags...)
+			sort.Strings(r.Tags)
 		}
 		sort.Strings(w.Scan.Disabled)
 	}
