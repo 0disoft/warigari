@@ -209,6 +209,32 @@ func TestExclusionsLimitsInvalidNamesAndCancellation(t *testing.T) {
 	}
 }
 
+func TestScanEntryLimitDistinguishesExhaustionFromTruncation(t *testing.T) {
+	root := t.TempDir()
+	child := directory(t, root, "child")
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	limits := DefaultLimits
+	limits.Entries = 2
+	check := func(complete bool) {
+		t.Helper()
+		report, err := Scan(context.Background(), root, domain.Workspace{}, domain.LocalWorkspace{}, Options{}, limits)
+		if err != nil || report.Complete != complete || report.Visited != limits.Entries {
+			t.Fatalf("wanted complete=%t at %d entries, got complete=%t visited=%d diagnostics=%+v err=%v", complete, limits.Entries, report.Complete, report.Visited, report.Diagnostics, err)
+		}
+	}
+	check(true)
+	if err := os.WriteFile(filepath.Join(child, "nested"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := os.WriteFile(filepath.Join(root, "extra"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
 func TestGitHubIdentityParsing(t *testing.T) {
 	for _, remote := range []string{"git@github.com:owner/repo.git", "ssh://git@github.com/owner/repo.git", "https://github.com/owner/repo"} {
 		if GitHubIdentity(remote) == nil {

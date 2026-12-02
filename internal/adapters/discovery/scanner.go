@@ -251,8 +251,10 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 		}
 		entries := []os.DirEntry{}
 		readErr := error(nil)
-		for report.Visited+len(entries) < limits.Entries {
-			size := min(128, limits.Entries-report.Visited-len(entries))
+		remaining := limits.Entries - report.Visited
+		// An extra directory entry distinguishes a full budget from a truncated listing.
+		for len(entries) <= remaining {
+			size := min(128, remaining+1-len(entries))
 			batch, e := f.ReadDir(size)
 			entries = append(entries, batch...)
 			if e != nil {
@@ -263,6 +265,10 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 			}
 		}
 		_ = f.Close()
+		truncated := len(entries) > remaining
+		if truncated {
+			entries = entries[:remaining]
+		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		if readErr != nil {
 			add(current.p, "ACCESS_DENIED", "Directory enumeration was incomplete.", true)
@@ -274,10 +280,6 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 				}
 				add(current.p, "SCAN_INCOMPLETE", "Discovery reached its time limit.", true)
 				queue = nil
-				break
-			}
-			if report.Visited >= limits.Entries {
-				add(current.p, "SCAN_INCOMPLETE", "Discovery reached its entry limit.", true)
 				break
 			}
 			report.Visited++
@@ -347,7 +349,7 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 				}
 			}
 		}
-		if report.Visited >= limits.Entries {
+		if truncated {
 			add(current.p, "SCAN_INCOMPLETE", "Discovery reached its entry limit.", true)
 			break
 		}
