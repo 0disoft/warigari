@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -176,11 +177,22 @@ func callControl[T any](ctx context.Context, info UIInstance, method, endpoint s
 	if resp.StatusCode != http.StatusOK {
 		return zero, fmt.Errorf("local UI control request returned status %d", resp.StatusCode)
 	}
+	return decodeControlResponse[T](resp.Body)
+}
+
+const maxControlResponseBytes = 4096
+
+func decodeControlResponse[T any](body io.Reader) (T, error) {
+	var zero T
+	raw, err := io.ReadAll(io.LimitReader(body, maxControlResponseBytes+1))
+	if err != nil || len(raw) > maxControlResponseBytes {
+		return zero, errors.New("unreadable or oversized local UI control response")
+	}
 	var envelope struct {
 		OK   bool `json:"ok"`
 		Data T    `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil || !envelope.OK {
+	if err := json.Unmarshal(raw, &envelope); err != nil || !envelope.OK {
 		return zero, errors.New("invalid local UI control response")
 	}
 	return envelope.Data, nil

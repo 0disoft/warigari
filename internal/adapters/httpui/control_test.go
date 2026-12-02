@@ -122,3 +122,17 @@ func TestLaunchHandoffRequiresRegisteredOriginAndBootstrapForm(t *testing.T) {
 		}
 	}
 }
+
+func TestControlResponseBounds(t *testing.T) {
+	const envelope = `{"ok":true,"data":{"running":true}}`
+	atLimit := envelope + strings.Repeat(" ", maxControlResponseBytes-len(envelope))
+	status, err := decodeControlResponse[InstanceStatus](strings.NewReader(atLimit))
+	if err != nil || !status.Running {
+		t.Fatalf("valid bounded status: %+v, %v", status, err)
+	}
+	for _, invalid := range []string{atLimit + " ", envelope + envelope} {
+		if _, err := decodeControlResponse[InstanceStatus](strings.NewReader(invalid)); err == nil {
+			t.Error("accepted an oversized or trailing response")
+		}
+	}
+}
