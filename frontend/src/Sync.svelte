@@ -214,6 +214,9 @@
   const placementWorkspaces = $derived(
     [...new Set(pendingPlacements.map(item => item.workspaceId))].map(id => ({ id, name: workspaceNames.get(id) ?? id }))
   );
+  let restoreProjectId = $state('');
+  const restoreProjects = $derived(pendingPlacements.filter(item => batchPlacementType(item) === 'repo.clone'));
+  const restoreProject = $derived(restoreProjects.find(item => item.entityId === restoreProjectId));
   const selectedItems = $derived(pendingPlacements.filter(item => batchPlacementType(item) && selectedPlacements.includes(item.entityId)));
   const batchWorkspace = $derived(selectedItems[0]?.workspaceId);
   const selectedCategories = $derived(selectedItems.filter(item => batchPlacementType(item) === 'category.place'));
@@ -718,6 +721,27 @@
   {/each}
 {/snippet}
 
+{#snippet restorePicker()}
+  {#if restoreProjects.length}
+    <label class="form-field">
+      <span>{$i18n.t('ui:restore.project')}</span>
+      <select bind:value={restoreProjectId} disabled={busy} onchange={() => clearReview('restore-project')}>
+        <option value="">{$i18n.t('ui:restore.chooseProject')}</option>
+        {#each restoreProjects as item (item.entityId)}
+          <option value={item.entityId}>{workspaceNames.get(item.workspaceId)} · {item.desiredPath}</option>
+        {/each}
+      </select>
+    </label>
+    {#if restoreProject}
+      <button disabled={busy} onclick={() => restoreProject && plan('repo.clone',
+        { repositoryIds: [restoreProject.entityId] }, 'restore-project', restoreProject.workspaceId)}>
+        {$i18n.t('ui:restore.reviewProject')}
+      </button>
+      {@render reviewAt('restore-project')}
+    {/if}
+  {/if}
+{/snippet}
+
 {#snippet reviewAt(slot: string)}
   {#if review?.slot === slot}
     {@const current = review}
@@ -758,13 +782,21 @@
       {#if preview.root && preview.command !== 'repo.clone' && !current.clonePlacement}
         <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: preview.root })}</p>
       {/if}
+      {#if slot === 'restore-project' && preview.targets && current.workspaceId}
+        {@const ready = preview.targets.filter(target => !target.error)}
+        {@const folders = new Set(ready.flatMap(target => target.createParents ?? []))}
+        <p>{$i18n.t('ui:restore.counts', {
+          catalog: listing?.workspaces.find(ws => ws.id === current.workspaceId)?.repositoryCount ?? 0,
+          clones: ready.length, folders: folders.size
+        })}</p>
+      {/if}
       {#if preview.targets?.length}
         <ul class="preview-list">
           {#each preview.targets as target}
             {@const blockingCategory = cloneBlockingCategory(current, target)}
             <li>
               <strong>{target.repository.directoryName}</strong>
-              <div class="root-path">{preview.root && target.error ? localPath(preview.root, target.path) : target.path}</div>
+              <div class="root-path">{preview.root && (target.error || slot === 'restore-project') ? localPath(preview.root, target.path) : target.path}</div>
               {#if target.error}
                 <p class="error">
                   {blockingCategory
@@ -1055,6 +1087,11 @@
           {@render rootAssignments(status.unconfiguredWorkspaces)}
         {:else if restoreStage === 'done'}
           <p>{$i18n.t('ui:restore.doneHint')}</p>
+          {@render restorePicker()}
+          {#if cloneCompletion}
+            <CloneCompletion result={cloneCompletion.result} workspaceId={cloneCompletion.workspaceId}
+              dismiss={() => cloneCompletion = null} />
+          {/if}
           <div class="sync-actions">
             <a class="button-link primary-button" href="#/projects">{$i18n.t('ui:overview.openProjects')}</a>
             {#if pendingPlacements.length}
@@ -1151,6 +1188,12 @@
           {$i18n.t('ui:sync.localHint')}
           <strong>{$i18n.t('ui:sync.separateReview')}</strong>
         </p>
+        {#if connected && restoreProjects.length}
+          <details>
+            <summary>{$i18n.t('ui:restore.project')}</summary>
+            {@render restorePicker()}
+          </details>
+        {/if}
         {#if cloneCompletion}
           {#key cloneCompletion}
             <CloneCompletion result={cloneCompletion.result} workspaceId={cloneCompletion.workspaceId}
