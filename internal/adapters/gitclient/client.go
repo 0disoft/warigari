@@ -144,15 +144,15 @@ func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *st
 		return Unknown(id, e), e
 	}
 	st.Dirty = len(dirty) > 0
-	branch, e := c.Git(ctx, directory, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if e != nil {
+	ref, e := c.Git(ctx, directory, "symbolic-ref", "--quiet", "HEAD")
+	branch, localBranch := strings.CutPrefix(string(ref), "refs/heads/")
+	if e != nil || !localBranch {
 		e = domain.Fail("GIT_DETACHED_HEAD", "HEAD is detached; select a branch outside Warigari.")
 		st.Error = &domain.Diagnostic{Code: "GIT_DETACHED_HEAD", Message: e.Error()}
 		st.State = "unavailable"
 		return st, e
 	}
-	value := string(branch)
-	st.Branch = &value
+	st.Branch = &branch
 	upstream, e := c.Git(ctx, directory, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 	if e != nil {
 		e = domain.Fail("GIT_UPSTREAM_MISSING", "This branch has no available configured upstream.")

@@ -149,6 +149,24 @@ func TestGitStatusReadsWorkspaceAboveBatchLimit(t *testing.T) {
 	requireCode(t, err, "INVALID_ARGUMENT")
 }
 
+func TestGitFetchWithSameNamedBranchAndTag(t *testing.T) {
+	s, root, workspace, id := gitWorkspace(t)
+	gitFixture(t, filepath.Join(root, "project"), "tag", "main")
+	ctx := context.Background()
+	plan, err := s.GitPrepare(ctx, change("repo.fetch", workspace, map[string]any{"repositoryIds": []string{id}}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := plan.Targets[0]
+	if target.Error != nil || target.Status.Branch == nil || *target.Status.Branch != "main" || target.Status.Remote != "origin" {
+		t.Fatalf("wanted configured main branch, got %+v (error %+v)", target.Status, target.Error)
+	}
+	batch, err := s.GitApply(ctx, plan, domain.ID("req"), domain.Hash("fetch"))
+	if err != nil || batch.State != "succeeded" {
+		t.Fatalf("fetch: %s %v", batch.State, err)
+	}
+}
+
 func TestGitPlansRealStatusPartialBatchAndSelectiveRetry(t *testing.T) {
 	s, root, ws, id := gitWorkspace(t)
 	ctx := context.Background()
