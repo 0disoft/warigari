@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -50,7 +49,7 @@ func fetchReleases(ctx context.Context, client *http.Client, endpoint string) ([
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, domain.Fail("NETWORK_FAILED", "The update registry could not be reached.")
+		return nil, releaseTransferError(err, "The update registry could not be reached.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotModified && hasCached {
@@ -62,10 +61,9 @@ func fetchReleases(ctx context.Context, client *http.Client, endpoint string) ([
 	if response.StatusCode != http.StatusOK {
 		return nil, domain.Fail("NETWORK_FAILED", "The registry did not return update metadata.")
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 512*1024+1))
 	var releases []githubRelease
-	if err != nil || len(raw) > 512*1024 || json.Unmarshal(raw, &releases) != nil {
-		return nil, domain.Fail("SCHEMA_INVALID", "Release metadata is invalid or exceeds its size limit.")
+	if err := decodeReleaseMetadata(response.Body, &releases); err != nil {
+		return nil, err
 	}
 	if etag := strings.TrimSpace(response.Header.Get("ETag")); etag != "" {
 		releaseCacheMu.Lock()
@@ -193,7 +191,7 @@ func (u *ArchiveUpdate) stage(ctx context.Context, client *http.Client, address,
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return "", domain.Fail("NETWORK_FAILED", "The GitHub release archive could not be downloaded.")
+		return "", releaseTransferError(err, "The GitHub release archive could not be downloaded.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -207,7 +205,14 @@ func (u *ArchiveUpdate) stage(ctx context.Context, client *http.Client, address,
 	defer download.Close()
 	hash := sha256.New()
 	count, err := io.Copy(io.MultiWriter(download, hash), io.LimitReader(response.Body, u.size+1))
-	if err != nil || count != u.size || !bytes.Equal(hash.Sum(nil), u.digest[:]) {
+	if err != nil {
+		var fileErr *os.PathError
+		if errors.As(err, &fileErr) && fileErr.Op == "write" {
+			return "", domain.Fail("IO_FAILED", "The downloaded archive could not be written to temporary storage.")
+		}
+		return "", releaseTransferError(err, "The release archive response could not be read completely.")
+	}
+	if count != u.size || !bytes.Equal(hash.Sum(nil), u.digest[:]) {
 		return "", domain.Fail("SCHEMA_INVALID", "The release archive does not match the GitHub SHA-256 digest and size.")
 	}
 	reader, err := zip.NewReader(download, count)

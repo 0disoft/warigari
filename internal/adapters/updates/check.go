@@ -107,6 +107,27 @@ func compare(a, b []string) int {
 
 var missing = errors.New("registry entry not found")
 
+func releaseTransferError(err error, message string) error {
+	if errors.Is(err, context.Canceled) {
+		return domain.Fail("CANCELLED", "The update request was cancelled.")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return domain.Fail("NETWORK_FAILED", "The update request timed out.")
+	}
+	return domain.Fail("NETWORK_FAILED", message)
+}
+
+func decodeReleaseMetadata(body io.Reader, data any) error {
+	raw, err := io.ReadAll(io.LimitReader(body, 512*1024+1))
+	if err != nil {
+		return releaseTransferError(err, "The release metadata response could not be read completely.")
+	}
+	if len(raw) > 512*1024 || json.Unmarshal(raw, data) != nil {
+		return domain.Fail("SCHEMA_INVALID", "Release metadata is invalid or exceeds its size limit.")
+	}
+	return nil
+}
+
 func get(ctx context.Context, client *http.Client, address string, data any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
@@ -115,7 +136,7 @@ func get(ctx context.Context, client *http.Client, address string, data any) err
 	req.Header.Set("Accept", "application/json")
 	response, err := client.Do(req)
 	if err != nil {
-		return domain.Fail("NETWORK_FAILED", "The update registry could not be reached.")
+		return releaseTransferError(err, "The update registry could not be reached.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
@@ -124,11 +145,7 @@ func get(ctx context.Context, client *http.Client, address string, data any) err
 	if response.StatusCode != http.StatusOK {
 		return domain.Fail("NETWORK_FAILED", "The registry did not return update metadata.")
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 512*1024+1))
-	if err != nil || len(raw) > 512*1024 || json.Unmarshal(raw, data) != nil {
-		return domain.Fail("SCHEMA_INVALID", "Release metadata is invalid or exceeds its size limit.")
-	}
-	return nil
+	return decodeReleaseMetadata(response.Body, data)
 }
 
 func Check(ctx context.Context, installed, osName, arch, override string) (Status, error) {

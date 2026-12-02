@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"warigari/internal/domain"
 )
@@ -65,6 +66,47 @@ func TestReleaseMetadataMustBeCompleteCompatibleAndNewer(t *testing.T) {
 			} else if err != nil || status.State != tc.state {
 				t.Fatal(status, err)
 			}
+		})
+	}
+}
+
+func TestInterruptedReleaseTransfersKeepTheirFailureCode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "128")
+		_, _ = w.Write([]byte("{"))
+	}))
+	defer server.Close()
+	update := ArchiveUpdate{size: 128}
+	for _, tc := range []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"registry", func(ctx context.Context) error {
+			_, err := Check(ctx, "0.2.0", "linux", "amd64", server.URL)
+			return err
+		}},
+		{"release list", func(ctx context.Context) error {
+			_, _, err := checkArchive(ctx, server.URL, "0.2.0", "linux", "amd64")
+			return err
+		}},
+		{"archive", func(ctx context.Context) error {
+			_, err := update.stage(ctx, server.Client(), server.URL, filepath.Join(t.TempDir(), "warigari"), "linux")
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(ctx context.Context, code string) {
+				t.Helper()
+				err := tc.run(ctx)
+				var f *domain.Fault
+				if !errors.As(err, &f) || f.Code != code {
+					t.Fatalf("wanted %s, got %v", code, err)
+				}
+			}
+			check(t.Context(), "NETWORK_FAILED")
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			check(ctx, "CANCELLED")
 		})
 	}
 }
