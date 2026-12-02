@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -15,6 +16,31 @@ func mergeFixture(t *testing.T) Catalog {
 	}
 	return c
 }
+func TestFlattenPreservesPortableFieldValues(t *testing.T) {
+	c := mergeFixture(t)
+	w := &c.Workspaces[0]
+	w.Scan.Disabled = nil
+	w.Repositories = []Repository{
+		{ID: "repo", DirectoryName: "project", CategoryID: &w.Categories[0].ID,
+			GitHub: &GitHub{Host: "github.com", Owner: "owner", Name: "project"}, Tags: []string{"z", "a"}},
+		{ID: "empty", DirectoryName: "empty"},
+	}
+	fields := flatten(c)
+	var want map[string]map[string]any
+	raw := `{
+		"ws_00000000-0000-4000-8000-000000000001":{"kind":"workspace","name":"Default","scan":{"defaultExclusionsDisabled":null,"ignorePatterns":[]}},
+		"cat_00000000-0000-4000-8000-000000000001":{"kind":"category","workspaceId":"ws_00000000-0000-4000-8000-000000000001","name":"Work","parentId":null},
+		"repo":{"kind":"repository","workspaceId":"ws_00000000-0000-4000-8000-000000000001","directoryName":"project","github":{"host":"github.com","owner":"owner","name":"project"},"categoryId":"cat_00000000-0000-4000-8000-000000000001","tags":["a","z"]},
+		"empty":{"kind":"repository","workspaceId":"ws_00000000-0000-4000-8000-000000000001","directoryName":"empty","github":null,"categoryId":null}
+	}`
+	if err := json.Unmarshal([]byte(raw), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fields, want) {
+		t.Fatalf("flattened catalog fields = %#v, want %#v", fields, want)
+	}
+}
+
 func TestCatalogChangesCountsChangedEntitiesOnce(t *testing.T) {
 	before := mergeFixture(t)
 	before.Workspaces[0].Repositories = []Repository{

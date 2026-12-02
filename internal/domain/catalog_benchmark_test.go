@@ -26,3 +26,19 @@ func BenchmarkCatalogRevision(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkCatalogChanges(b *testing.B) {
+	for _, n := range []int{114, 2000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			before := benchmarkCatalog(n)
+			after := Clone(before)
+			after.Workspaces[0].Repositories[n-1].Description = "updated"
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := CatalogChanges(before, after); got != (CatalogChangeCounts{Changed: 1}) {
+					b.Fatalf("unexpected catalog changes: %+v", got)
+				}
+			}
+		})
+	}
+}

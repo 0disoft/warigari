@@ -25,19 +25,42 @@ func StableID(prefix string, value any) string {
 func EmptyCatalog() Catalog {
 	return Catalog{Format: "warigari.catalog", Version: 1, Workspaces: []Workspace{}}
 }
+func optionalID(id *string) any {
+	if id == nil {
+		return nil
+	}
+	return *id
+}
+
+func stringArray(values []string) any {
+	if values == nil {
+		return nil
+	}
+	items := make([]any, len(values))
+	for i, value := range values {
+		items[i] = value
+	}
+	return items
+}
+
 func flatten(c Catalog) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for _, w := range c.Workspaces {
-		out[w.ID] = map[string]any{"kind": "workspace", "name": w.Name, "scan": w.Scan}
+		out[w.ID] = map[string]any{"kind": "workspace", "name": w.Name, "scan": map[string]any{
+			"defaultExclusionsDisabled": stringArray(w.Scan.Disabled), "ignorePatterns": stringArray(w.Scan.Patterns),
+		}}
 		for _, v := range w.Categories {
-			out[v.ID] = map[string]any{"kind": "category", "workspaceId": w.ID, "name": v.Name, "parentId": v.ParentID}
+			out[v.ID] = map[string]any{"kind": "category", "workspaceId": w.ID, "name": v.Name, "parentId": optionalID(v.ParentID)}
 		}
 		for _, v := range w.Repositories {
-			entry := map[string]any{"kind": "repository", "workspaceId": w.ID, "directoryName": v.DirectoryName, "categoryId": v.CategoryID, "github": v.GitHub}
+			entry := map[string]any{"kind": "repository", "workspaceId": w.ID, "directoryName": v.DirectoryName, "categoryId": optionalID(v.CategoryID), "github": nil}
+			if gh := v.GitHub; gh != nil {
+				entry["github"] = map[string]any{"host": gh.Host, "owner": gh.Owner, "name": gh.Name}
+			}
 			if len(v.Tags) > 0 {
 				tags := append([]string(nil), v.Tags...)
 				sort.Strings(tags)
-				entry["tags"] = tags
+				entry["tags"] = stringArray(tags)
 			}
 			if v.Description != "" {
 				entry["description"] = v.Description
@@ -45,8 +68,6 @@ func flatten(c Catalog) map[string]map[string]any {
 			out[v.ID] = entry
 		}
 	}
-	raw, _ := json.Marshal(out)
-	_ = json.Unmarshal(raw, &out)
 	return out
 }
 func unflatten(entries map[string]map[string]any) Catalog {
