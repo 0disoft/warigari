@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 	"warigari/internal/application"
 )
@@ -121,8 +123,21 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func validControlOrigin(origin string) bool {
+	const prefix = "http://127.0.0.1:"
+	portText, ok := strings.CutPrefix(origin, prefix)
+	if !ok {
+		return false
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	return err == nil && port != 0 && strconv.FormatUint(port, 10) == portText
+}
+
 func controlClient() *http.Client {
-	return &http.Client{Timeout: 3 * time.Second}
+	return &http.Client{
+		Timeout:       3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func loadInstance(app *application.Service) (*os.Root, UIInstance, error) {
@@ -144,6 +159,9 @@ func loadInstance(app *application.Service) (*os.Root, UIInstance, error) {
 
 func callControl[T any](ctx context.Context, info UIInstance, method, endpoint string) (T, error) {
 	var zero T
+	if !validControlOrigin(info.Origin) {
+		return zero, errors.New("invalid local UI control origin")
+	}
 	req, err := http.NewRequestWithContext(ctx, method, info.Origin+endpoint, nil)
 	if err != nil {
 		return zero, err

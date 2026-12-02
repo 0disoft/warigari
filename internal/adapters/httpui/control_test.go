@@ -89,3 +89,18 @@ func TestManualAutoSyncTriggerEndpoint(t *testing.T) {
 		t.Fatal("auto-sync trigger channel was not signaled")
 	}
 }
+
+func TestControlDestinations(t *testing.T) {
+	if !validControlOrigin(testOrigin) {
+		t.Fatal("expected the local UI origin")
+	}
+	for _, origin := range []string{"https://example.invalid:443", "http://localhost:12345", testOrigin + "/", testOrigin + "?q=1", "http://127.0.0.1:0", "http://127.0.0.1:65536"} {
+		if validControlOrigin(origin) {
+			t.Errorf("accepted invalid control origin %q", origin)
+		}
+	}
+	client := controlClient()
+	if client.CheckRedirect == nil || client.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+		t.Fatal("the control client must stop at the original response")
+	}
+}
