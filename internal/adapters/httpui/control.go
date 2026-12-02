@@ -11,8 +11,10 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"warigari/internal/application"
 )
@@ -52,24 +54,24 @@ func saveInstance(cache *os.Root, info UIInstance) error {
 	return cache.Rename(temporary, instanceFile)
 }
 
-func readInstance(cache *os.Root) (UIInstance, bool) {
+func readInstance(cache *os.Root) (UIInstance, error) {
 	raw, err := readSessionFile(cache, instanceFile)
 	if err != nil {
-		return UIInstance{}, false
+		return UIInstance{}, err
 	}
 	var info UIInstance
 	if json.Unmarshal(raw, &info) != nil || info.Origin == "" || info.ControlToken == "" {
-		return UIInstance{}, false
+		return UIInstance{}, errors.New("invalid local UI instance record")
 	}
-	return info, true
+	return info, nil
 }
 
 func clearInstance(cache *os.Root, token string) {
 	if cache == nil {
 		return
 	}
-	current, ok := readInstance(cache)
-	if !ok || subtle.ConstantTimeCompare([]byte(current.ControlToken), []byte(token)) != 1 {
+	current, err := readInstance(cache)
+	if err != nil || subtle.ConstantTimeCompare([]byte(current.ControlToken), []byte(token)) != 1 {
 		return
 	}
 	_ = cache.Remove(instanceFile)
@@ -151,12 +153,22 @@ func loadInstance(app *application.Service) (*os.Root, UIInstance, error) {
 	if err != nil {
 		return nil, UIInstance{}, err
 	}
-	info, ok := readInstance(cache)
-	if !ok {
+	info, err := readInstance(cache)
+	if err != nil {
 		_ = cache.Close()
-		return nil, UIInstance{}, fs.ErrNotExist
+		return nil, UIInstance{}, err
 	}
 	return cache, info, nil
+}
+
+var errNoControlListener = errors.New("no local UI control listener")
+
+func connectionRefused(err error) bool {
+	if runtime.GOOS == "windows" {
+		// Winsock returns WSAECONNREFUSED instead of the POSIX errno.
+		return errors.Is(err, syscall.Errno(10061))
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func callControl[T any](ctx context.Context, info UIInstance, method, endpoint string) (T, error) {
@@ -170,10 +182,16 @@ func callControl[T any](ctx context.Context, info UIInstance, method, endpoint s
 	}
 	req.Header.Set("X-Warigari-Control", info.ControlToken)
 	resp, err := controlClient().Do(req)
+	if connectionRefused(err) {
+		return zero, errNoControlListener
+	}
 	if err != nil {
 		return zero, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return zero, errNoControlListener
+	}
 	if resp.StatusCode != http.StatusOK {
 		return zero, fmt.Errorf("local UI control request returned status %d", resp.StatusCode)
 	}
@@ -209,8 +227,11 @@ func QueryInstance(ctx context.Context, app *application.Service) (InstanceStatu
 	}
 	defer cache.Close()
 	status, err := callControl[InstanceStatus](ctx, info, http.MethodGet, "/api/v1/control/status")
+	if errors.Is(err, errNoControlListener) {
+		return InstanceStatus{}, nil
+	}
 	if err != nil {
-		return InstanceStatus{Running: false}, nil
+		return InstanceStatus{}, err
 	}
 	return status, nil
 }
@@ -238,8 +259,11 @@ func RequestLaunch(ctx context.Context, app *application.Service) (LaunchHandoff
 	}
 	defer cache.Close()
 	handoff, err := callControl[LaunchHandoff](ctx, info, http.MethodPost, "/api/v1/control/launch")
-	if err != nil {
+	if errors.Is(err, errNoControlListener) {
 		return LaunchHandoff{}, false, nil
+	}
+	if err != nil {
+		return LaunchHandoff{}, false, err
 	}
 	if !handoff.validFor(info.Origin) {
 		return LaunchHandoff{}, false, errors.New("invalid local UI launch destination")
@@ -257,10 +281,15 @@ func RequestStop(ctx context.Context, app *application.Service) (bool, error) {
 		return false, err
 	}
 	defer cache.Close()
-	_, err = callControl[map[string]bool](ctx, info, http.MethodPost, "/api/v1/control/stop")
-	if err != nil {
-		clearInstance(cache, info.ControlToken)
+	reply, err := callControl[map[string]bool](ctx, info, http.MethodPost, "/api/v1/control/stop")
+	if errors.Is(err, errNoControlListener) {
 		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !reply["stopping"] {
+		return false, errors.New("local UI did not acknowledge the stop request")
 	}
 	return true, nil
 }

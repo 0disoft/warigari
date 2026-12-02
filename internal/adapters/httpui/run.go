@@ -66,7 +66,11 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 	if err != nil {
 		if useRememberedPort && port != 0 {
 			// If another Warigari UI instance for this profile is already running, hand off cleanly.
-			if handoff, running, handoffErr := RequestLaunch(ctx, app); handoffErr == nil && running {
+			handoff, running, handoffErr := RequestLaunch(ctx, app)
+			if handoffErr != nil {
+				return fmt.Errorf("could not confirm existing UI instance: %w", handoffErr)
+			}
+			if running {
 				directory, dirErr := os.MkdirTemp("", "warigari-ui-")
 				if dirErr != nil {
 					return fmt.Errorf("could not create a private launch directory")

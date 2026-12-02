@@ -1,12 +1,19 @@
 package httpui
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"warigari/internal/application"
 )
 
 func TestControlEndpointsRequireTokenAndMintFreshLaunchURL(t *testing.T) {
@@ -134,5 +141,69 @@ func TestControlResponseBounds(t *testing.T) {
 		if _, err := decodeControlResponse[InstanceStatus](strings.NewReader(invalid)); err == nil {
 			t.Error("accepted an oversized or trailing response")
 		}
+	}
+}
+
+func isolatedControlProfile(t *testing.T) (*application.Service, *os.Root) {
+	t.Helper()
+	base := t.TempDir()
+	app := application.New()
+	app.CacheDir = func() (string, error) { return base, nil }
+	app.Env = func(key string) string {
+		if key == "WARIGARI_DATA_DIR" {
+			return filepath.Join(base, "data")
+		}
+		return os.Getenv(key)
+	}
+	dir, err := app.UISessionCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := openSessionCache(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	return app, cache
+}
+
+func TestControlFailurePreservesInstanceAndAllowsRetry(t *testing.T) {
+	app, cache := isolatedControlProfile(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/control/status" {
+			_, _ = io.WriteString(w, `{"ok":true,"data":{"running":true}}`)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	info := UIInstance{Origin: srv.URL, ControlToken: secret(), PID: os.Getpid(), Version: "test"}
+	if err := saveInstance(cache, info); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePreferredPort(cache, srv.Listener.Addr().(*net.TCPAddr).Port); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := QueryInstance(ctx, app); !errors.Is(err, context.Canceled) {
+		t.Fatalf("status lost cancellation: %v", err)
+	}
+	if stopped, err := RequestStop(t.Context(), app); err == nil || stopped {
+		t.Fatalf("stop reported %t, %v", stopped, err)
+	}
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	ready := false
+	err := Run(ctx, app, 0, true, true, false, func(Ready) { ready = true; cancel() }, io.Discard)
+	if ready || err == nil {
+		t.Fatalf("ambiguous handoff started another UI: ready=%t err=%v", ready, err)
+	}
+	if status, err := QueryInstance(t.Context(), app); err != nil || !status.Running {
+		t.Fatalf("lost registration after failed stop: %+v %v", status, err)
+	}
+	srv.Close()
+	if status, err := QueryInstance(t.Context(), app); err != nil || status.Running {
+		t.Fatalf("closed listener: %+v %v", status, err)
 	}
 }
