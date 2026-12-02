@@ -121,9 +121,10 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 		}
 	}
 	version := app.Version()["version"].(string)
-	if err := saveInstance(cache, UIInstance{Origin: origin, ControlToken: controlToken, PID: os.Getpid(), Version: version}); err == nil {
-		defer clearInstance(cache, controlToken)
+	if err := saveInstance(cache, UIInstance{Origin: origin, ControlToken: controlToken, PID: os.Getpid(), Version: version}); err != nil {
+		return fmt.Errorf("could not register the local UI instance: %w", err)
 	}
+	defer clearInstance(cache, controlToken)
 	directory, err := os.MkdirTemp("", "warigari-ui-")
 	if err != nil {
 		return fmt.Errorf("could not create a private launch directory")

@@ -207,3 +207,26 @@ func TestControlFailurePreservesInstanceAndAllowsRetry(t *testing.T) {
 		t.Fatalf("closed listener: %+v %v", status, err)
 	}
 }
+
+func TestUIReadinessRequiresInstanceRegistration(t *testing.T) {
+	app, cache := isolatedControlProfile(t)
+	if err := cache.Mkdir(instanceFile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (bool, error) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ready := false
+		err := Run(ctx, app, 0, true, true, false, func(Ready) { ready = true; cancel() }, io.Discard)
+		return ready, err
+	}
+	if ready, err := run(); ready || err == nil || !strings.Contains(err.Error(), "register the local UI instance") {
+		t.Fatalf("unregistered UI reported ready=%t, err=%v", ready, err)
+	}
+	if err := cache.Remove(instanceFile); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := run(); !ready || err != nil {
+		t.Fatalf("retry after repairing registration: ready=%t err=%v", ready, err)
+	}
+}
