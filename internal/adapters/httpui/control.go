@@ -3,6 +3,7 @@ package httpui
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -202,6 +203,18 @@ func QueryInstance(ctx context.Context, app *application.Service) (InstanceStatu
 	return status, nil
 }
 
+func (h LaunchHandoff) validFor(origin string) bool {
+	if h.URL != origin {
+		return false
+	}
+	token, ok := strings.CutPrefix(h.LaunchURL, origin+"/#bootstrap=")
+	if !ok || len(token) != base64.RawURLEncoding.EncodedLen(32) {
+		return false
+	}
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	return err == nil && len(decoded) == 32
+}
+
 // RequestLaunch requests a fresh one-time launch URL from a running Warigari UI server.
 func RequestLaunch(ctx context.Context, app *application.Service) (LaunchHandoff, bool, error) {
 	cache, info, err := loadInstance(app)
@@ -215,6 +228,9 @@ func RequestLaunch(ctx context.Context, app *application.Service) (LaunchHandoff
 	handoff, err := callControl[LaunchHandoff](ctx, info, http.MethodPost, "/api/v1/control/launch")
 	if err != nil {
 		return LaunchHandoff{}, false, nil
+	}
+	if !handoff.validFor(info.Origin) {
+		return LaunchHandoff{}, false, errors.New("invalid local UI launch destination")
 	}
 	return handoff, true, nil
 }

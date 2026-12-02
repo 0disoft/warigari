@@ -49,6 +49,9 @@ func TestControlEndpointsRequireTokenAndMintFreshLaunchURL(t *testing.T) {
 	if err := json.Unmarshal(launchResp.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode launch handoff: %v", err)
 	}
+	if !payload.Data.validFor(testOrigin) {
+		t.Fatal("rejected server-issued launch handoff")
+	}
 	prefix := testOrigin + "/#bootstrap="
 	if !strings.HasPrefix(payload.Data.LaunchURL, prefix) {
 		t.Fatalf("unexpected launch URL: %q", payload.Data.LaunchURL)
@@ -102,5 +105,20 @@ func TestControlDestinations(t *testing.T) {
 	client := controlClient()
 	if client.CheckRedirect == nil || client.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
 		t.Fatal("the control client must stop at the original response")
+	}
+}
+
+func TestLaunchHandoffRequiresRegisteredOriginAndBootstrapForm(t *testing.T) {
+	token := secret()
+	for _, handoff := range []LaunchHandoff{
+		{URL: "http://127.0.0.1:23456", LaunchURL: testOrigin + "/#bootstrap=" + token},
+		{URL: testOrigin, LaunchURL: "http://127.0.0.1:23456/#bootstrap=" + token},
+		{URL: testOrigin, LaunchURL: "https://example.invalid/"},
+		{URL: testOrigin, LaunchURL: testOrigin + "/other#bootstrap=" + token},
+		{URL: testOrigin, LaunchURL: testOrigin + "/#bootstrap=invalid"},
+	} {
+		if handoff.validFor(testOrigin) {
+			t.Fatal("accepted an invalid launch handoff")
+		}
 	}
 }
