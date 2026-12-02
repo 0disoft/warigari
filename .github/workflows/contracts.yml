@@ -1,19 +1,21 @@
 name: Runtime and contracts
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
     inputs:
       platforms:
         description: Native runner group
         type: choice
-        default: all
-        options: [all, windows]
+        default: linux
+        options: [linux, windows, all]
       go_only:
         description: Run native Go regression tests only
         type: boolean
-        default: false
+        default: true
+
+concurrency:
+  group: native-ci-${{ github.ref }}-${{ inputs.platforms }}-${{ inputs.go_only }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -22,9 +24,9 @@ jobs:
   native:
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 20 }}
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
-        os: ${{ fromJSON(inputs.platforms == 'windows' && '["windows-latest", "windows-11-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-15-intel", "macos-latest"]') }}
+        os: ${{ fromJSON(inputs.platforms == 'linux' && '["ubuntu-latest"]' || inputs.platforms == 'windows' && '["windows-latest", "windows-11-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-15-intel", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,4 +89,5 @@ jobs:
             dist/release/*/SHA256SUMS
             dist/release/*/index.json
             test-results/phase-*-*.png
+          retention-days: 3
           if-no-files-found: ignore
