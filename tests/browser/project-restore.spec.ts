@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { root, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
@@ -47,21 +47,52 @@ async function reviewProject(page: Page, launchURL: string, id: string) {
   await page.getByRole('button', { name: 'Review this project' }).click();
 }
 
-test('restore one selected project into a fresh workspace', async ({ page }) => {
-  const { fixture, runtime, project } = await restoreFixture();
-  try {
-    await reviewProject(page, runtime.launchURL, project.id);
-    await expect(page.getByText('Repositories in catalog: 4 · New clones: 1 · Folders to create: 2')).toBeVisible();
-    const target = path.join(runtime.workspaceRoot, 'company', 'service', 'frontend');
-    expect(existsSync(target)).toBe(false);
-    await page.getByRole('button', { name: 'Clone 1 repository', exact: true }).click();
-    await expect.poll(() => existsSync(path.join(target, 'committed.txt'))).toBe(true);
-    expect(existsSync(path.join(runtime.workspaceRoot, 'personal'))).toBe(false);
-  } finally {
-    await runtime.stop();
-    fixture.stop();
-  }
-});
+for (const scan of ['complete', 'incomplete'] as const) {
+  test(`restore one selected project after a ${scan} scan with no matches`, async ({ page }) => {
+    const { fixture, runtime, project } = await restoreFixture();
+    try {
+      if (scan === 'incomplete') {
+        // An unfinished checkout is observable on every OS, including when running as an administrator.
+        mkdirSync(path.join(runtime.workspaceRoot, 'unfinished-checkout', '.git'), { recursive: true });
+      }
+      const clonePlans: string[][] = [];
+      page.on('request', request => {
+        if (request.method() !== 'POST' || !request.url().endsWith('/api/v1/commands')) return;
+        const body = request.postDataJSON();
+        if (body.command === 'repo.clone' && body.mode === 'plan') clonePlans.push(body.arguments.repositoryIds);
+      });
+      await reviewProject(page, runtime.launchURL, project.id);
+      if (scan === 'incomplete') {
+        await expect(page.getByRole('status').filter({ hasText: 'Some locations could not be checked.' })).toBeVisible();
+        expect(clonePlans).toEqual([]);
+        await expect(page.getByRole('button', { name: 'Clone 1 repository', exact: true })).toHaveCount(0);
+        await page.getByRole('button', { name: 'Preview a new clone', exact: true }).click();
+      }
+      await expect(page.getByText('Repositories in catalog: 4 · New clones: 1 · Folders to create: 2')).toBeVisible();
+      expect(clonePlans).toEqual([[project.id]]);
+      const target = path.join(runtime.workspaceRoot, 'company', 'service', 'frontend');
+      expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+      await page.getByRole('button', { name: 'Clone 1 repository', exact: true }).click();
+      const completion = page.getByRole('region', { name: 'Clone complete', exact: true });
+      await expect(completion.getByText('company/service/frontend', { exact: true })).toBeVisible();
+      expect(readFileSync(path.join(target, 'committed.txt'), 'utf8')).toBe('shared Git content');
+      const snapshot = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
+      const bindings = snapshot.localState.workspaces[0].bindings;
+      expect(bindings).toHaveLength(3);
+      expect(bindings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'category', actualRelativePath: 'company' }),
+        expect.objectContaining({ kind: 'category', entityId: project.categoryId, actualRelativePath: 'company/service' }),
+        expect.objectContaining({ kind: 'repository', entityId: project.id, actualRelativePath: 'company/service/frontend' })
+      ]));
+      for (const unrelated of ['personal', 'company/blog-copy', 'local-notes']) {
+        expect(existsSync(path.join(runtime.workspaceRoot, unrelated))).toBe(false);
+      }
+    } finally {
+      await runtime.stop();
+      fixture.stop();
+    }
+  });
+}
 
 test('restore a chosen existing checkout with its branch and dirty files intact', async ({ page }) => {
   const { fixture, runtime, project } = await restoreFixture();
