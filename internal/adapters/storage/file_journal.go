@@ -845,8 +845,12 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 		}
 	}
 	if !anyDone {
+		inspect := fileops.Inspect
+		if op.Plan.Command == "repo.bind" {
+			inspect = fileops.InspectBinding
+		}
 		for _, check := range op.Plan.File.Checks {
-			observed, e := fileops.Inspect(ctx, workspace, check.Path)
+			observed, e := inspect(ctx, workspace, check.Path)
 			if e != nil || observed.Identity != check.Identity || observed.Evidence != check.Evidence {
 				return stop(domain.Fail("PLAN_STALE", "A source changed before file work began."))
 			}

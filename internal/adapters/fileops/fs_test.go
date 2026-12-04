@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -93,6 +94,40 @@ func TestCrossVolumeRenameDoesNotCopyOrRemoveTheSource(t *testing.T) {
 	}
 	if _, err = target.Lstat("target"); !os.IsNotExist(err) {
 		t.Fatal("cross-volume failure created a destination copy")
+	}
+}
+
+func TestBindingInspectionCountsStructureAcrossReadBatches(t *testing.T) {
+	dir := t.TempDir()
+	// Use a small remaining budget and more than one directory read.
+	for i := range 520 {
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)+".bin"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(binding bool) ([]os.DirEntry, error) {
+		t.Helper()
+		f, err := os.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		return readInspectionEntries(context.Background(), f, 1, binding)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := read(true); err != nil || len(entries) != 1 || entries[0].Name() != "child" {
+		t.Fatalf("binding inspection missed structural entry: %v, %v", entries, err)
+	}
+	if _, err := read(false); err == nil {
+		t.Fatal("a relocation must still count regular files")
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".warigari"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(true); err == nil {
+		t.Fatal("binding inspection skipped a reserved entry")
 	}
 }
 

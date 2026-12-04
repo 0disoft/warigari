@@ -106,6 +106,41 @@ var opaqueRepoDirectories = map[string]bool{
 }
 
 func Inspect(ctx context.Context, root *os.Root, start string) (Observation, error) {
+	return inspect(ctx, root, start, false)
+}
+
+// InspectBinding preserves directory and Git evidence without charging ordinary
+// worktree files against the structural inspection limit of a metadata-only bind.
+func InspectBinding(ctx context.Context, root *os.Root, start string) (Observation, error) {
+	return inspect(ctx, root, start, true)
+}
+
+func readInspectionEntries(ctx context.Context, f *os.File, remaining int, binding bool) ([]os.DirEntry, error) {
+	var entries []os.DirEntry
+	for {
+		if ctx.Err() != nil {
+			return nil, domain.Fail("CANCELLED", "File inspection was cancelled or reached its time limit.")
+		}
+		batch, err := f.ReadDir(512)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		for _, entry := range batch {
+			if binding && entry.Type().IsRegular() && domain.Fold(entry.Name()) != ".warigari" {
+				continue
+			}
+			if len(entries) >= remaining {
+				return nil, domain.Fail("PRECONDITION_FAILED", "The selected tree exceeds its 20,000-entry inspection limit.")
+			}
+			entries = append(entries, entry)
+		}
+		if errors.Is(err, io.EOF) {
+			return entries, nil
+		}
+	}
+}
+
+func inspect(ctx context.Context, root *os.Root, start string, binding bool) (Observation, error) {
 	if err := Relative(start, true); err != nil {
 		return Observation{}, err
 	}
@@ -203,15 +238,12 @@ func Inspect(ctx context.Context, root *os.Root, start string) (Observation, err
 		if err != nil {
 			return Observation{}, err
 		}
-		batch, err := f.ReadDir(20001)
+		batch, err := readInspectionEntries(ctx, f, 20000-entries, binding && inRepo)
 		_ = f.Close()
-		if err != nil && !errors.Is(err, io.EOF) && len(batch) == 0 {
+		if err != nil {
 			return Observation{}, err
 		}
 		entries += len(batch)
-		if entries > 20000 {
-			return Observation{}, domain.Fail("PRECONDITION_FAILED", "The selected tree exceeds its 20,000-entry inspection limit.")
-		}
 		sort.Slice(batch, func(i, j int) bool { return batch[i].Name() < batch[j].Name() })
 		for _, entry := range batch {
 			child := path.Join(p, entry.Name())

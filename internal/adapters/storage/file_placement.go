@@ -51,7 +51,7 @@ func (s *Store) preparePlacementSteps(ctx context.Context, root *os.Root, draft 
 			local.Bindings = append(local.Bindings, domain.Binding{EntityID: selected, Kind: "category", ActualPath: destination})
 		}
 	case "bind":
-		observation, err := fileops.Inspect(ctx, root, source)
+		observation, err := fileops.InspectBinding(ctx, root, source)
 		if err != nil {
 			return err
 		}
