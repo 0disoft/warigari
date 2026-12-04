@@ -2782,6 +2782,247 @@
       "replayPolicy": "embedded-command"
     },
     {
+      "id": "vault.status",
+      "words": "vault status",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "vault.init",
+      "words": "vault init",
+      "scope": "global",
+      "effect": "interactive",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "vault.import",
+      "words": "vault import",
+      "scope": "global",
+      "effect": "interactive",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "cloudflare"
+            ]
+          },
+          "fromEnv": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "vault.remove",
+      "words": "vault remove",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "cloudflare"
+            ]
+          }
+        },
+        "required": [
+          "provider"
+        ]
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "vault.unlock",
+      "words": "vault unlock",
+      "scope": "global",
+      "effect": "interactive",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "vault.lock",
+      "words": "vault lock",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [],
+      "replayPolicy": "idempotent"
+    },
+    {
+      "id": "vault.upload",
+      "words": "vault upload",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "vault.download",
+      "words": "vault download",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "keepBackup": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "vault.restore",
+      "words": "vault restore",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "cloudflare"
+            ]
+          },
+          "backupName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "backupName"
+        ]
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "vault.run",
+      "words": "vault run",
+      "scope": "global",
+      "effect": "interactive",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "cloudflare"
+            ]
+          },
+          "program": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "provider",
+          "program"
+        ]
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
       "id": "update.status",
       "words": "update-status",
       "scope": "global",

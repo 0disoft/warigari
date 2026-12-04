@@ -181,6 +181,50 @@
     {
       "code": "FEATURE_UNAVAILABLE",
       "exitCode": 5
+    },
+    {
+      "code": "VAULT_KEY_INVALID",
+      "exitCode": 4
+    },
+    {
+      "code": "VAULT_LOCKED",
+      "exitCode": 4
+    },
+    {
+      "code": "VAULT_CONFLICT",
+      "exitCode": 3
+    },
+    {
+      "code": "VAULT_EXISTS",
+      "exitCode": 3
+    },
+    {
+      "code": "VAULT_SCOPE_CHANGED",
+      "exitCode": 3
+    },
+    {
+      "code": "VAULT_NOT_FOUND",
+      "exitCode": 5
+    },
+    {
+      "code": "VAULT_NOT_INITIALIZED",
+      "exitCode": 5
+    },
+    {
+      "code": "VAULT_ENTRY_MISSING",
+      "exitCode": 5
+    },
+    {
+      "code": "VAULT_REMOTE_FAILED",
+      "exitCode": 5
+    },
+    {
+      "code": "VAULT_UPLOAD_UNCONFIRMED",
+      "exitCode": 5
+    },
+    {
+      "code": "VAULT_PROGRAM_FAILED",
+      "exitCode": 5
     }
   ]
 }

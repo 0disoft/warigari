@@ -240,6 +240,20 @@
       ]
     },
     {
+      "id": "R-047",
+      "implementationPhases": [
+        7,
+        10
+      ]
+    },
+    {
+      "id": "R-048",
+      "implementationPhases": [
+        9,
+        10
+      ]
+    },
+    {
       "id": "R-050",
       "implementationPhases": [
         2,

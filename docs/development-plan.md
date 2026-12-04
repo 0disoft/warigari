@@ -141,6 +141,16 @@ release creation, and remote pushes require a separate explicit request.
 
 Requirements: R-003, R-005, R-052–054. Depends on phase 9.
 
+## Encrypted credential vault
+
+The CLI supports explicit OpenAI and Cloudflare credential import, encrypted
+upload and download, and injection into a human-approved child process. Windows
+supports remembering the key. Linux and macOS use the recovery code at a
+terminal prompt.
+
+Requirements: R-045–048. Verify with two isolated stores and fake credentials,
+including rejected recovery codes, concurrent updates, and a lost upload reply.
+
 ## Milestones and validation
 
 - **Local management:** phases 1–5; scan and safely reorganize existing projects.

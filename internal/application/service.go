@@ -19,7 +19,8 @@ import (
 
 const APIVersion = 1
 
-var Implemented = []string{"version", "doctor", "schema", "ui", "completion", "request", "upgrade", "update.status", "workspace.list", "workspace.create", "workspace.select", "workspace.set-root", "plan.list", "plan.show", "plan.apply", "plan.cancel", "storage.status", "storage.backups", "storage.restore", "scan", "scan.register", "category.list", "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.list", "repo.add", "repo.publish", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "workspace.remove", "trash.list", "trash.restore", "operation.list", "operation.show", "operation.resume", "operation.cancel", "plan.resolve", "repo.status", "repo.clone", "repo.fetch", "repo.pull", "repo.push", "auth.status", "auth.login", "auth.select", "github.list", "github.branches", "github.create", "operation.retry", "sync.connect", "sync.create", "sync.status", "sync.upload", "sync.download", "workspace.attach", "workspace.reconcile", "category.place", "repo.place", "orphan.remove"}
+var Implemented = []string{"version", "doctor", "schema", "ui", "completion", "request", "upgrade", "update.status", "workspace.list", "workspace.create", "workspace.select", "workspace.set-root", "plan.list", "plan.show", "plan.apply", "plan.cancel", "storage.status", "storage.backups", "storage.restore", "scan", "scan.register", "category.list", "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.list", "repo.add", "repo.publish", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "workspace.remove", "trash.list", "trash.restore", "operation.list", "operation.show", "operation.resume", "operation.cancel", "plan.resolve", "repo.status", "repo.clone", "repo.fetch", "repo.pull", "repo.push", "auth.status", "auth.login", "auth.select", "github.list", "github.branches", "github.create", "operation.retry", "sync.connect", "sync.create", "sync.status", "sync.upload", "sync.download", "workspace.attach", "workspace.reconcile", "category.place", "repo.place", "orphan.remove",
+	"vault.status", "vault.init", "vault.import", "vault.remove", "vault.unlock", "vault.lock", "vault.upload", "vault.download", "vault.restore", "vault.run"}
 
 type Problem struct {
 	Code    string `json:"code"`
@@ -72,7 +73,7 @@ func (r Result) ExitCode() int {
 	return warigari.ErrorExitCode(r.Errors[0].Code)
 }
 
-// Service composes metadata and workspace operations; credentials remain external.
+// Service composes metadata, workspace operations, and the local credential vault.
 type Service struct {
 	Lookup          func(string) (string, error)
 	ConfigDir       func() (string, error)

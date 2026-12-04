@@ -34,6 +34,7 @@ Uncommitted file transfer between computers is outside the first release.
 | [Architecture](docs/architecture.md)                | Go, Svelte, local HTTP, packaging, and ownership                                  |
 | [Development plan](docs/development-plan.md)        | Ten phases, dependencies, and exit criteria                                       |
 | [Operational policies](docs/policies.md)            | Authentication, discovery, paths, Git, deletion, and synchronization              |
+| [Encrypted credential vault](docs/credential-vault.md) | Use OpenAI and Cloudflare credentials on another device |
 | [Data contracts](docs/contracts/data.md)            | Shared catalog and device-local state                                             |
 | [Operation contracts](docs/contracts/operations.md) | Plans, conflicts, preconditions, and recovery                                     |
 | [CLI contract](docs/contracts/cli.md)               | Commands, flags, JSON, errors, and exit codes                                     |

@@ -1,0 +1,195 @@
+package cli
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"warigari/internal/adapters/storage"
+	"warigari/internal/application"
+	"warigari/internal/domain"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+)
+
+func addVaultCommands(root *cobra.Command, app *application.Service, write func(application.Result), interactive func() bool, yes *bool) {
+	vault := &cobra.Command{Use: "vault", Short: "Manage the encrypted OpenAI and Cloudflare vault"}
+	root.AddCommand(vault)
+	var fromEnv, keepBackup bool
+	for _, item := range []struct {
+		use         string
+		description string
+	}{
+		{"status", "Show local vault status without reading credentials"},
+		{"init", "Create a vault and display its one-time recovery code in the terminal"},
+		{"import <openai|cloudflare>", "Save a credential using a hidden prompt or an explicit environment variable"},
+		{"remove <openai|cloudflare>", "Remove a credential locally after confirmation"},
+		{"unlock", "Remember the vault key for this Windows user"},
+		{"lock", "Forget this device's remembered vault key"},
+		{"upload", "Commit the encrypted vault to the connected private catalog after confirmation"},
+		{"download", "Download and authenticate the connected catalog's encrypted vault"},
+		{"restore <openai|cloudflare> <backup-name>", "Restore one entry from an encrypted local backup after confirmation"},
+		{"run <openai|cloudflare> -- <program> [args...]", "Approve a trusted local program and give it one vault credential"},
+	} {
+		action, _, _ := strings.Cut(item.use, " ")
+		command := &cobra.Command{Use: item.use, Short: item.description, Args: cobra.NoArgs}
+		switch action {
+		case "import", "remove":
+			command.Args = cobra.ExactArgs(1)
+		case "restore":
+			command.Args = cobra.ExactArgs(2)
+		case "run":
+			command.Args = cobra.MinimumNArgs(2)
+		}
+		command.Run = func(cmd *cobra.Command, args []string) {
+			fail := func(code, message string) {
+				write(application.Failure(application.ID("req"), code, message))
+			}
+			isTerminal := interactive() && vaultDiagnosticTerminal(cmd)
+			request := storage.VaultRequest{Action: action, KeepBackup: action == "download" && keepBackup}
+			if isTerminal {
+				request.RecoveryCode = func() ([]byte, error) {
+					return readVaultPrompt(cmd, "Vault recovery code")
+				}
+			}
+			if len(args) > 0 {
+				request.Provider = args[0]
+				if request.Provider != "openai" && request.Provider != "cloudflare" {
+					fail("INVALID_ARGUMENT", "Select openai or cloudflare.")
+					return
+				}
+			}
+			switch action {
+			case "init", "import", "unlock", "run":
+				if !isTerminal {
+					fail("USER_SELECTION_REQUIRED", "Use an interactive terminal for this vault operation.")
+					return
+				}
+			case "upload", "remove", "restore":
+				if !*yes {
+					fail("USER_SELECTION_REQUIRED", "Pass --yes to confirm this vault operation.")
+					return
+				}
+			case "download":
+				if keepBackup && !*yes {
+					fail("USER_SELECTION_REQUIRED", "Pass --yes to accept the remote vault and keep an encrypted backup of local changes.")
+					return
+				}
+			}
+			switch action {
+			case "init":
+				request.NewCode = func() ([]byte, error) { return createVaultCode(cmd) }
+			case "import":
+				request.Import = func(environment string) ([]byte, error) {
+					if fromEnv {
+						return []byte(os.Getenv(environment)), nil
+					}
+					return readVaultPrompt(cmd, environment)
+				}
+			case "restore":
+				request.BackupName = args[1]
+			case "run":
+				if cmd.ArgsLenAtDash() != 1 {
+					fail("INVALID_ARGUMENT", "Place -- between the provider and program.")
+					return
+				}
+				program, err := exec.LookPath(args[1])
+				if err != nil {
+					fail("DEPENDENCY_MISSING", "The approved program could not be resolved.")
+					return
+				}
+				request.Run = func(environment string, secret []byte) error {
+					return runWithVaultCredential(cmd, program, args[2:], environment, secret)
+				}
+			}
+			write(app.CredentialVault(cmd.Context(), request))
+		}
+		if action == "import" {
+			command.Flags().BoolVar(&fromEnv, "from-env", false, "Read only the selected provider from the current process environment")
+		}
+		if action == "download" {
+			command.Flags().BoolVar(&keepBackup, "keep-backup", false, "Preserve a local encrypted backup before accepting conflicting remote changes")
+		}
+		vault.AddCommand(command)
+	}
+}
+
+func readVaultPrompt(cmd *cobra.Command, label string) ([]byte, error) {
+	input, ok := cmd.InOrStdin().(*os.File)
+	if !ok || !term.IsTerminal(int(input.Fd())) || !vaultDiagnosticTerminal(cmd) || cmd.Context().Err() != nil {
+		return nil, domain.Fail("USER_SELECTION_REQUIRED", "This vault prompt requires an interactive terminal.")
+	}
+	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "%s: ", label); err != nil {
+		return nil, err
+	}
+	value, err := term.ReadPassword(int(input.Fd()))
+	_, _ = fmt.Fprintln(cmd.ErrOrStderr())
+	if err != nil || cmd.Context().Err() != nil {
+		clear(value)
+		return nil, domain.Fail("CANCELLED", "The vault prompt did not complete.")
+	}
+	return value, nil
+}
+
+func vaultDiagnosticTerminal(cmd *cobra.Command) bool {
+	file, ok := cmd.ErrOrStderr().(*os.File)
+	return ok && terminalInput(file)
+}
+
+func createVaultCode(cmd *cobra.Command) ([]byte, error) {
+	code := storage.NewVaultRecoveryCode()
+	defer clear(code)
+	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Save this vault recovery code somewhere separate from the catalog. It is required on other devices.\n%s\n", code); err != nil {
+		return nil, err
+	}
+	confirmation, err := readVaultPrompt(cmd, "Re-enter the recovery code to confirm")
+	if err != nil {
+		return nil, err
+	}
+	if subtle.ConstantTimeCompare(code, confirmation) != 1 {
+		clear(confirmation)
+		return nil, domain.Fail("VAULT_KEY_INVALID", "The recovery codes did not match.")
+	}
+	return confirmation, nil
+}
+
+func runWithVaultCredential(cmd *cobra.Command, program string, args []string, environment string, secret []byte) error {
+	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "This program and its children can read %s.\nProgram: %q\nArguments: %q\n", environment, program, args); err != nil {
+		return err
+	}
+	approval, err := readVaultPrompt(cmd, "Type run to approve")
+	if err != nil {
+		return err
+	}
+	defer clear(approval)
+	if string(approval) != "run" {
+		return domain.Fail("CANCELLED", "The program was not approved.")
+	}
+	child := exec.CommandContext(cmd.Context(), program, args...)
+	child.Stdin, child.Stdout, child.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+	child.Env = vaultChildEnvironment(child.Environ(), environment, secret)
+	err = child.Run()
+	child.Env = nil
+	if errors.Is(cmd.Context().Err(), context.Canceled) {
+		return domain.Fail("CANCELLED", "The approved program was cancelled.")
+	}
+	if err != nil {
+		return domain.Fail("VAULT_PROGRAM_FAILED", "The approved program did not complete successfully.")
+	}
+	return nil
+}
+
+func vaultChildEnvironment(inherited []string, environment string, secret []byte) []string {
+	var result []string
+	for _, entry := range inherited {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.EqualFold(name, "OPENAI_API_KEY") && !strings.EqualFold(name, "CLOUDFLARE_API_TOKEN") {
+			result = append(result, entry)
+		}
+	}
+	return append(result, environment+"="+string(secret))
+}

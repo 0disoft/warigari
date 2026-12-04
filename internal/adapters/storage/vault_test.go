@@ -1,0 +1,258 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"warigari/internal/domain"
+)
+
+func TestVaultTwoDevicesAndConcurrentChanges(t *testing.T) {
+	ctx := context.Background()
+	fixture := syncRemotes(t)
+	a, aroot := syncDevice(t, fixture)
+	b, _ := syncDevice(t, fixture)
+	sourceCatalog(t, a, aroot, fixture)
+	connectSync(t, a)
+	syncChange(t, a, "sync.upload", map[string]any{})
+	connectSync(t, b)
+
+	head := strings.TrimSpace(gitFixture(t, fixture.Catalog, "rev-parse", "refs/heads/main"))
+	remote := &testVaultRemote{head: head}
+	remote.use(t, a)
+	remote.use(t, b)
+	code := NewVaultRecoveryCode()
+	defer clear(code)
+	recovery := func() ([]byte, error) { return bytes.Clone(code), nil }
+	call := func(store *Store, req VaultRequest, want string) VaultStatus {
+		t.Helper()
+		if req.RecoveryCode == nil {
+			req.RecoveryCode = recovery
+		}
+		status, err := store.CredentialVault(ctx, req)
+		if want == "" {
+			if err != nil {
+				t.Fatalf("%s: %v", req.Action, err)
+			}
+		} else {
+			var fault *domain.Fault
+			if !errors.As(err, &fault) || fault.Code != want {
+				t.Fatalf("%s: expected %s, got %v", req.Action, want, err)
+			}
+		}
+		return status
+	}
+	importKey := func(store *Store, provider, item string) {
+		t.Helper()
+		call(store, VaultRequest{Action: "import", Provider: provider, Import: func(string) ([]byte, error) {
+			return []byte(item), nil
+		}}, "")
+	}
+	checkItem := func(store *Store, provider, variable, item string) {
+		t.Helper()
+		called := false
+		call(store, VaultRequest{Action: "run", Provider: provider, Run: func(name string, value []byte) error {
+			called = true
+			if name != variable || !bytes.Equal(value, []byte(item)) {
+				t.Fatal("incorrect child credential")
+			}
+			return nil
+		}}, "")
+		if !called {
+			t.Fatal("child did not receive a credential")
+		}
+	}
+	call(a, VaultRequest{Action: "init", NewCode: recovery}, "")
+	importKey(a, "openai", "fixture-openai-one")
+	importKey(a, "cloudflare", "fixture-cloudflare-one")
+
+	remote.lostReply = true
+	call(a, VaultRequest{Action: "upload"}, "VAULT_UPLOAD_UNCONFIRMED")
+	if status := call(a, VaultRequest{Action: "upload"}, ""); status.Outcome != "confirmed" || remote.writes != 1 {
+		t.Fatal("retry did not reconcile the committed upload")
+	}
+	call(b, VaultRequest{Action: "init", NewCode: recovery}, "VAULT_EXISTS")
+	wrong := func() ([]byte, error) { return NewVaultRecoveryCode(), nil }
+	call(b, VaultRequest{Action: "download", RecoveryCode: wrong}, "VAULT_KEY_INVALID")
+	if call(b, VaultRequest{Action: "status"}, "").Initialized {
+		t.Fatal("a wrong recovery code initialized the second device")
+	}
+	call(b, VaultRequest{Action: "download"}, "")
+	checkItem(b, "openai", "OPENAI_API_KEY", "fixture-openai-one")
+	checkItem(b, "cloudflare", "CLOUDFLARE_API_TOKEN", "fixture-cloudflare-one")
+
+	importKey(a, "openai", "fixture-openai-two")
+	importKey(b, "openai", "fixture-openai-conflict")
+	remote.moveHead = true
+	call(a, VaultRequest{Action: "upload"}, "VAULT_UPLOAD_UNCONFIRMED")
+	if remote.writes != 1 {
+		t.Fatal("write with stale branch head reached the remote vault")
+	}
+	call(a, VaultRequest{Action: "upload"}, "")
+	call(b, VaultRequest{Action: "upload"}, "VAULT_CONFLICT")
+	call(b, VaultRequest{Action: "download"}, "VAULT_CONFLICT")
+	checkItem(b, "openai", "OPENAI_API_KEY", "fixture-openai-conflict")
+	updated := call(b, VaultRequest{Action: "download", KeepBackup: true}, "")
+	backup, err := os.ReadFile(filepath.Join(b.Directory, updated.EncryptedBackup))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := decodeVaultKey(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	recovered, err := decodeVault(updated.Scope, key, backup)
+	defer recovered.clear()
+	if err != nil || string(recovered.OpenAI) != "fixture-openai-conflict" {
+		t.Fatal("the conflict backup did not preserve local changes")
+	}
+	checkItem(b, "openai", "OPENAI_API_KEY", "fixture-openai-two")
+	checkItem(b, "cloudflare", "CLOUDFLARE_API_TOKEN", "fixture-cloudflare-one")
+	call(b, VaultRequest{Action: "restore", Provider: "openai", BackupName: updated.EncryptedBackup}, "")
+	checkItem(b, "openai", "OPENAI_API_KEY", "fixture-openai-conflict")
+	checkItem(b, "cloudflare", "CLOUDFLARE_API_TOKEN", "fixture-cloudflare-one")
+
+	local, err := os.ReadFile(filepath.Join(b.Directory, localVaultFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{local, remote.document, backup} {
+		if bytes.Contains(data, []byte("fixture-")) || bytes.Contains(data, code) {
+			t.Fatal("serialized vault contains plaintext credentials or recovery material")
+		}
+	}
+	remote.isPublic = true
+	call(a, VaultRequest{Action: "upload"}, "SYNC_NOT_PRIVATE")
+	call(b, VaultRequest{Action: "download"}, "SYNC_NOT_PRIVATE")
+}
+
+func TestVaultCiphertextIsBoundToTheCatalogAndAuthenticated(t *testing.T) {
+	code := NewVaultRecoveryCode()
+	defer clear(code)
+	key, err := decodeVaultKey(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	plain := vaultSecrets{OpenAI: []byte("test-only")}
+	defer plain.clear()
+	document, err := encodeVault("catalog#main", key, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := encodeVault("catalog#main", key, plain)
+	if err != nil || bytes.Equal(document, second) {
+		t.Fatal("encryptions of the same data should use independent nonces")
+	}
+	if _, err := decodeVault("catalog#other", key, document); err == nil {
+		t.Fatal("accepted ciphertext copied from another branch")
+	}
+	var envelope vaultEnvelope
+	if err := json.Unmarshal(document, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.Data[len(envelope.Data)-1] ^= 1
+	tampered, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeVault("catalog#main", key, tampered); err == nil {
+		t.Fatal("accepted tampered ciphertext")
+	}
+}
+
+type testVaultRemote struct {
+	head, blob          string
+	document            []byte
+	lostReply, moveHead bool
+	isPublic            bool
+	writes              int
+}
+
+func (f *testVaultRemote) use(t *testing.T, store *Store) {
+	t.Helper()
+	original := store.Git.Run
+	store.Git.Run = func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		if tool != "gh" || len(args) != 6 || !slices.Equal(args[:5], []string{"api", "graphql", "--method", "POST", "--input"}) {
+			return original(ctx, tool, dir, args...)
+		}
+		raw, err := os.ReadFile(args[5])
+		if err != nil {
+			return nil, err
+		}
+		var request struct {
+			Query     string
+			Variables struct {
+				Owner, Repo, Ref, OID string
+				Input                 struct {
+					ExpectedHeadOid string
+					Branch          map[string]string
+					FileChanges     struct{ Additions []map[string]string }
+				}
+			}
+		}
+		if json.Unmarshal(raw, &request) != nil {
+			t.Fatal("invalid mock GitHub request")
+		}
+		response := func(value any) ([]byte, error) {
+			return json.Marshal(map[string]any{"data": value})
+		}
+		repository := map[string]any{"nameWithOwner": "developer/catalog", "isPrivate": !f.isPublic}
+		switch request.Query {
+		case vaultTreeQuery:
+			if request.Variables.Ref != "refs/heads/main" {
+				t.Fatal("unexpected remote ref")
+			}
+			entries := []map[string]any{}
+			if f.document != nil {
+				entries = append(entries, map[string]any{"name": remoteVaultFile, "mode": 0100644, "oid": f.blob})
+			}
+			repository["ref"] = map[string]any{"target": map[string]any{"oid": f.head, "tree": map[string]any{"entries": entries}}}
+		case vaultBlobQuery:
+			if request.Variables.OID != f.blob {
+				t.Fatal("read must pin the observed blob")
+			}
+			repository["object"] = map[string]any{"oid": f.blob, "text": string(f.document), "byteSize": len(f.document), "isBinary": false}
+		case vaultWriteMutation:
+			if f.moveHead {
+				f.moveHead = false
+				f.head = strings.Repeat("b", 40)
+			}
+			input := request.Variables.Input
+			if input.ExpectedHeadOid != f.head {
+				return []byte(`{"errors":[{"message":"branch changed"}]}`), nil
+			}
+			additions := input.FileChanges.Additions
+			if f.isPublic || input.Branch["branchName"] != "main" || input.Branch["repositoryNameWithOwner"] != "developer/catalog" ||
+				len(additions) != 1 || additions[0]["path"] != remoteVaultFile {
+				t.Fatal("write escaped private repository, branch or file")
+			}
+			f.document, err = base64.StdEncoding.DecodeString(additions[0]["contents"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.writes++
+			f.head = vaultDigest(append(bytes.Clone(f.document), 'h'))[:40]
+			f.blob = vaultDigest(f.document)[:40]
+			if f.lostReply {
+				f.lostReply = false
+				return nil, domain.Fail("NETWORK_FAILED", "The mock response was lost.")
+			}
+			return response(map[string]any{"createCommitOnBranch": map[string]any{"commit": map[string]any{"oid": f.head}}})
+		default:
+			t.Fatal("unexpected query")
+		}
+		if request.Variables.Owner != "developer" || request.Variables.Repo != "catalog" {
+			t.Fatal("unexpected remote repository")
+		}
+		return response(map[string]any{"repository": repository})
+	}
+}

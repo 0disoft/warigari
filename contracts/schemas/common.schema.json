@@ -172,7 +172,18 @@
         "PARTIAL_FAILURE",
         "CANCELLED",
         "INTERRUPTED",
-        "FEATURE_UNAVAILABLE"
+        "FEATURE_UNAVAILABLE",
+        "VAULT_KEY_INVALID",
+        "VAULT_LOCKED",
+        "VAULT_CONFLICT",
+        "VAULT_EXISTS",
+        "VAULT_SCOPE_CHANGED",
+        "VAULT_NOT_FOUND",
+        "VAULT_NOT_INITIALIZED",
+        "VAULT_ENTRY_MISSING",
+        "VAULT_REMOTE_FAILED",
+        "VAULT_UPLOAD_UNCONFIRMED",
+        "VAULT_PROGRAM_FAILED"
       ]
     },
     "error": {

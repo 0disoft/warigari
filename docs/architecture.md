@@ -77,6 +77,18 @@ bindings, and accepted baseline content are separate local metadata. Only the
 `catalog.json` tree entry changes in a catalog commit; unrelated remote paths
 and modes are preserved.
 
+The credential vault stores a versioned AES-256-GCM document under its own
+local lock and remote tree entry. Associated data binds the document to the
+configured repository and branch. A separate random recovery code unlocks the
+vault. Windows can remember the key with user-scoped DPAPI. GitHub CLI checks
+the selected account and private repository. Upload uses the observed branch
+head as a compare-and-swap precondition and writes only the encrypted file.
+
+Vault commands use a separate CLI entry point with terminal-only prompts.
+Catalog sync and HTTP automation operate on their existing data. A human can
+approve a local child process for one provider at a time. The child gets the
+credential through its environment.
+
 Maintain durable baselines and journals. Acquire cross-process locks in a fixed
 order (catalog, workspace IDs in sorted order, then repository IDs in sorted
 order). Do not hold a global writer lock throughout unrelated network work;

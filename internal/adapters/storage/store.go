@@ -62,6 +62,10 @@ func New(directory string, validator *domain.Validator) (*Store, error) {
 }
 
 func (s *Store) locked(ctx context.Context, write bool, action func(*os.Root) error) error {
+	return s.withStoreLock(ctx, write, ".lock", action)
+}
+
+func (s *Store) withStoreLock(ctx context.Context, write bool, lockName string, action func(*os.Root) error) error {
 	_, err := os.Stat(s.Directory)
 	if errors.Is(err, os.ErrNotExist) && !write {
 		return action(nil)
@@ -83,12 +87,12 @@ func (s *Store) locked(ctx context.Context, write bool, action func(*os.Root) er
 		return domain.Fail("IO_FAILED", "The private store cannot be opened.")
 	}
 	defer root.Close()
-	if info, err := root.Lstat(".lock"); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() != 0) {
+	if info, err := root.Lstat(lockName); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() != 0) {
 		return domain.Fail("IO_FAILED", "The store lock file is not a regular empty lock.")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return domain.Fail("IO_FAILED", "The store lock cannot be inspected.")
 	}
-	lock := flock.New(filepath.Join(canonical, ".lock"), flock.SetPermissions(0600))
+	lock := flock.New(filepath.Join(canonical, lockName), flock.SetPermissions(0600))
 	deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	ok, err := lock.TryLockContext(deadline, 10*time.Millisecond)
