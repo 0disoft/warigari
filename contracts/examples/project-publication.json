@@ -1,0 +1,18 @@
+{
+  "path": "Ideas/new-project",
+  "owner": "developer",
+  "name": "new-project",
+  "files": [
+    {
+      "path": "README.md",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 42,
+      "executable": false
+    }
+  ],
+  "selected": null,
+  "stage": "",
+  "commit": "",
+  "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+  "review": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

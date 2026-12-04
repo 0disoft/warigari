@@ -57,6 +57,7 @@
         "storage.backups",
         "storage.restore",
         "category.edit",
+        "repo.publish",
         "repo.add",
         "repo.rename",
         "repo.move",
@@ -1994,6 +1995,66 @@
             "execute",
             "plan",
             "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.publish"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "relativePath": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+            },
+            "owner": {
+              "type": "string",
+              "maxLength": 39
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 128,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+              }
+            },
+            "review": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "dependentRequired": {
+            "files": [
+              "review"
+            ],
+            "review": [
+              "files"
+            ]
+          },
+          "required": [
+            "relativePath",
+            "name"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan"
           ]
         },
         "workspaceId": {}

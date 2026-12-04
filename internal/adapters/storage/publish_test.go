@@ -1,0 +1,120 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"warigari/internal/adapters/gitclient"
+	"warigari/internal/domain"
+)
+
+func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
+	s, workspaceRoot, workspace := registeredFixture(t)
+	ctx := context.Background()
+	remote := filepath.Join(t.TempDir(), "empty.git")
+	gitFixture(t, workspaceRoot, "init", "--bare", "--initial-branch=main", remote)
+	project := filepath.Join(workspaceRoot, "Ideas", "example")
+	if err := os.MkdirAll(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"README.md": "reviewed\n", "local.txt": "private draft\n", ".env": "private variable\n", ".gitignore": "ignored.txt\n", "ignored.txt": "ignored\n"} {
+		if err := os.WriteFile(filepath.Join(project, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	creates, pushes := 0, 0
+	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		if tool == "gh" {
+			if args[0] == "auth" {
+				return []byte(`{"hosts":{"github.com":[{"login":"developer","active":true,"state":"success"}]}}`), nil
+			}
+			if !slices.Contains(args, "private=true") {
+				t.Fatalf("missing private creation: %v", args)
+			}
+			creates++
+			return []byte(`{"full_name":"developer/example","private":true}`), nil
+		}
+		args = slices.Clone(args)
+		if slices.Contains(args, "commit-tree") || slices.Contains(args, "GIT_AUTHOR_IDENT") {
+			args = append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"}, args...)
+		}
+		if slices.Contains(args, "push") || slices.Contains(args, "fetch") {
+			if slices.Contains(args, "push") {
+				pushes++
+				if pushes == 1 {
+					return nil, domain.Fail("NETWORK_FAILED", "Disposable transport failed.")
+				}
+			}
+			args[slices.Index(args, "origin")] = remote
+		}
+		return gitclient.Execute(ctx, tool, dir, args...)
+	}}
+	if _, err := s.GitHub(ctx, "auth.select", map[string]any{"account": "developer"}, true); err != nil {
+		t.Fatal(err)
+	}
+	const relative = "Ideas/example"
+	review, err := s.Publish(ctx, workspace, relative, "", "example", nil, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(project, ".git")); !errors.Is(err, os.ErrNotExist) || creates != 0 {
+		t.Fatalf("preview mutated the folder or remote: %v, %d", err, creates)
+	}
+	for _, file := range review.Files {
+		if file.Path == ".env" || file.Path == "ignored.txt" {
+			t.Fatalf("preview contained excluded file %s", file.Path)
+		}
+	}
+	selected := []string{"README.md"}
+	source := filepath.Join(project, "README.md")
+	if err := os.WriteFile(source, []byte("changed since review\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Publish(ctx, workspace, relative, "developer", "example", selected, review.review(), true)
+	requireCode(t, err, "PLAN_STALE")
+	if _, err := os.Stat(filepath.Join(project, ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a stale review initialized the checkout: %v", err)
+	}
+	if err := os.WriteFile(source, []byte("reviewed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.Publish(ctx, workspace, relative, "developer", "example", selected, review.review(), true)
+	if err == nil || first.Stage != "push" || creates != 1 {
+		t.Fatalf("expected retryable failure after private creation: %s, %d, %v", first.Stage, creates, err)
+	}
+	resume, err := s.Publish(ctx, workspace, relative, "", "example", nil, "", false)
+	if err != nil || !slices.Equal(resume.Selected, selected) {
+		t.Fatalf("resume review is unavailable: %+v, %v", resume, err)
+	}
+	result, err := s.Publish(ctx, workspace, relative, "developer", "example", resume.Selected, resume.review(), true)
+	if err != nil || result.Stage != "done" || creates != 1 || pushes != 2 {
+		t.Fatalf("publication did not resume once: %+v, %d, %d, %v", result, creates, pushes, err)
+	}
+	if files := gitFixture(t, remote, "ls-tree", "--name-only", "-r", "main"); files != "README.md" {
+		t.Fatalf("unexpected remote contents: %q", files)
+	}
+	if upstream := gitFixture(t, project, "rev-parse", "--abbrev-ref", "@{upstream}"); upstream != "origin/main" {
+		t.Fatalf("unexpected upstream: %q", upstream)
+	}
+	if body, err := os.ReadFile(filepath.Join(project, "local.txt")); err != nil || string(body) != "private draft\n" {
+		t.Fatalf("unselected file changed: %q, %v", body, err)
+	}
+	view, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, l := view.Snapshot.Find(workspace)
+	repo := editRepo(w, result.RepositoryID)
+	b := binding(l, result.RepositoryID)
+	if repo == nil || repo.GitHub == nil || !strings.EqualFold(repo.GitHub.Name, "example") || b == nil || b.ActualPath != relative || b.DirectoryIdentity == nil {
+		t.Fatalf("expected verified catalog binding: %+v, %+v", repo, b)
+	}
+	if _, err := s.Publish(ctx, workspace, relative, "developer", "example", selected, review.review(), true); err != nil || creates != 1 || pushes != 2 {
+		t.Fatalf("completed execution was replayed: %d, %d, %v", creates, pushes, err)
+	}
+}

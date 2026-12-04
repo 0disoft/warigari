@@ -103,6 +103,35 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 	_ = retry.MarkFlagRequired("repo")
 	retry.Flags().BoolVar(&retryDry, "dry-run", false, "Do not save a retry plan")
 	group("operation").AddCommand(retry)
+	var publishPath, publishOwner, publishName, publishReview string
+	var publishFiles []string
+	var publishPlan bool
+	publish := &cobra.Command{Use: "publish", Short: "Publish an existing folder as a private GitHub repository", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		mode := "execute"
+		args := map[string]any{"relativePath": publishPath, "name": publishName}
+		if publishOwner != "" {
+			args["owner"] = publishOwner
+		}
+		if publishPlan {
+			mode = "plan"
+		} else {
+			if !*yes || publishReview == "" || len(publishFiles) == 0 {
+				dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Preview with --plan, then confirm the reviewed files and revision with --yes, --file and --review."))
+				return
+			}
+			args["files"], args["review"] = publishFiles, publishReview
+		}
+		dispatch.run(cmd, "repo.publish", mode, args)
+	}}
+	publish.Flags().StringVar(&publishPath, "path", "", "Existing folder relative to the workspace")
+	publish.Flags().StringVar(&publishOwner, "owner", "", "GitHub owner, default selected account")
+	publish.Flags().StringVar(&publishName, "name", "", "New private GitHub repository name")
+	publish.Flags().StringVar(&publishReview, "review", "", "Revision returned by the preview")
+	publish.Flags().StringArrayVar(&publishFiles, "file", nil, "Reviewed file to include in the initial commit; repeat to select more")
+	publish.Flags().BoolVar(&publishPlan, "plan", false, "Review files and repository destination")
+	_ = publish.MarkFlagRequired("path")
+	_ = publish.MarkFlagRequired("name")
+	group("repo").AddCommand(publish)
 	auth := group("auth")
 	auth.AddCommand(&cobra.Command{Use: "status", Short: "Inspect accounts without printing credentials", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "auth.status", "execute", map[string]any{}) }})
 	var account string

@@ -324,6 +324,22 @@ not a saved `plan apply` document. A pending creation request is never replayed
 blindly after an uncertain remote outcome. HTTP login returns terminal instructions.
 These commands do not connect the created repository to catalog synchronization.
 
+To publish a project from a folder that has not been initialized with Git,
+preview the files with `repo publish`. Pass the returned `data.review`,
+the same destination, and one or more exact paths selected from `data.files`.
+
+```text
+wrgr repo publish --workspace ws_<uuid> --path Ideas/new-project --name new-project --plan --json
+wrgr repo publish --workspace ws_<uuid> --path Ideas/new-project --name new-project --review sha256:<review> --file README.md --yes --json
+```
+
+Use `--owner` to specify a GitHub user or organization. The selected GitHub
+account is the default. The command initializes a local `main`, pushes the
+reviewed first commit to a new private repository, and registers the existing
+folder. Preview the same destination again after partial completion to recover
+the saved review and selection. An uncertain GitHub creation remains blocked
+until inspected, and its creation request is never replayed automatically.
+
 ## Implemented phase-7 synchronization interface
 
 See [phase 7](../phase-7.md#cli-walkthrough) for an A/B walkthrough. Sync requests

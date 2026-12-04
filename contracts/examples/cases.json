@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "project-publication",
+      "file": "project-publication.json",
+      "schema": "project-publication",
+      "valid": true
+    },
+    {
       "name": "receipt-index-leaf",
       "schema": "receipt-index-node",
       "file": "receipt-index-leaf.json",

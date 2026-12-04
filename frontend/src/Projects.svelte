@@ -2,6 +2,7 @@
   import { i18n } from './i18n';
   import type { WorkspaceListing } from './api';
   import Manage from './Manage.svelte';
+  import PublishProject from './PublishProject.svelte';
 
   let { active, listing, requestedWorkspaceId, requestedRepository, onchanged }: {
     active: boolean;
@@ -48,6 +49,7 @@
     <a class="button-link primary-button" href="#/workspaces">{$i18n.t('ui:overview.setupWorkspace')}</a>
   {:else if workspace.root}
     {#key workspace.id}
+      <PublishProject {workspace} />
       <Manage {workspace} requestedRepository={workspace.id === requestedWorkspaceId ? requestedRepository : null} {workspacePicker} {onchanged} />
     {/key}
   {:else}

@@ -60,6 +60,24 @@ status when available. Review and connect one to keep working at its current
 location. If you choose a new clone, review the destination, clone count and
 required parent folders before applying. An incomplete scan is marked explicitly.
 
+## Publish a project folder
+
+In **Projects**, select the workspace and open **Publish a project folder**.
+Choose an existing folder inside that workspace or enter its relative path.
+Use a folder that has not been initialized with Git. Enter the GitHub
+repository name and optionally an owner. By default, the selected GitHub
+account is the owner. Set your Git author name and email before publishing.
+
+Review the private destination and select the files for the first commit.
+Warigari omits ignored files, common generated directories, linked files, and
+common local credential filenames from the review. **Publish privately and
+register** initializes Git, creates and pushes the first commit on `main`, and
+registers the folder at its current path. Existing source files stay in place.
+If a later step fails, review the same folder and destination to continue.
+If GitHub creation has an uncertain outcome, inspect the remote before trying
+another creation. Use **Catalog sync** separately to share the registration
+with other devices.
+
 ## Discover and organize
 
 **Projects** opens the active workspace by default. Use the workspace selector

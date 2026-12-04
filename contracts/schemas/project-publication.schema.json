@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:project-publication:1",
+  "title": "Warigari project publication v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "path",
+    "owner",
+    "name",
+    "files",
+    "selected",
+    "stage",
+    "commit",
+    "repositoryId",
+    "review"
+  ],
+  "properties": {
+    "path": {
+      "type": "string"
+    },
+    "owner": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "files": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "digest",
+              "size",
+              "executable"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "executable": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "selected": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "stage": {
+      "enum": [
+        "",
+        "initialize",
+        "commit",
+        "create",
+        "push",
+        "register",
+        "done"
+      ]
+    },
+    "commit": {
+      "type": "string"
+    },
+    "repositoryId": {
+      "type": "string"
+    },
+    "review": {
+      "type": "string"
+    }
+  }
+}

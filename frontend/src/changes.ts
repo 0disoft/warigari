@@ -57,6 +57,7 @@ export function invalidatesWorkbench(name: string, mode: string) {
       'storage.restore',
       'auth.select',
       'github.create',
+      'repo.publish',
       'operation.resume',
       'operation.cancel'
     ].includes(name) ||
