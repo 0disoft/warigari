@@ -67,6 +67,20 @@ installation. Warigari blocks that invocation before replacement. If PowerShell
 scripts are restricted, use `pnpm add --global warigari@VERSION` from your
 original installation environment after checking the release version.
 
+When moving from v0.5.0 to v0.6.0, keep the same app data directory and workspace
+roots. The newer client reads existing catalogs, bindings, backups, and the
+two-provider vault format. Finish or resolve interrupted operations before using
+the managed updater. The diagnostics view identifies whether the running binary
+supports named vault entries and local checkout removal. Update other devices
+before downloading a shared vault containing custom entries. To return to an
+older binary after creating newer local operation records or vault data, use a
+copy of the app data saved before the upgrade.
+
+For local release verification, set `WARIGARI_V05_BINARY` to the absolute path
+of the verified previous binary, build the new binary, then run
+`node --test tests/upgrade-v05.test.mjs`. The check uses temporary app data and
+a temporary workspace.
+
 ### Automatic updates for official ZIP installs
 
 Warigari checks GitHub Releases when the local UI process starts and every 15

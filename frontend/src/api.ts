@@ -92,12 +92,13 @@ export interface VaultStatus {
   canRemember: boolean;
   revision?: string;
   entryNames?: string[];
+  namedEntryFormat?: boolean;
   outcome: string;
 }
 
 export type VaultAction =
   | { action: 'list' | 'unlock' | 'lock' | 'download' }
-  | { action: 'upload'; confirmed: true }
+  | { action: 'upload'; confirmed: true; revision: string }
   | { action: 'add'; name: string; value: string; revision: string }
   | { action: 'update'; name: string; newName?: string; value?: string; revision: string }
   | { action: 'remove'; name: string; revision: string; confirmed: true };

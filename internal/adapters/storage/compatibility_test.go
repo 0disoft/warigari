@@ -1,15 +1,65 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/gofrs/flock"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"warigari/internal/domain"
+
+	"github.com/gofrs/flock"
 )
+
+func TestUpgradeBacksUpSnapshotWithoutConsumingPlans(t *testing.T) {
+	s, _, workspace := registeredFixture(t)
+	ctx := context.Background()
+	id := addCategory(t, s, workspace, "Before", nil)
+	plan, err := s.Prepare(ctx, change("category.rename", workspace, map[string]any{
+		"categoryId": id, "name": "After",
+	}), true)
+	if err != nil || plan.Plan.State != "ready" {
+		t.Fatalf("save a pending plan: %s, %v", plan.Plan.State, err)
+	}
+	statePath := filepath.Join(s.Directory, "state.json")
+	before, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithUpgrade(ctx, func(backup *string) error {
+		if backup == nil || *backup != filepath.Base(snapshotName(domain.Digest(before))) {
+			t.Fatalf("backup does not identify the pre-upgrade state: %v", backup)
+		}
+		copied, err := os.ReadFile(filepath.Join(s.Directory, snapshotName(domain.Digest(before))))
+		if err != nil || !bytes.Equal(before, copied) {
+			t.Fatalf("upgrade backup does not contain the original snapshot: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Fault = func(point string) error {
+		if point == "before-file-move" {
+			return errors.New("simulated interruption")
+		}
+		return nil
+	}
+	if _, err = s.Apply(ctx, plan.Plan.ID, domain.ID("req"), domain.Hash("apply pre-upgrade plan")); err == nil {
+		t.Fatal("interruption missing")
+	}
+	s.Fault = nil
+	err = s.WithUpgrade(ctx, func(*string) error {
+		t.Fatal("upgrade proceeded with an interrupted operation")
+		return nil
+	})
+	requireCode(t, err, "STATE_LOCKED")
+	if _, err := s.Operate(ctx, plan.File.OperationID, "resume"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestFutureCoordinationMetadataBlocksWritesAndRecovery(t *testing.T) {
 	for _, name := range []string{"device", "pending-write", "workspace-plan"} {

@@ -12,7 +12,8 @@ test('the vault dashboard registers, edits and deletes names without revealing s
       const request = route.request();
       const data = {
         scope: 'github.com/developer/catalog#main',
-        initialized: true, localChanges: false, remembered: true, canRemember: true,
+        initialized: true, localChanges: entries.length > 0, remembered: true, canRemember: true,
+        namedEntryFormat: entries.length > 0,
         revision: String(revision), outcome: 'status'
       };
       if (request.method() === 'GET') {
@@ -25,7 +26,10 @@ test('the vault dashboard registers, edits and deletes names without revealing s
       if (body.action === 'update') entries = entries.map(name => name === body.name ? body.newName : name);
       if (body.action === 'remove') entries = entries.filter(name => name !== body.name);
       if (body.action !== 'list') revision++;
-      await route.fulfill({ json: { ok: true, data: { ...data, revision: String(revision), entryNames: entries } } });
+      await route.fulfill({ json: { ok: true, data: {
+        ...data, revision: String(revision), entryNames: entries,
+        localChanges: entries.length > 0, namedEntryFormat: entries.length > 0
+      } } });
     });
     await page.goto(runtime.launchURL);
     await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
@@ -39,6 +43,11 @@ test('the vault dashboard registers, edits and deletes names without revealing s
     await vault.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(vault.getByText('SERVICE_TOKEN', { exact: true })).toBeVisible();
     expect(actions.at(-1)).toMatchObject({ action: 'add', name: 'SERVICE_TOKEN', value: 'fake-initial-token' });
+    await vault.getByRole('button', { name: 'Upload vault', exact: true }).click();
+    await expect(vault.getByText(/Update any other device that still runs v0.5.0/)).toBeVisible();
+    expect(actions.at(-1)?.action).toBe('add');
+    await vault.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect.poll(() => actions.at(-1)).toMatchObject({ action: 'upload', confirmed: true, revision: '2' });
 
     await vault.getByRole('button', { name: 'Edit' }).click();
     await expect(vault.getByLabel('New value (leave blank to keep the current value)')).toHaveValue('');

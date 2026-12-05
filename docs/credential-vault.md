@@ -55,7 +55,9 @@ changes. On Windows, you can remember the key for your OS user from the dashboar
 Entry names use uppercase environment variable names such as
 `SERVICE_API_TOKEN`. Update other devices to a version that supports named
 entries before downloading a vault containing custom names. The two built-in
-provider names remain compatible with the original vault format.
+provider names remain compatible with the original vault format. The dashboard
+warns before sharing the custom-entry format and checks that the local vault
+still matches the version you reviewed before upload.
 
 ## Manage entries from the CLI
 

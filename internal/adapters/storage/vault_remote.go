@@ -164,12 +164,15 @@ func (s *Store) publishVault(ctx context.Context, c domain.Sync, head string, da
 
 func (s *Store) syncVault(ctx context.Context, root *os.Root, c domain.Sync, state *localVault, request VaultRequest) (VaultStatus, error) {
 	upload := request.Action == "upload"
+	localRevision := vaultDigest(state.Document)
+	if upload && request.ExpectedRevision != "" && request.ExpectedRevision != localRevision {
+		return VaultStatus{}, domain.Fail("PLAN_STALE", "The vault changed. Review the current vault before uploading.")
+	}
 	remote, err := s.observeVault(ctx, c, upload)
 	if err != nil {
 		return VaultStatus{}, err
 	}
 	remoteRevision := vaultDigest(remote.document)
-	localRevision := vaultDigest(state.Document)
 	if localRevision == remoteRevision {
 		if localRevision == "" {
 			return VaultStatus{}, domain.Fail("VAULT_NOT_FOUND", "No encrypted vault has been uploaded to this catalog.")

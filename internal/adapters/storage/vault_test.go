@@ -72,6 +72,14 @@ func TestVaultTwoDevicesAndConcurrentChanges(t *testing.T) {
 	call(a, VaultRequest{Action: "init", NewCode: recovery}, "")
 	importKey(a, "openai", "fixture-openai-one")
 	importKey(a, "cloudflare", "fixture-cloudflare-one")
+	legacy := call(a, VaultRequest{Action: "status"}, "")
+	if legacy.NamedEntryFormat {
+		t.Fatal("built-in credentials no longer use the legacy format")
+	}
+	call(a, VaultRequest{Action: "upload", ExpectedRevision: "previous-review"}, "PLAN_STALE")
+	if remote.writes != 0 {
+		t.Fatal("stale upload review reached the remote")
+	}
 
 	remote.lostReply = true
 	call(a, VaultRequest{Action: "upload"}, "VAULT_UPLOAD_UNCONFIRMED")

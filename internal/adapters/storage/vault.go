@@ -29,16 +29,17 @@ type VaultRequest struct {
 var vaultBackupName = regexp.MustCompile(`^credential-vault-backup-op_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.json$`)
 
 type VaultStatus struct {
-	Scope           string    `json:"scope"`
-	Initialized     bool      `json:"initialized"`
-	LocalChanges    bool      `json:"localChanges"`
-	Remembered      bool      `json:"remembered"`
-	CanRemember     bool      `json:"canRemember"`
-	RemoteRevision  string    `json:"remoteRevision,omitempty"`
-	Revision        string    `json:"revision,omitempty"`
-	EntryNames      *[]string `json:"entryNames,omitempty"`
-	Outcome         string    `json:"outcome"`
-	EncryptedBackup string    `json:"encryptedBackup,omitempty"`
+	Scope            string    `json:"scope"`
+	Initialized      bool      `json:"initialized"`
+	LocalChanges     bool      `json:"localChanges"`
+	Remembered       bool      `json:"remembered"`
+	CanRemember      bool      `json:"canRemember"`
+	RemoteRevision   string    `json:"remoteRevision,omitempty"`
+	Revision         string    `json:"revision,omitempty"`
+	EntryNames       *[]string `json:"entryNames,omitempty"`
+	Outcome          string    `json:"outcome"`
+	EncryptedBackup  string    `json:"encryptedBackup,omitempty"`
+	NamedEntryFormat bool      `json:"-"`
 }
 
 type localVault struct {
@@ -59,11 +60,14 @@ func vaultDigest(data []byte) string {
 
 func (v localVault) status(outcome string) VaultStatus {
 	revision := vaultDigest(v.Document)
+	var envelope struct{ Version int }
+	_ = json.Unmarshal(v.Document, &envelope)
 	return VaultStatus{
 		Scope: v.Scope, Initialized: len(v.Document) != 0,
 		LocalChanges: revision != v.RemoteBase,
 		Remembered:   len(v.DeviceKey) != 0, CanRemember: canRememberVaultKey,
 		RemoteRevision: v.RemoteBase, Revision: revision, Outcome: outcome,
+		NamedEntryFormat: envelope.Version == vaultNamedVersion,
 	}
 }
 

@@ -9,10 +9,11 @@
     latestVersion: string | null;
     state: 'available' | 'current' | 'ahead' | 'unpublished' | 'prerelease-only';
   };
-  let { installed, packaged, archiveUpdates, availableVersion = $bindable(null) }: {
+  let { installed, packaged, archiveUpdates, implementedCommands, availableVersion = $bindable(null) }: {
     installed: string;
     packaged: boolean;
     archiveUpdates: boolean;
+    implementedCommands: string[];
     availableVersion: string | null;
   } = $props();
   let observation = $state<Status | null>(null);
@@ -54,6 +55,16 @@
     <button onclick={check} disabled={busy}>{busy ? $i18n.t('ui:updates.checking') : $i18n.t('ui:updates.check')}</button>
   </div>
   <p class="runtime-meta">{$i18n.t('ui:updates.installed')} <strong data-testid="app-version">{installed}</strong></p>
+  <dl class="runtime-meta">
+    <div>
+      <dt>{$i18n.t('ui:updates.namedVaultEntries')}</dt>
+      <dd>{$i18n.t(implementedCommands.includes('vault.add') ? 'ui:updates.supported' : 'ui:updates.unsupported')}</dd>
+    </div>
+    <div>
+      <dt>{$i18n.t('ui:updates.localCheckoutRemoval')}</dt>
+      <dd>{$i18n.t(implementedCommands.includes('repo.remove-checkout') ? 'ui:updates.supported' : 'ui:updates.unsupported')}</dd>
+    </div>
+  </dl>
   {#if error}
     <p class="error" role="alert">{renderFeedback($i18n, error)}</p>
   {:else if observation?.state === 'available' && observation.latestVersion}

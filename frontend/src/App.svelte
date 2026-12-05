@@ -439,7 +439,8 @@
           showBackups={section === 'history' && routeParams.has('backups')} /></div>
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>
         <div id="environment" hidden={section !== 'environment'}>
-          <Updates installed={version.version} packaged={version.packaged ?? false} archiveUpdates={version.archiveUpdates ?? false} bind:availableVersion />
+          <Updates installed={version.version} packaged={version.packaged ?? false} archiveUpdates={version.archiveUpdates ?? false}
+            implementedCommands={version.implementedCommands} bind:availableVersion />
           <RuntimeStatus active={section === 'environment'} {autoSync} runningVersion={version.version} />
           {#if toolPreferences}
             <section aria-labelledby="preferred-tools-title">

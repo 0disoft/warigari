@@ -10,7 +10,7 @@
   let valueInput: HTMLInputElement | undefined = $state();
   let editor = $state<{ existing?: string } | null>(null);
   let entryName = $state('');
-  let confirmation = $state<{ action: 'upload' } | { action: 'remove'; name: string } | null>(null);
+  let confirmation = $state<{ action: 'upload'; revision: string; namedEntryFormat: boolean } | { action: 'remove'; name: string } | null>(null);
   let busy = $state(false);
   let error = $state<Feedback>('');
   let message = $state<Feedback>('');
@@ -87,9 +87,15 @@
     const selected = confirmation;
     confirmation = null;
     if (selected.action === 'upload') {
-      void apply({ action: 'upload', confirmed: true });
+      void apply({ action: 'upload', confirmed: true, revision: selected.revision });
     } else if (status?.revision) {
       void apply({ action: 'remove', name: selected.name, revision: status.revision, confirmed: true });
+    }
+  }
+
+  function reviewUpload() {
+    if (status?.revision) {
+      confirmation = { action: 'upload', revision: status.revision, namedEntryFormat: status.namedEntryFormat ?? true };
     }
   }
 </script>
@@ -120,7 +126,7 @@
       {/if}
       <button type="button" disabled={busy} onclick={() => apply({ action: 'download' })}>{$i18n.t('ui:vault.download')}</button>
       {#if status.initialized}
-        <button type="button" disabled={busy || !status.localChanges} onclick={() => confirmation = { action: 'upload' }}>{$i18n.t('ui:vault.upload')}</button>
+        <button type="button" disabled={busy || !status.localChanges || !status.revision} onclick={reviewUpload}>{$i18n.t('ui:vault.upload')}</button>
       {/if}
     </div>
   {:else}
@@ -133,6 +139,9 @@
   {#if confirmation}
     <div class="vault-panel" role="group" aria-label={$i18n.t('ui:vault.confirm')}>
       <p>{confirmation.action === 'upload' ? $i18n.t('ui:vault.confirmUpload') : $i18n.t('ui:vault.confirmRemove', { name: confirmation.name })}</p>
+      {#if confirmation.action === 'upload' && confirmation.namedEntryFormat}
+        <p>{$i18n.t('ui:vault.namedEntryCompatibility')}</p>
+      {/if}
       <div class="vault-actions">
         <button type="button" disabled={busy} onclick={confirmAction}>{$i18n.t('ui:vault.confirm')}</button>
         <button type="button" onclick={() => confirmation = null}>{$i18n.t('ui:vault.cancel')}</button>

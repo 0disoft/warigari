@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 	"warigari/internal/adapters/storage"
+	"warigari/internal/application"
 )
 
 type vaultBody struct {
@@ -28,7 +29,7 @@ func (body vaultBody) valid() bool {
 	case "lock":
 		return noEntryFields && !body.Confirmed && body.RecoveryCode == ""
 	case "upload":
-		return noEntryFields && body.Confirmed
+		return body.Name == "" && body.NewName == "" && body.Value == nil && body.Confirmed
 	case "add":
 		return entryRequest && body.NewName == "" && body.Value != nil && !body.Confirmed
 	case "update":
@@ -47,7 +48,7 @@ func (s *Server) vaultHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		s.writeCommandResult(w, s.app.CredentialVault(r.Context(), storage.VaultRequest{Action: "status"}))
+		s.writeVaultResult(w, s.app.CredentialVault(r.Context(), storage.VaultRequest{Action: "status"}))
 	case http.MethodPost:
 		var body vaultBody
 		if !s.decode(w, r, &body) {
@@ -72,8 +73,18 @@ func (s *Server) vaultHandler(w http.ResponseWriter, r *http.Request) {
 		if body.Value != nil {
 			request.Import = func(string) ([]byte, error) { return []byte(*body.Value), nil }
 		}
-		s.writeCommandResult(w, s.app.CredentialVault(r.Context(), request))
+		s.writeVaultResult(w, s.app.CredentialVault(r.Context(), request))
 	default:
 		s.fail(w, http.StatusMethodNotAllowed, "INVALID_ARGUMENT", "Use GET for vault status or POST for a vault action.")
 	}
+}
+
+func (s *Server) writeVaultResult(w http.ResponseWriter, result application.Result) {
+	if status, ok := result.Data.(storage.VaultStatus); ok {
+		result.Data = struct {
+			storage.VaultStatus
+			NamedEntryFormat bool `json:"namedEntryFormat"`
+		}{status, status.NamedEntryFormat}
+	}
+	s.writeCommandResult(w, result)
 }
