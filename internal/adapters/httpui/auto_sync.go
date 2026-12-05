@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"time"
+	"warigari/internal/adapters/storage"
 	"warigari/internal/domain"
 )
 
@@ -25,12 +26,13 @@ type autoSyncCheck struct {
 }
 
 type autoSyncActivity struct {
-	State            string          `json:"state"`
-	AppliedDownloads int             `json:"appliedDownloads"`
-	InstanceID       string          `json:"instanceId"`
-	Checking         bool            `json:"checking"`
-	NextCheckAt      *time.Time      `json:"nextCheckAt,omitempty"`
-	Checks           []autoSyncCheck `json:"checks,omitempty"`
+	State            string                      `json:"state"`
+	AppliedDownloads int                         `json:"appliedDownloads"`
+	InstanceID       string                      `json:"instanceId"`
+	Checking         bool                        `json:"checking"`
+	NextCheckAt      *time.Time                  `json:"nextCheckAt,omitempty"`
+	Checks           []autoSyncCheck             `json:"checks,omitempty"`
+	Revisions        *storage.WorkbenchRevisions `json:"revisions,omitempty"`
 }
 
 type autoSyncHistory struct {

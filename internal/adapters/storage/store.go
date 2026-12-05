@@ -36,6 +36,7 @@ type Store struct {
 
 	stateValidationMu sync.Mutex
 	validatedState    string
+	workbench         workbenchObserver
 }
 type Pending struct {
 	Format  string  `json:"format"`

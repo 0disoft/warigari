@@ -67,6 +67,7 @@ func login(t *testing.T, s *Server) (*http.Cookie, string) {
 }
 
 func TestSessionOriginAndCSRFBoundary(t *testing.T) {
+	t.Setenv("WARIGARI_DATA_DIR", filepath.Join(t.TempDir(), "data"))
 	s := fixture(t)
 	token := s.bootstrap
 	if request(s, "GET", "/api/v1/version", "", "", nil, "").Code != 401 {
@@ -87,6 +88,24 @@ func TestSessionOriginAndCSRFBoundary(t *testing.T) {
 	activity := request(s, "GET", "/api/v1/auto-sync", "", "", cookie, "")
 	if activity.Code != 200 || !strings.Contains(activity.Body.String(), `"state":"disabled"`) {
 		t.Fatal("authenticated automatic sync activity did not report the disabled state")
+	}
+	if strings.Contains(activity.Body.String(), `"revisions"`) {
+		t.Fatal("the existing activity response changed without observation opt-in")
+	}
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		status int
+	}{{nil, 401}, {cookie, 200}} {
+		r := httptest.NewRequest(http.MethodGet, testOrigin+"/api/v1/auto-sync", nil)
+		r.Header.Set("X-Warigari-Observe", "1")
+		if tc.cookie != nil {
+			r.AddCookie(tc.cookie)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != tc.status || strings.Contains(w.Body.String(), `"revisions"`) != (tc.status == 200) {
+			t.Fatalf("unexpected observation response: %d %s", w.Code, w.Body.String())
+		}
 	}
 	if request(s, "POST", "/api/v1/session/bootstrap", fmt.Sprintf(`{"token":%q}`, token), testOrigin, nil, "").Code != 401 {
 		t.Fatal("bootstrap token was replayed")

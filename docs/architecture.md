@@ -271,10 +271,13 @@ local evidence versus live/native checks still pending.
 
 Svelte presents shared Go views as a searchable category hierarchy, guided
 onboarding/restoration, reviewed edits, Git selection/results, catalog sync,
-recovery, and diagnostics. A UI-only invalidation signal rereads panels after
-executed mutation attempts; one explicit refresh observes CLI changes. It stores
-no domain catalog, infers no file identity, and starts no background Git/sync work.
-Quiet refresh preserves current forms and avoids disabling controls during clicks.
+recovery, and diagnostics. The UI rereads panels after executed mutation attempts.
+The authenticated activity poll also compares opaque observations of device
+metadata and operation journals, so a different tab or CLI process can trigger
+the relevant reads. The observer shares samples across tabs and never scans
+project folders. Quiet refresh preserves current forms, and manual refresh still
+works. A connection interruption triggers a fresh read when the service returns.
+The UI stores no domain catalog and starts no background Git or sync work.
 Rootless shared workspaces require attachment before local management mounts.
 
 Saylo loads the English base catalog and Korean translation from

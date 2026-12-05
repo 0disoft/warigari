@@ -39,7 +39,7 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | `DELETE /api/v1/session`                      | End this browser session                                    |
 | `GET /api/v1/version`                         | Authenticated app/contract versions                         |
 | `GET /api/v1/schema`                          | Authenticated command and data schema discovery             |
-| `GET /api/v1/auto-sync`                       | Read the local catalog download worker's activity            |
+| `GET /api/v1/auto-sync`                       | Read the local catalog download worker's activity and opt-in local change signals |
 | `GET /api/v1/archive-update`                  | Read the local application update worker's activity          |
 | `GET /api/v1/login-startup`                    | Inspect the current user's matching Windows logon tasks      |
 | `GET /api/v1/tool-preferences`                 | Read preferred terminal and editor presets and availability  |
@@ -61,6 +61,14 @@ the UI port. Each result includes start and finish times, a process instance
 ID and the observed commit when available. The private UI cache retains the
 history across restarts on the same port. Reading activity does not start a
 check.
+
+With the `X-Warigari-Observe: 1` request header, the authenticated activity
+response can also include a `revisions` object. Its `state`, `files`, `git`,
+`sync`, `profile`, and `selection` values are opaque change signals scoped
+to the local data directory. Compare values for equality and reread only
+relevant views. An unavailable observation omits the object, and a later
+successful observation lets the workbench refresh after a missed poll. The
+endpoint does not return journal contents or require a separate polling loop.
 
 Archive update activity reports the worker state, known completed and
 scheduled check times, and the installed version when a restart is required.

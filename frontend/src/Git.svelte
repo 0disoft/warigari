@@ -392,7 +392,7 @@
   }
 
   onMount(() => {
-    const stop = watchChanges(refreshVisible, () => busy || statusBusy || paused);
+    const stop = watchChanges(refreshVisible, () => busy || statusBusy || paused, undefined, ['state', 'git']);
     return () => {
       stop();
       abort?.abort();

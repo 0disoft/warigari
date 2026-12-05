@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Check from '@lucide/svelte/icons/check';
   import Folder from '@lucide/svelte/icons/folder';
   import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -235,9 +235,14 @@
     });
   }
 
+  $effect(() => {
+    if (active && !requestedOperation) untrack(() => { void refreshHistory(); });
+  });
+
   onMount(() => {
-    void refresh();
-    const stop = watchChanges(refreshHistory, () => busy);
+    const stop = watchChanges(() => {
+      if (active) return refreshHistory();
+    }, () => busy, undefined, ['state', 'files', 'git', 'sync']);
     return () => {
       stop();
       clearTimeout(filtering);

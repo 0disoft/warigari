@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -514,7 +514,7 @@
     return visible.sort((a, b) => a.path.localeCompare(b.path));
   }
 
-  async function refresh(silent = false) {
+  async function refresh(silent = false, includeHistory = true) {
     const request = ++refreshRequest;
     if (!silent) {
       busy = true;
@@ -526,8 +526,10 @@
       statusRead = true;
       if (request !== refreshRequest) return;
       status = nextStatus;
-      const operations = await command<{ syncOperations: Operation[] }>('operation.list');
-      if (request === refreshRequest) history = operations.syncOperations ?? [];
+      if (includeHistory) {
+        const operations = await command<{ syncOperations: Operation[] }>('operation.list');
+        if (request === refreshRequest) history = operations.syncOperations ?? [];
+      }
     } catch (cause) {
       if (request === refreshRequest) {
         if (!statusRead) status = null;
@@ -869,10 +871,13 @@
   });
 
   onMount(() => {
-    void refresh();
+    void refresh(false, active);
     return () => abort?.abort();
   });
-  onMount(() => watchChanges(() => refresh(true), () => busy));
+  $effect(() => {
+    if (active) untrack(() => { void refresh(true); });
+  });
+  onMount(() => watchChanges(() => refresh(true, active), () => busy, undefined, ['state', 'sync', 'profile', 'selection']));
 </script>
 
 {#snippet reviewValue(data: unknown, title: string)}

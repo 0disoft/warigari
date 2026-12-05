@@ -120,7 +120,7 @@
     if (active) return readProfile().catch(cause => {
       if (!pending) accountError = feedback('ui:gitHub.setupError', cause);
     });
-  }, () => pending !== null));
+  }, () => pending !== null, undefined, ['profile']));
 </script>
 
 {#snippet loginInstructions()}

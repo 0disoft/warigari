@@ -1,7 +1,15 @@
 // Refresh observers share invalidation only; domain state remains owned by Go.
 const changes = new EventTarget();
-export function refreshWorkbench() {
-  changes.dispatchEvent(new Event('change'));
+const workbenchScopes = ['state', 'files', 'git', 'sync', 'profile', 'selection'] as const;
+export type WorkbenchScope = (typeof workbenchScopes)[number];
+export type WorkbenchRevisions = Record<WorkbenchScope, string>;
+
+export function changedScopes(previous: WorkbenchRevisions, next: WorkbenchRevisions) {
+  return workbenchScopes.filter(scope => previous[scope] !== next[scope]);
+}
+
+export function refreshWorkbench(scopes?: readonly WorkbenchScope[]) {
+  changes.dispatchEvent(new CustomEvent('change', { detail: scopes }));
 }
 
 export function latestRead<T>(load: () => Promise<T>, publish: (data: T) => void) {
@@ -25,7 +33,8 @@ export function latestRead<T>(load: () => Promise<T>, publish: (data: T) => void
 export function watchChanges(
   refresh: () => void | Promise<void>,
   busy: () => boolean = () => false,
-  invalidate: () => void = () => {}
+  invalidate: (() => void) | undefined = undefined,
+  scopes?: readonly WorkbenchScope[]
 ) {
   let timer: ReturnType<typeof setTimeout>;
   let disposed = false;
@@ -37,8 +46,10 @@ export function watchChanges(
     }
     void refresh();
   };
-  const changed = () => {
-    invalidate();
+  const changed = (event: Event) => {
+    const affected = (event as CustomEvent<readonly WorkbenchScope[] | undefined>).detail;
+    if (affected && scopes && !affected.some(scope => scopes.includes(scope))) return;
+    invalidate?.();
     clearTimeout(timer);
     timer = setTimeout(run, 120);
   };

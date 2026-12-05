@@ -307,7 +307,7 @@
   }
 
   onMount(() => { void refresh(true); });
-  onMount(() => watchChanges(() => refresh(true), () => busy, () => { refreshRequest++; }));
+  onMount(() => watchChanges(() => refresh(true), () => busy, () => { refreshRequest++; }, ['state']));
 </script>
 
 <div class="project-workbench">

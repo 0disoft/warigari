@@ -1,4 +1,4 @@
-import { invalidatesWorkbench, refreshWorkbench } from './changes';
+import { invalidatesWorkbench, refreshWorkbench, type WorkbenchRevisions } from './changes';
 export interface Envelope<T> {
   apiVersion: number;
   requestId: string;
@@ -80,6 +80,7 @@ export interface AutoSyncActivity {
   checking?: boolean;
   nextCheckAt?: string;
   checks?: AutoSyncCheck[];
+  revisions?: WorkbenchRevisions;
 }
 
 let csrf = '';
@@ -328,7 +329,9 @@ export async function requestWorkspaceFolder<T>(
 }
 
 export async function readAutoSync(signal: AbortSignal): Promise<AutoSyncActivity | null> {
-  const response = await fetch('/api/v1/auto-sync', { credentials: 'same-origin', signal });
+  const response = await fetch('/api/v1/auto-sync', {
+    credentials: 'same-origin', signal, headers: { 'X-Warigari-Observe': '1' },
+  });
   return response.status === 401 ? null : read(response);
 }
 

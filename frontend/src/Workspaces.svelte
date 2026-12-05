@@ -233,7 +233,7 @@
   }
 
   onMount(() => { void refresh(); });
-  onMount(() => watchChanges(() => refresh(false), () => busy));
+  onMount(() => watchChanges(() => refresh(false), () => busy, undefined, ['state']));
 </script>
 
 {#snippet restoreLink()}

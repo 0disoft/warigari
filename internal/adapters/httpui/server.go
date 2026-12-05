@@ -232,7 +232,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for this resource.")
 			return
 		}
-		s.write(w, 200, application.Success(application.ID("req"), s.autoSyncStatus()))
+		activity := s.autoSyncStatus()
+		if r.Header.Get("X-Warigari-Observe") == "1" {
+			// Keep publishing the catalog check status when metadata observation is unavailable.
+			activity.Revisions, _ = s.app.ObserveWorkbench(r.Context())
+		}
+		s.write(w, 200, application.Success(application.ID("req"), activity))
 	case "/api/v1/auto-sync/check":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to trigger a catalog check.")

@@ -21,7 +21,7 @@
   import Wrench from '@lucide/svelte/icons/wrench';
   import Updates from './Updates.svelte';
   import RuntimeStatus from './RuntimeStatus.svelte';
-  import { refreshWorkbench } from './changes';
+  import { changedScopes, refreshWorkbench, type WorkbenchRevisions } from './changes';
   import Overview from './Overview.svelte';
   import Workspaces from './Workspaces.svelte';
   import Projects from './Projects.svelte';
@@ -114,7 +114,13 @@
     const instance = sessionInstance;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let reading = false;
+    let resync = false;
+    let previous: WorkbenchRevisions | undefined;
     async function refreshAutoSync() {
+      if (reading || controller.signal.aborted) return;
+      clearTimeout(timer);
+      reading = true;
       try {
         const activity = await readAutoSync(controller.signal);
         if (controller.signal.aborted) return;
@@ -127,16 +133,38 @@
           return;
         }
         autoSync = activity;
-        if (activity.appliedDownloads !== appliedDownloads) {
-          if (activity.appliedDownloads > appliedDownloads) toasts.completed('sync.auto-download');
-          appliedDownloads = activity.appliedDownloads;
-          refreshWorkbench();
+        const downloaded = activity.appliedDownloads > appliedDownloads;
+        appliedDownloads = activity.appliedDownloads;
+        if (downloaded) toasts.completed('sync.auto-download');
+        if (activity.revisions) {
+          const affected = new Set(previous ? changedScopes(previous, activity.revisions) : []);
+          if (downloaded) {
+            affected.add('state');
+            affected.add('sync');
+          }
+          previous = activity.revisions;
+          if (resync) refreshWorkbench();
+          else if (affected.size) refreshWorkbench([...affected]);
+          resync = false;
+        } else {
+          resync = true;
+          if (downloaded) refreshWorkbench();
         }
       } catch {
-        if (!controller.signal.aborted) autoSync = null;
+        if (!controller.signal.aborted) {
+          autoSync = null;
+          resync = true;
+        }
+      } finally {
+        reading = false;
+        if (!controller.signal.aborted) timer = setTimeout(refreshAutoSync, 5000);
       }
-      if (!controller.signal.aborted) timer = setTimeout(refreshAutoSync, 5000);
     }
+    function resumeObservation() {
+      if (document.visibilityState === 'visible') void refreshAutoSync();
+    }
+    document.addEventListener('visibilitychange', resumeObservation, { signal: controller.signal });
+    window.addEventListener('online', resumeObservation, { signal: controller.signal });
     void refreshAutoSync();
     return () => {
       controller.abort();
