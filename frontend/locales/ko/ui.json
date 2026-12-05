@@ -835,6 +835,7 @@
   "publish.owner": "GitHub 소유자(기본값: 선택된 계정)",
   "publish.name": "저장소 이름",
   "publish.review": "게시 미리 보기",
+  "publish.reviewCounts": "Git 후보 {candidates, number}개 · 검토에서 제외 {excluded, number}개. Git에서 무시하는 파일은 집계 전에 제외합니다.",
   "publish.failed": "게시를 완료하지 못했습니다.",
   "publish.working": "게시 작업 중…",
   "publish.done": "프로젝트를 게시하고 등록했습니다.",

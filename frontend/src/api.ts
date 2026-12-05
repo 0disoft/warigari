@@ -133,6 +133,15 @@ export async function readOperationHistory<T>(query: URLSearchParams) {
   return read<T>(await fetch(`/api/v1/operation-history?${query}`, { credentials: 'same-origin' }));
 }
 
+export async function reviewPublication<T>(workspaceId: string, folder: { relativePath: string; owner: string; name: string }) {
+  return read<T>(await fetch('/api/v1/publication-preview', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify({ workspaceId, ...folder })
+  }));
+}
+
 export async function manageVault(action: VaultAction, recoveryCode?: string, signal?: AbortSignal): Promise<VaultStatus> {
   return read(await fetch('/api/v1/vault', {
     method: 'POST',

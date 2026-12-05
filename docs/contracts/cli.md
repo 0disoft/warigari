@@ -338,6 +338,9 @@ These commands do not connect the created repository to catalog synchronization.
 To publish a project from a folder that has not been initialized with Git,
 preview the files with `repo publish`. Pass the returned `data.review`,
 the same destination, and one or more exact paths selected from `data.files`.
+Git ignore rules narrow the candidate paths before Warigari inspects them.
+Warigari also excludes sensitive filenames and oversized or non-regular
+files. File selection and content are checked again before the first commit.
 
 ```text
 wrgr repo publish --workspace ws_<uuid> --path Ideas/new-project --name new-project --plan --json

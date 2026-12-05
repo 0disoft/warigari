@@ -23,21 +23,27 @@ type PublishFile struct {
 	Executable bool   `json:"executable"`
 }
 
+type PublishReviewCounts struct {
+	Candidates int `json:"candidates"`
+	Excluded   int `json:"excluded"`
+}
+
 type PublishProject struct {
-	Version        int           `json:"schemaVersion"`
-	Path           string        `json:"path"`
-	Owner          string        `json:"owner"`
-	Name           string        `json:"name"`
-	Account        string        `json:"account"`
-	Files          []PublishFile `json:"files"`
-	FolderIdentity string        `json:"folderIdentity"`
-	RootEvidence   string        `json:"rootEvidence"`
-	Selected       []string      `json:"selected,omitempty"`
-	Stage          string        `json:"stage"`
-	RequestID      string        `json:"requestId,omitempty"`
-	GitIdentity    string        `json:"gitIdentity,omitempty"`
-	Commit         string        `json:"commit,omitempty"`
-	RepositoryID   string        `json:"repositoryId,omitempty"`
+	ReviewCounts   *PublishReviewCounts `json:"-"`
+	Version        int                  `json:"schemaVersion"`
+	Path           string               `json:"path"`
+	Owner          string               `json:"owner"`
+	Name           string               `json:"name"`
+	Account        string               `json:"account"`
+	Files          []PublishFile        `json:"files"`
+	FolderIdentity string               `json:"folderIdentity"`
+	RootEvidence   string               `json:"rootEvidence"`
+	Selected       []string             `json:"selected,omitempty"`
+	Stage          string               `json:"stage"`
+	RequestID      string               `json:"requestId,omitempty"`
+	GitIdentity    string               `json:"gitIdentity,omitempty"`
+	Commit         string               `json:"commit,omitempty"`
+	RepositoryID   string               `json:"repositoryId,omitempty"`
 }
 
 func (s *Store) publishWorkspace(ctx context.Context, workspace string) (View, string, string, error) {
@@ -158,8 +164,12 @@ func (s *Store) Publish(ctx context.Context, workspace, relative, owner, name st
 			return p, err
 		}
 		p.Files, err = publishFiles(ctx, root, relative, eligible)
-		if err != nil || !execute {
+		if err != nil {
 			return p, err
+		}
+		p.ReviewCounts = &PublishReviewCounts{Candidates: len(eligible), Excluded: len(eligible) - len(p.Files)}
+		if !execute {
+			return p, nil
 		}
 		if p.review() != review {
 			return p, domain.Fail("PLAN_STALE", "The folder or its files changed. Review them again.")

@@ -95,6 +95,9 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 		}
 		return nil, domain.Fail(code, "The external command failed. Inspect Git/GitHub authentication and repository access; raw subprocess output was withheld.")
 	}
+	if len(out.data) > 0 && out.data[len(out.data)-1] == 0 {
+		return out.data, nil
+	}
 	return bytes.TrimSpace(out.data), nil
 }
 func (c *Client) Git(ctx context.Context, directory string, args ...string) ([]byte, error) {

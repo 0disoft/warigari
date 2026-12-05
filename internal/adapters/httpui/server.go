@@ -273,6 +273,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.writeCommandResult(w, s.app.GitProgress(r.Context(), query.Get("planId")))
 	case "/api/v1/operation-history":
 		s.operationHistory(w, r)
+	case "/api/v1/publication-preview":
+		s.publicationPreview(w, r)
 	case "/api/v1/repository-archives":
 		if r.Method != http.MethodGet {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET to check repository archives.")

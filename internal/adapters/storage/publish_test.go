@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,49 @@ import (
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
 )
+
+func TestPublishReviewSkipsLargeGitIgnoredTrees(t *testing.T) {
+	rootPath := t.TempDir()
+	project := filepath.Join(rootPath, "project")
+	if err := os.MkdirAll(filepath.Join(project, "generated"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20001 {
+		if err := os.WriteFile(filepath.Join(project, "generated", fmt.Sprintf("file-%05d", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range map[string]string{".gitignore": "generated/\n", "README.md": "review me", ".env": "excluded fixture"} {
+		if err := os.WriteFile(filepath.Join(project, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	s := &Store{}
+	ctx := context.Background()
+	candidates, err := s.publishCandidates(ctx, rootPath, "project")
+	if err != nil || len(candidates) != 3 {
+		t.Fatalf("ignored paths reached candidate review: %v, %v", candidates, err)
+	}
+	files, err := publishFiles(ctx, root, "project", candidates)
+	if err != nil || len(files) != 2 || files[0].Path != ".gitignore" || files[1].Path != "README.md" {
+		t.Fatalf("unexpected reviewed files: %v, %v", files, err)
+	}
+	gitFixture(t, project, "init", "--template=", "nested")
+	if err := os.WriteFile(filepath.Join(project, "nested", "data"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err = s.publishCandidates(ctx, rootPath, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = publishFiles(ctx, root, "project", candidates)
+	requireCode(t, err, "GIT_STRUCTURE_UNSUPPORTED")
+}
 
 func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 	s, workspaceRoot, workspace := registeredFixture(t)

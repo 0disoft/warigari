@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commandOutcome, requestWorkspaceFolder, type Workspace } from './api';
+  import { commandOutcome, requestWorkspaceFolder, reviewPublication, type Workspace } from './api';
   import { i18n } from './i18n';
 
   interface Publication {
@@ -11,6 +11,7 @@
     stage: '' | 'initialize' | 'commit' | 'create' | 'push' | 'register' | 'done';
     commit: string;
     review: string;
+    reviewCounts?: { candidates: number; excluded: number };
   }
 
   let { workspace }: { workspace: Workspace } = $props();
@@ -53,15 +54,11 @@
     preview = null;
     selected = [];
     try {
-      const result = await commandOutcome<Publication>('repo.publish', {
+      const result = await reviewPublication<Publication>(workspace.id, {
         relativePath: relative.trim(), owner: owner.trim(), name: name.trim()
-      }, workspace.id, 'plan');
-      if (!result.ok) {
-        error = result.errors[0]?.message ?? $i18n.t('ui:publish.failed');
-        return;
-      }
-      preview = result.data;
-      selected = result.data.selected ?? [];
+      });
+      preview = result;
+      selected = result.selected ?? [];
     } catch (cause) {
       error = cause instanceof Error ? cause.message : $i18n.t('ui:publish.failed');
     } finally {
@@ -126,6 +123,11 @@
     {:else}
       <p>{$i18n.t('ui:publish.privateTarget')} <code>{preview.owner}/{preview.name}</code></p>
       {#if preview.stage}<p>{$i18n.t(stageKeys[preview.stage])}</p>{/if}
+      {#if preview.reviewCounts}
+        <p>{$i18n.t('ui:publish.reviewCounts', {
+          candidates: preview.reviewCounts.candidates, excluded: preview.reviewCounts.excluded
+        })}</p>
+      {/if}
       <fieldset disabled={busy || !!preview.stage}>
         <legend>{$i18n.t('ui:publish.files')}</legend>
         {#each preview.files ?? [] as file (file.path)}

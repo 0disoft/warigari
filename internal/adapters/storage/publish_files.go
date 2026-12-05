@@ -2,7 +2,7 @@ package storage
 
 import (
 	"context"
-	"io/fs"
+	"errors"
 	"os"
 	"path"
 	"path/filepath"
@@ -17,7 +17,7 @@ import (
 const maxPublishFile = 16 << 20
 
 // A disposable Git directory applies the project's ignore rules during review.
-func (s *Store) publishCandidates(ctx context.Context, root, folder string) (map[string]bool, error) {
+func (s *Store) publishCandidates(ctx context.Context, root, folder string) ([]string, error) {
 	tmp, err := os.MkdirTemp("", "warigari-publish-preview-")
 	if err != nil {
 		return nil, err
@@ -32,67 +32,95 @@ func (s *Store) publishCandidates(ctx context.Context, root, folder string) (map
 	if err != nil {
 		return nil, err
 	}
-	eligible := make(map[string]bool)
-	for _, name := range strings.Split(string(raw), "\x00") {
-		eligible[name] = true
+	if len(raw) == 0 {
+		return nil, nil
 	}
-	return eligible, nil
+	return strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00"), nil
 }
 
-func publishFiles(ctx context.Context, root *os.Root, folder string, eligible map[string]bool) ([]PublishFile, error) {
+func publishFiles(ctx context.Context, root *os.Root, folder string, candidates []string) ([]PublishFile, error) {
 	files := []PublishFile{}
-	count, total := 0, 0
-	err := fs.WalkDir(root.FS(), folder, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
+	if len(candidates) > 20000 {
+		return nil, domain.Fail("PRECONDITION_FAILED", "Too many paths are eligible under Git ignore rules. Narrow the project or update its ignore rules.")
+	}
+	// Keep the old directory-by-directory order so reviewed hashes stay valid.
+	slices.SortFunc(candidates, func(a, b string) int {
+		return slices.Compare(strings.Split(a, "/"), strings.Split(b, "/"))
+	})
+	checked := map[string]bool{}
+	var total int64
+	for _, candidate := range candidates {
 		if ctx.Err() != nil {
-			return domain.Fail("CANCELLED", "File review was cancelled.")
+			return nil, domain.Fail("CANCELLED", "File review was cancelled.")
 		}
-		count++
-		if count > 20000 {
-			return domain.Fail("PRECONDITION_FAILED", "The folder is too large to review for a first publication.")
+		isDirectory := strings.HasSuffix(candidate, "/")
+		relative := strings.TrimSuffix(candidate, "/")
+		parts := strings.Split(relative, "/")
+		base := strings.ToLower(parts[len(parts)-1])
+		directories := parts[:len(parts)-1]
+		if isDirectory {
+			directories = parts
 		}
-		if name == folder {
-			return nil
+		if slices.ContainsFunc(directories, func(name string) bool {
+			return !strings.EqualFold(name, ".git") && slices.Contains(discovery.DefaultExclusions, strings.ToLower(name))
+		}) {
+			continue
 		}
-		base := strings.ToLower(entry.Name())
-		if base == ".git" {
-			return domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "A nested Git repository cannot be included in a new project.")
+		if slices.ContainsFunc(parts, func(name string) bool { return strings.EqualFold(name, ".git") }) {
+			return nil, nestedPublishRepository()
 		}
-		if entry.IsDir() {
-			if slices.Contains(discovery.DefaultExclusions, base) {
-				return fs.SkipDir
+		if fileops.Relative(relative, false) != nil || strings.ContainsRune(relative, '\t') {
+			continue
+		}
+		if !isDirectory && (base == ".warigari" || base == ".env" || strings.HasPrefix(base, ".env.") ||
+			strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key")) {
+			continue
+		}
+		parent := folder
+		for _, component := range directories {
+			parent = path.Join(parent, component)
+			if checked[parent] {
+				continue
 			}
-			return nil
+			if err := discovery.NoLinks(root, parent, true); err != nil {
+				return nil, err
+			}
+			if _, err := root.Lstat(filepath.FromSlash(path.Join(parent, ".git"))); err == nil {
+				return nil, nestedPublishRepository()
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+			checked[parent] = true
 		}
-		if !entry.Type().IsRegular() || base == ".warigari" || base == ".env" || strings.HasPrefix(base, ".env.") ||
-			strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") {
-			return nil
+		if isDirectory {
+			continue
 		}
-		relative := strings.TrimPrefix(name, folder+"/")
-		if !eligible[relative] || fileops.Relative(relative, false) != nil || strings.ContainsRune(relative, '\t') {
-			return nil
-		}
-		info, err := entry.Info()
+		name := path.Join(folder, relative)
+		info, err := root.Lstat(filepath.FromSlash(name))
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if info.Size() > maxPublishFile {
-			return nil
+		if !info.Mode().IsRegular() || info.Size() > maxPublishFile {
+			continue
 		}
-		total += int(info.Size())
-		if len(files) >= 1024 || total > 128<<20 {
-			return domain.Fail("PRECONDITION_FAILED", "The folder exceeds the file review limit for a first publication.")
+		if len(files) >= 1024 || total+info.Size() > 128<<20 {
+			return nil, domain.Fail("PRECONDITION_FAILED", "The folder exceeds the file review limit for a first publication.")
 		}
 		data, err := discovery.ReadFile(root, name, maxPublishFile)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		total += int64(len(data))
+		if total > 128<<20 {
+			return nil, domain.Fail("PRECONDITION_FAILED", "The folder exceeds the file review limit for a first publication.")
 		}
 		files = append(files, PublishFile{Path: relative, Digest: domain.Digest(data), Size: len(data), Executable: info.Mode().Perm()&0100 != 0})
-		return nil
-	})
-	return files, err
+	}
+	return files, nil
+}
+
+func nestedPublishRepository() error {
+	return domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "A nested Git repository cannot be included in a new project.")
 }
 
 func publishCommit(root *os.Root, p *PublishProject, git func(...string) ([]byte, error), save func() error) error {

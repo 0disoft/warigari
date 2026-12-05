@@ -835,6 +835,7 @@
   "publish.owner": "GitHub owner (default: selected account)",
   "publish.name": "Repository name",
   "publish.review": "Review publication",
+  "publish.reviewCounts": "Git candidates: {candidates, number} · Excluded from review: {excluded, number}. Git-ignored files are omitted before counting.",
   "publish.failed": "The publication could not be completed.",
   "publish.working": "Working on the publication…",
   "publish.done": "Project published and registered.",
