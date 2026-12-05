@@ -12,29 +12,33 @@ import (
 	"warigari/internal/domain"
 )
 
-// VaultRequest is a local CLI operation. Secret callbacks are never serialized.
+// VaultRequest is a local operation. Secret callbacks are never serialized.
 type VaultRequest struct {
-	Action       string
-	Provider     string
-	RecoveryCode func() ([]byte, error)
-	NewCode      func() ([]byte, error)
-	Import       func(environment string) ([]byte, error)
-	Run          func(environment string, secret []byte) error
-	KeepBackup   bool
-	BackupName   string
+	Action           string
+	Provider         string
+	NewName          string
+	ExpectedRevision string
+	RecoveryCode     func() ([]byte, error)
+	NewCode          func() ([]byte, error)
+	Import           func(environment string) ([]byte, error)
+	Run              func(environment string, secret []byte) error
+	KeepBackup       bool
+	BackupName       string
 }
 
 var vaultBackupName = regexp.MustCompile(`^credential-vault-backup-op_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.json$`)
 
 type VaultStatus struct {
-	Scope           string `json:"scope"`
-	Initialized     bool   `json:"initialized"`
-	LocalChanges    bool   `json:"localChanges"`
-	Remembered      bool   `json:"remembered"`
-	CanRemember     bool   `json:"canRemember"`
-	RemoteRevision  string `json:"remoteRevision,omitempty"`
-	Outcome         string `json:"outcome"`
-	EncryptedBackup string `json:"encryptedBackup,omitempty"`
+	Scope           string    `json:"scope"`
+	Initialized     bool      `json:"initialized"`
+	LocalChanges    bool      `json:"localChanges"`
+	Remembered      bool      `json:"remembered"`
+	CanRemember     bool      `json:"canRemember"`
+	RemoteRevision  string    `json:"remoteRevision,omitempty"`
+	Revision        string    `json:"revision,omitempty"`
+	EntryNames      *[]string `json:"entryNames,omitempty"`
+	Outcome         string    `json:"outcome"`
+	EncryptedBackup string    `json:"encryptedBackup,omitempty"`
 }
 
 type localVault struct {
@@ -54,12 +58,20 @@ func vaultDigest(data []byte) string {
 }
 
 func (v localVault) status(outcome string) VaultStatus {
+	revision := vaultDigest(v.Document)
 	return VaultStatus{
 		Scope: v.Scope, Initialized: len(v.Document) != 0,
-		LocalChanges: vaultDigest(v.Document) != v.RemoteBase,
+		LocalChanges: revision != v.RemoteBase,
 		Remembered:   len(v.DeviceKey) != 0, CanRemember: canRememberVaultKey,
-		RemoteRevision: v.RemoteBase, Outcome: outcome,
+		RemoteRevision: v.RemoteBase, Revision: revision, Outcome: outcome,
 	}
+}
+
+func (v localVault) entriesStatus(outcome string, secrets *vaultSecrets) VaultStatus {
+	status := v.status(outcome)
+	names := secrets.names()
+	status.EntryNames = &names
+	return status
 }
 
 func loadVault(root *os.Root, scope string) (localVault, error) {
@@ -106,7 +118,7 @@ func (v localVault) key(request VaultRequest) ([]byte, error) {
 		}
 	}
 	if request.RecoveryCode == nil {
-		return nil, domain.Fail("VAULT_LOCKED", "Open a terminal and enter the recovery code.")
+		return nil, domain.Fail("VAULT_LOCKED", "Enter the recovery code or unlock the vault on this device.")
 	}
 	code, err := request.RecoveryCode()
 	if err != nil {
@@ -130,7 +142,8 @@ func (s *Store) CredentialVault(ctx context.Context, request VaultRequest) (Vaul
 	var selected []byte
 	var environment string
 	defer func() { clear(selected) }()
-	err = s.withStoreLock(ctx, request.Action != "status" && request.Action != "run", ".vault-lock", func(root *os.Root) error {
+	readOnly := request.Action == "status" || request.Action == "run" || request.Action == "list"
+	err = s.withStoreLock(ctx, !readOnly, ".vault-lock", func(root *os.Root) error {
 		state, err := loadVault(root, scope)
 		if err != nil {
 			return err
@@ -159,15 +172,12 @@ func (s *Store) applyVaultRequest(ctx context.Context, root *os.Root, c domain.S
 	if err != nil {
 		return result, nil, "", err
 	}
-	value, environment := secrets.value(request.Provider)
-	if value == nil || request.Run == nil || len(*value) == 0 {
-		secrets.clear()
+	defer secrets.clear()
+	name := vaultEntryName(request.Provider)
+	if !builtinVaultEntry(name) || request.Run == nil || secrets.entry(name) == nil {
 		return result, nil, "", domain.Fail("VAULT_ENTRY_MISSING", "The requested provider credential is missing.")
 	}
-	selected := *value
-	*value = nil
-	secrets.clear()
-	return result, selected, environment, nil
+	return result, secrets.take(name), name, nil
 }
 
 func (s *Store) changeVault(ctx context.Context, root *os.Root, c domain.Sync, state *localVault, request VaultRequest) (VaultStatus, error) {
@@ -192,9 +202,12 @@ func (s *Store) changeVault(ctx context.Context, root *os.Root, c domain.Sync, s
 		if !canRememberVaultKey {
 			return VaultStatus{}, domain.Fail("FEATURE_UNAVAILABLE", "Remembering the vault key is available on Windows.")
 		}
-	case "import", "remove", "restore":
+	case "list", "add", "update", "import", "remove", "restore":
 	default:
 		return VaultStatus{}, domain.Fail("INVALID_ARGUMENT", "Unknown vault operation.")
+	}
+	if request.ExpectedRevision != "" && request.ExpectedRevision != vaultDigest(state.Document) {
+		return VaultStatus{}, domain.Fail("PLAN_STALE", "The vault changed. Refresh the entries before saving.")
 	}
 
 	key, err := state.key(request)
@@ -207,58 +220,113 @@ func (s *Store) changeVault(ctx context.Context, root *os.Root, c domain.Sync, s
 		return VaultStatus{}, err
 	}
 	defer secrets.clear()
+	if request.Action == "list" {
+		return state.entriesStatus("listed", &secrets), nil
+	}
 	if request.Action == "unlock" {
 		state.DeviceKey, err = deviceVaultKey(state.Scope, key, true)
 		if err != nil {
 			return VaultStatus{}, err
 		}
-		return state.status("remembered"), state.save(root)
+		return state.entriesStatus("remembered", &secrets), state.save(root)
 	}
-	value, environment := secrets.value(request.Provider)
-	if value == nil || request.Action == "import" && request.Import == nil {
-		return VaultStatus{}, domain.Fail("INVALID_ARGUMENT", "Select openai or cloudflare.")
+	changed, err := changeVaultEntry(root, state.Scope, key, &secrets, request)
+	if err != nil {
+		return VaultStatus{}, err
 	}
-	if request.Action == "remove" && len(*value) == 0 {
-		return state.status("unchanged"), nil
-	}
-	clear(*value)
-	*value = nil
-	if request.Action == "import" {
-		*value, err = request.Import(environment)
-		if err != nil {
-			return VaultStatus{}, err
-		}
-		if !validVaultSecret(*value) {
-			return VaultStatus{}, domain.Fail("INVALID_ARGUMENT", "Enter a single nonempty API key or token without spaces.")
-		}
-	}
-	if request.Action == "restore" {
-		if !vaultBackupName.MatchString(request.BackupName) {
-			return VaultStatus{}, domain.Fail("INVALID_ARGUMENT", "Use the encrypted backup filename returned by vault download.")
-		}
-		backup, err := read(root, request.BackupName)
-		if errors.Is(err, os.ErrNotExist) {
-			return VaultStatus{}, domain.Fail("RESOURCE_NOT_FOUND", "The encrypted vault backup was not found.")
-		}
-		if err != nil {
-			return VaultStatus{}, err
-		}
-		prior, err := decodeVault(state.Scope, key, backup)
-		if err != nil {
-			return VaultStatus{}, err
-		}
-		defer prior.clear()
-		saved, _ := prior.value(request.Provider)
-		if len(*saved) == 0 {
-			return VaultStatus{}, domain.Fail("VAULT_ENTRY_MISSING", "The requested provider credential is missing from the backup.")
-		}
-		*value, *saved = *saved, nil
+	if !changed {
+		return state.entriesStatus("unchanged", &secrets), nil
 	}
 	state.Document, err = encodeVault(state.Scope, key, secrets)
 	if err != nil {
 		return VaultStatus{}, err
 	}
-	return state.status("updated"), state.save(root)
+	return state.entriesStatus("updated", &secrets), state.save(root)
+}
+
+func changeVaultEntry(root *os.Root, scope string, key []byte, secrets *vaultSecrets, request VaultRequest) (bool, error) {
+	name := vaultEntryName(request.Provider)
+	target := name
+	if request.NewName != "" && request.Action == "update" {
+		target = vaultEntryName(request.NewName)
+	}
+	if !vaultEntryNamePattern.MatchString(name) || !vaultEntryNamePattern.MatchString(target) {
+		return false, domain.Fail("INVALID_ARGUMENT", "Use a name of up to 64 uppercase letters, digits, and underscores, starting with a letter or underscore.")
+	}
+	existing := secrets.entry(name)
+	switch request.Action {
+	case "remove":
+		clear(secrets.take(name))
+		return existing != nil, nil
+	case "restore":
+		value, err := restoreVaultEntry(root, scope, key, request.BackupName, name)
+		if err != nil {
+			return false, err
+		}
+		secrets.set(name, value)
+		return true, nil
+	case "add":
+		if existing != nil {
+			return false, domain.Fail("VAULT_EXISTS", "An entry with that name already exists.")
+		}
+	case "update":
+		if existing == nil {
+			return false, domain.Fail("VAULT_ENTRY_MISSING", "The requested vault entry is missing.")
+		}
+		if target != name && secrets.entry(target) != nil {
+			return false, domain.Fail("VAULT_EXISTS", "An entry with the new name already exists.")
+		}
+		if request.Import == nil && target == name {
+			return false, nil
+		}
+	}
+	if (request.Action == "add" || request.Action == "import") && request.Import == nil {
+		return false, domain.Fail("INVALID_ARGUMENT", "Provide a value for this vault entry.")
+	}
+	value := existing
+	if request.Import != nil {
+		var err error
+		value, err = request.Import(target)
+		if err != nil {
+			clear(value)
+			return false, err
+		}
+	}
+	if !validVaultSecret(target, value) {
+		if request.Import != nil {
+			clear(value)
+		}
+		return false, domain.Fail("INVALID_ARGUMENT", "Enter a nonempty single-line credential of up to 2048 bytes. Built-in provider keys cannot contain spaces or non-ASCII characters.")
+	}
+	previous := secrets.take(name)
+	if request.Import != nil {
+		clear(previous)
+	}
+	secrets.set(target, value)
+	return true, nil
+}
+
+func restoreVaultEntry(root *os.Root, scope string, key []byte, filename, name string) ([]byte, error) {
+	if !vaultBackupName.MatchString(filename) {
+		return nil, domain.Fail("INVALID_ARGUMENT", "Use the encrypted backup filename returned by vault download.")
+	}
+	backup, err := read(root, filename)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, domain.Fail("RESOURCE_NOT_FOUND", "The encrypted vault backup was not found.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	prior, err := decodeVault(scope, key, backup)
+	if err != nil {
+		return nil, err
+	}
+	defer prior.clear()
+	value := prior.take(name)
+	if value == nil {
+		return nil, domain.Fail("VAULT_ENTRY_MISSING", "The requested credential is missing from the backup.")
+	}
+	return value, nil
 }
 
 func (s *Store) initVault(ctx context.Context, root *os.Root, c domain.Sync, state *localVault, request VaultRequest) (VaultStatus, error) {

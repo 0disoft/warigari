@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -17,28 +19,32 @@ import (
 )
 
 func addVaultCommands(root *cobra.Command, app *application.Service, write func(application.Result), interactive func() bool, yes *bool) {
-	vault := &cobra.Command{Use: "vault", Short: "Manage the encrypted OpenAI and Cloudflare vault"}
+	vault := &cobra.Command{Use: "vault", Short: "Manage the encrypted credential vault"}
 	root.AddCommand(vault)
-	var fromEnv, keepBackup bool
 	for _, item := range []struct {
 		use         string
 		description string
 	}{
 		{"status", "Show local vault status without reading credentials"},
+		{"list", "List vault entry names without showing values"},
 		{"init", "Create a vault and display its one-time recovery code in the terminal"},
-		{"import <openai|cloudflare>", "Save a credential using a hidden prompt or an explicit environment variable"},
-		{"remove <openai|cloudflare>", "Remove a credential locally after confirmation"},
+		{"add <name>", "Register a credential without replacing an existing entry"},
+		{"update <name>", "Change the value, name, or both for an existing credential"},
+		{"import <name>", "Create or replace a credential from a hidden prompt or the environment"},
+		{"remove <name>", "Remove a credential locally after confirmation"},
 		{"unlock", "Remember the vault key for this Windows user"},
 		{"lock", "Forget this device's remembered vault key"},
 		{"upload", "Commit the encrypted vault to the connected private catalog after confirmation"},
 		{"download", "Download and authenticate the connected catalog's encrypted vault"},
-		{"restore <openai|cloudflare> <backup-name>", "Restore one entry from an encrypted local backup after confirmation"},
+		{"restore <name> <backup-name>", "Restore one entry from an encrypted local backup after confirmation"},
 		{"run <openai|cloudflare> -- <program> [args...]", "Approve a trusted local program and give it one vault credential"},
 	} {
 		action, _, _ := strings.Cut(item.use, " ")
 		command := &cobra.Command{Use: item.use, Short: item.description, Args: cobra.NoArgs}
+		var fromEnv, keepBackup, recoveryStdin bool
+		var newName string
 		switch action {
-		case "import", "remove":
+		case "add", "update", "import", "remove":
 			command.Args = cobra.ExactArgs(1)
 		case "restore":
 			command.Args = cobra.ExactArgs(2)
@@ -50,24 +56,49 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 				write(application.Failure(application.ID("req"), code, message))
 			}
 			isTerminal := interactive() && vaultDiagnosticTerminal(cmd)
-			request := storage.VaultRequest{Action: action, KeepBackup: action == "download" && keepBackup}
+			request := storage.VaultRequest{Action: action, NewName: newName, KeepBackup: keepBackup}
 			if isTerminal {
 				request.RecoveryCode = func() ([]byte, error) {
 					return readVaultPrompt(cmd, "Vault recovery code")
 				}
 			}
-			if len(args) > 0 {
-				request.Provider = args[0]
-				if request.Provider != "openai" && request.Provider != "cloudflare" {
-					fail("INVALID_ARGUMENT", "Select openai or cloudflare.")
+			if recoveryStdin {
+				if terminalInput(cmd.InOrStdin()) {
+					fail("INVALID_ARGUMENT", "Pipe the recovery code through standard input or use the hidden terminal prompt.")
 					return
 				}
+				request.RecoveryCode = func() ([]byte, error) { return readVaultRecoveryStdin(cmd.InOrStdin()) }
+			}
+			if len(args) > 0 {
+				request.Provider = args[0]
 			}
 			switch action {
-			case "init", "import", "unlock", "run":
+			case "init", "unlock", "run":
 				if !isTerminal {
 					fail("USER_SELECTION_REQUIRED", "Use an interactive terminal for this vault operation.")
 					return
+				}
+			case "add", "update", "import":
+				renameOnly := action == "update" && newName != "" && !fromEnv
+				if (action != "import" || !isTerminal) && !*yes {
+					fail("USER_SELECTION_REQUIRED", "Pass --yes to confirm this vault operation.")
+					return
+				}
+				if !isTerminal && !fromEnv && !renameOnly {
+					fail("USER_SELECTION_REQUIRED", "Use --from-env for non-interactive credential input.")
+					return
+				}
+				if !renameOnly {
+					request.Import = func(environment string) ([]byte, error) {
+						if fromEnv {
+							value, found := os.LookupEnv(environment)
+							if !found || value == "" {
+								return nil, domain.Fail("VAULT_ENTRY_MISSING", "The selected environment variable is empty or unavailable.")
+							}
+							return []byte(value), nil
+						}
+						return readVaultPrompt(cmd, environment)
+					}
 				}
 			case "upload", "remove", "restore":
 				if !*yes {
@@ -83,16 +114,13 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 			switch action {
 			case "init":
 				request.NewCode = func() ([]byte, error) { return createVaultCode(cmd) }
-			case "import":
-				request.Import = func(environment string) ([]byte, error) {
-					if fromEnv {
-						return []byte(os.Getenv(environment)), nil
-					}
-					return readVaultPrompt(cmd, environment)
-				}
 			case "restore":
 				request.BackupName = args[1]
 			case "run":
+				if request.Provider != "openai" && request.Provider != "cloudflare" {
+					fail("INVALID_ARGUMENT", "Select openai or cloudflare.")
+					return
+				}
 				if cmd.ArgsLenAtDash() != 1 {
 					fail("INVALID_ARGUMENT", "Place -- between the provider and program.")
 					return
@@ -108,14 +136,32 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 			}
 			write(app.CredentialVault(cmd.Context(), request))
 		}
-		if action == "import" {
-			command.Flags().BoolVar(&fromEnv, "from-env", false, "Read only the selected provider from the current process environment")
+		if action == "import" || action == "add" || action == "update" {
+			command.Flags().BoolVar(&fromEnv, "from-env", false, "Read only the named variable from the current process environment")
+		}
+		if action == "update" {
+			command.Flags().StringVar(&newName, "name", "", "Rename the entry. Combine with --from-env to replace its value as well.")
 		}
 		if action == "download" {
 			command.Flags().BoolVar(&keepBackup, "keep-backup", false, "Preserve a local encrypted backup before accepting conflicting remote changes")
 		}
+		switch action {
+		case "list", "add", "update", "import", "remove", "upload", "download", "restore":
+			command.Flags().BoolVar(&recoveryStdin, "recovery-stdin", false, "Read one recovery code from a secure standard input pipe")
+		}
 		vault.AddCommand(command)
 	}
+}
+
+func readVaultRecoveryStdin(input io.Reader) ([]byte, error) {
+	const codeLength = 43
+	raw, err := io.ReadAll(io.LimitReader(input, codeLength+3))
+	defer clear(raw)
+	code := bytes.TrimSuffix(bytes.TrimSuffix(raw, []byte("\n")), []byte("\r"))
+	if err != nil || len(raw) > codeLength+2 || len(code) != codeLength {
+		return nil, domain.Fail("VAULT_KEY_INVALID", "Standard input must contain one recovery code.")
+	}
+	return bytes.Clone(code), nil
 }
 
 func readVaultPrompt(cmd *cobra.Command, label string) ([]byte, error) {

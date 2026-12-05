@@ -119,6 +119,48 @@ func TestVaultTwoDevicesAndConcurrentChanges(t *testing.T) {
 	call(b, VaultRequest{Action: "restore", Provider: "openai", BackupName: updated.EncryptedBackup}, "")
 	checkItem(b, "openai", "OPENAI_API_KEY", "fixture-openai-conflict")
 	checkItem(b, "cloudflare", "CLOUDFLARE_API_TOKEN", "fixture-cloudflare-one")
+	localStatus := call(b, VaultRequest{Action: "list"}, "")
+	if localStatus.EntryNames == nil || !slices.Equal(*localStatus.EntryNames, []string{"CLOUDFLARE_API_TOKEN", "OPENAI_API_KEY"}) {
+		t.Fatal("legacy credentials were not listed")
+	}
+	named := call(b, VaultRequest{Action: "add", Provider: "FIXTURE_ACCOUNT", ExpectedRevision: localStatus.Revision, Import: func(string) ([]byte, error) {
+		return []byte("fixture-이름 with spaces"), nil
+	}}, "")
+	call(b, VaultRequest{Action: "remove", Provider: "FIXTURE_ACCOUNT", ExpectedRevision: localStatus.Revision}, "PLAN_STALE")
+	call(b, VaultRequest{Action: "update", Provider: "FIXTURE_ACCOUNT", NewName: "OPENAI_API_KEY", ExpectedRevision: named.Revision}, "VAULT_EXISTS")
+	call(b, VaultRequest{Action: "update", Provider: "FIXTURE_ACCOUNT", NewName: "FIXTURE_USERNAME", ExpectedRevision: named.Revision}, "")
+	call(b, VaultRequest{Action: "upload"}, "")
+	downloaded := call(a, VaultRequest{Action: "download"}, "")
+	if downloaded.EntryNames == nil || !slices.Equal(*downloaded.EntryNames, []string{"CLOUDFLARE_API_TOKEN", "FIXTURE_USERNAME", "OPENAI_API_KEY"}) {
+		t.Fatal("named credential did not sync alongside the legacy credentials")
+	}
+	decoded, err := decodeVault(downloaded.Scope, key, remote.document)
+	defer decoded.clear()
+	if err != nil || string(decoded.entry("FIXTURE_USERNAME")) != "fixture-이름 with spaces" {
+		t.Fatal("the rename and sync did not preserve the credential value")
+	}
+	call(a, VaultRequest{Action: "update", Provider: "FIXTURE_USERNAME", Import: func(string) ([]byte, error) {
+		return []byte("fixture-replacement"), nil
+	}}, "")
+	call(a, VaultRequest{Action: "remove", Provider: "FIXTURE_USERNAME"}, "")
+	checkItem(a, "cloudflare", "CLOUDFLARE_API_TOKEN", "fixture-cloudflare-one")
+	if canRememberVaultKey {
+		call(a, VaultRequest{Action: "unlock"}, "")
+		for _, automation := range []VaultRequest{
+			{Action: "add", Provider: "FIXTURE_AUTOMATION", Import: func(string) ([]byte, error) { return []byte("fixture-credential"), nil }},
+			{Action: "update", Provider: "FIXTURE_AUTOMATION", NewName: "FIXTURE_AUTOMATED"},
+			{Action: "list"},
+			{Action: "remove", Provider: "FIXTURE_AUTOMATED"},
+		} {
+			if _, err := a.CredentialVault(ctx, automation); err != nil {
+				t.Fatalf("remembered key could not perform %s without a prompt: %v", automation.Action, err)
+			}
+		}
+		call(a, VaultRequest{Action: "lock"}, "")
+		if _, err := a.CredentialVault(ctx, VaultRequest{Action: "list"}); err == nil {
+			t.Fatal("locked vault still allowed non-interactive access")
+		}
+	}
 
 	local, err := os.ReadFile(filepath.Join(b.Directory, localVaultFile))
 	if err != nil {

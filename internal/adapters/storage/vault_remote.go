@@ -204,13 +204,13 @@ func (s *Store) syncVault(ctx context.Context, root *os.Root, c domain.Sync, sta
 	if err != nil {
 		return VaultStatus{}, err
 	}
-	secrets.clear()
+	defer secrets.clear()
 	if upload {
 		if err := s.publishVault(ctx, c, remote.head, document); err != nil {
 			return VaultStatus{}, err
 		}
 		state.RemoteBase = localRevision
-		return state.status("uploaded"), state.save(root)
+		return state.entriesStatus("uploaded", &secrets), state.save(root)
 	}
 	backup := ""
 	if dirty {
@@ -220,7 +220,7 @@ func (s *Store) syncVault(ctx context.Context, root *os.Root, c domain.Sync, sta
 		}
 	}
 	state.Document, state.RemoteBase = document, remoteRevision
-	result := state.status("downloaded")
+	result := state.entriesStatus("downloaded", &secrets)
 	result.EncryptedBackup = backup
 	return result, state.save(root)
 }

@@ -2800,6 +2800,94 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "vault.list",
+      "words": "vault list",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recoveryStdin": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "vault.add",
+      "words": "vault add",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^(openai|cloudflare|[A-Z_][A-Z0-9_]{0,63})$"
+          },
+          "fromEnv": {
+            "type": "boolean"
+          },
+          "recoveryStdin": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "vault.update",
+      "words": "vault update",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^(openai|cloudflare|[A-Z_][A-Z0-9_]{0,63})$"
+          },
+          "newName": {
+            "type": "string",
+            "pattern": "^(openai|cloudflare|[A-Z_][A-Z0-9_]{0,63})$"
+          },
+          "fromEnv": {
+            "type": "boolean"
+          },
+          "recoveryStdin": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
       "id": "vault.init",
       "words": "vault init",
       "scope": "global",
@@ -2831,12 +2919,12 @@
         "properties": {
           "provider": {
             "type": "string",
-            "enum": [
-              "openai",
-              "cloudflare"
-            ]
+            "pattern": "^(openai|cloudflare|[A-Z_][A-Z0-9_]{0,63})$"
           },
           "fromEnv": {
+            "type": "boolean"
+          },
+          "recoveryStdin": {
             "type": "boolean"
           }
         },
@@ -2862,10 +2950,10 @@
         "properties": {
           "provider": {
             "type": "string",
-            "enum": [
-              "openai",
-              "cloudflare"
-            ]
+            "pattern": "^(openai|cloudflare|[A-Z_][A-Z0-9_]{0,63})$"
+          },
+          "recoveryStdin": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -2923,7 +3011,11 @@
       "argumentsSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "recoveryStdin": {
+            "type": "boolean"
+          }
+        },
         "required": []
       },
       "executionConfirmation": "required",
@@ -2943,6 +3035,9 @@
         "additionalProperties": false,
         "properties": {
           "keepBackup": {
+            "type": "boolean"
+          },
+          "recoveryStdin": {
             "type": "boolean"
           }
         },
@@ -2966,13 +3061,13 @@
         "properties": {
           "provider": {
             "type": "string",
-            "enum": [
-              "openai",
-              "cloudflare"
-            ]
+            "pattern": "^(openai|cloudflare|[A-Z_][A-Z0-9_]{0,63})$"
           },
           "backupName": {
             "type": "string"
+          },
+          "recoveryStdin": {
+            "type": "boolean"
           }
         },
         "required": [
