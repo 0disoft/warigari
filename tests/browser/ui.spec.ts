@@ -102,7 +102,9 @@ test('a direct visit requires a session and the connected UI fits a narrow scree
     await expect(page).toHaveURL(/#\/environment$/);
     const menu = page.getByRole('combobox', { name: 'Main navigation', exact: true });
     await expect(menu).toHaveValue('environment');
-    await expect(menu.locator('option')).toHaveCount(7);
+    await expect.poll(() => menu.locator('option').evaluateAll(options =>
+      options.map(option => option.getAttribute('value'))
+    )).toEqual(['overview', 'workspaces', 'projects', 'catalog-sync', 'vault', 'history', 'github', 'environment']);
     await expect(page.getByRole('region', { name: 'Application directory locations' }).getByText(runtime.dataDirectory, { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: 'test-results/phase-3-mobile.png', fullPage: true });
