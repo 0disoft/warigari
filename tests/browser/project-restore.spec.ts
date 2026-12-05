@@ -5,7 +5,7 @@ import path from 'node:path';
 import { root, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
 
-async function restoreFixture() {
+async function restoreFixture(attach = true) {
   const fixture = syncFixture();
   try {
     const directory = path.dirname(fixture.catalog);
@@ -29,7 +29,7 @@ async function restoreFixture() {
         run('auth', 'select', '--account', 'developer');
         run('sync', 'connect', '--repository', 'developer/catalog');
         run('sync', 'download');
-        run('workspace', 'attach', '--workspace', workspace.id, '--root', workspaceRoot);
+        if (attach) run('workspace', 'attach', '--workspace', workspace.id, '--root', workspaceRoot);
       }
     });
     return { fixture, runtime, project };
@@ -39,17 +39,31 @@ async function restoreFixture() {
   }
 }
 
-async function reviewProject(page: Page, launchURL: string, id: string) {
+const projectPath = 'company/service/frontend';
+
+function projectRow(page: Page) {
+  return page.getByRole('list', { name: 'Projects to review', exact: true }).getByRole('listitem')
+    .filter({ has: page.getByRole('button', { name: projectPath, exact: true }) });
+}
+
+async function reviewProject(page: Page, launchURL: string, guided = false, unconfiguredRoot?: string) {
   await page.goto(launchURL);
   await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
-  await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
-  await page.getByRole('combobox', { name: 'Project to restore', exact: true }).selectOption(id);
+  if (guided) await page.evaluate(() => { location.hash = '#/catalog-sync?restore'; });
+  else await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
+  if (unconfiguredRoot) {
+    await page.getByLabel(/^Local root for /).fill(unconfiguredRoot);
+    await page.getByRole('button', { name: 'Preview local root assignment', exact: true }).click();
+    await page.getByRole('button', { name: 'Connect this local folder', exact: true }).click();
+  }
+  await expect(projectRow(page)).toContainText('Needs review');
+  await projectRow(page).getByRole('button', { name: projectPath, exact: true }).click();
   await page.getByRole('button', { name: 'Review this project' }).click();
 }
 
 for (const scan of ['complete', 'incomplete'] as const) {
   test(`restore one selected project after a ${scan} scan with no matches`, async ({ page }) => {
-    const { fixture, runtime, project } = await restoreFixture();
+    const { fixture, runtime, project } = await restoreFixture(scan === 'incomplete');
     try {
       if (scan === 'incomplete') {
         // An unfinished checkout is observable on every OS, including when running as an administrator.
@@ -61,7 +75,8 @@ for (const scan of ['complete', 'incomplete'] as const) {
         const body = request.postDataJSON();
         if (body.command === 'repo.clone' && body.mode === 'plan') clonePlans.push(body.arguments.repositoryIds);
       });
-      await reviewProject(page, runtime.launchURL, project.id);
+      await reviewProject(page, runtime.launchURL, scan === 'complete',
+        scan === 'complete' ? runtime.workspaceRoot : undefined);
       if (scan === 'incomplete') {
         await expect(page.getByRole('status').filter({ hasText: 'Some locations could not be checked.' })).toBeVisible();
         expect(clonePlans).toEqual([]);
@@ -69,14 +84,17 @@ for (const scan of ['complete', 'incomplete'] as const) {
         await page.getByRole('button', { name: 'Preview a new clone', exact: true }).click();
       }
       await expect(page.getByText('Repositories in catalog: 4 · New clones: 1 · Folders to create: 2')).toBeVisible();
+      await expect(projectRow(page)).toContainText('New clone');
       expect(clonePlans).toEqual([[project.id]]);
       const target = path.join(runtime.workspaceRoot, 'company', 'service', 'frontend');
       expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
       await page.getByRole('button', { name: 'Clone 1 repository', exact: true }).click();
       const completion = page.getByRole('region', { name: 'Clone complete', exact: true });
       await expect(completion.getByText('company/service/frontend', { exact: true })).toBeVisible();
+      await expect(projectRow(page)).toContainText('Already connected');
       expect(readFileSync(path.join(target, 'committed.txt'), 'utf8')).toBe('shared Git content');
       const snapshot = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
+      expect(snapshot.localState.workspaces).toHaveLength(1);
       const bindings = snapshot.localState.workspaces[0].bindings;
       expect(bindings).toHaveLength(3);
       expect(bindings).toEqual(expect.arrayContaining([
@@ -105,7 +123,8 @@ test('restore a chosen existing checkout with its branch and dirty files intact'
     const chosen = path.join(runtime.workspaceRoot, 'work');
     fixture.git(chosen, 'switch', '-c', 'unfinished');
     writeFileSync(path.join(chosen, 'draft.txt'), 'keep this draft');
-    await reviewProject(page, runtime.launchURL, project.id);
+    await reviewProject(page, runtime.launchURL, true);
+    await expect(projectRow(page)).toContainText('Matching local checkout');
     const work = page.locator('li').filter({ has: page.getByText('unfinished · Local changes', { exact: true }) });
     await expect(page.getByText('main · Clean', { exact: true })).toBeVisible();
     await work.getByRole('button', { name: 'Review this folder' }).click();
@@ -113,6 +132,8 @@ test('restore a chosen existing checkout with its branch and dirty files intact'
     await expect(review.getByText('work', { exact: true })).toBeVisible();
     await review.getByRole('button', { name: 'Connect this folder' }).click();
     await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible();
+    await expect(projectRow(page)).toContainText('Already connected');
+    await expect(page.getByText('Connected at work', { exact: true })).toBeVisible();
     const snapshot = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
     const bindings = snapshot.localState.workspaces[0].bindings;
     expect(bindings.map(b => [b.entityId, b.actualRelativePath])).toEqual([[project.id, 'work']]);
@@ -126,7 +147,7 @@ test('restore a chosen existing checkout with its branch and dirty files intact'
 });
 
 test('a single matching checkout must still have its reviewed directory identity', async ({ page }) => {
-  const { fixture, runtime, project } = await restoreFixture();
+  const { fixture, runtime } = await restoreFixture();
   try {
     const checkout = path.join(runtime.workspaceRoot, 'existing');
     const clone = () => {
@@ -134,7 +155,7 @@ test('a single matching checkout must still have its reviewed directory identity
       fixture.git(checkout, 'remote', 'set-url', 'origin', 'https://github.com/developer/project.git');
     };
     clone();
-    await reviewProject(page, runtime.launchURL, project.id);
+    await reviewProject(page, runtime.launchURL);
     const choose = page.getByRole('button', { name: 'Review this folder' });
     await expect(choose).toHaveCount(1);
     renameSync(checkout, path.join(runtime.directory, 'previous'));
@@ -147,6 +168,22 @@ test('a single matching checkout must still have its reviewed directory identity
     await page.getByRole('button', { name: 'Connect this folder' }).click();
     await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible();
     expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('restore keeps an occupied path intact and reports its conflict in the project list', async ({ page }) => {
+  const { fixture, runtime } = await restoreFixture();
+  try {
+    const occupied = path.join(runtime.workspaceRoot, 'company');
+    writeFileSync(occupied, 'preserve this file');
+    await reviewProject(page, runtime.launchURL, true);
+    await expect(projectRow(page)).toContainText('Needs attention');
+    await expect(page.getByRole('region', { name: 'Review planned changes' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Clone 1 repository', exact: true })).toHaveCount(0);
+    expect(readFileSync(occupied, 'utf8')).toBe('preserve this file');
   } finally {
     await runtime.stop();
     fixture.stop();

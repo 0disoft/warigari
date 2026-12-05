@@ -53,12 +53,17 @@ then use **Assign local root** to attach each downloaded workspace to an existin
 folder in **Catalog sync**. Roots are local choices; another computer's absolute paths are never downloaded.
 
 After connecting a root, choose **Project to restore** in the restore guide or
-in **Catalog sync**. Select one repository and choose **Review this project**.
+in **Catalog sync**. The project list shows verified connections, projects that
+still need review, and the result of the selected project's review. Search by
+path and select a repository. Projects that are already connected show their
+actual folder. For an unconnected project, choose **Review this project**.
 Warigari searches the selected workspace root using its discovery exclusions.
 Matching unbound checkouts are listed with their paths, branch and local change
 status when available. Review and connect one to keep working at its current
 location. If you choose a new clone, review the destination, clone count and
 required parent folders before applying. An incomplete scan is marked explicitly.
+If a path is occupied, review the conflict in the same panel. You can check a
+parent's binding or review another placement before cloning.
 
 ## Publish a project folder
 

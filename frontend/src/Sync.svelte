@@ -9,6 +9,7 @@
   import WorkspaceFolderField from './WorkspaceFolderField.svelte';
   import CatalogCheckHistory from './CatalogCheckHistory.svelte';
   import CloneCompletion from './CloneCompletion.svelte';
+  import RestoreInventory, { type RestoreState } from './RestoreInventory.svelte';
   import CommitReference from './CommitReference.svelte';
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
@@ -41,6 +42,16 @@
   interface CatalogWorkspace extends Pick<Workspace, 'id' | 'name'> {
     categories: CatalogCategory[];
     repositories: CatalogRepository[];
+  }
+  interface RestoreProject extends CatalogRepository {
+    actualPath: string | null;
+    desiredPath: string;
+    identityVerified: boolean;
+  }
+  interface RestoreWorkspace {
+    workspaceId: string;
+    root: string;
+    repositories: RestoreProject[];
   }
   interface CatalogGroup {
     id: string | null;
@@ -144,12 +155,13 @@
   let hasLocalWork = $derived(status && (
     status.pendingPlacements.length || status.unconfiguredWorkspaces.length || status.orphanBindings.length
   ));
-  const restoreStages = ['account', 'connection', 'download', 'roots'] as const;
+  const restoreStages = ['account', 'connection', 'download', 'roots', 'projects'] as const;
   const restoreStageLabels = {
     account: 'ui:restore.account',
     connection: 'ui:restore.connection',
     download: 'ui:restore.download',
-    roots: 'ui:restore.roots'
+    roots: 'ui:restore.roots',
+    projects: 'ui:restore.projects'
   } as const;
   let restoreAccountReady = $state(false);
   const restoreStage = $derived(
@@ -160,7 +172,7 @@
       : status.unconfiguredWorkspaces.length ? 'roots'
       : 'done'
   );
-  const restoreStageIndex = $derived(restoreStage === 'done' ? restoreStages.length
+  const restoreStageIndex = $derived(restoreStage === 'done' ? restoreStages.indexOf('projects')
     : restoreStage === null ? 1 : restoreStages.indexOf(restoreStage));
   let lastRestoreStage: typeof restoreStage = null;
 
@@ -224,33 +236,79 @@
   }
   let checkoutSearch = $state<{ repositoryId: string; complete: boolean; matches: CheckoutCandidate[] } | null>(null);
   let boundProject = $state<{ workspace: string; repository: string } | null>(null);
+  let restoreOpen = $state(false);
+  let restoreWorkspaceChoice = $state('');
+  let restoreProjectId = $state('');
+  let restoreInventory = $state<RestoreWorkspace | null>(null);
+  let restoreInventoryError = $state<Feedback>('');
+  let restoreFailures = $state<Partial<Record<string, 'failed' | 'unconfirmed'>>>({});
+  const restoreWorkspaces = $derived((listing?.workspaces ?? []).filter(ws => ws.root));
+  const restoreWorkspace = $derived(restoreWorkspaces.find(ws => ws.id === restoreWorkspaceChoice) ??
+    restoreWorkspaces.find(ws => ws.id === listing?.activeWorkspaceId) ?? restoreWorkspaces[0]);
+  const restoreProjects = $derived(restoreWorkspace && restoreInventory?.workspaceId === restoreWorkspace.id
+    ? restoreInventory.repositories : []);
+  const restoreProject = $derived(restoreProjects.find(item => item.id === restoreProjectId));
 
-  function previewFreshClone(item: PendingPlacement) {
-    return plan('repo.clone', { repositoryIds: [item.entityId] }, 'restore-project', item.workspaceId);
+  $effect(() => {
+    const workspaceId = restoreWorkspace?.id;
+    if (!active || !status || !workspaceId ||
+        !(restoring ? restoreStage === 'roots' || restoreStage === 'done' : restoreOpen && connected)) return;
+    const controller = new AbortController();
+    restoreInventoryError = '';
+    void command<RestoreWorkspace>('workspace.reconcile', {}, workspaceId, 'execute', controller.signal).then(next => {
+      if (!controller.signal.aborted) restoreInventory = next;
+    }).catch(cause => {
+      if (!controller.signal.aborted) restoreInventoryError = feedback('ui:sync.statusError', cause);
+    });
+    return () => controller.abort();
+  });
+
+  function selectRestoreProject(id: string) {
+    if (restoreProjectId === id) return;
+    restoreProjectId = id;
+    clearReview('restore-project');
+    checkoutSearch = null;
+    boundProject = null;
   }
 
-  async function findCheckout(item: PendingPlacement) {
+  function restoreState(item: RestoreProject): RestoreState {
+    if (item.actualPath && item.identityVerified) return 'connected';
+    const failure = restoreFailures[item.id];
+    if (failure) return failure;
+    if (item.actualPath) return 'conflict';
+    if (!item.github) return 'local-only';
+    if (review?.slot === 'restore-project' && restoreProjectId === item.id) {
+      if (review.preview.plan?.state === 'blocked' || review.preview.targets?.some(target => target.error)) return 'conflict';
+      if (review.preview.command === 'repo.clone') return 'clone';
+    }
+    if (checkoutSearch?.repositoryId === item.id && checkoutSearch.matches.length) return 'existing';
+    return 'review';
+  }
+
+  function previewFreshClone(item: RestoreProject, workspaceId: string) {
+    return plan('repo.clone', { repositoryIds: [item.id] }, 'restore-project', workspaceId);
+  }
+
+  async function findCheckout(item: RestoreProject, workspaceId: string) {
     busy = true;
     error = '';
     boundProject = null;
     checkoutSearch = null;
+    delete restoreFailures[item.id];
     clearReview('restore-project');
     try {
       const scan = await command<{ complete: boolean; candidates: CheckoutCandidate[] }>(
-        'scan', { repositoryId: item.entityId }, item.workspaceId
+        'scan', { repositoryId: item.id }, workspaceId
       );
-      if (restoreProject?.entityId !== item.entityId) return;
+      if (restoreProjectId !== item.id || restoreWorkspace?.id !== workspaceId) return;
       const matches = scan.candidates.filter(candidate => candidate.checkout);
-      if (!matches.length && scan.complete) await previewFreshClone(item);
-      else checkoutSearch = { repositoryId: item.entityId, complete: scan.complete, matches };
+      if (!matches.length && scan.complete && !item.actualPath) await previewFreshClone(item, workspaceId);
+      else checkoutSearch = { repositoryId: item.id, complete: scan.complete, matches };
     } catch (cause) {
       error = feedback('ui:sync.planError', cause);
     } finally { busy = false; }
   }
 
-  let restoreProjectId = $state('');
-  const restoreProjects = $derived(pendingPlacements.filter(item => batchPlacementType(item) === 'repo.clone'));
-  const restoreProject = $derived(restoreProjects.find(item => item.entityId === restoreProjectId));
   const selectedItems = $derived(pendingPlacements.filter(item => batchPlacementType(item) && selectedPlacements.includes(item.entityId)));
   const batchWorkspace = $derived(selectedItems[0]?.workspaceId);
   const selectedCategories = $derived(selectedItems.filter(item => batchPlacementType(item) === 'category.place'));
@@ -434,6 +492,7 @@
     if (activeElement instanceof HTMLElement && !activeElement.closest('.sync-preview')) reviewOrigin = activeElement;
     busy = true;
     error = '';
+    if (slot === 'restore-project') delete restoreFailures[restoreProjectId];
     message = '';
     review = null;
     alternate = null;
@@ -563,6 +622,7 @@
     error = '';
     message = '';
     const action = current.preview.command;
+    const restoredId = current.slot === 'restore-project' ? restoreProjectId : '';
     const finish = action === 'sync.upload' || action === 'sync.download' || action === 'repo.clone' ||
       action === 'category.place' || action === 'repo.place' ? toasts.start(action) : undefined;
     const controller = new AbortController();
@@ -574,6 +634,7 @@
         : await commandOutcome<CloneResult>('plan.apply', { planId: current.preview.plan?.id }, current.workspaceId, 'execute', controller.signal);
       finish?.(outcome);
       succeeded = outcome.ok;
+      if (restoredId && !outcome.ok) restoreFailures[restoredId] = 'failed';
       if (action === 'repo.clone' && current.workspaceId && outcome.data) {
         cloneCompletion = { workspaceId: current.workspaceId, result: outcome.data };
       }
@@ -592,6 +653,7 @@
           : 'ui:sync.appliedPlacement');
       }
     } catch (cause) {
+      if (restoredId) restoreFailures[restoredId] = 'unconfirmed';
       error = feedback('ui:sync.applyError', cause);
       finish?.('unconfirmed');
     } finally {
@@ -765,44 +827,84 @@
       <a href={'#/projects?' + new URLSearchParams(boundProject)}>{$i18n.t('ui:overview.openProjects')}</a>
     </p>
   {/if}
-  {#if restoreProjects.length}
-    <label class="form-field">
-      <span>{$i18n.t('ui:restore.project')}</span>
-      <select bind:value={restoreProjectId} disabled={busy} onchange={() => { clearReview('restore-project'); checkoutSearch = null; boundProject = null; }}>
-        <option value="">{$i18n.t('ui:restore.chooseProject')}</option>
-        {#each restoreProjects as item (item.entityId)}
-          <option value={item.entityId}>{workspaceNames.get(item.workspaceId) ?? item.workspaceId} · {item.desiredPath}</option>
-        {/each}
-      </select>
-    </label>
-    {#if restoreProject}
-      {@const item = restoreProject}
-      <button disabled={busy} onclick={() => findCheckout(item)}>
-        {$i18n.t('ui:restore.reviewProject')}
-      </button>
-      {#if checkoutSearch?.repositoryId === item.entityId}
-        {#if !checkoutSearch.complete}<p role="status">{$i18n.t('ui:restore.partial')}</p>{/if}
-        {#if checkoutSearch.matches.length}
-          <h4>{$i18n.t('ui:restore.checkouts')}</h4>
-          <ul class="preview-list">
-            {#each checkoutSearch.matches as candidate (candidate.relativePath)}
-              {@const status = candidate.checkout}
-              <li>
-                <strong class="root-path">{candidate.relativePath}</strong>
-                <p>{status?.dirty == null ? $i18n.t('ui:restore.unknown') :
-                  (status.branch ?? $i18n.t('ui:projects.detached')) + ' · ' +
-                  $i18n.t(status.dirty ? 'ui:git.localChanges' : 'ui:restore.clean')}</p>
-                <button disabled={busy} onclick={() => plan('repo.bind', {
-                  repositoryId: item.entityId, relativePath: candidate.relativePath,
-                  expectedDirectoryIdentity: candidate.directoryIdentity
-                }, 'restore-project', item.workspaceId)}>{$i18n.t('ui:restore.reviewBind')}</button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        <button disabled={busy} onclick={() => previewFreshClone(item)}>{$i18n.t('ui:restore.newClone')}</button>
+  {#if restoreWorkspace}
+    {@const workspaceId = restoreWorkspace.id}
+    {#if restoreWorkspaces.length > 1}
+      <label class="form-field">
+        <span>{$i18n.t('ui:restore.workspace')}</span>
+        <select value={workspaceId} disabled={busy} onchange={event => {
+          restoreWorkspaceChoice = event.currentTarget.value;
+          selectRestoreProject('');
+        }}>
+          {#each restoreWorkspaces as workspace (workspace.id)}
+            <option value={workspace.id}>{workspace.name}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+    {#if restoreInventoryError}
+      <p class="error" role="alert">{renderFeedback($i18n, restoreInventoryError)}</p>
+      <button type="button" onclick={() => refresh()} disabled={busy}>{$i18n.t('ui:sync.refresh')}</button>
+    {:else if restoreInventory?.workspaceId === workspaceId}
+      <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: restoreInventory.root })}</p>
+      {#key workspaceId}
+        <RestoreInventory rows={restoreProjects.map(item => ({ ...item, state: restoreState(item) }))}
+          selected={restoreProjectId} disabled={busy} onselect={selectRestoreProject} />
+      {/key}
+      {#if restoreProject}
+        {@const item = restoreProject}
+        <section class="restore-selection" aria-labelledby="restore-selected-title">
+          <h4 class="root-path" id="restore-selected-title">{item.desiredPath}</h4>
+          {#if item.actualPath && item.identityVerified}
+            <p class="root-path">{$i18n.t('ui:restore.connectedAt', { path: item.actualPath })}</p>
+            <a href={'#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: item.id })}>{$i18n.t('ui:overview.openProjects')}</a>
+            {#if item.actualPath !== item.desiredPath}
+              <button type="button" disabled={busy} onclick={() => plan('repo.place', { repositoryId: item.id }, 'restore-project', workspaceId)}>
+                {$i18n.t('ui:sync.previewRepositoryPlacement')}
+              </button>
+            {/if}
+          {:else if item.github}
+            {#if item.actualPath}
+              <p class="error">{$i18n.t('ui:restore.unverifiedAt', { path: item.actualPath })}</p>
+              <a href={'#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: item.id })}>{$i18n.t('ui:overview.openProjects')}</a>
+            {/if}
+            <button type="button" disabled={busy} onclick={() => findCheckout(item, workspaceId)}>
+              {$i18n.t('ui:restore.reviewProject')}
+            </button>
+            {#if checkoutSearch?.repositoryId === item.id}
+              {#if !checkoutSearch.complete}<p role="status">{$i18n.t(item.actualPath ? 'ui:restore.partialBound' : 'ui:restore.partial')}</p>{/if}
+              {#if checkoutSearch.matches.length}
+                <h5>{$i18n.t('ui:restore.checkouts')}</h5>
+                <ul class="preview-list">
+                  {#each checkoutSearch.matches as candidate (candidate.relativePath)}
+                    {@const status = candidate.checkout}
+                    <li>
+                      <strong class="root-path">{candidate.relativePath}</strong>
+                      <p>{status?.dirty == null ? $i18n.t('ui:restore.unknown') :
+                        (status.branch ?? $i18n.t('ui:projects.detached')) + ' · ' +
+                        $i18n.t(status.dirty ? 'ui:git.localChanges' : 'ui:restore.clean')}</p>
+                      <button type="button" disabled={busy} onclick={() => plan('repo.bind', {
+                        repositoryId: item.id, relativePath: candidate.relativePath,
+                        expectedDirectoryIdentity: candidate.directoryIdentity
+                      }, 'restore-project', workspaceId)}>{$i18n.t('ui:restore.reviewBind')}</button>
+                    </li>
+                  {/each}
+                </ul>
+              {:else if item.actualPath && checkoutSearch.complete}
+                <p role="status">{$i18n.t('ui:restore.noLocalMatch')}</p>
+              {/if}
+              {#if !item.actualPath}
+                <button type="button" disabled={busy} onclick={() => previewFreshClone(item, workspaceId)}>{$i18n.t('ui:restore.newClone')}</button>
+              {/if}
+            {/if}
+          {:else}
+            <p>{$i18n.t('ui:restore.localOnlyHint')}</p>
+          {/if}
+          {@render reviewAt('restore-project')}
+        </section>
       {/if}
-      {@render reviewAt('restore-project')}
+    {:else}
+      <p role="status">{$i18n.t('ui:app.checking')}</p>
     {/if}
   {/if}
 {/snippet}
@@ -999,14 +1101,16 @@
             : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
         {/if}
         <div class="workspace-actions">
-          <button class="primary-button" onclick={() => apply(current)}
-            disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)}>
-            {preview.command === 'repo.clone'
-              ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
-              : current.clonePlacement?.kind === 'verify'
-                ? $i18n.t('ui:sync.applyVerifiedFolder')
-                : $i18n.t(applyLabels[preview.command as keyof typeof applyLabels] ?? 'ui:sync.apply')}
-          </button>
+          {#if slot !== 'restore-project' || preview.command !== 'repo.clone' || cloneCanApply(preview)}
+            <button class="primary-button" onclick={() => apply(current)}
+              disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)}>
+              {preview.command === 'repo.clone'
+                ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
+                : current.clonePlacement?.kind === 'verify'
+                  ? $i18n.t('ui:sync.applyVerifiedFolder')
+                  : $i18n.t(applyLabels[preview.command as keyof typeof applyLabels] ?? 'ui:sync.apply')}
+            </button>
+          {/if}
           <button type="button" onclick={() => dismissReview(slot)} disabled={busy}>{$i18n.t('ui:projects.closePreview')}</button>
         </div>
         {#if preview.workspaces && slot !== 'connection'}
@@ -1157,10 +1261,6 @@
         {:else if restoreStage === 'done'}
           <p>{$i18n.t('ui:restore.doneHint')}</p>
           {@render restorePicker()}
-          {#if cloneCompletion}
-            <CloneCompletion result={cloneCompletion.result} workspaceId={cloneCompletion.workspaceId}
-              dismiss={() => cloneCompletion = null} />
-          {/if}
           <div class="sync-actions">
             <a class="button-link primary-button" href="#/projects">{$i18n.t('ui:overview.openProjects')}</a>
             {#if pendingPlacements.length}
@@ -1173,6 +1273,10 @@
           {:else}
             <button onclick={() => refresh()} disabled={busy}>{$i18n.t('ui:sync.refresh')}</button>
           {/if}
+        {/if}
+        {#if cloneCompletion && (restoreStage === 'roots' || restoreStage === 'done')}
+          <CloneCompletion result={cloneCompletion.result} workspaceId={cloneCompletion.workspaceId}
+            dismiss={() => cloneCompletion = null} />
         {/if}
       </div>
     </section>
@@ -1257,10 +1361,10 @@
           {$i18n.t('ui:sync.localHint')}
           <strong>{$i18n.t('ui:sync.separateReview')}</strong>
         </p>
-        {#if connected && (restoreProjects.length || boundProject)}
-          <details>
+        {#if connected && restoreWorkspace}
+          <details bind:open={restoreOpen}>
             <summary>{$i18n.t('ui:restore.project')}</summary>
-            {@render restorePicker()}
+            {#if restoreOpen}{@render restorePicker()}{/if}
           </details>
         {/if}
         {#if cloneCompletion}
@@ -1483,6 +1587,8 @@
 </section>
 
 <style>
+  .restore-selection { border: 1px solid var(--line); border-radius: .5rem; padding: .75rem; margin-block: 1rem; }
+  .restore-selection h4 { margin-block: 0 .65rem; }
   .restore-flow { max-inline-size: 48rem; }
   .restore-steps {
     display: flex;
