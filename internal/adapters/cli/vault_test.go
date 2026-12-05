@@ -35,9 +35,9 @@ func TestVaultCLIDoesNotExposeSecretsInAutomation(t *testing.T) {
 	}
 }
 
-func TestVaultChildEnvironmentInjectsOnlyApprovedProvider(t *testing.T) {
-	env := vaultChildEnvironment([]string{"PATH=test", "openai_api_key=global", "CLOUDFLARE_API_TOKEN=other"}, "OPENAI_API_KEY", []byte("fixture"))
-	if !slices.Equal(env, []string{"PATH=test", "OPENAI_API_KEY=fixture"}) {
+func TestVaultChildEnvironmentInjectsOnlyApprovedEntry(t *testing.T) {
+	env := vaultChildEnvironment([]string{"PATH=test", "openai_api_key=global", "CLOUDFLARE_API_TOKEN=other", "OTHER_TOKEN=other", "service_token=stale"}, "SERVICE_TOKEN", []byte("fixture"), []string{"SERVICE_TOKEN", "OTHER_TOKEN"})
+	if !slices.Equal(env, []string{"PATH=test", "SERVICE_TOKEN=fixture"}) {
 		t.Fatal("child inherited credentials other than the selected vault entry")
 	}
 }

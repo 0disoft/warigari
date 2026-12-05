@@ -853,6 +853,7 @@
   "vault.title": "Credential vault",
   "vault.unpublished": "Local changes ready to upload",
   "vault.initialize": "Create a vault in the terminal, or download the one already on GitHub.",
+  "vault.useRecovery": "Use recovery code",
   "vault.recovery": "Recovery code",
   "vault.loadEntries": "Load entry names",
   "vault.forget": "Forget remembered code",

@@ -194,7 +194,7 @@ func (s *Store) syncVault(ctx context.Context, root *os.Root, c domain.Sync, sta
 	if !upload && dirty && !request.KeepBackup {
 		return VaultStatus{}, domain.Fail("VAULT_CONFLICT", "The local vault has unpublished changes. Use vault download --keep-backup --yes to retain an encrypted backup and accept the remote vault.")
 	}
-	key, err := state.key(request)
+	key, err := state.key(ctx, request)
 	if err != nil {
 		return VaultStatus{}, err
 	}

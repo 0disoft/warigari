@@ -2,13 +2,26 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"unsafe"
 	"warigari/internal/domain"
 
 	"golang.org/x/sys/windows"
 )
 
-const canRememberVaultKey = true
+type windowsVaultKeyring struct{ scope string }
+
+func newVaultKeyring(_, scope string) vaultKeyring { return windowsVaultKeyring{scope} }
+
+func (v windowsVaultKeyring) load(_ context.Context, blob []byte) ([]byte, error) {
+	return deviceVaultKey(v.scope, blob, false)
+}
+
+func (v windowsVaultKeyring) remember(_ context.Context, key []byte) ([]byte, error) {
+	return deviceVaultKey(v.scope, key, true)
+}
+
+func (windowsVaultKeyring) forget(context.Context, []byte) error { return nil }
 
 func deviceVaultKey(scope string, data []byte, protect bool) ([]byte, error) {
 	if len(data) == 0 {

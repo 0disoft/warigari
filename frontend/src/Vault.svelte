@@ -8,6 +8,7 @@
   let entries = $state<string[] | null>(null);
   let recoveryInput: HTMLInputElement | undefined = $state();
   let valueInput: HTMLInputElement | undefined = $state();
+  let showRecovery = $state(false);
   let editor = $state<{ existing?: string } | null>(null);
   let entryName = $state('');
   let confirmation = $state<{ action: 'upload'; revision: string; namedEntryFormat: boolean } | { action: 'remove'; name: string } | null>(null);
@@ -109,7 +110,10 @@
     {#if !status.initialized}
       <p class="section-copy">{$i18n.t('ui:vault.initialize')} <code>warigari vault init</code></p>
     {/if}
-    {#if !status.remembered}
+    {#if status.remembered && !showRecovery}
+      <div><button type="button" disabled={busy} onclick={() => showRecovery = true}>{$i18n.t('ui:vault.useRecovery')}</button></div>
+    {/if}
+    {#if !status.remembered || showRecovery}
       <label class="form-field recovery">
         <span>{$i18n.t('ui:vault.recovery')}</span>
         <input type="password" bind:this={recoveryInput} autocomplete="off" spellcheck="false" maxlength="43" />

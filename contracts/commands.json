@@ -3125,10 +3125,7 @@
         "properties": {
           "provider": {
             "type": "string",
-            "enum": [
-              "openai",
-              "cloudflare"
-            ]
+            "pattern": "^(openai|cloudflare|[A-Z_][A-Z0-9_]{0,63})$"
           },
           "program": {
             "type": "string"

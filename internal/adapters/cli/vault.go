@@ -32,12 +32,12 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 		{"update <name>", "Change the value, name, or both for an existing credential"},
 		{"import <name>", "Create or replace a credential from a hidden prompt or the environment"},
 		{"remove <name>", "Remove a credential locally after confirmation"},
-		{"unlock", "Remember the vault key for this Windows user"},
+		{"unlock", "Remember the vault key in the OS credential store"},
 		{"lock", "Forget this device's remembered vault key"},
 		{"upload", "Commit the encrypted vault to the connected private catalog after confirmation"},
 		{"download", "Download and authenticate the connected catalog's encrypted vault"},
 		{"restore <name> <backup-name>", "Restore one entry from an encrypted local backup after confirmation"},
-		{"run <openai|cloudflare> -- <program> [args...]", "Approve a trusted local program and give it one vault credential"},
+		{"run <name> -- <program> [args...]", "Approve a trusted local program and give it one vault credential"},
 	} {
 		action, _, _ := strings.Cut(item.use, " ")
 		command := &cobra.Command{Use: item.use, Short: item.description, Args: cobra.NoArgs}
@@ -117,12 +117,9 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 			case "restore":
 				request.BackupName = args[1]
 			case "run":
-				if request.Provider != "openai" && request.Provider != "cloudflare" {
-					fail("INVALID_ARGUMENT", "Select openai or cloudflare.")
-					return
-				}
+
 				if cmd.ArgsLenAtDash() != 1 {
-					fail("INVALID_ARGUMENT", "Place -- between the provider and program.")
+					fail("INVALID_ARGUMENT", "Place -- between the credential name and program.")
 					return
 				}
 				program, err := exec.LookPath(args[1])
@@ -130,8 +127,8 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 					fail("DEPENDENCY_MISSING", "The approved program could not be resolved.")
 					return
 				}
-				request.Run = func(environment string, secret []byte) error {
-					return runWithVaultCredential(cmd, program, args[2:], environment, secret)
+				request.Run = func(environment string, secret []byte, entryNames []string) error {
+					return runWithVaultCredential(cmd, program, args[2:], environment, secret, entryNames)
 				}
 			}
 			write(app.CredentialVault(cmd.Context(), request))
@@ -203,7 +200,7 @@ func createVaultCode(cmd *cobra.Command) ([]byte, error) {
 	return confirmation, nil
 }
 
-func runWithVaultCredential(cmd *cobra.Command, program string, args []string, environment string, secret []byte) error {
+func runWithVaultCredential(cmd *cobra.Command, program string, args []string, environment string, secret []byte, entryNames []string) error {
 	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "This program and its children can read %s.\nProgram: %q\nArguments: %q\n", environment, program, args); err != nil {
 		return err
 	}
@@ -217,7 +214,7 @@ func runWithVaultCredential(cmd *cobra.Command, program string, args []string, e
 	}
 	child := exec.CommandContext(cmd.Context(), program, args...)
 	child.Stdin, child.Stdout, child.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
-	child.Env = vaultChildEnvironment(child.Environ(), environment, secret)
+	child.Env = vaultChildEnvironment(child.Environ(), environment, secret, entryNames)
 	err = child.Run()
 	child.Env = nil
 	if errors.Is(cmd.Context().Err(), context.Canceled) {
@@ -229,11 +226,16 @@ func runWithVaultCredential(cmd *cobra.Command, program string, args []string, e
 	return nil
 }
 
-func vaultChildEnvironment(inherited []string, environment string, secret []byte) []string {
-	var result []string
+func vaultChildEnvironment(inherited []string, environment string, secret []byte, entryNames []string) []string {
+	filtered := map[string]bool{"OPENAI_API_KEY": true, "CLOUDFLARE_API_TOKEN": true}
+	for _, name := range entryNames {
+		filtered[name] = true
+	}
+	result := make([]string, 0, len(inherited)+1)
 	for _, entry := range inherited {
+		// Windows drive directory entries begin with '=' and are not vault names.
 		name, _, _ := strings.Cut(entry, "=")
-		if !strings.EqualFold(name, "OPENAI_API_KEY") && !strings.EqualFold(name, "CLOUDFLARE_API_TOKEN") {
+		if !filtered[strings.ToUpper(name)] {
 			result = append(result, entry)
 		}
 	}

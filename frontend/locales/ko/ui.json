@@ -853,6 +853,7 @@
   "vault.title": "암호화 금고",
   "vault.unpublished": "업로드할 로컬 변경 있음",
   "vault.initialize": "터미널에서 금고를 만들거나 GitHub에 있는 금고를 내려받으세요.",
+  "vault.useRecovery": "복구 코드 사용",
   "vault.recovery": "복구 코드",
   "vault.loadEntries": "항목 이름 불러오기",
   "vault.forget": "기억한 복구 키 지우기",

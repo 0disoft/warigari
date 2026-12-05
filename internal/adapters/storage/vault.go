@@ -21,7 +21,7 @@ type VaultRequest struct {
 	RecoveryCode     func() ([]byte, error)
 	NewCode          func() ([]byte, error)
 	Import           func(environment string) ([]byte, error)
-	Run              func(environment string, secret []byte) error
+	Run              func(environment string, secret []byte, entryNames []string) error
 	KeepBackup       bool
 	BackupName       string
 }
@@ -48,6 +48,7 @@ type localVault struct {
 	RemoteBase string `json:"remoteBase,omitempty"`
 	Document   []byte `json:"document"`
 	DeviceKey  []byte `json:"deviceKey,omitempty"`
+	keyring    vaultKeyring
 }
 
 func vaultDigest(data []byte) string {
@@ -65,7 +66,7 @@ func (v localVault) status(outcome string) VaultStatus {
 	return VaultStatus{
 		Scope: v.Scope, Initialized: len(v.Document) != 0,
 		LocalChanges: revision != v.RemoteBase,
-		Remembered:   len(v.DeviceKey) != 0, CanRemember: canRememberVaultKey,
+		Remembered:   len(v.DeviceKey) != 0, CanRemember: v.keyring != nil,
 		RemoteRevision: v.RemoteBase, Revision: revision, Outcome: outcome,
 		NamedEntryFormat: envelope.Version == vaultNamedVersion,
 	}
@@ -115,9 +116,9 @@ func (v localVault) save(root *os.Root) error {
 	return atomic(root, localVaultFile, data)
 }
 
-func (v localVault) key(request VaultRequest) ([]byte, error) {
-	if len(v.DeviceKey) != 0 && request.Action != "unlock" {
-		if key, err := deviceVaultKey(v.Scope, v.DeviceKey, false); err == nil {
+func (v localVault) key(ctx context.Context, request VaultRequest) ([]byte, error) {
+	if len(v.DeviceKey) != 0 && request.Action != "unlock" && v.keyring != nil {
+		if key, err := v.keyring.load(ctx, v.DeviceKey); err == nil {
 			return key, nil
 		}
 	}
@@ -145,6 +146,7 @@ func (s *Store) CredentialVault(ctx context.Context, request VaultRequest) (Vaul
 	var result VaultStatus
 	var selected []byte
 	var environment string
+	var entryNames []string
 	defer func() { clear(selected) }()
 	readOnly := request.Action == "status" || request.Action == "run" || request.Action == "list"
 	err = s.withStoreLock(ctx, !readOnly, ".vault-lock", func(root *os.Root) error {
@@ -152,36 +154,38 @@ func (s *Store) CredentialVault(ctx context.Context, request VaultRequest) (Vaul
 		if err != nil {
 			return err
 		}
-		result, selected, environment, err = s.applyVaultRequest(ctx, root, *c, state, request)
+		state.keyring = newVaultKeyring(s.Directory, scope)
+		result, selected, environment, entryNames, err = s.applyVaultRequest(ctx, root, *c, state, request)
 		return err
 	})
 	if err == nil && request.Action == "run" {
-		err = request.Run(environment, selected)
+		err = request.Run(environment, selected, entryNames)
 	}
 	return result, err
 }
 
-func (s *Store) applyVaultRequest(ctx context.Context, root *os.Root, c domain.Sync, state localVault, request VaultRequest) (VaultStatus, []byte, string, error) {
+func (s *Store) applyVaultRequest(ctx context.Context, root *os.Root, c domain.Sync, state localVault, request VaultRequest) (VaultStatus, []byte, string, []string, error) {
 	result, err := s.changeVault(ctx, root, c, &state, request)
 	if request.Action != "run" || err != nil {
-		return result, nil, "", err
+		return result, nil, "", nil, err
 	}
 	// Take the secret out of the vault lock before launching the child process.
-	key, err := state.key(request)
+	key, err := state.key(ctx, request)
 	if err != nil {
-		return result, nil, "", err
+		return result, nil, "", nil, err
 	}
 	defer clear(key)
 	secrets, err := decodeVault(state.Scope, key, state.Document)
 	if err != nil {
-		return result, nil, "", err
+		return result, nil, "", nil, err
 	}
 	defer secrets.clear()
 	name := vaultEntryName(request.Provider)
-	if !builtinVaultEntry(name) || request.Run == nil || secrets.entry(name) == nil {
-		return result, nil, "", domain.Fail("VAULT_ENTRY_MISSING", "The requested provider credential is missing.")
+	if request.Run == nil || secrets.entry(name) == nil {
+		return result, nil, "", nil, domain.Fail("VAULT_ENTRY_MISSING", "The requested credential is missing.")
 	}
-	return result, secrets.take(name), name, nil
+	names := secrets.names()
+	return result, secrets.take(name), name, names, nil
 }
 
 func (s *Store) changeVault(ctx context.Context, root *os.Root, c domain.Sync, state *localVault, request VaultRequest) (VaultStatus, error) {
@@ -198,13 +202,21 @@ func (s *Store) changeVault(ctx context.Context, root *os.Root, c domain.Sync, s
 	case "run":
 		return state.status("ran"), nil
 	case "lock":
+		if len(state.DeviceKey) != 0 {
+			if state.keyring == nil {
+				return VaultStatus{}, vaultKeyringUnavailable()
+			}
+			if err := state.keyring.forget(ctx, state.DeviceKey); err != nil {
+				return VaultStatus{}, err
+			}
+		}
 		state.DeviceKey = nil
 		return state.status("locked"), state.save(root)
 	case "upload", "download":
 		return s.syncVault(ctx, root, c, state, request)
 	case "unlock":
-		if !canRememberVaultKey {
-			return VaultStatus{}, domain.Fail("FEATURE_UNAVAILABLE", "Remembering the vault key is available on Windows.")
+		if state.keyring == nil {
+			return VaultStatus{}, vaultKeyringUnavailable()
 		}
 	case "list", "add", "update", "import", "remove", "restore":
 	default:
@@ -214,7 +226,7 @@ func (s *Store) changeVault(ctx context.Context, root *os.Root, c domain.Sync, s
 		return VaultStatus{}, domain.Fail("PLAN_STALE", "The vault changed. Refresh the entries before saving.")
 	}
 
-	key, err := state.key(request)
+	key, err := state.key(ctx, request)
 	if err != nil {
 		return VaultStatus{}, err
 	}
@@ -228,11 +240,18 @@ func (s *Store) changeVault(ctx context.Context, root *os.Root, c domain.Sync, s
 		return state.entriesStatus("listed", &secrets), nil
 	}
 	if request.Action == "unlock" {
-		state.DeviceKey, err = deviceVaultKey(state.Scope, key, true)
+		hadKey := len(state.DeviceKey) != 0
+		state.DeviceKey, err = state.keyring.remember(ctx, key)
 		if err != nil {
 			return VaultStatus{}, err
 		}
-		return state.entriesStatus("remembered", &secrets), state.save(root)
+		if err := state.save(root); err != nil {
+			if !hadKey {
+				return VaultStatus{}, errors.Join(err, state.keyring.forget(context.WithoutCancel(ctx), state.DeviceKey))
+			}
+			return VaultStatus{}, err
+		}
+		return state.entriesStatus("remembered", &secrets), nil
 	}
 	changed, err := changeVaultEntry(root, state.Scope, key, &secrets, request)
 	if err != nil {

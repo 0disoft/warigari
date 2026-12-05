@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func TestVaultTwoDevicesAndConcurrentChanges(t *testing.T) {
 	checkItem := func(store *Store, provider, variable, item string) {
 		t.Helper()
 		called := false
-		call(store, VaultRequest{Action: "run", Provider: provider, Run: func(name string, value []byte) error {
+		call(store, VaultRequest{Action: "run", Provider: provider, Run: func(name string, value []byte, _ []string) error {
 			called = true
 			if name != variable || !bytes.Equal(value, []byte(item)) {
 				t.Fatal("incorrect child credential")
@@ -142,6 +143,7 @@ func TestVaultTwoDevicesAndConcurrentChanges(t *testing.T) {
 	if downloaded.EntryNames == nil || !slices.Equal(*downloaded.EntryNames, []string{"CLOUDFLARE_API_TOKEN", "FIXTURE_USERNAME", "OPENAI_API_KEY"}) {
 		t.Fatal("named credential did not sync alongside the legacy credentials")
 	}
+	checkItem(a, "FIXTURE_USERNAME", "FIXTURE_USERNAME", "fixture-이름 with spaces")
 	decoded, err := decodeVault(downloaded.Scope, key, remote.document)
 	defer decoded.clear()
 	if err != nil || string(decoded.entry("FIXTURE_USERNAME")) != "fixture-이름 with spaces" {
@@ -152,8 +154,18 @@ func TestVaultTwoDevicesAndConcurrentChanges(t *testing.T) {
 	}}, "")
 	call(a, VaultRequest{Action: "remove", Provider: "FIXTURE_USERNAME"}, "")
 	checkItem(a, "cloudflare", "CLOUDFLARE_API_TOKEN", "fixture-cloudflare-one")
-	if canRememberVaultKey {
-		call(a, VaultRequest{Action: "unlock"}, "")
+	if runtime.GOOS == "windows" || os.Getenv("WARIGARI_TEST_SECRET_SERVICE") == "1" {
+		t.Cleanup(func() {
+			_, _ = a.CredentialVault(context.Background(), VaultRequest{Action: "lock"})
+		})
+		remembered := call(a, VaultRequest{Action: "unlock"}, "")
+		if !remembered.Remembered || !remembered.CanRemember {
+			t.Fatal("key storage did not report a remembered key")
+		}
+		raw, err := os.ReadFile(filepath.Join(a.Directory, localVaultFile))
+		if err != nil || bytes.Contains(raw, code) || bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString(key))) {
+			t.Fatal("local state did not keep the remembered recovery key protected")
+		}
 		for _, automation := range []VaultRequest{
 			{Action: "add", Provider: "FIXTURE_AUTOMATION", Import: func(string) ([]byte, error) { return []byte("fixture-credential"), nil }},
 			{Action: "update", Provider: "FIXTURE_AUTOMATION", NewName: "FIXTURE_AUTOMATED"},
