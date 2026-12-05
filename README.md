@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v0.7.0.**
+**Development version: v0.8.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -15,6 +15,8 @@ compatibility and the local upgrade check.
 In v0.7.0, the project list loads before automatic Git inspection checks the
 current page and selected repositories. Recovery history loads in pages, and
 first publication applies Git ignore rules before reviewing candidate files.
+In v0.8.0, the vault can use OS credential stores, provide one named credential
+to a terminal-approved program, and review synchronization conflicts by entry.
 Hosted runners verified npm, pnpm, and Bun on Linux, Windows, and macOS on x64
 and ARM64. Local release artifacts include six direct archives and seven package
 tarballs. Public publishing remains pending.
@@ -41,7 +43,7 @@ Uncommitted file transfer between computers is outside the first release.
 | [Architecture](docs/architecture.md)                | Go, Svelte, local HTTP, packaging, and ownership                                  |
 | [Development plan](docs/development-plan.md)        | Ten phases, dependencies, and exit criteria                                       |
 | [Operational policies](docs/policies.md)            | Authentication, discovery, paths, Git, deletion, and synchronization              |
-| [Encrypted credential vault](docs/credential-vault.md) | Use OpenAI and Cloudflare credentials on another device |
+| [Encrypted credential vault](docs/credential-vault.md) | Sync, use, and merge named credentials across devices |
 | [Data contracts](docs/contracts/data.md)            | Shared catalog and device-local state                                             |
 | [Operation contracts](docs/contracts/operations.md) | Plans, conflicts, preconditions, and recovery                                     |
 | [CLI contract](docs/contracts/cli.md)               | Commands, flags, JSON, errors, and exit codes                                     |
