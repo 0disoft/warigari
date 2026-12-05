@@ -143,12 +143,13 @@ Requirements: R-003, R-005, R-052–054. Depends on phase 9.
 
 ## Encrypted credential vault
 
-The CLI supports explicit OpenAI and Cloudflare credential import, encrypted
-upload and download, and injection into a human-approved child process. Windows
-supports remembering the key. Linux and macOS use the recovery code at a
-terminal prompt.
+The dashboard and CLI support listing names and managing named credentials.
+Both surfaces can upload and download the encrypted vault explicitly. The CLI
+also supports injection of an OpenAI or Cloudflare credential into a
+human-approved child process. Windows supports remembering the key. Linux and
+macOS use the recovery code on demand.
 
-Requirements: R-045–048. Verify with two isolated stores and fake credentials,
+Requirements: R-045–049. Verify with two isolated stores and fake credentials,
 including rejected recovery codes, concurrent updates, and a lost upload reply.
 
 ## Milestones and validation

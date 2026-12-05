@@ -84,6 +84,24 @@ export interface AutoSyncActivity {
 
 let csrf = '';
 
+export interface VaultStatus {
+  scope: string;
+  initialized: boolean;
+  localChanges: boolean;
+  remembered: boolean;
+  canRemember: boolean;
+  revision?: string;
+  entryNames?: string[];
+  outcome: string;
+}
+
+export type VaultAction =
+  | { action: 'list' | 'unlock' | 'lock' | 'download' }
+  | { action: 'upload'; confirmed: true }
+  | { action: 'add'; name: string; value: string; revision: string }
+  | { action: 'update'; name: string; newName?: string; value?: string; revision: string }
+  | { action: 'remove'; name: string; revision: string; confirmed: true };
+
 async function read<T>(response: Response): Promise<T> {
   const result = (await response.json()) as Envelope<T>;
   if (!response.ok || !result.ok)
@@ -91,6 +109,20 @@ async function read<T>(response: Response): Promise<T> {
       result.errors?.[0]?.message ?? 'The local service could not complete this request.'
     );
   return result.data;
+}
+
+export async function readVault(signal?: AbortSignal): Promise<VaultStatus> {
+  return read(await fetch('/api/v1/vault', { credentials: 'same-origin', signal }));
+}
+
+export async function manageVault(action: VaultAction, recoveryCode?: string, signal?: AbortSignal): Promise<VaultStatus> {
+  return read(await fetch('/api/v1/vault', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify({ ...action, ...(recoveryCode ? { recoveryCode } : {}) }),
+    signal
+  }));
 }
 
 export async function readRepositoryArchives(workspaceId: string, signal: AbortSignal) {

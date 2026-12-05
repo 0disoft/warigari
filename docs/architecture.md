@@ -84,10 +84,13 @@ vault. Windows can remember the key with user-scoped DPAPI. GitHub CLI checks
 the selected account and private repository. Upload uses the observed branch
 head as a compare-and-swap precondition and writes only the encrypted file.
 
-Vault commands use a separate CLI entry point with terminal-only prompts.
-Catalog sync and HTTP automation operate on their existing data. A human can
-approve a local child process for one provider at a time. The child gets the
-credential through its environment.
+The dashboard vault endpoint requires the local session and CSRF token for
+writes. It accepts credentials only in request bodies and returns entry names
+and status. The endpoint and vault CLI call the same Go operations. An edit
+from the dashboard checks the reviewed local vault revision before applying
+changes. The CLI can read a named environment variable for a confirmed write.
+A human can approve a local child process to receive one of the built-in
+provider credentials through its environment.
 
 Maintain durable baselines and journals. Acquire cross-process locks in a fixed
 order (catalog, workspace IDs in sorted order, then repository IDs in sorted

@@ -12,6 +12,7 @@
   import History from '@lucide/svelte/icons/history';
   import KeyRound from '@lucide/svelte/icons/key-round';
   import Layers from '@lucide/svelte/icons/layers';
+  import LockKeyhole from '@lucide/svelte/icons/lock-keyhole';
   import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
   import Menu from '@lucide/svelte/icons/menu';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -27,6 +28,7 @@
   import Recovery from './Recovery.svelte';
   import GitHub from './GitHub.svelte';
   import Sync from './Sync.svelte';
+  import Vault from './Vault.svelte';
   import Toasts from './Toasts.svelte';
   import { provideToasts } from './toasts';
   import { connect, command, disconnect, readAutoSync, readToolPreferences, renewSession, saveToolPreferences, type AutoSyncActivity, type Version, type Doctor, type SyncStatus, type ToolPreferences, type WorkspaceListing } from './api';
@@ -79,6 +81,7 @@
     { id: 'workspaces', label: 'ui:app.workspaces', icon: Layers },
     { id: 'projects', label: 'ui:app.projects', icon: FolderTree },
     { id: 'catalog-sync', label: 'ui:app.catalogSync', icon: ArrowLeftRight },
+    { id: 'vault', label: 'ui:vault.title', icon: LockKeyhole },
     { id: 'history', label: 'ui:app.history', icon: History },
     { id: 'github', label: 'ui:app.github', icon: CircleUserRound },
     { id: 'environment', label: 'ui:app.diagnosticsUpdates', icon: Activity }
@@ -431,6 +434,7 @@
         <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing active={section === 'workspaces'} /></div>
         <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} {requestedRepository} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
         <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {listing} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} active={section === 'catalog-sync'} /></div>
+        {#if section === 'vault'}<Vault />{/if}
         <div id="history" hidden={section !== 'history'}><Recovery active={section === 'history'} requestedOperation={section === 'history' ? routeParams.get('operation') : null}
           showBackups={section === 'history' && routeParams.has('backups')} /></div>
         <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>

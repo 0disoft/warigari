@@ -258,6 +258,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, 200, application.Success(application.ID("req"), readLoginStartup(r.Context())))
 	case "/api/v1/tool-preferences":
 		s.toolPreferencesHandler(w, r)
+	case "/api/v1/vault":
+		s.vaultHandler(w, r)
 	case "/api/v1/repository-archives":
 		if r.Method != http.MethodGet {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET to check repository archives.")
@@ -322,6 +324,7 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, value any) bool 
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	data, err := io.ReadAll(r.Body)
+	defer clear(data)
 	if err != nil {
 		s.fail(w, 400, "SCHEMA_INVALID", "The request is unreadable or exceeds 64 KiB.")
 		return false
@@ -413,11 +416,14 @@ func (s *Server) writeCommandResult(w http.ResponseWriter, result application.Re
 	status := 200
 	if !result.OK {
 		switch result.Errors[0].Code {
-		case "RESOURCE_NOT_FOUND":
+		case "RESOURCE_NOT_FOUND", "VAULT_ENTRY_MISSING", "VAULT_NOT_FOUND":
 			status = 404
 		case "SCHEMA_INVALID", "UNKNOWN_FIELD", "INVALID_ARGUMENT", "UNKNOWN_COMMAND", "PATH_INVALID":
 			status = 400
-		case "PLAN_STALE", "PLAN_BLOCKED", "PLAN_DEVICE_MISMATCH", "PATH_CONFLICT", "NAME_CONFLICT", "BINDING_AMBIGUOUS", "SCAN_ROOT_IS_REPOSITORY", "USER_SELECTION_REQUIRED", "REQUEST_ID_REUSED", "STATE_LOCKED":
+		case "VAULT_KEY_INVALID", "VAULT_LOCKED":
+			status = 403
+		case "PLAN_STALE", "PLAN_BLOCKED", "PLAN_DEVICE_MISMATCH", "PATH_CONFLICT", "NAME_CONFLICT", "BINDING_AMBIGUOUS", "SCAN_ROOT_IS_REPOSITORY", "USER_SELECTION_REQUIRED", "REQUEST_ID_REUSED", "STATE_LOCKED",
+			"VAULT_EXISTS", "VAULT_CONFLICT", "VAULT_NOT_INITIALIZED", "VAULT_SCOPE_CHANGED":
 			status = 409
 		default:
 			status = 503

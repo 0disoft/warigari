@@ -44,6 +44,41 @@ The approved program and its descendants receive the selected credential in
 their environment and can access it. Only approve programs you trust. Use
 `warigari vault status --json` for automation that only needs vault status.
 
+## Manage entries in the dashboard
+
+Open **Credential vault** in the local dashboard, enter the recovery code, and
+load entry names. Use **Add entry**, **Edit**, or **Delete** to make local
+changes. The edit form leaves the value field empty so you can rename an entry
+while keeping its current value. Use **Upload vault** to publish your encrypted
+changes. On Windows, you can remember the key for your OS user from the dashboard.
+
+Entry names use uppercase environment variable names such as
+`SERVICE_API_TOKEN`. Update other devices to a version that supports named
+entries before downloading a vault containing custom names. The two built-in
+provider names remain compatible with the original vault format.
+
+## Manage entries from the CLI
+
+On Windows, run `warigari vault unlock` once to enable non-interactive writes
+for your OS user. The calling process must already have the environment
+variable. On other systems, use `--recovery-stdin` with a trusted input pipe
+that supplies one recovery code and closes. The examples use explicit
+mutation confirmation.
+
+```text
+warigari vault list --json
+warigari vault add SERVICE_API_TOKEN --from-env --yes --json
+warigari vault update SERVICE_API_TOKEN --from-env --yes --json
+warigari vault update SERVICE_API_TOKEN --name SERVICE_TOKEN --yes --json
+warigari vault remove SERVICE_TOKEN --yes --json
+```
+
+`add` preserves an existing entry with the same name. `update` requires an
+existing entry, and a rename preserves the destination if that name is in use.
+Combine `--name` and `--from-env` to rename and replace the value in one
+operation using the variable with the new name. The CLI returns names and
+status. Use a hidden terminal prompt for manual value entry.
+
 ## Conflicting updates and rotation
 
 Update one device and upload, then download on your other devices. If both

@@ -1,0 +1,61 @@
+import { expect, test } from '@playwright/test';
+import { startRuntime } from '../support/runtime.mjs';
+import { openView } from '../support/browser-navigation';
+
+test('the vault dashboard registers, edits and deletes names without revealing stored values', async ({ page }) => {
+  const runtime = await startRuntime();
+  const actions: Array<{ action: string; name?: string; newName?: string; value?: string; confirmed?: boolean }> = [];
+  let entries: string[] = [];
+  let revision = 1;
+  try {
+    await page.route('**/api/v1/vault', async (route) => {
+      const request = route.request();
+      const data = {
+        scope: 'github.com/developer/catalog#main',
+        initialized: true, localChanges: false, remembered: true, canRemember: true,
+        revision: String(revision), outcome: 'status'
+      };
+      if (request.method() === 'GET') {
+        await route.fulfill({ json: { ok: true, data } });
+        return;
+      }
+      const body = request.postDataJSON();
+      actions.push(body);
+      if (body.action === 'add') entries.push(body.name);
+      if (body.action === 'update') entries = entries.map(name => name === body.name ? body.newName : name);
+      if (body.action === 'remove') entries = entries.filter(name => name !== body.name);
+      if (body.action !== 'list') revision++;
+      await route.fulfill({ json: { ok: true, data: { ...data, revision: String(revision), entryNames: entries } } });
+    });
+    await page.goto(runtime.launchURL);
+    await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
+    await openView(page, 'Credential vault');
+    const vault = page.getByRole('region', { name: 'Credential vault' });
+    await vault.getByRole('button', { name: 'Add entry' }).click();
+    await vault.getByLabel('Environment variable name').fill('SERVICE_TOKEN');
+    const value = vault.getByLabel('Value', { exact: true });
+    await expect(value).toHaveAttribute('type', 'password');
+    await value.fill('fake-initial-token');
+    await vault.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(vault.getByText('SERVICE_TOKEN', { exact: true })).toBeVisible();
+    expect(actions.at(-1)).toMatchObject({ action: 'add', name: 'SERVICE_TOKEN', value: 'fake-initial-token' });
+
+    await vault.getByRole('button', { name: 'Edit' }).click();
+    await expect(vault.getByLabel('New value (leave blank to keep the current value)')).toHaveValue('');
+    await vault.getByLabel('Environment variable name').fill('NEW_SERVICE_TOKEN');
+    await vault.getByLabel('New value (leave blank to keep the current value)').fill('fake-replacement-token');
+    await vault.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(vault.getByText('NEW_SERVICE_TOKEN', { exact: true })).toBeVisible();
+    expect(actions.at(-1)).toMatchObject({ action: 'update', name: 'SERVICE_TOKEN', newName: 'NEW_SERVICE_TOKEN', value: 'fake-replacement-token' });
+    await expect(vault).not.toContainText('fake-replacement-token');
+
+    await vault.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(vault.getByText('Delete NEW_SERVICE_TOKEN from the local vault?')).toBeVisible();
+    expect(actions.at(-1)?.action).toBe('update');
+    await vault.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(vault.getByText('No entries yet.')).toBeVisible();
+    expect(actions.at(-1)).toMatchObject({ action: 'remove', name: 'NEW_SERVICE_TOKEN', confirmed: true });
+  } finally {
+    await runtime.stop();
+  }
+});

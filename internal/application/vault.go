@@ -5,7 +5,7 @@ import (
 	"warigari/internal/adapters/storage"
 )
 
-// CredentialVault is deliberately absent from HTTP and the JSON request dispatcher.
+// CredentialVault is separate from the general request dispatcher so values never enter plans or receipts.
 func (s *Service) CredentialVault(ctx context.Context, request storage.VaultRequest) Result {
 	id := ID("req")
 	store, err := s.stateStore()

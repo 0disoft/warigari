@@ -61,8 +61,9 @@ document is not a claim that the features already exist.
 | R-044 | Serialize mutations per repository, bound batch concurrency, preserve per-item results, and support retrying failed items. |
 | R-045 | Use existing Git credentials or SSH agents and GitHub CLI authentication for repository and catalog operations. |
 | R-046 | Keep credentials out of catalogs, plan previews, logs, URLs, and machine-readable output. |
-| R-047 | Transfer explicitly selected OpenAI and Cloudflare credentials across devices through a separate encrypted vault in the connected private catalog repository. Require the recovery code to enroll another device. |
+| R-047 | Transfer named credentials, including OpenAI and Cloudflare credentials, through a separate encrypted vault in the connected private catalog repository. Require the recovery code to enroll another device. |
 | R-048 | Give a selected vault entry to a trusted local child process only after explicit terminal approval. Store the remembered recovery key with OS protection where supported. |
+| R-049 | List names and manage encrypted entries through the authenticated local dashboard and CLI. Accept explicit environment input for non-interactive CLI writes on an unlocked device. |
 
 ## UI and upgrades
 
