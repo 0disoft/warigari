@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v0.8.0.**
+**Development version: v0.9.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -17,6 +17,9 @@ current page and selected repositories. Recovery history loads in pages, and
 first publication applies Git ignore rules before reviewing candidate files.
 In v0.8.0, the vault can use OS credential stores, provide one named credential
 to a terminal-approved program, and review synchronization conflicts by entry.
+In v0.9.0, workspace layouts can travel in an offline JSON file. The restore
+guide reopens projects selected on this device and flags catalog moves,
+missing entries, and occupied locations.
 Hosted runners verified npm, pnpm, and Bun on Linux, Windows, and macOS on x64
 and ARM64. Local release artifacts include six direct archives and seven package
 tarballs. Public publishing remains pending.
