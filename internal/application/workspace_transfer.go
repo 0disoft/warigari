@@ -18,7 +18,7 @@ func (s *Service) ExportWorkspace(ctx context.Context, id, workspaceID, category
 }
 
 func (s *Service) ImportWorkspace(ctx context.Context, id string, raw []byte, review string) Result {
-	if review != "" && !workspaceTransferDigest.MatchString(review) {
+	if review != "" && !sha256Revision.MatchString(review) {
 		return Failure(id, "INVALID_ARGUMENT", "Use the review digest returned by the import preview.")
 	}
 	store, err := s.stateStore()
@@ -36,4 +36,4 @@ func (s *Service) ImportWorkspace(ctx context.Context, id string, raw []byte, re
 	return response
 }
 
-var workspaceTransferDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+var sha256Revision = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)

@@ -92,6 +92,28 @@ warigari workspace import development.json --expect-review REVIEW_DIGEST --yes
 Use `--category CATEGORY_ID` to export a subtree. Export writes a new file.
 If the reviewed file or the local metadata changes, preview the import again.
 
+### Keep a restore selection on this device
+
+In the project restore list, select the projects you want to revisit and choose
+**Save projects on this device**. The workbench loads those repository IDs
+the next time you open the restore list. **Show selected projects only** narrows
+the list. A moved project shows its earlier path. A missing item stays selected
+until you remove it, and an occupied path or unverified binding remains visible
+for review. Each project still uses the normal checkout, placement, or clone
+preview before anything is changed on disk.
+
+Selections are local to a workspace on this device and are excluded from both
+GitHub sync and offline workspace exports. In the CLI, read the current revision
+before replacing the selection:
+
+```sh
+warigari workspace restore-selection --workspace WORKSPACE_ID --json
+warigari workspace restore-selection --workspace WORKSPACE_ID --expect-revision=REVISION --repository REPO_ID --yes
+```
+
+Repeat `--repository` to save the complete set. Use `--expect-revision=` when
+the reported revision is empty, or `--clear` to remove the current selection.
+
 ## Publish a project folder
 
 In **Projects**, select the workspace and open **Publish a project folder**.

@@ -55,6 +55,7 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 		group.AddCommand(cmd)
 	}
 	addWorkspaceTransferCommands(group, dispatch, yes)
+	addRestoreSelectionCommand(group, dispatch, yes)
 	root.AddCommand(group)
 	plans := &cobra.Command{Use: "plan", Short: "Review and apply saved workspace plans"}
 	plans.AddCommand(&cobra.Command{Use: "list", Short: "List saved plans and their states", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "plan.list", "execute", map[string]any{}, false) }})

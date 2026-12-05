@@ -83,6 +83,12 @@ Import previews collisions against the local catalog, then verifies the document
 and snapshot digests under the writer lock before committing metadata. The
 existing root-assignment and project-restore flows handle local placements.
 
+Saved restore selections are device-local, versioned metadata files keyed by
+workspace ID. They store repository IDs and last-reviewed relative paths.
+Reads compare selected IDs with the current catalog and observe only those
+checkout locations. A selection revision prevents overwriting another local
+editor's changes. Selecting projects never starts Git or changes project files.
+
 The credential vault stores a versioned AES-256-GCM document under its own
 local lock and remote tree entry. Associated data binds the document to the
 configured repository and branch. A separate random recovery code unlocks the

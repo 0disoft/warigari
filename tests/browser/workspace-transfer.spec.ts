@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { openView } from '../support/browser-navigation';
 import { startRuntime } from '../support/runtime.mjs';
 
-test('a workspace file can be reviewed, downloaded, and attached without a GitHub account', async ({ page }) => {
+test('an offline workspace can be imported, attached, and reopened with its saved projects', async ({ page }) => {
   const runtime = await startRuntime();
   const workspace = 'ws_2de44025-3d1e-43f6-bd54-a89008d343cc';
   const category = 'cat_04d52c1f-8d74-4173-8c9c-61d00a5238a9';
@@ -38,6 +38,15 @@ test('a workspace file can be reviewed, downloaded, and attached without a GitHu
     await page.getByRole('button', { name: 'Preview local root assignment' }).click();
     await page.getByRole('button', { name: 'Connect this local folder' }).click();
     const projects = page.getByRole('list', { name: 'Projects to review' });
+    await expect(projects).toContainText('Tools/example');
+    const included = projects.getByRole('checkbox', { name: 'Select Tools/example for this device' });
+    await included.check();
+    await page.getByRole('button', { name: 'Save projects on this device' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Restore selection saved on this device.' })).toBeVisible();
+
+    await page.reload();
+    await expect(projects.getByRole('checkbox', { name: 'Select Tools/example for this device' })).toBeChecked();
+    await page.getByRole('checkbox', { name: 'Show selected projects only' }).check();
     await expect(projects).toContainText('Tools/example');
   } finally {
     await runtime.stop();

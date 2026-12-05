@@ -155,6 +155,36 @@ export async function importWorkspace(file: File, review?: string, signal?: Abor
   }));
 }
 
+export interface RestoreSelectionEntry {
+  id: string;
+  previousPath: string;
+  desiredPath?: string;
+  actualPath?: string;
+  state: 'pending' | 'connected' | 'conflict' | 'missing' | 'unconfirmed' | 'local-only';
+  moved: boolean;
+}
+
+export interface RestoreSelection {
+  workspaceId: string;
+  revision: string;
+  limit: number;
+  entries: RestoreSelectionEntry[];
+}
+
+export async function readRestoreSelection(workspace: string, signal?: AbortSignal): Promise<RestoreSelection> {
+  return read(await fetch('/api/v1/restore-selection?' + new URLSearchParams({ workspaceId: workspace }), {
+    credentials: 'same-origin', signal,
+  }));
+}
+
+export async function saveRestoreSelection(workspace: string, revision: string, repositoryIds: string[]): Promise<RestoreSelection> {
+  return read(await fetch('/api/v1/restore-selection', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify({ workspaceId: workspace, expectedRevision: revision, repositoryIds }),
+  }));
+}
+
 export async function readVault(signal?: AbortSignal): Promise<VaultStatus> {
   return read(await fetch('/api/v1/vault', { credentials: 'same-origin', signal }));
 }

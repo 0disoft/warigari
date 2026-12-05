@@ -287,6 +287,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeCommandResult(w, s.app.RepositoryArchives(r.Context(), workspaceIDs[0]))
+	case "/api/v1/restore-selection":
+		s.restoreSelection(w, r)
 	case "/api/v1/workspace-transfer":
 		s.workspaceTransfer(w, r)
 	case "/api/v1/workspace-folder":

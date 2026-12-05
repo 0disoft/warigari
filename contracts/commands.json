@@ -30,6 +30,37 @@
       "replayPolicy": "inspect-before-retry"
     },
     {
+      "id": "workspace.restore-selection",
+      "words": "workspace restore-selection",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectRevision": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "clear": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
       "id": "workspace.import",
       "words": "workspace import",
       "scope": "global",
