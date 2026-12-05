@@ -46,7 +46,7 @@ function projectRow(page: Page) {
     .filter({ has: page.getByRole('button', { name: projectPath, exact: true }) });
 }
 
-async function reviewProject(page: Page, launchURL: string, guided = false, unconfiguredRoot?: string) {
+async function reviewProject(page: Page, launchURL: string, guided = false, unconfiguredRoot?: string, state: string | RegExp = 'Needs review') {
   await page.goto(launchURL);
   await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
   if (guided) await page.evaluate(() => { location.hash = '#/catalog-sync?restore'; });
@@ -56,7 +56,7 @@ async function reviewProject(page: Page, launchURL: string, guided = false, unco
     await page.getByRole('button', { name: 'Preview local root assignment', exact: true }).click();
     await page.getByRole('button', { name: 'Connect this local folder', exact: true }).click();
   }
-  await expect(projectRow(page)).toContainText('Needs review');
+  await expect(projectRow(page)).toContainText(state);
   await projectRow(page).getByRole('button', { name: projectPath, exact: true }).click();
   await page.getByRole('button', { name: 'Review this project' }).click();
 }
@@ -179,7 +179,7 @@ test('restore keeps an occupied path intact and reports its conflict in the proj
   try {
     const occupied = path.join(runtime.workspaceRoot, 'company');
     writeFileSync(occupied, 'preserve this file');
-    await reviewProject(page, runtime.launchURL, true);
+    await reviewProject(page, runtime.launchURL, true, undefined, /Needs review|Needs attention/);
     await expect(projectRow(page)).toContainText('Needs attention');
     await expect(page.getByRole('region', { name: 'Review planned changes' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Clone 1 repository', exact: true })).toHaveCount(0);

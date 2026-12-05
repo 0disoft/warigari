@@ -13,10 +13,16 @@
   import { i18n } from './i18n';
   import Pagination from './Pagination.svelte';
 
-  let { rows, selected, disabled, onselect, picks, allowMore, onpick }: {
+  let { rows, total, search, page, pageCount, selected, disabled, onsearch, onpage, onselect, picks, allowMore, onpick }: {
     rows: RestoreRow[];
+    total: number;
+    search: string;
+    page: number;
+    pageCount: number;
     selected: string;
     disabled: boolean;
+    onsearch: (search: string) => void;
+    onpage: (page: number) => void;
     onselect: (id: string) => void;
     picks: string[];
     allowMore: boolean;
@@ -33,23 +39,15 @@
     unconfirmed: 'ui:restore.unconfirmedState',
     'local-only': 'ui:restore.localOnlyState'
   } as const;
-  const pageSize = 8;
-  let search = $state('');
-  let requestedPage = $state(1);
-  const matching = $derived(rows.filter(row => [row.desiredPath, row.actualPath ?? '']
-    .some(path => path.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))));
-  const pageCount = $derived(Math.max(1, Math.ceil(matching.length / pageSize)));
-  const page = $derived(Math.min(requestedPage, pageCount));
-  const visible = $derived(matching.slice((page - 1) * pageSize, page * pageSize));
 </script>
 
-{#if rows.length}
+{#if total || search}
   <label class="form-field">
     <span>{$i18n.t('ui:restore.findProject')}</span>
-    <input type="search" bind:value={search} oninput={() => requestedPage = 1} />
+    <input type="search" maxlength="256" value={search} oninput={event => onsearch(event.currentTarget.value)} />
   </label>
   <ul class="restore-list" aria-label={$i18n.t('ui:restore.projects')}>
-    {#each visible as row (row.id)}
+    {#each rows as row (row.id)}
       <li class:selected={selected === row.id}>
         {#if onpick}
           <input type="checkbox" aria-label={$i18n.t('ui:restoreSelection.include', { path: row.desiredPath })}
@@ -66,7 +64,7 @@
       <li>{$i18n.t('ui:restore.noMatches')}</li>
     {/each}
   </ul>
-  <Pagination {page} {pageCount} label={$i18n.t('ui:restore.projects')} onpage={next => requestedPage = next} />
+  <Pagination {page} {pageCount} label={$i18n.t('ui:restore.projects')} {onpage} />
 {:else}
   <p>{$i18n.t('ui:restore.noProjects')}</p>
 {/if}

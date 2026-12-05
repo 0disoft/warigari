@@ -15,7 +15,7 @@
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
-  import { command, commandOutcome, readRestoreSelection, saveRestoreSelection, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, saveRestoreSelection, type RestoreInventoryPage, type RestoreProject, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -43,16 +43,6 @@
   interface CatalogWorkspace extends Pick<Workspace, 'id' | 'name'> {
     categories: CatalogCategory[];
     repositories: CatalogRepository[];
-  }
-  interface RestoreProject extends CatalogRepository {
-    actualPath: string | null;
-    desiredPath: string;
-    identityVerified: boolean;
-  }
-  interface RestoreWorkspace {
-    workspaceId: string;
-    root: string;
-    repositories: RestoreProject[];
   }
   interface CatalogGroup {
     id: string | null;
@@ -244,7 +234,9 @@
   let restoreOpen = $state(false);
   let restoreWorkspaceChoice = $state('');
   let restoreProjectId = $state('');
-  let restoreInventory = $state<RestoreWorkspace | null>(null);
+  let restoreInventory = $state<RestoreInventoryPage | null>(null);
+  let restoreSearch = $state('');
+  let restorePage = $state(1);
   let restoreInventoryError = $state<Feedback>('');
   let savedSelection = $state<RestoreSelection | null>(null);
   let selectedRestoreIDs = $state<string[]>([]);
@@ -267,14 +259,20 @@
   const restoreProjects = $derived(restoreWorkspace && restoreInventory?.workspaceId === restoreWorkspace.id
     ? restoreInventory.repositories : []);
   const restoreProject = $derived(restoreProjects.find(item => item.id === restoreProjectId));
+  const restoreVisible = $derived(active && !!status &&
+    (restoring ? restoreStage === 'roots' || restoreStage === 'done' : restoreOpen));
 
   $effect(() => {
     const workspaceId = restoreWorkspace?.id;
-    if (!active || !status || !workspaceId ||
-        !(restoring ? restoreStage === 'roots' || restoreStage === 'done' : restoreOpen)) return;
+    // A sync or placement refresh can change paths even when the query stays the same.
+    if (!status || !restoreVisible || !workspaceId) return;
+    const search = restoreSearch;
+    const page = restorePage;
+    const onlySelected = savedOnly;
+    const ids = onlySelected ? [...selectedRestoreIDs] : [];
     const controller = new AbortController();
     restoreInventoryError = '';
-    void command<RestoreWorkspace>('workspace.reconcile', {}, workspaceId, 'execute', controller.signal).then(next => {
+    void readRestoreInventory(workspaceId, search, page, onlySelected, ids, controller.signal).then(next => {
       if (!controller.signal.aborted) restoreInventory = next;
     }).catch(cause => {
       if (!controller.signal.aborted) restoreInventoryError = feedback('ui:sync.statusError', cause);
@@ -284,14 +282,15 @@
 
   $effect(() => {
     const workspaceId = restoreWorkspace?.id;
-    const inventory = restoreInventory;
     const reload = selectionReload;
-    if (!active || !workspaceId || inventory?.workspaceId !== workspaceId) return;
+    if (!status || !restoreVisible || !workspaceId) return;
     if (workspaceId !== lastSelectionWorkspace) {
       savedSelection = null;
       selectedRestoreIDs = [];
       restoreSelectionSaved = false;
       savedOnly = false;
+      restoreSearch = '';
+      restorePage = 1;
       lastSelectionWorkspace = workspaceId;
     }
     const controller = new AbortController();
@@ -355,11 +354,10 @@
   }
 
   function restoreState(item: RestoreProject): RestoreState {
-    if (item.actualPath && item.identityVerified) return 'connected';
+    if (item.state === 'connected') return 'connected';
     const failure = restoreFailures[item.id];
     if (failure) return failure;
-    if (item.actualPath) return 'conflict';
-    if (!item.github) return 'local-only';
+    if (item.state === 'conflict' || item.state === 'unconfirmed' || item.state === 'local-only') return item.state;
     if (review?.slot === 'restore-project' && restoreProjectId === item.id) {
       if (review.preview.plan?.state === 'blocked' || review.preview.targets?.some(target => target.error)) return 'conflict';
       if (review.preview.command === 'repo.clone') return 'clone';
@@ -938,7 +936,7 @@
         {#if restoreSelectionSaved}<p role="status">{$i18n.t('ui:restoreSelection.saved')}</p>{/if}
         <div class="sync-actions" role="group" aria-label={$i18n.t('ui:restoreSelection.title')}>
           <button type="button" disabled={busy || !canSaveSelection} onclick={saveSelectedProjects}>{$i18n.t('ui:restoreSelection.save')}</button>
-          <label><input type="checkbox" bind:checked={savedOnly} /> {$i18n.t('ui:restoreSelection.only')}</label>
+          <label><input type="checkbox" bind:checked={savedOnly} onchange={() => { restorePage = 1; }} /> {$i18n.t('ui:restoreSelection.only')}</label>
           <span>{$i18n.t('ui:restoreSelection.count', { count: selectedRestoreIDs.length })}</span>
         </div>
         {#each savedSelection.entries.filter(item => item.state === 'missing' && selectedRestoreIDs.includes(item.id)) as item (item.id)}
@@ -952,15 +950,16 @@
       {/if}
       {#key workspaceId}
         {@const savedRows = new Map(savedSelection?.entries.map(item => [item.id, item]))}
-        <RestoreInventory rows={restoreProjects.filter(item => !savedOnly || selectedRestoreIDs.includes(item.id)).map(item => {
+        <RestoreInventory rows={restoreProjects.map(item => {
           const saved = savedRows.get(item.id);
-          const state = restoreState(item);
           return {
             ...item,
-            state: saved?.state === 'conflict' && state !== 'existing' ? 'conflict' : saved?.state === 'unconfirmed' ? 'unconfirmed' : state,
+            state: restoreState(item),
             movedFrom: saved?.moved ? (saved.previousPath !== saved.desiredPath ? saved.previousPath : saved.actualPath) : undefined,
           };
         })}
+          total={restoreInventory.total} search={restoreSearch} page={restoreInventory.page} pageCount={restoreInventory.pageCount}
+          onsearch={next => { restoreSearch = next; restorePage = 1; }} onpage={next => { restorePage = next; }}
           selected={restoreProjectId} disabled={busy} onselect={selectRestoreProject}
           picks={selectedRestoreIDs} allowMore={selectedRestoreIDs.length < (savedSelection?.limit ?? 0)}
           onpick={savedSelection?.workspaceId === workspaceId ? pickRestoreProject : undefined} />
@@ -969,7 +968,7 @@
         {@const item = restoreProject}
         <section class="restore-selection" aria-labelledby="restore-selected-title">
           <h4 class="root-path" id="restore-selected-title">{item.desiredPath}</h4>
-          {#if item.actualPath && item.identityVerified}
+          {#if item.actualPath && item.state === 'connected'}
             <p class="root-path">{$i18n.t('ui:restore.connectedAt', { path: item.actualPath })}</p>
             <a href={'#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: item.id })}>{$i18n.t('ui:overview.openProjects')}</a>
             {#if item.actualPath !== item.desiredPath}
@@ -977,7 +976,7 @@
                 {$i18n.t('ui:sync.previewRepositoryPlacement')}
               </button>
             {/if}
-          {:else if item.github}
+          {:else if item.clonable}
             {#if item.actualPath}
               <p class="error">{$i18n.t('ui:restore.unverifiedAt', { path: item.actualPath })}</p>
               <a href={'#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: item.id })}>{$i18n.t('ui:overview.openProjects')}</a>

@@ -172,7 +172,7 @@ export interface RestoreSelection {
 }
 
 export async function readRestoreSelection(workspace: string, signal?: AbortSignal): Promise<RestoreSelection> {
-  return read(await fetch('/api/v1/restore-selection?' + new URLSearchParams({ workspaceId: workspace }), {
+  return read(await fetch('/api/v1/restore-selection?' + new URLSearchParams({ workspaceId: workspace, view: 'metadata' }), {
     credentials: 'same-origin', signal,
   }));
 }
@@ -181,7 +181,36 @@ export async function saveRestoreSelection(workspace: string, revision: string, 
   return read(await fetch('/api/v1/restore-selection', {
     method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
-    body: JSON.stringify({ workspaceId: workspace, expectedRevision: revision, repositoryIds }),
+    body: JSON.stringify({ workspaceId: workspace, expectedRevision: revision, repositoryIds, metadataOnly: true }),
+  }));
+}
+
+export interface RestoreProject {
+  id: string;
+  actualPath: string | null;
+  desiredPath: string;
+  identityVerified: boolean;
+  clonable: boolean;
+  state: Exclude<RestoreSelectionEntry['state'], 'missing'>;
+}
+
+export interface RestoreInventoryPage {
+  workspaceId: string;
+  root: string;
+  catalogRevision: string;
+  localRevision: string;
+  page: number;
+  pageCount: number;
+  total: number;
+  repositories: RestoreProject[];
+}
+
+export async function readRestoreInventory(workspace: string, search: string, page: number,
+  onlySelected: boolean, repositoryIds: string[], signal: AbortSignal): Promise<RestoreInventoryPage> {
+  return read(await fetch('/api/v1/restore-inventory', {
+    method: 'POST', credentials: 'same-origin', signal,
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify({ workspaceId: workspace, search, page, onlySelected, repositoryIds }),
   }));
 }
 

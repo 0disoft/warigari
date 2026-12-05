@@ -101,6 +101,19 @@ func TestSavedRestoreSelectionIsLocalAndReportsCatalogAndPathChanges(t *testing.
 	if row := index[occupied.ID]; row.State != "conflict" {
 		t.Fatalf("the occupied local path was not reported: %+v", row)
 	}
+	metadata, err := reopened.RestoreProjectMetadata(t.Context(), workspaceID, nil, nil)
+	if err != nil || metadata.Revision != next.Revision {
+		t.Fatalf("metadata-only selection: %+v, %v", metadata, err)
+	}
+	for _, entry := range metadata.Entries {
+		expected := "unconfirmed"
+		if entry.ID == removed.ID {
+			expected = "missing"
+		}
+		if entry.State != expected || entry.DesiredPath != index[entry.ID].DesiredPath || entry.Moved != index[entry.ID].Moved {
+			t.Fatalf("metadata-only row: %+v", entry)
+		}
+	}
 	_, err = reopened.RestoreProjects(t.Context(), workspaceID, &empty.Revision, []string{occupied.ID})
 	var fault *domain.Fault
 	if !errors.As(err, &fault) || fault.Code != "PLAN_STALE" {

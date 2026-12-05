@@ -77,6 +77,14 @@ func readRestoreSelection(root *os.Root, name, workspaceID string) (savedRestore
 // RestoreProjects reads or replaces only this device's saved selection.
 // A nil revision reads. A non-nil revision compares the last observed selection.
 func (s *Store) RestoreProjects(ctx context.Context, workspaceID string, expected *string, ids []string) (RestoreSelection, error) {
+	return s.restoreProjects(ctx, workspaceID, expected, ids, true)
+}
+
+func (s *Store) RestoreProjectMetadata(ctx context.Context, workspaceID string, expected *string, ids []string) (RestoreSelection, error) {
+	return s.restoreProjects(ctx, workspaceID, expected, ids, false)
+}
+
+func (s *Store) restoreProjects(ctx context.Context, workspaceID string, expected *string, ids []string, verify bool) (RestoreSelection, error) {
 	var result RestoreSelection
 	var selected []savedRestoreProject
 	var observedLocal *domain.LocalWorkspace
@@ -129,7 +137,7 @@ func (s *Store) RestoreProjects(ctx context.Context, workspaceID string, expecte
 		return nil
 	})
 	if err == nil {
-		result.Entries = describeRestoreProjects(selected, observedLocal, repositories, paths)
+		result.Entries = describeRestoreProjects(selected, observedLocal, repositories, paths, verify)
 	}
 	return result, err
 }
@@ -167,9 +175,9 @@ func selectRestoreProjects(saved []savedRestoreProject, repositories map[string]
 	return selection, nil
 }
 
-func describeRestoreProjects(saved []savedRestoreProject, local *domain.LocalWorkspace, repositories map[string]domain.Repository, paths map[string]string) []RestoreSelectionEntry {
+func describeRestoreProjects(saved []savedRestoreProject, local *domain.LocalWorkspace, repositories map[string]domain.Repository, paths map[string]string, verify bool) []RestoreSelectionEntry {
 	var root *os.Root
-	if local != nil && len(saved) != 0 {
+	if verify && local != nil && len(saved) != 0 {
 		root, _ = os.OpenRoot(local.Root)
 		if root != nil {
 			defer root.Close()
@@ -186,18 +194,22 @@ func describeRestoreProjects(saved []savedRestoreProject, local *domain.LocalWor
 				row.ActualPath = b.ActualPath
 				row.Moved = row.Moved || row.ActualPath != row.DesiredPath
 			}
-			row.State = savedProjectState(root, local != nil, bindings[item.ID], row.DesiredPath, repo.GitHub != nil)
+			row.State = "unconfirmed"
+			if verify {
+				b := bindings[item.ID]
+				row.State = savedProjectState(root, local != nil, b, row.DesiredPath, repo.GitHub != nil, placementIdentityVerified(root, b))
+			}
 		}
 		rows = append(rows, row)
 	}
 	return rows
 }
 
-func savedProjectState(root *os.Root, hasRoot bool, binding *domain.Binding, desired string, clonable bool) string {
+func savedProjectState(root *os.Root, hasRoot bool, binding *domain.Binding, desired string, clonable, verified bool) string {
 	switch {
 	case hasRoot && root == nil:
 		return "unconfirmed"
-	case binding != nil && (binding.Orphaned || !placementIdentityVerified(root, binding)):
+	case binding != nil && (binding.Orphaned || !verified):
 		return "conflict"
 	case binding != nil && binding.ActualPath == desired:
 		return "connected"
