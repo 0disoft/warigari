@@ -286,6 +286,13 @@ explicit conflicts, apply with a new request ID, and inspect the returned durabl
 operation ID on interruption. Partial failure uses exit code 6; explicit
 cancellation uses 130. Do not blindly create a new plan after a lost reply.
 
+To remove a checkout from this device and keep the catalog entry, choose
+**Delete local clone** in the project's menu, or prepare a plan with
+`wrgr repo remove-checkout REPOSITORY_ID --workspace WORKSPACE_ID --acknowledge-risk --plan`.
+Applying the plan moves the entire checkout to local quarantine, including Git
+history and untracked files. The catalog entry can be cloned again. Use Recovery
+or `trash restore` to bring back the previous checkout before cloning again.
+
 ## Implemented phase-6 Git and GitHub interface
 
 See [phase 6](../phase-6.md#cli-and-local-ui) for executable command examples.

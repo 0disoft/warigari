@@ -62,7 +62,7 @@
   type GitFilter = '' | 'outgoing' | 'incoming' | 'dirty';
 
   let {
-    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onselection, onclone, onquickfetch
+    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onremovecheckout, onselection, onclone, onquickfetch
   }: {
     workspaceId: string;
     archiveRefresh: number;
@@ -73,6 +73,7 @@
     busy: boolean;
     requestedRepository: string | null;
     onedit: (kind: Row['kind'], item: Category | Repository, trigger: HTMLButtonElement) => void;
+    onremovecheckout: (repo: Repository, trigger: HTMLButtonElement) => void;
     onselection: (ids: string[]) => void;
     onclone: (id: string, trigger: HTMLButtonElement) => void;
     onquickfetch?: (id: string) => void;
@@ -651,6 +652,13 @@
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'terminal')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openTerminal')}</button>
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'editor')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openEditor')}</button>
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'path')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.copyPath')}</button>
+                      {#if repo.github}
+                        <button type="button" role="menuitem" onclick={event => {
+                          const menuButton = event.currentTarget.closest('.row-menu')?.querySelector<HTMLButtonElement>('.row-menu-trigger');
+                          openMenuId = null;
+                          onremovecheckout(repo, menuButton ?? event.currentTarget);
+                        }} disabled={busy}>{$i18n.t('ui:projectTree.removeCheckout')}</button>
+                      {/if}
                     {/if}
                   </div>
                 {/if}

@@ -183,6 +183,11 @@ Case-only moves stage beneath `.warigari/staging/<operation>/<entity>`;
 quarantine lives beneath `.warigari/trash/<operation>/<entity>` in that workspace.
 These reserved directories are excluded from discovery and future synchronization.
 
+`repo.remove-checkout` moves a verified GitHub checkout to quarantine. Its
+binding is cleared after the move and the catalog entry keeps the same identity.
+Restoring the receipt can rebind the same entry if it still points to that
+remote and has no replacement checkout. Restore keeps current catalog metadata.
+
 Desired catalog publication and actual file placement are separate checkpoints.
 A read reconciles a pending step's physical outcome but does not execute new
 moves. Explicit resume revalidates remaining work; cancellation preserves partial

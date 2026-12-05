@@ -202,6 +202,7 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 	// Earlier versions published a detached child's catalog entry when
 	// restoring its parent. Reclaim only unchanged entries from that receipt.
 	boundNow := bindingsByID(tl)
+	var retainedRepositoryID string
 	var legacy map[string]string
 	reclaim := map[string]bool{}
 	checkExisting := func(owner, id string, entry any) error {
@@ -230,6 +231,13 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 		}
 		for _, r := range current.Repositories {
 			if ids[r.ID] {
+				if op.Plan.Command == "repo.remove-checkout" && r.ID == entityID &&
+					current.ID == change.WorkspaceID && boundNow[r.ID] == nil {
+					if old := editRepo(original, r.ID); old != nil && domain.SameGitHub(old.GitHub, r.GitHub) {
+						retainedRepositoryID = r.ID
+						continue
+					}
+				}
 				if err := checkExisting(current.ID, r.ID, r); err != nil {
 					return target, draft, "", "", err
 				}
@@ -268,7 +276,9 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 				return target, draft, "", "", domain.Fail("BINDING_AMBIGUOUS", "A quarantined repository no longer matches its recorded identity.")
 			}
 		}
-		tw.Repositories = append(tw.Repositories, copy)
+		if r.ID != retainedRepositoryID {
+			tw.Repositories = append(tw.Repositories, copy)
+		}
 	}
 	for _, b := range oldLocal.Bindings {
 		if ids[b.EntityID] && under(b.ActualPath, step.From) {
@@ -291,6 +301,7 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 	draft.RestoreOperation = operationID
 	draft.RestoreEntity = entityID
 	draft.SelectedID = entityID
+	draft.StructuralInspection = op.Plan.Command == "repo.remove-checkout"
 	return target, draft, step.To, destination, nil
 }
 

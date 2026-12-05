@@ -28,6 +28,32 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 		}
 		return value
 	}
+	var checkoutPlan, checkoutDry, checkoutRisk bool
+	removeCheckout := &cobra.Command{
+		Use:   "remove-checkout REPOSITORY_ID",
+		Short: "Move a local checkout to recovery and keep its catalog entry",
+		Args:  cobra.ExactArgs(1),
+		Run: func(cmd *cobra.Command, values []string) {
+			mode := "execute"
+			switch {
+			case checkoutPlan:
+				mode = "plan"
+			case checkoutDry:
+				mode = "dry-run"
+			case !*yes:
+				dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review with --plan, or explicitly confirm this change with --yes."))
+				return
+			}
+			dispatch.run(cmd, "repo.remove-checkout", mode, map[string]any{
+				"repositoryId": values[0], "acknowledgeRisk": checkoutRisk,
+			})
+		},
+	}
+	removeCheckout.Flags().BoolVar(&checkoutPlan, "plan", false, "Save a removal plan")
+	removeCheckout.Flags().BoolVar(&checkoutDry, "dry-run", false, "Preview without saving a plan")
+	removeCheckout.Flags().BoolVar(&checkoutRisk, "acknowledge-risk", false, "Explicitly acknowledge unknown Git status")
+	removeCheckout.MarkFlagsMutuallyExclusive("plan", "dry-run")
+	group("repo").AddCommand(removeCheckout)
 	for _, kind := range []string{"category", "repo"} {
 		g := group(kind)
 		g.AddCommand(&cobra.Command{Use: "list", Short: "List desired and actual placements with stable IDs", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, kind+".list", "execute", map[string]any{}) }})

@@ -171,6 +171,12 @@
     void open('file', button);
   }
 
+  function removeCheckout(repository: Repository, button: HTMLButtonElement) {
+    selected = repository;
+    configure('repo.remove-checkout');
+    void open('file', button);
+  }
+
   function linkExisting(id: string, button: HTMLButtonElement) {
     const repository = catalog?.repositories.find(repo => repo.id === id && repo.actualPath === null);
     if (!repository) return;
@@ -203,6 +209,8 @@
     if (mode.startsWith('repo.') && mode !== 'repo.add') args.repositoryId = selected?.id;
     if (mode.endsWith('.remove')) {
       args.removalPolicy = policy;
+      args.acknowledgeRisk = risk;
+    } else if (mode === 'repo.remove-checkout') {
       args.acknowledgeRisk = risk;
     } else if (mode === 'repo.bind') {
       args.relativePath = relative;
@@ -268,7 +276,8 @@
       await command('plan.apply', { planId: preview.plan.id }, workspace.id);
       await refresh(true);
       await onchanged();
-      message = feedback(metadataOnlyEdit ? 'ui:manage.detailsApplied' : 'ui:manage.applied');
+      message = feedback(mode === 'repo.remove-checkout' ? 'ui:manage.checkoutRemoved' :
+        metadataOnlyEdit ? 'ui:manage.detailsApplied' : 'ui:manage.applied');
       fileBusy = false;
       await close();
     } catch (cause) {
@@ -321,7 +330,7 @@
   {:else if panel === 'file' && catalog}
     <section class="project-tool-panel" aria-labelledby="project-file-title">
       <div class="section-heading">
-        <h2 id="project-file-title" tabindex="-1">{$i18n.t('ui:projects.fileChange')}</h2>
+        <h2 id="project-file-title" tabindex="-1">{$i18n.t(mode === 'repo.remove-checkout' ? 'ui:projectTree.removeCheckout' : 'ui:projects.fileChange')}</h2>
         <button onclick={close} disabled={busy}>{$i18n.t('ui:projects.closePanel')}</button>
       </div>
       {#if selected}
@@ -346,23 +355,31 @@
       {/if}
       {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
       <form class="project-file-form" onsubmit={prepare}>
-        <label class="form-field">
-          <span>{$i18n.t('ui:manage.chooseChange')}</span>
-          <select value={mode} onchange={event => configure(event.currentTarget.value)} disabled={busy}>
-            <option value="category.add">{$i18n.t('ui:manage.addCategory')}</option>
-            <option value="repo.add">{$i18n.t('ui:manage.addRepository')}</option>
-            {#if editingRepository}
-              <option value="repo.edit">{$i18n.t('ui:manage.editRepo')}</option>
-              <option value="repo.bind">{$i18n.t('ui:manage.verifyBinding')}</option>
-              <option value="repo.remove">{$i18n.t('ui:manage.removeRepo')}</option>
-            {:else if selected}
-              <option value="category.edit">{$i18n.t('ui:manage.editCategory')}</option>
-              <option value="category.remove">{$i18n.t('ui:manage.removeCategory')}</option>
-            {/if}
-            <option value="workspace.remove">{$i18n.t('ui:manage.removeWorkspace')}</option>
-          </select>
-        </label>
-        {#if mode.endsWith('.remove')}
+        {#if mode !== 'repo.remove-checkout'}
+          <label class="form-field">
+            <span>{$i18n.t('ui:manage.chooseChange')}</span>
+            <select value={mode} onchange={event => configure(event.currentTarget.value)} disabled={busy}>
+              <option value="category.add">{$i18n.t('ui:manage.addCategory')}</option>
+              <option value="repo.add">{$i18n.t('ui:manage.addRepository')}</option>
+              {#if editingRepository}
+                <option value="repo.edit">{$i18n.t('ui:manage.editRepo')}</option>
+                <option value="repo.bind">{$i18n.t('ui:manage.verifyBinding')}</option>
+                <option value="repo.remove">{$i18n.t('ui:manage.removeRepo')}</option>
+              {:else if selected}
+                <option value="category.edit">{$i18n.t('ui:manage.editCategory')}</option>
+                <option value="category.remove">{$i18n.t('ui:manage.removeCategory')}</option>
+              {/if}
+              <option value="workspace.remove">{$i18n.t('ui:manage.removeWorkspace')}</option>
+            </select>
+          </label>
+        {/if}
+        {#if mode === 'repo.remove-checkout'}
+          <p>{$i18n.t('ui:manage.removeCheckoutHint')}</p>
+          <label class="risk-option">
+            <input type="checkbox" bind:checked={risk} onchange={() => preview = null} disabled={busy} />
+            {$i18n.t('ui:manage.removeCheckoutRisk')}
+          </label>
+        {:else if mode.endsWith('.remove')}
           <p>{mode === 'workspace.remove' ? $i18n.t('ui:manage.removeWorkspaceHint') : $i18n.t('ui:manage.removeTree', { name })}</p>
           <label class="form-field">
             <span>{$i18n.t('ui:manage.folderPolicy')}</span>
@@ -413,7 +430,7 @@
           {/if}
           {#if mode.endsWith('.edit') && !metadataOnlyEdit}<p class="directory-note">{$i18n.t('ui:manage.moveHint')}</p>{/if}
         {/if}
-        <button type="submit" disabled={busy || (mode === 'repo.edit' && !canEditRepository)}>
+        <button type="submit" disabled={busy || (mode === 'repo.edit' && !canEditRepository) || (mode === 'repo.remove-checkout' && !risk)}>
           {$i18n.t(metadataOnlyEdit ? 'ui:manage.saveDetails' : 'ui:manage.preview')}
         </button>
       </form>
@@ -423,7 +440,7 @@
           {#if preview.plan.state === 'blocked'}
             <p>{$i18n.t('ui:manage.blocked')}</p>
             {#each preview.plan.conflicts as item}<p class="error">{item.message}</p>{/each}
-            {#if conflict?.choices?.length}
+            {#if mode !== 'repo.remove-checkout' && conflict?.choices?.length}
               <div class="project-file-form">
                 <label class="form-field">
                   <span>{$i18n.t('ui:manage.conflict')}</span>
@@ -450,7 +467,8 @@
             {/each}</ul>
             <div class="workspace-actions">
               <button class="primary-button" onclick={apply} disabled={busy}>
-                {$i18n.t(metadataOnlyEdit ? 'ui:manage.applyDetails' : 'ui:manage.apply')}
+                {$i18n.t(mode === 'repo.remove-checkout' ? 'ui:projectTree.removeCheckout' :
+                  metadataOnlyEdit ? 'ui:manage.applyDetails' : 'ui:manage.apply')}
               </button>
               <button onclick={cancel} disabled={busy}>{$i18n.t('ui:manage.cancel')}</button>
             </div>
@@ -479,7 +497,7 @@
     {#snippet children(selection, onselection, onclone, onquickfetch)}
       {#if catalog}
         <ProjectTree workspaceId={workspace.id} {archiveRefresh} categories={catalog.categories} repositories={catalog.repositories} {statuses}
-          selected={selection} {busy} {requestedRepository} onedit={edit} {onselection} {onclone} {onquickfetch} />
+          selected={selection} {busy} {requestedRepository} onedit={edit} onremovecheckout={removeCheckout} {onselection} {onclone} {onquickfetch} />
       {/if}
     {/snippet}
   </Git>

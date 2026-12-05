@@ -49,6 +49,7 @@
               "repo.edit",
               "repo.bind",
               "repo.remove",
+              "repo.remove-checkout",
               "workspace.remove",
               "trash.restore",
               "sync.connect",

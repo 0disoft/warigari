@@ -158,7 +158,7 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 			return failResult(request.RequestID, err)
 		}
 		return Success(request.RequestID, report)
-	case "workspace.create", "workspace.select", "workspace.set-root", "workspace.attach", "category.place", "repo.place", "orphan.remove", "scan.register", "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "workspace.remove", "trash.restore":
+	case "workspace.create", "workspace.select", "workspace.set-root", "workspace.attach", "category.place", "repo.place", "orphan.remove", "scan.register", "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "repo.remove-checkout", "workspace.remove", "trash.restore":
 		change := storage.Change{Command: request.Command, WorkspaceID: request.WorkspaceID, RequestID: request.RequestID, RequestDigest: digest, Arguments: request.Arguments}
 		if request.Mode != "execute" {
 			plan, err := store.Prepare(ctx, change, request.Mode == "plan")

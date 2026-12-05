@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,26 +31,34 @@ type FileCheck struct {
 	Evidence string `json:"evidence"`
 }
 type FileDraft struct {
-	OrphanSource     *domain.Workspace `json:"orphanSource,omitempty"`
-	Root             string            `json:"root"`
-	RootIdentity     string            `json:"rootIdentity"`
-	OperationID      string            `json:"operationId"`
-	NewID            string            `json:"newEntityId"`
-	SelectedID       string            `json:"selectedEntityId"`
-	Skip             bool              `json:"skip"`
-	Adopt            bool              `json:"adopt"`
-	Steps            []FileStep        `json:"steps"`
-	Checks           []FileCheck       `json:"checks"`
-	Parents          map[string]string `json:"parents"`
-	Removed          []string          `json:"removedEntityIds"`
-	Risk             []string          `json:"riskReasons"`
-	RestoreOperation string            `json:"restoreOperationId"`
-	RestoreEntity    string            `json:"restoreEntityId"`
+	OrphanSource         *domain.Workspace `json:"orphanSource,omitempty"`
+	Root                 string            `json:"root"`
+	RootIdentity         string            `json:"rootIdentity"`
+	OperationID          string            `json:"operationId"`
+	NewID                string            `json:"newEntityId"`
+	SelectedID           string            `json:"selectedEntityId"`
+	Skip                 bool              `json:"skip"`
+	Adopt                bool              `json:"adopt"`
+	Steps                []FileStep        `json:"steps"`
+	Checks               []FileCheck       `json:"checks"`
+	Parents              map[string]string `json:"parents"`
+	Removed              []string          `json:"removedEntityIds"`
+	Risk                 []string          `json:"riskReasons"`
+	RestoreOperation     string            `json:"restoreOperationId"`
+	RestoreEntity        string            `json:"restoreEntityId"`
+	StructuralInspection bool              `json:"structuralInspection,omitempty"`
+}
+
+func (draft FileDraft) inspect(ctx context.Context, root *os.Root, source string) (fileops.Observation, error) {
+	if draft.StructuralInspection {
+		return fileops.InspectBinding(ctx, root, source)
+	}
+	return fileops.Inspect(ctx, root, source)
 }
 
 func fileCommand(command string) bool {
 	switch command {
-	case "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "workspace.remove", "trash.restore", "category.place", "repo.place", "orphan.remove":
+	case "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "repo.remove-checkout", "workspace.remove", "trash.restore", "category.place", "repo.place", "orphan.remove":
 		return true
 	}
 	return false
@@ -269,6 +278,10 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	draft.SelectedID = selected
 	var removal any
 	policy := argString(change.Arguments, "removalPolicy")
+	if change.Command == "repo.remove-checkout" {
+		policy = "quarantine"
+		draft.StructuralInspection = true
+	}
 	ack, _ := change.Arguments["acknowledgeRisk"].(bool)
 	if policy != "" {
 		removal = map[string]any{"policy": policy, "acknowledgeRisk": ack}
@@ -405,6 +418,8 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				tl.Bindings = append(tl.Bindings, domain.Binding{EntityID: selected, Kind: "repository", ActualPath: source})
 			}
 			actionKind = "bind"
+		case "repo.remove-checkout":
+			conflict = s.prepareCheckoutRemoval(ctx, fsRoot, w, local, tl, &draft, ack)
 		case "category.remove", "repo.remove", "workspace.remove":
 			removed := make(map[string]bool)
 			remove := func(id string) {
@@ -649,6 +664,9 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			return plan, conflict
 		}
 		choices := []string{"skip", "choose-placement"}
+		if change.Command == "repo.remove-checkout" {
+			choices = []string{"skip"}
+		}
 		if change.Command == "category.add" {
 			choices = append(choices, "bind-existing")
 		}
@@ -670,6 +688,32 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 		}
 	}
 	return plan, nil
+}
+
+func (s *Store) prepareCheckoutRemoval(ctx context.Context, root *os.Root, w *domain.Workspace, local, target *domain.LocalWorkspace, draft *FileDraft, ack bool) error {
+	id := draft.SelectedID
+	repo, b := editRepo(w, id), binding(local, id)
+	if repo == nil || repo.GitHub == nil || b == nil || b.Kind != "repository" || b.Orphaned {
+		return domain.Fail("RESOURCE_NOT_FOUND", "Choose a locally bound GitHub checkout from the catalog.")
+	}
+	for _, other := range local.Bindings {
+		if other.EntityID != id && under(domain.Fold(other.ActualPath), domain.Fold(b.ActualPath)) {
+			return domain.Fail("BINDING_AMBIGUOUS", "The checkout contains another entity's local binding.")
+		}
+	}
+	if err := s.verifyBoundTree(ctx, root, *w, *local, b.ActualPath); err != nil {
+		return err
+	}
+	step, err := s.observeMove(ctx, root, draft, id, b.ActualPath, ".warigari/trash/"+draft.OperationID+"/"+id, "quarantine", ack)
+	if err != nil {
+		return err
+	}
+	if domain.Digest([]byte(step.Identity)) != *b.DirectoryIdentity {
+		return domain.Fail("BINDING_AMBIGUOUS", "The checkout directory changed during inspection.")
+	}
+	draft.Steps = append(draft.Steps, step)
+	target.Bindings = slices.DeleteFunc(target.Bindings, func(b domain.Binding) bool { return b.EntityID == id })
+	return nil
 }
 
 func (s *Store) verifyBoundTree(ctx context.Context, root *os.Root, workspace domain.Workspace, local domain.LocalWorkspace, source string) error {
@@ -771,7 +815,7 @@ func (s *Store) observeMove(ctx context.Context, root *os.Root, draft *FileDraft
 	if err := fileops.Relative(from, kind == "restore"); err != nil {
 		return step, err
 	}
-	observation, err := fileops.Inspect(ctx, root, from)
+	observation, err := draft.inspect(ctx, root, from)
 	if err != nil {
 		return step, err
 	}
@@ -851,6 +895,9 @@ func fileActions(base domain.Snapshot, plan *WorkspacePlan, command string) ([]m
 	}
 	for _, id := range draft.Removed {
 		add(map[string]any{"kind": "unbind", "entityId": id}, nil)
+	}
+	if command == "repo.remove-checkout" && len(physical) != 0 {
+		add(map[string]any{"kind": "unbind", "entityId": draft.SelectedID}, nil)
 	}
 	for _, action := range metadataActions(base, target) {
 		if action["kind"] == "catalog-write" {

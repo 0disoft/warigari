@@ -29,6 +29,7 @@
         "repo.status",
         "repo.bind",
         "repo.remove",
+        "repo.remove-checkout",
         "repo.clone",
         "repo.fetch",
         "repo.pull",
@@ -688,6 +689,40 @@
           "required": [
             "repositoryId",
             "removalPolicy"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.remove-checkout"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "acknowledgeRisk": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "repositoryId"
           ]
         },
         "mode": {

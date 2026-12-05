@@ -430,6 +430,13 @@ func checkpoint(op FileOperation) domain.Snapshot {
 		finalPaths = domain.WorkspacePaths(*w)
 	}
 	previous := bindingsByID(baseLocal)
+	if op.Plan.Command == "repo.remove-checkout" {
+		for _, step := range op.Steps {
+			if old := previous[step.EntityID]; !step.Done && old != nil {
+				local.Bindings = append(local.Bindings, *old)
+			}
+		}
+	}
 	for i := range local.Bindings {
 		b := &local.Bindings[i]
 		for _, step := range op.Steps {
@@ -844,11 +851,11 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 			anyDone = true
 		}
 	}
+	inspect := op.Plan.File.inspect
+	if op.Plan.Command == "repo.bind" {
+		inspect = fileops.InspectBinding
+	}
 	if !anyDone {
-		inspect := fileops.Inspect
-		if op.Plan.Command == "repo.bind" {
-			inspect = fileops.InspectBinding
-		}
 		for _, check := range op.Plan.File.Checks {
 			observed, e := inspect(ctx, workspace, check.Path)
 			if e != nil || observed.Identity != check.Identity || observed.Evidence != check.Evidence {
@@ -880,7 +887,7 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 				return stop(domain.Fail("PLAN_STALE", "A recorded parent directory changed or became linked."))
 			}
 		}
-		observation, e := fileops.Inspect(ctx, workspace, step.From)
+		observation, e := inspect(ctx, workspace, step.From)
 		if e != nil {
 			return stop(e)
 		}
