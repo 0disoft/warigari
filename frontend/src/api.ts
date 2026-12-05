@@ -192,6 +192,7 @@ export interface RestoreProject {
   desiredPath: string;
   identityVerified: boolean;
   clonable: boolean;
+  canSetGitLab?: boolean;
   state: Exclude<RestoreSelectionEntry['state'], 'missing'>;
 }
 

@@ -90,6 +90,7 @@ func (s *Store) restoreProjects(ctx context.Context, workspaceID string, expecte
 	var observedLocal *domain.LocalWorkspace
 	var paths map[string]string
 	var repositories map[string]domain.Repository
+	gitLabProjects := map[string]string{}
 	err := s.locked(ctx, expected != nil, func(root *os.Root) error {
 		view, err := s.loadBase(root, false)
 		if err != nil {
@@ -121,6 +122,18 @@ func (s *Store) restoreProjects(ctx context.Context, workspaceID string, expecte
 			if err != nil {
 				return err
 			}
+		}
+		if verify {
+			for _, item := range saved.Projects {
+				if repo, present := repositories[item.ID]; present {
+					gitLabProjects[item.ID], err = gitLabForRepository(root, repo)
+					if err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if expected != nil {
 			raw, err := domain.Encode(saved)
 			if err != nil {
 				return err
@@ -137,7 +150,7 @@ func (s *Store) restoreProjects(ctx context.Context, workspaceID string, expecte
 		return nil
 	})
 	if err == nil {
-		result.Entries = describeRestoreProjects(selected, observedLocal, repositories, paths, verify)
+		result.Entries = describeRestoreProjects(selected, observedLocal, repositories, paths, gitLabProjects, verify)
 	}
 	return result, err
 }
@@ -175,7 +188,7 @@ func selectRestoreProjects(saved []savedRestoreProject, repositories map[string]
 	return selection, nil
 }
 
-func describeRestoreProjects(saved []savedRestoreProject, local *domain.LocalWorkspace, repositories map[string]domain.Repository, paths map[string]string, verify bool) []RestoreSelectionEntry {
+func describeRestoreProjects(saved []savedRestoreProject, local *domain.LocalWorkspace, repositories map[string]domain.Repository, paths, gitLabProjects map[string]string, verify bool) []RestoreSelectionEntry {
 	var root *os.Root
 	if verify && local != nil && len(saved) != 0 {
 		root, _ = os.OpenRoot(local.Root)
@@ -197,7 +210,7 @@ func describeRestoreProjects(saved []savedRestoreProject, local *domain.LocalWor
 			row.State = "unconfirmed"
 			if verify {
 				b := bindings[item.ID]
-				row.State = savedProjectState(root, local != nil, b, row.DesiredPath, repo.GitHub != nil, placementIdentityVerified(root, b))
+				row.State = savedProjectState(root, local != nil, b, row.DesiredPath, repo.GitHub != nil || gitLabProjects[item.ID] != "", placementIdentityVerified(root, b))
 			}
 		}
 		rows = append(rows, row)

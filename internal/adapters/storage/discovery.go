@@ -33,8 +33,20 @@ func (s *Store) Scan(ctx context.Context, workspaceID string, options discovery.
 	}
 	if options.RepositoryID != "" {
 		repository := editRepo(workspace, options.RepositoryID)
-		if repository == nil || repository.GitHub == nil {
-			return report, domain.Fail("RESOURCE_NOT_FOUND", "Select a catalog repository with a GitHub remote.")
+		if repository == nil {
+			return report, domain.Fail("RESOURCE_NOT_FOUND", "Select a catalog repository with a configured remote.")
+		}
+		data, err := os.OpenRoot(s.Directory)
+		if err != nil {
+			return report, err
+		}
+		gitlab, err := gitLabForRepository(data, *repository)
+		data.Close()
+		if err != nil {
+			return report, err
+		}
+		if gitlab == "" && repository.GitHub == nil {
+			return report, domain.Fail("RESOURCE_NOT_FOUND", "Select a catalog repository with a configured remote.")
 		}
 		root, err := os.OpenRoot(canonical)
 		if err != nil {
@@ -45,7 +57,7 @@ func (s *Store) Scan(ctx context.Context, workspaceID string, options discovery.
 		defer cancel()
 		for i := range report.Candidates {
 			c := &report.Candidates[i]
-			if c.Kind != "repository" || !c.Registerable || c.ExistingID != nil || !domain.SameGitHub(c.GitHub, repository.GitHub) {
+			if c.ExistingID != nil || !observedRemoteMatches(*c, *repository, gitlab) {
 				continue
 			}
 			c.Checkout = &discovery.Checkout{}
@@ -53,7 +65,7 @@ func (s *Store) Scan(ctx context.Context, workspaceID string, options discovery.
 			if err != nil || domain.Digest([]byte(identity)) != c.DirectoryIdentity || statusCtx.Err() != nil {
 				continue
 			}
-			status, _ := s.gitSafe(statusCtx, root, GitTarget{Repository: *repository, Path: c.Path, Identity: identity, Evidence: c.Evidence})
+			status, _ := s.gitSafe(statusCtx, root, GitTarget{Repository: *repository, GitLab: gitlab, Path: c.Path, Identity: identity, Evidence: c.Evidence})
 			if status.Head != "" {
 				c.Checkout.Branch = status.Branch
 				c.Checkout.Dirty = &status.Dirty

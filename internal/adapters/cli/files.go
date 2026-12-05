@@ -55,6 +55,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 	removeCheckout.Flags().BoolVar(&checkoutPermanent, "permanent", false, "Permanently delete the checkout and its local files")
 	removeCheckout.MarkFlagsMutuallyExclusive("plan", "dry-run")
 	group("repo").AddCommand(removeCheckout)
+	addGitLabCommands(group("repo"), dispatch, yes)
 	for _, kind := range []string{"category", "repo"} {
 		g := group(kind)
 		g.AddCommand(&cobra.Command{Use: "list", Short: "List desired and actual placements with stable IDs", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, kind+".list", "execute", map[string]any{}) }})

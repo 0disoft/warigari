@@ -395,8 +395,12 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			if err = fileops.Relative(source, false); err != nil {
 				return WorkspacePlan{}, err
 			}
+			gitlab, err := gitLabForRepository(root, *repository)
+			if err != nil {
+				return WorkspacePlan{}, err
+			}
 			observed, e := discovery.Observe(ctx, fsRoot, source)
-			if e != nil || observed.Kind != "repository" || !observed.Registerable || !domain.SameGitHub(observed.GitHub, repository.GitHub) {
+			if e != nil || !observedRemoteMatches(observed, *repository, gitlab) {
 				conflict = domain.Fail("BINDING_AMBIGUOUS", "The selected folder does not match this repository identity.")
 				break
 			}

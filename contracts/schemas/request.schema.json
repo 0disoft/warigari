@@ -13,6 +13,8 @@
     },
     "command": {
       "enum": [
+        "repo.gitlab",
+        "repo.set-gitlab",
         "workspace.readiness",
         "workspace.list",
         "workspace.create",
@@ -101,6 +103,74 @@
     "arguments"
   ],
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.gitlab"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            }
+          },
+          "required": [
+            "repositoryId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "repo.set-gitlab"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "project": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "expectedProject": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "repositoryId",
+            "project",
+            "expectedProject"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
     {
       "type": "object",
       "properties": {

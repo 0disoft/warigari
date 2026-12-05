@@ -43,6 +43,7 @@ type Checkout struct {
 	Dirty  *bool   `json:"dirty"`
 }
 type Candidate struct {
+	GitLab            string         `json:"-"`
 	Checkout          *Checkout      `json:"checkout,omitempty"`
 	ID                string         `json:"id"`
 	Path              string         `json:"relativePath"`

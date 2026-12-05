@@ -1,4 +1,11 @@
 {
+  "gitlab.title": "GitLab.com remote on this device",
+  "gitlab.project": "Namespace/project",
+  "gitlab.deviceOnly": "This mapping stays on this device. Clear the field and save to remove it.",
+  "gitlab.save": "Save GitLab mapping",
+  "gitlab.reload": "Read GitLab mapping",
+  "gitlab.saved": "GitLab mapping saved.",
+  "gitlab.error": "The GitLab mapping could not be loaded or saved.",
   "readiness.error": "The readiness check failed.",
   "readiness.title": "Workspace readiness",
   "readiness.credentials": "Optional vault entry names",

@@ -18,10 +18,12 @@ import (
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitclient"
+	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
 )
 
 type GitTarget struct {
+	GitLab         string             `json:"gitlab,omitempty"`
 	Repository     domain.Repository  `json:"repository"`
 	Path           string             `json:"path"`
 	Identity       string             `json:"identity"`
@@ -150,6 +152,9 @@ func (s *Store) validateGitPlan(p GitPlan) error {
 		r := editRepo(w, t.Repository.ID)
 		if r == nil || domain.Hash(r) != domain.Hash(t.Repository) || t.Status.RepositoryID != t.Repository.ID || seen[t.Repository.ID] || p.Plan.Actions[i]["entityId"] != t.Repository.ID {
 			return domain.Fail("SCHEMA_INVALID", "Git plan target identities differ from their catalog selection.")
+		}
+		if t.GitLab != "" && (t.Repository.GitHub != nil || !gitremote.GitLabProject(t.GitLab) || strings.ToLower(t.GitLab) != t.GitLab) {
+			return domain.Fail("SCHEMA_INVALID", "The GitLab clone mapping is invalid.")
 		}
 		seen[t.Repository.ID] = true
 		if p.Command == "repo.clone" {
@@ -285,7 +290,7 @@ func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (g
 	if e != nil {
 		return gitclient.Status{}, e
 	}
-	if observed.Kind != "repository" || !observed.Registerable || !(observed.Structure == "github" || observed.Structure == "local-only" || observed.Structure == "unsupported-remote") || !domain.SameGitHub(observed.GitHub, target.Repository.GitHub) {
+	if !observedRemoteMatches(observed, target.Repository, target.GitLab) {
 		return gitclient.Status{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Only a verified ordinary repository matching its catalog identity is supported.")
 	}
 	if target.Evidence != "" && observed.Evidence != target.Evidence {
@@ -367,6 +372,11 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 	if len(ids) == 0 || len(ids) > gitPlanTargetLimit {
 		return p, domain.Fail("INVALID_ARGUMENT", "Explicitly select 1–128 repositories or all within that limit.")
 	}
+	data, e := os.OpenRoot(s.Directory)
+	if e != nil {
+		return p, e
+	}
+	defer data.Close()
 	seen := map[string]bool{}
 	desired := domain.WorkspacePaths(*w)
 	categories := cloneCategoryPaths(w, desired)
@@ -380,9 +390,13 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			return p, domain.Fail("RESOURCE_NOT_FOUND", "A selected repository is outside this workspace.")
 		}
 		t := GitTarget{Repository: *r, Path: desired[id], Status: gitclient.Unknown(id, domain.Fail("GIT_UPSTREAM_MISSING", "Status is not available yet."))}
+		t.GitLab, e = gitLabForRepository(data, *r)
+		if e != nil {
+			return p, e
+		}
 		b := binding(local, id)
 		if change.Command == "repo.clone" {
-			t.ParentIdentity, t.CreateParents, t.Error = inspectCloneTarget(root, local, categories, p.RootIdentity, b, t.Path, r.GitHub != nil)
+			t.ParentIdentity, t.CreateParents, t.Error = inspectCloneTarget(root, local, categories, p.RootIdentity, b, t.Path, r.GitHub != nil || t.GitLab != "")
 		} else if b == nil || b.DirectoryIdentity == nil || b.Orphaned {
 			t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "Explicitly verify this repository binding first."))
 		} else {
@@ -947,10 +961,9 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	if _, e = s.updateGit(ctx, b.ID, func(v *GitBatch) error { v.Items[index].StageIdentity = identity; return nil }); e != nil {
 		return fail(e)
 	}
-	target := t.Repository.GitHub
-	url := "https://github.com/" + target.Owner + "/" + target.Name + ".git"
-	if argString(b.Plan.Arguments, "transport") == "ssh" {
-		url = "git@github.com:" + target.Owner + "/" + target.Name + ".git"
+	url := gitremote.CloneURL(t.Repository.GitHub, t.GitLab, argString(b.Plan.Arguments, "transport"))
+	if url == "" {
+		return fail(domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "The Git clone source is unavailable."))
 	}
 	if _, e = s.gitClient().Git(ctx, filepath.Join(root.Name(), filepath.FromSlash(stage)), "clone", "--no-hardlinks", "--no-local", "--no-recurse-submodules", "--template=", "--", url, "."); e != nil {
 		return fail(e)
@@ -960,7 +973,7 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	if ctx.Err() != nil {
 		return fail(cancelled)
 	}
-	if e != nil || observed.Kind != "repository" || !domain.SameGitHub(observed.GitHub, target) {
+	if e != nil || !observedRemoteMatches(observed, t.Repository, t.GitLab) {
 		return fail(domain.Fail("BINDING_AMBIGUOUS", "The staged clone identity could not be verified; it was preserved in reserved storage."))
 	}
 	e = s.locked(ctx, true, func(data *os.Root) error {
@@ -1176,6 +1189,7 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 		index         int
 		id            string
 		repository    domain.Repository
+		gitlab        string
 		path          string
 		identity      string
 		observedCache []byte
@@ -1211,6 +1225,10 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 		if err := s.locked(ctx, false, func(data *os.Root) error {
 			for _, job := range jobs {
 				raw, err := readGitCache(data, job.id)
+				if err != nil {
+					return err
+				}
+				job.gitlab, err = gitLabForRepository(data, job.repository)
 				if err != nil {
 					return err
 				}
@@ -1251,7 +1269,7 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 						if ctx.Err() != nil {
 							continue
 						}
-						t := GitTarget{Repository: job.repository, Path: job.path, Identity: job.identity}
+						t := GitTarget{Repository: job.repository, GitLab: job.gitlab, Path: job.path, Identity: job.identity}
 						st, err := s.gitSafe(ctx, root, t)
 						if err != nil && st.RepositoryID == "" {
 							st = gitclient.Unknown(job.id, err)
@@ -1449,7 +1467,7 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) (bool, error) {
 			return false, domain.Fail("PATH_CONFLICT", "The clone destination is occupied by another directory; staged data was preserved.")
 		}
 		observed, e := discovery.Observe(context.Background(), root, t.Path)
-		if e != nil || !domain.SameGitHub(observed.GitHub, t.Repository.GitHub) {
+		if e != nil || !observedRemoteMatches(observed, t.Repository, t.GitLab) {
 			return false, domain.Fail("BINDING_AMBIGUOUS", "The interrupted published clone cannot be verified.")
 		}
 		view, e := s.loadBase(data, true)

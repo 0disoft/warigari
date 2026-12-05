@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
 )
 
@@ -80,27 +80,8 @@ func configValues(ctx context.Context, data []byte) (map[string][]string, error)
 	return values, nil
 }
 
-var ownerName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
-var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
-
 func GitHubIdentity(remote string) *domain.GitHub {
-	remote = strings.TrimSpace(remote)
-	location := ""
-	if strings.HasPrefix(strings.ToLower(remote), "git@github.com:") {
-		location = remote[len("git@github.com:"):]
-	} else {
-		u, err := url.Parse(remote)
-		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || u.RawQuery != "" || u.Fragment != "" || ((u.Scheme != "https" || u.Port() != "") && (u.Scheme != "ssh" || (u.Port() != "" && u.Port() != "22"))) {
-			return nil
-		}
-		location = strings.TrimPrefix(u.Path, "/")
-	}
-	location = strings.TrimSuffix(location, ".git")
-	parts := strings.Split(location, "/")
-	if len(parts) != 2 || !ownerName.MatchString(parts[0]) || !repositoryName.MatchString(parts[1]) || parts[1] == "." || parts[1] == ".." {
-		return nil
-	}
-	return &domain.GitHub{Host: "github.com", Owner: parts[0], Name: parts[1]}
+	return gitremote.GitHubIdentity(remote)
 }
 
 func Observe(ctx context.Context, root *os.Root, relative string) (Candidate, error) {
@@ -208,6 +189,7 @@ func Observe(ctx context.Context, root *os.Root, relative string) (Candidate, er
 		}
 	}
 	identities := map[string]*domain.GitHub{}
+	gitLabProjects := map[string]bool{}
 	unsupported := false
 	remoteCount := 0
 	for key, urls := range values {
@@ -215,24 +197,31 @@ func Observe(ctx context.Context, root *os.Root, relative string) (Candidate, er
 			for _, remote := range urls {
 				remoteCount++
 				identity := GitHubIdentity(remote)
-				if identity == nil {
-					unsupported = true
+				if identity != nil {
+					identities[gitremote.Key(identity, "")] = identity
+				} else if project := gitremote.GitLabIdentity(remote); project != "" {
+					gitLabProjects[project] = true
 				} else {
-					identities[strings.ToLower(identity.Owner+"/"+identity.Name)] = identity
+					unsupported = true
 				}
 			}
 		}
 	}
 	c.Structure = "local-only"
-	if len(identities) == 1 && !unsupported {
+	if len(identities) == 1 && len(gitLabProjects) == 0 && !unsupported {
 		for _, identity := range identities {
 			c.GitHub = identity
 		}
 		c.Structure = "github"
 	}
-	if len(identities) > 1 || (len(identities) > 0 && unsupported) {
+	if len(identities) > 1 || (len(identities) > 0 && (unsupported || len(gitLabProjects) > 0)) {
 		c.Structure = "ambiguous-remotes"
 		diagnostic("BINDING_AMBIGUOUS", "Multiple remote identities require an explicit remote choice.")
+	}
+	if len(identities) == 0 && len(gitLabProjects) == 1 && !unsupported {
+		for project := range gitLabProjects {
+			c.GitLab = project
+		}
 	}
 	if remoteCount > 0 && len(identities) == 0 {
 		c.Structure = "unsupported-remote"

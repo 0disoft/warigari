@@ -141,6 +141,10 @@
               "evidence": {
                 "type": "string"
               },
+              "gitlab": {
+                "type": "string",
+                "maxLength": 1024
+              },
               "parentIdentity": {
                 "type": "string"
               },

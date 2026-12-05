@@ -1,5 +1,6 @@
 <script lang="ts">
   import MetadataBackups from './MetadataBackups.svelte';
+  import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import { onMount, tick } from 'svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import FolderDown from '@lucide/svelte/icons/folder-down';
@@ -331,6 +332,9 @@
         {/if}
       </div>
       <p class="root-path" class:unassigned={!workspace.root}>{workspace.root || $i18n.t('ui:workspaces.rootUnassigned')}</p>
+      {#if !workspace.root}
+        <WorkspaceReadiness workspaceId={workspace.id} disabled={busy} />
+      {/if}
       <p class="workspace-counts">
         {$i18n.t('ui:workspaces.counts', {
           categoryCount: workspace.categoryCount,

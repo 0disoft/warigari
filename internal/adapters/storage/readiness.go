@@ -40,6 +40,8 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 	}
 	var snapshot domain.Snapshot
 	var selection []savedRestoreProject
+	remotes := map[string]string{}
+	repos := map[string]domain.Repository{}
 	if err := s.locked(ctx, false, func(data *os.Root) error {
 		view, err := s.loadBase(data, false)
 		if err != nil {
@@ -50,16 +52,30 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 		if workspace == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "The workspace was not found.")
 		}
+		for _, repo := range workspace.Repositories {
+			repos[repo.ID] = repo
+		}
 		if len(ids) == 0 {
 			saved, _, err := readRestoreSelection(data, "restore-projects-"+workspace.ID+".json", workspace.ID)
-			selection = saved.Projects
-			return err
-		}
-		for _, id := range ids {
-			if editRepo(workspace, id) == nil {
-				return domain.Fail("RESOURCE_NOT_FOUND", "A selected repository was not found in this workspace.")
+			if err != nil {
+				return err
 			}
-			selection = append(selection, savedRestoreProject{ID: id})
+			selection = saved.Projects
+		} else {
+			for _, id := range ids {
+				if _, ok := repos[id]; !ok {
+					return domain.Fail("RESOURCE_NOT_FOUND", "A selected repository was not found in this workspace.")
+				}
+				selection = append(selection, savedRestoreProject{ID: id})
+			}
+		}
+		for _, item := range selection {
+			if repo, ok := repos[item.ID]; ok {
+				remotes[item.ID], err = gitLabForRepository(data, repo)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	}); err != nil {
@@ -92,7 +108,7 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 			row.State = "tool-missing"
 		case b != nil && !b.Orphaned && placementIdentityVerified(root, b):
 			observed, err := discovery.Observe(ctx, root, b.ActualPath)
-			if err == nil && observed.Kind == "repository" && observed.Registerable &&
+			if err == nil && observedRemoteMatches(observed, repos[item.ID], remotes[item.ID]) &&
 				observed.DirectoryIdentity == *b.DirectoryIdentity {
 				row.Path, row.State = b.ActualPath, "ready"
 			}
@@ -101,6 +117,9 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 	}
 	if len(names) != 0 {
 		report.Credentials = s.credentialReadiness(ctx, snapshot.Local.Sync, names)
+	}
+	if ctx.Err() != nil {
+		return report, domain.Fail("CANCELLED", "The readiness check was cancelled.")
 	}
 	return report, nil
 }

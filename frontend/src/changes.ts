@@ -1,6 +1,6 @@
 // Refresh observers share invalidation only; domain state remains owned by Go.
 const changes = new EventTarget();
-const workbenchScopes = ['state', 'files', 'git', 'sync', 'profile', 'selection'] as const;
+const workbenchScopes = ['state', 'files', 'git', 'sync', 'profile', 'selection', 'remotes'] as const;
 export type WorkbenchScope = (typeof workbenchScopes)[number];
 export type WorkbenchRevisions = Record<WorkbenchScope, string>;
 
@@ -69,6 +69,7 @@ export function invalidatesWorkbench(name: string, mode: string) {
       'auth.select',
       'github.create',
       'repo.publish',
+      'repo.set-gitlab',
       'operation.resume',
       'operation.cancel'
     ].includes(name) ||

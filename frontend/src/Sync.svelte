@@ -17,6 +17,7 @@
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
+  import GitLabMapping from './GitLabMapping.svelte';
   import { command, commandOutcome, readRestoreInventory, readRestoreSelection, reviewSavedRestore, saveRestoreSelection, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
@@ -63,6 +64,7 @@
     physicalPlacementIsSeparate?: boolean;
   }
   interface CloneTarget {
+    gitlab?: string;
     path: string;
     createParents?: string[];
     repository: { id: string; directoryName: string; categoryId: string | null };
@@ -878,7 +880,7 @@
   $effect(() => {
     if (active) untrack(() => { void refresh(true); });
   });
-  onMount(() => watchChanges(() => refresh(true, active), () => busy, undefined, ['state', 'sync', 'profile', 'selection']));
+  onMount(() => watchChanges(() => refresh(true, active), () => busy, undefined, ['state', 'sync', 'profile', 'selection', 'remotes']));
 </script>
 
 {#snippet reviewValue(data: unknown, title: string)}
@@ -1071,6 +1073,16 @@
           {:else}
             <p>{$i18n.t('ui:restore.localOnlyHint')}</p>
           {/if}
+          {#if item.canSetGitLab}
+            {#key workspaceId + '/' + item.id}
+              <GitLabMapping {workspaceId} repositoryId={item.id} disabled={busy} onchange={() => {
+                clearSavedReview();
+                clearReview('restore-project');
+                checkoutSearch = null;
+                void refresh(true);
+              }} />
+            {/key}
+          {/if}
           {@render reviewAt('restore-project')}
         </section>
       {/if}
@@ -1137,6 +1149,7 @@
             {@const blockingCategory = cloneBlockingCategory(current, target)}
             <li>
               <strong>{target.repository.directoryName}</strong>
+              {#if target.gitlab}<p class="root-path">gitlab.com/{target.gitlab}</p>{/if}
               <div class="root-path">{preview.root && (target.error || slot === 'restore-project' || slot === restoreBatchSlot) ? localPath(preview.root, target.path) : target.path}</div>
               {#if target.error}
                 <p class="error">

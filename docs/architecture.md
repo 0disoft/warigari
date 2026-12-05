@@ -315,3 +315,14 @@ verifies readable schema, and stores a snapshot backup before replacement.
 The manager installs an exact version with scripts disabled. The launcher checks
 the new binary and its embedded UI before reporting success. Direct executable
 ZIPs are generated locally with a checksum manifest. See [phase 10](phase-10.md).
+
+## Repository host identity
+
+`internal/adapters/gitremote` canonicalizes supported Git remote identities
+and constructs clone URLs. The shared catalog and offline workspace transfer
+remain version 1. A GitLab.com project uses a versioned per-repository mapping in
+the private `git-remotes` directory, with compare-before-write updates under
+the metadata lock. A GitHub catalog identity takes precedence. Discovery
+checks GitLab.com identity in memory so saved scans retain their existing
+shape. A reviewed GitLab clone stores its mapping with the target and
+revalidates it before execution. GitHub-only plans retain their previous form.

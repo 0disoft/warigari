@@ -4,11 +4,11 @@ import (
 	"context"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
+	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
 )
 
@@ -94,22 +94,32 @@ func (s *Store) ReviewSavedRestore(ctx context.Context, workspaceID, expected st
 	for _, repo := range w.Repositories {
 		repos[repo.ID] = repo
 	}
-	wanted := map[string]domain.Repository{}
-	for _, entry := range describeRestoreProjects(saved.Projects, local, repos, paths, false) {
+	data, err := os.OpenRoot(s.Directory)
+	if err != nil {
+		return result, err
+	}
+	defer data.Close()
+	wanted := map[string]GitTarget{}
+	for _, entry := range describeRestoreProjects(saved.Projects, local, repos, paths, nil, false) {
 		row := SavedRestoreReviewRow{RestoreSelectionEntry: entry, Action: "attention"}
 		if entry.State == "missing" {
 			row.Reason = "missing"
 		} else {
 			repo, b := repos[entry.ID], bindings[entry.ID]
+			gitlab, err := gitLabForRepository(data, repo)
+			if err != nil {
+				return result, err
+			}
+			key := gitremote.Key(repo.GitHub, gitlab)
 			verified := b != nil && !b.Orphaned && placementIdentityVerified(root, b)
-			row.State = savedProjectState(root, true, b, entry.DesiredPath, repo.GitHub != nil, verified)
+			row.State = savedProjectState(root, true, b, entry.DesiredPath, key != "", verified)
 			row.Reason = row.State
 			switch {
 			case verified:
 				row.Action, row.Reason = "connected", ""
-			case repo.GitHub != nil:
-				row.CheckoutGroup = restoreRemoteKey(*repo.GitHub)
-				wanted[row.CheckoutGroup] = repo
+			case key != "":
+				row.CheckoutGroup = key
+				wanted[key] = GitTarget{Repository: repo, GitLab: gitlab}
 			}
 		}
 		result.Projects = append(result.Projects, row)
@@ -167,21 +177,17 @@ func (s *Store) ReviewSavedRestore(ctx context.Context, workspaceID, expected st
 	return result, nil
 }
 
-func restoreRemoteKey(remote domain.GitHub) string {
-	return strings.ToLower(remote.Host + "/" + remote.Owner + "/" + remote.Name)
-}
-
-func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candidates []discovery.Candidate, wanted map[string]domain.Repository) map[string][]SavedRestoreCheckout {
+func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candidates []discovery.Candidate, wanted map[string]GitTarget) map[string][]SavedRestoreCheckout {
 	result := map[string][]SavedRestoreCheckout{}
 	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for _, candidate := range candidates {
 		if candidate.Kind != "repository" || !candidate.Registerable || candidate.ExistingID != nil ||
-			candidate.GitHub == nil || candidate.DirectoryIdentity == "" {
+			candidate.DirectoryIdentity == "" {
 			continue
 		}
-		key := restoreRemoteKey(*candidate.GitHub)
-		repo, selected := wanted[key]
+		key := gitremote.Key(candidate.GitHub, candidate.GitLab)
+		target, selected := wanted[key]
 		if !selected {
 			continue
 		}
@@ -189,7 +195,8 @@ func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candid
 		if statusCtx.Err() == nil {
 			identity, err := fileops.ID(root, candidate.Path)
 			if err == nil && domain.Digest([]byte(identity)) == candidate.DirectoryIdentity {
-				status, _ := s.gitSafe(statusCtx, root, GitTarget{Repository: repo, Path: candidate.Path, Identity: identity, Evidence: candidate.Evidence})
+				target.Path, target.Identity, target.Evidence = candidate.Path, identity, candidate.Evidence
+				status, _ := s.gitSafe(statusCtx, root, target)
 				if status.Head != "" {
 					checkout.Branch, checkout.Dirty = status.Branch, &status.Dirty
 				}

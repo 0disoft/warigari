@@ -15,6 +15,7 @@ type RestoreInventoryRow struct {
 	DesiredPath      string  `json:"desiredPath"`
 	ActualPath       *string `json:"actualPath"`
 	IdentityVerified bool    `json:"identityVerified"`
+	CanSetGitLab     bool    `json:"canSetGitLab,omitempty"`
 	Clonable         bool    `json:"clonable"`
 	State            string  `json:"state"`
 }
@@ -50,11 +51,23 @@ func (s *Store) RestoreInventory(ctx context.Context, workspaceID, search string
 	if root != nil {
 		defer root.Close()
 	}
+	data, err := os.OpenRoot(s.Directory)
+	if err != nil {
+		return result, err
+	}
+	defer data.Close()
 	for i := range result.Repositories {
 		if ctx.Err() != nil {
 			return RestoreInventory{}, domain.Fail("CANCELLED", "The restore inventory request was cancelled.")
 		}
 		row := &result.Repositories[i]
+		if row.CanSetGitLab {
+			mapping, err := readGitLabMapping(data, row.ID)
+			if err != nil {
+				return result, err
+			}
+			row.Clonable = mapping.Project != ""
+		}
 		b := bindings[row.ID]
 		row.IdentityVerified = b != nil && !b.Orphaned && placementIdentityVerified(root, b)
 		row.State = savedProjectState(root, true, b, row.DesiredPath, row.Clonable, row.IdentityVerified)
@@ -75,7 +88,7 @@ func selectRestorePage(workspace domain.Workspace, bindings map[string]*domain.B
 		if onlySelected && !selected[repo.ID] {
 			continue
 		}
-		row := RestoreInventoryRow{ID: repo.ID, DesiredPath: paths[repo.ID], Clonable: repo.GitHub != nil}
+		row := RestoreInventoryRow{ID: repo.ID, DesiredPath: paths[repo.ID], Clonable: repo.GitHub != nil, CanSetGitLab: repo.GitHub == nil}
 		if b := bindings[repo.ID]; b != nil {
 			row.ActualPath = &b.ActualPath
 		}

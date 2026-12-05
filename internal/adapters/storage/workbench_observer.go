@@ -25,6 +25,7 @@ type WorkbenchRevisions struct {
 	Sync      string `json:"sync"`
 	Profile   string `json:"profile"`
 	Selection string `json:"selection"`
+	Remotes   string `json:"remotes"`
 }
 
 type observedDirectory struct {
@@ -36,7 +37,7 @@ type workbenchObserver struct {
 	mu          sync.Mutex
 	last        time.Time
 	revisions   WorkbenchRevisions
-	directories [4]observedDirectory
+	directories [5]observedDirectory
 }
 
 // ObserveWorkbench samples private metadata without opening workspace folders,
@@ -63,7 +64,7 @@ func (s *Store) ObserveWorkbench(ctx context.Context) (WorkbenchRevisions, error
 func (o *workbenchObserver) observe(ctx context.Context, dataDirectory string, now time.Time) (WorkbenchRevisions, error) {
 	root, err := os.OpenRoot(dataDirectory)
 	if errors.Is(err, fs.ErrNotExist) {
-		o.directories = [4]observedDirectory{}
+		o.directories = [5]observedDirectory{}
 		return WorkbenchRevisions{}, nil
 	}
 	if err != nil {
@@ -95,6 +96,10 @@ func (o *workbenchObserver) observe(ctx context.Context, dataDirectory string, n
 		{"operations", &revisions.Files, operationFile.MatchString},
 		{"git-operations", &revisions.Git, operationFile.MatchString},
 		{"sync-operations", &revisions.Sync, operationFile.MatchString},
+		{"git-remotes", &revisions.Remotes, func(name string) bool {
+			id, ok := strings.CutSuffix(name, ".json")
+			return ok && restoreRepositoryID.MatchString(id)
+		}},
 		{".", &revisions.Selection, func(name string) bool {
 			return strings.HasPrefix(name, "restore-projects-") && strings.HasSuffix(name, ".json")
 		}},

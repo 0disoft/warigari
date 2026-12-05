@@ -1,0 +1,170 @@
+package storage
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"warigari/internal/adapters/discovery"
+	"warigari/internal/adapters/gitclient"
+	"warigari/internal/domain"
+)
+
+func TestGitLabLocalMappingRestoreAndClone(t *testing.T) {
+	ctx := context.Background()
+	store, root, workspaceID, repo := gitWorkspace(t)
+	project := "org/tools/project"
+	remoteURL := "https://gitlab.com/" + project + ".git"
+	old := ""
+	dir := filepath.Join(root, "project")
+	remote := gitFixture(t, dir, "remote", "get-url", "origin")
+	gitFixture(t, dir, "remote", "set-url", "origin", remoteURL)
+	before, err := store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mapping, err := store.GitLabProject(ctx, workspaceID, repo, &project, &old)
+	if err != nil || mapping.Project != project {
+		t.Fatalf("mapping = %+v: %v", mapping, err)
+	}
+	after, err := store.Load(ctx)
+	if err != nil || before.Snapshot.CatalogRevision() != after.Snapshot.CatalogRevision() || before.Snapshot.Local.Revision != after.Snapshot.Local.Revision {
+		t.Fatalf("GitLab mapping modified the shared snapshot: %v", err)
+	}
+	wrong := "other/project"
+	_, err = store.GitLabProject(ctx, workspaceID, repo, &wrong, &old)
+	requireCode(t, err, "PLAN_STALE")
+	_, err = store.GitLabProject(ctx, workspaceID, repo, &wrong, &project)
+	requireCode(t, err, "BINDING_AMBIGUOUS")
+
+	// Simulate an imported entry without a native binding on the new device.
+	if err := store.locked(ctx, true, func(data *os.Root) error {
+		view, err := store.loadBase(data, false)
+		if err != nil {
+			return err
+		}
+		target := domain.Clone(view.Snapshot)
+		_, local := target.Find(workspaceID)
+		local.Bindings = []domain.Binding{}
+		target.Refresh()
+		return store.commit(data, view, target)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(root, "existing")
+	if err := os.Rename(dir, existing); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(existing, "draft"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.RestoreProjects(ctx, workspaceID, &old, []string{repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := store.ReviewSavedRestore(ctx, workspaceID, saved.Revision)
+	if err != nil || len(review.Projects) != 1 || review.Projects[0].Action != "existing" {
+		t.Fatalf("existing checkout review = %+v: %v", review, err)
+	}
+	found, err := store.Scan(ctx, workspaceID, discovery.Options{RepositoryID: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched := false
+	for _, candidate := range found.Candidates {
+		if candidate.Path == "existing" && candidate.Checkout != nil {
+			matched = true
+		}
+	}
+	if !matched {
+		t.Fatal("single-project review missed the GitLab checkout")
+	}
+	args := map[string]any{"repositoryId": repo, "relativePath": "existing"}
+	gitFixture(t, existing, "remote", "set-url", "origin", "https://gitlab.com/other/project.git")
+	blocked, err := store.Prepare(ctx, change("repo.bind", workspaceID, args), false)
+	if err != nil || blocked.Plan.State != "blocked" {
+		t.Fatalf("mismatched binding was not blocked: %+v %v", blocked.Plan, err)
+	}
+	gitFixture(t, existing, "remote", "set-url", "origin", remoteURL)
+	if _, err := store.Execute(ctx, change("repo.bind", workspaceID, args)); err != nil {
+		t.Fatal(err)
+	}
+	if draft, err := os.ReadFile(filepath.Join(existing, "draft")); err != nil || string(draft) != "keep" {
+		t.Fatal("draft lost", err)
+	}
+
+	// A separate empty workspace uses the ordinary saved-plan and staging path.
+	fresh, freshRoot, freshWorkspace := registeredFixture(t)
+	if err := fresh.locked(ctx, true, func(data *os.Root) error {
+		view, err := fresh.loadBase(data, false)
+		if err != nil {
+			return err
+		}
+		target := domain.Clone(view.Snapshot)
+		w, _ := target.Find(freshWorkspace)
+		w.Repositories = append(w.Repositories, domain.Repository{ID: repo, DirectoryName: "fresh"})
+		target.Refresh()
+		return fresh.commit(data, view, target)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	noMapping, err := fresh.GitLabProject(ctx, freshWorkspace, repo, nil, nil)
+	if err != nil || noMapping.Project != "" {
+		t.Fatal("device-local mapping transferred", err)
+	}
+	if _, err := fresh.GitLabProject(ctx, freshWorkspace, repo, &project, &old); err != nil {
+		t.Fatal(err)
+	}
+	clones := 0
+	fresh.Git = &gitclient.Client{Run: func(ctx context.Context, command, dir string, args ...string) ([]byte, error) {
+		if !slices.Contains(args, "clone") {
+			return gitclient.Execute(ctx, command, dir, args...)
+		}
+		clones++
+		if len(args) < 2 || args[len(args)-2] != remoteURL {
+			return nil, fmt.Errorf("unexpected clone route")
+		}
+		args[len(args)-2] = remote
+		raw, err := gitclient.Execute(ctx, command, dir, args...)
+		if err == nil {
+			gitFixture(t, dir, "remote", "set-url", "origin", remoteURL)
+		}
+		return raw, err
+	}}
+	selectRepo := map[string]any{"repositoryIds": []string{repo}}
+	makePlan := func() GitPlan {
+		t.Helper()
+		plan, err := fresh.GitPrepare(ctx, change("repo.clone", freshWorkspace, selectRepo), true)
+		if err != nil || len(plan.Targets) != 1 || plan.Targets[0].GitLab != project || plan.Targets[0].Error != nil {
+			t.Fatalf("clone plan: %+v %v", plan.Targets, err)
+		}
+		return plan
+	}
+	stale := makePlan()
+	if _, err := fresh.GitLabProject(ctx, freshWorkspace, repo, &wrong, &project); err != nil {
+		t.Fatal(err)
+	}
+	_, err = fresh.GitApply(ctx, stale, domain.ID("req"), domain.Hash("stale"))
+	requireCode(t, err, "PLAN_STALE")
+	if clones != 0 {
+		t.Fatal("stale plan reached clone")
+	}
+	if _, err := fresh.GitLabProject(ctx, freshWorkspace, repo, &project, &wrong); err != nil {
+		t.Fatal(err)
+	}
+	plan := makePlan()
+	if _, err := os.Stat(filepath.Join(freshRoot, "fresh")); !os.IsNotExist(err) {
+		t.Fatal("plan changed the destination")
+	}
+	batch, err := fresh.GitApply(ctx, plan, domain.ID("req"), domain.Hash("apply"))
+	if err != nil || batch.State != "succeeded" || clones != 1 {
+		t.Fatalf("clone batch = %+v: %v", batch.Items, err)
+	}
+	if file, err := os.ReadFile(filepath.Join(freshRoot, "fresh", "file")); err != nil || string(file) != "preserve" {
+		t.Fatalf("cloned file missing: %v", err)
+	}
+}

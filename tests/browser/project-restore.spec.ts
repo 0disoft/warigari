@@ -5,7 +5,7 @@ import path from 'node:path';
 import { root, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
 
-async function restoreFixture(attach = true, secondClone = false) {
+async function restoreFixture(attach = true, secondClone = false, gitLab = false) {
   const fixture = syncFixture();
   try {
     const directory = path.dirname(fixture.catalog);
@@ -16,7 +16,7 @@ async function restoreFixture(attach = true, secondClone = false) {
     const workspace = catalog.workspaces[0];
     catalog.workspaces = [workspace];
     const project = workspace.repositories[1];
-    project.github = { host: 'github.com', owner: 'developer', name: 'project' };
+    project.github = gitLab ? null : { host: 'github.com', owner: 'developer', name: 'project' };
     const otherProject = workspace.repositories[3];
     if (secondClone) otherProject.github = project.github;
     writeFileSync(path.join(seed, 'catalog.json'), JSON.stringify(catalog));
@@ -34,7 +34,7 @@ async function restoreFixture(attach = true, secondClone = false) {
         if (attach) run('workspace', 'attach', '--workspace', workspace.id, '--root', workspaceRoot);
       }
     });
-    return { fixture, runtime, project, otherProject };
+    return { fixture, runtime, project, otherProject, workspaceId: workspace.id };
   } catch (error) {
     fixture.stop();
     throw error;
@@ -299,6 +299,43 @@ test('an incomplete saved restore scan keeps unchecked repositories out of clone
     await expect(batch.getByRole('status')).toContainText('Some locations could not be checked.');
     await expect(batch.getByRole('button', { name: /Preview.*clone/ })).toHaveCount(0);
     expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('a device GitLab mapping connects the selected matching checkout', async ({ page }) => {
+  const { fixture, runtime, project, workspaceId } = await restoreFixture(true, false, true);
+  try {
+    const folder = path.join(runtime.workspaceRoot, 'existing-gitlab');
+    fixture.git(runtime.workspaceRoot, 'clone', fixture.project, 'existing-gitlab');
+    fixture.git(folder, 'remote', 'set-url', 'origin', 'git@gitlab.com:fixture/tools/project.git');
+    writeFileSync(path.join(folder, 'local-draft.txt'), 'preserve the local edit');
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
+    await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
+    await projectRow(page).getByRole('button', { name: projectPath, exact: true }).click();
+    await page.getByText('GitLab.com remote on this device', { exact: true }).click();
+    await page.getByLabel('Namespace/project').fill('fixture/tools/project');
+    await page.getByRole('button', { name: 'Save GitLab mapping' }).click();
+    await expect(page.getByText('GitLab mapping saved.', { exact: true })).toBeVisible();
+    const mapping = JSON.parse(execFileSync(fixture.executable, ['repo', 'gitlab', project.id, '--workspace', workspaceId, '--json'], {
+      encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    }));
+    expect(mapping.data.project).toBe('fixture/tools/project');
+    await page.getByRole('button', { name: 'Review this project' }).click();
+    const match = page.getByRole('listitem').filter({ has: page.getByText('existing-gitlab', { exact: true }) }).last();
+    await match.getByRole('button', { name: 'Review this folder' }).click();
+    const plan = page.getByRole('region', { name: 'Review planned changes' });
+    await plan.getByRole('button', { name: 'Connect this folder' }).click();
+    await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible();
+    const state = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
+    expect(state.catalog.workspaces[0].repositories.find(repo => repo.id === project.id).github).toBeNull();
+    expect(state.localState.workspaces[0].bindings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ entityId: project.id, actualRelativePath: 'existing-gitlab' })
+    ]));
+    expect(readFileSync(path.join(folder, 'local-draft.txt'), 'utf8')).toBe('preserve the local edit');
   } finally {
     await runtime.stop();
     fixture.stop();

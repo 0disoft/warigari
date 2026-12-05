@@ -302,3 +302,27 @@ unverified. The command-line equivalent is
 `wrgr workspace readiness --workspace WORKSPACE_ID --json`. Use repeated
 `--repository` flags to check an explicit selection and repeated `--credential`
 flags to check entry names. The report contains no credential values.
+
+### Restore a GitLab.com checkout
+
+For an existing local-only catalog project, open **GitLab.com remote on this
+device** in Projects or the selected project in Catalog Sync. Enter its
+namespace/project path, including any subgroups, and save it. To register a
+project first, add its existing working folder in Projects. On another device,
+download the catalog and enter the mapping for that project there.
+
+Review the project to find a matching local checkout or preview a clone to its
+catalog path. Confirm the existing folder or the clone plan to apply it.
+Warigari uses Git credentials for HTTPS or an existing SSH agent for SSH.
+GitLab.com mappings stay in the device's private store. Catalog sync and the
+vault continue to use the configured GitHub repository.
+
+```text
+wrgr repo gitlab REPOSITORY_ID --workspace WORKSPACE_ID --json
+wrgr repo set-gitlab REPOSITORY_ID --workspace WORKSPACE_ID --project group/subgroup/project --expect-project= --yes
+wrgr repo bind REPOSITORY_ID --workspace WORKSPACE_ID --path relative/checkout --plan
+wrgr repo clone --workspace WORKSPACE_ID --repo REPOSITORY_ID --plan
+```
+
+The empty expected value is for a previously unmapped entry. Use the read
+command to get the current value when changing or clearing an existing mapping.

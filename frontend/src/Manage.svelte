@@ -1,4 +1,5 @@
 <script lang="ts">
+  import GitLabMapping from './GitLabMapping.svelte';
   import { onMount, tick, type Snippet } from 'svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -359,6 +360,14 @@
         {/if}
       {/if}
       {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
+      {#if editingRepository && !editingRepository.github && mode !== 'repo.remove-checkout'}
+        {#key workspace.id + '/' + editingRepository.id}
+          <GitLabMapping workspaceId={workspace.id} repositoryId={editingRepository.id} disabled={busy} onchange={() => {
+            configure(mode);
+            void onchanged();
+          }} />
+        {/key}
+      {/if}
       <form class="project-file-form" onsubmit={prepare}>
         {#if mode !== 'repo.remove-checkout'}
           <label class="form-field">
