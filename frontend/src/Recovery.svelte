@@ -6,10 +6,10 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Pagination from './Pagination.svelte';
   import MetadataBackups from './MetadataBackups.svelte';
-  import { command, commandOutcome } from './api';
+  import { command, commandOutcome, readOperationHistory } from './api';
   import { latestRead, watchChanges } from './changes';
   import { i18n } from './i18n';
-  import { feedback, label, renderFeedback, type Feedback } from './ui-text';
+  import { feedback, label, matchingLabels, renderFeedback, type Feedback } from './ui-text';
   import { useToasts } from './toasts';
 
   interface Problem { message: string }
@@ -26,8 +26,16 @@
     plan: { command: string; plan: { workspaceId: string }; targets?: { repository: { id: string }; path: string }[] };
     items: { entityId: string; status: string; error: Problem | null }[];
   }
+  interface SyncHistoryRow {
+    kind: 'sync'; id: string; time: string; command: string; state: string; error?: Problem;
+  }
+  type Finished = SyncHistoryRow |
+    { kind: 'file'; id: string; time: string; row: FileRow } |
+    { kind: 'git'; id: string; time: string; row: GitBatch };
   interface History {
-    operations: FileRow[]; gitOperations?: GitBatch[]; recoveryIssue?: Problem;
+    operations: FileRow[]; gitOperations: GitBatch[]; syncAttention: SyncHistoryRow[];
+    finished: Finished[]; count: number; page: number; pageCount: number;
+    previous?: string; next?: string; recoveryIssue?: Problem;
   }
   interface RestorePlan { plan: { id: string; state: string; conflicts: Problem[] } }
   interface RetryPlan { plan: { id: string }; targets: { path: string; error: Problem | null }[] }
@@ -49,8 +57,11 @@
   let review = $state<Review | null>(null);
   let busy = $state(false);
   let error = $state<Feedback>('');
-  const finishedPageSize = 20;
-  let finishedPage = $state(1);
+  let cursor = '';
+  let focus = '';
+  let filtering: ReturnType<typeof setTimeout>;
+  const finishedPage = $derived(history?.page ?? 1);
+  const finishedPageCount = $derived(history?.pageCount ?? 1);
   let query = $state('');
   let from = $state('');
   let through = $state('');
@@ -63,41 +74,52 @@
   const unresolvedFiles = $derived(files.filter(row => !fileEnded(row)));
   const quarantined = $derived(files.flatMap(row => row.quarantine).filter(receipt => receipt.state === 'quarantined'));
   const unresolvedBatches = $derived(batches.filter(batch => batch.state !== 'succeeded'));
-  const finished = $derived([
-    ...files.filter(fileEnded).map(row => ({ kind: 'file' as const, row, id: row.operation.id, time: row.operation.finishedAt ?? row.operation.startedAt })),
-    ...batches.filter(batch => batch.state === 'succeeded').map(row => ({ kind: 'git' as const, row, id: row.id, time: row.finishedAt ?? row.startedAt }))
-  ].sort((left, right) => (Date.parse(right.time) || 0) - (Date.parse(left.time) || 0)));
-  const filteredFinished = $derived.by(() => {
-    if (invalidDates) return [];
+  const shownFinished = $derived(history?.finished ?? []);
+
+  function readHistory() {
+    const params = new URLSearchParams();
+    if (cursor) params.set('cursor', cursor);
+    if (focus) params.set('focus', focus);
     const search = query.trim().toLocaleLowerCase();
-    const first = from ? new Date(from + 'T00:00:00').getTime() : -Infinity;
-    const last = through ? new Date(through + 'T00:00:00') : null;
-    if (last) last.setDate(last.getDate() + 1);
-    return finished.filter(item => {
-      const at = Date.parse(item.time);
-      if ((from || through) && (!Number.isFinite(at) || at < first || (last && at >= last.getTime()))) return false;
-      const command = item.kind === 'git' ? item.row.plan.command : item.row.command;
-      const state = item.kind === 'git' ? item.row.state : item.row.operation.state;
-      const paths = item.kind === 'git'
-        ? (item.row.plan.targets ?? []).map(target => target.path)
-        : item.row.quarantine.flatMap(receipt => [receipt.originalRelativePath, receipt.restoredRelativePath || '']);
-      return !search || [item.id, command, state, label($i18n.t, command), label($i18n.t, state), ...paths]
-        .some(value => value.toLocaleLowerCase().includes(search));
-    });
-  });
-  const finishedPageCount = $derived(Math.max(1, Math.ceil(filteredFinished.length / finishedPageSize)));
-  const shownFinished = $derived(filteredFinished.slice((finishedPage - 1) * finishedPageSize, finishedPage * finishedPageSize));
+    if (search) {
+      params.set('search', search);
+      for (const value of matchingLabels($i18n.t, search)) params.append('alias', value);
+    }
+    if (!invalidDates) {
+      if (from) params.set('from', new Date(from + 'T00:00:00').toISOString());
+      if (through) {
+        const limit = new Date(through + 'T00:00:00');
+        limit.setDate(limit.getDate() + 1);
+        params.set('until', limit.toISOString());
+      }
+    }
+    return readOperationHistory<History>(params);
+  }
+
+  function changePage(page: number) {
+    cursor = (page > finishedPage ? history?.next : history?.previous) ?? '';
+    focus = '';
+    void refreshHistory();
+  }
+
+  function refreshHistory() {
+    return historyRead.refresh().catch(cause => { error = feedback('ui:operations.historyError', cause); });
+  }
+
+  function filterHistory() {
+    cursor = '';
+    focus = '';
+    historyRead.invalidate();
+    clearTimeout(filtering);
+    if (!invalidDates) filtering = setTimeout(() => void refreshHistory(), 150);
+  }
 
   function clearFilters() {
     query = '';
     from = '';
     through = '';
-    finishedPage = 1;
+    filterHistory();
   }
-
-  $effect(() => {
-    if (finishedPage > finishedPageCount) finishedPage = finishedPageCount;
-  });
 
   $effect(() => {
     const requested = requestedOperation;
@@ -105,16 +127,15 @@
       focusedOperation = null;
       return;
     }
-    if (!history || focusedOperation === requested) return;
-    const index = finished.findIndex(row => row.id === requested);
-    if (index === -1 && !unresolvedFiles.some(row => row.operation.id === requested) &&
-      !unresolvedBatches.some(batch => batch.id === requested)) return;
+    if (focusedOperation === requested) return;
     focusedOperation = requested;
-    if (index >= 0) {
-      clearFilters();
-      finishedPage = Math.floor(index / finishedPageSize) + 1;
-    }
-    void tick().then(() => {
+    query = '';
+    from = '';
+    through = '';
+    cursor = '';
+    focus = requested;
+    clearTimeout(filtering);
+    void refreshHistory().then(() => tick()).then(() => {
       if (requested === requestedOperation) recoveryPanel.querySelector<HTMLElement>('[data-operation="' + CSS.escape(requested) + '"]')?.focus();
     });
   });
@@ -139,7 +160,7 @@
     if (review?.key === key) review = null;
   }
 
-  const historyRead = latestRead(() => command<History>('operation.list'), next => {
+  const historyRead = latestRead(readHistory, next => {
     const nextBatches = next.gitOperations ?? [];
     const eligible = nextBatches.filter(gitCanRetry);
     selected = Object.fromEntries(eligible.map(batch => [
@@ -215,9 +236,12 @@
 
   onMount(() => {
     void refresh();
-    return watchChanges(() => historyRead.refresh().catch(cause => {
-      if (!busy) error = feedback('ui:operations.historyError', cause);
-    }), () => busy);
+    const stop = watchChanges(refreshHistory, () => busy);
+    return () => {
+      stop();
+      clearTimeout(filtering);
+      historyRead.invalidate();
+    };
   });
 </script>
 
@@ -287,6 +311,14 @@
   </div>
 {/snippet}
 
+{#snippet syncDescription(transfer: SyncHistoryRow)}
+  <div class="recovery-content">
+    <div class="recovery-name"><h3>{label($i18n.t, transfer.command)}</h3>{@render status(transfer.state)}</div>
+    <small class="root-path">{transfer.id}</small>
+    {#if transfer.error}<p class="error">{transfer.error.message}</p>{/if}
+  </div>
+{/snippet}
+
 <div class="recovery-page workspace-section" bind:this={recoveryPanel}>
   <section aria-labelledby="recovery-attention-title">
     <div class="section-heading">
@@ -298,7 +330,7 @@
     </div>
     {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
     {#if history?.recoveryIssue}<p class="error" role="alert">{history.recoveryIssue.message}</p>{/if}
-    {#if unresolvedFiles.length || quarantined.length || unresolvedBatches.length}
+    {#if unresolvedFiles.length || quarantined.length || unresolvedBatches.length || history?.syncAttention.length}
       <p class="section-copy">{$i18n.t('ui:operations.attentionHint')}</p>
       <ul class="recovery-list">
         {#each unresolvedFiles as row (row.operation.id)}
@@ -349,6 +381,14 @@
             {/if}
           </li>
         {/each}
+        {#each history?.syncAttention ?? [] as transfer (transfer.id)}
+          <li class="recovery-entry" data-operation={transfer.id} tabindex="-1">
+            <div class="recovery-row">
+              {@render syncDescription(transfer)}
+              <div class="recovery-actions"><a href="#/catalog-sync">{$i18n.t('ui:app.catalogSync')}</a></div>
+            </div>
+          </li>
+        {/each}
         {#each unresolvedBatches as batch (batch.id)}
           {@const stopping = batch.state === 'running' && batch.cancelRequested}
           <li class="recovery-entry" data-operation={batch.id} tabindex="-1">
@@ -394,31 +434,31 @@
     <div class="section-heading">
       <h2 id="recovery-finished-title">{$i18n.t('ui:operations.finished')}</h2>
       <Pagination page={finishedPage} pageCount={finishedPageCount} label={$i18n.t('ui:operations.finishedPages')}
-        onpage={page => finishedPage = page} />
+        onpage={changePage} disabled={busy} />
     </div>
-    {#if finished.length}
+    {#if history?.count}
       <div class="history-filters" role="search" aria-label={$i18n.t('ui:operations.searchHistory')}>
         <label class="form-field">
           <span>{$i18n.t('ui:operations.searchHistory')}</span>
-          <input type="search" bind:value={query} oninput={() => finishedPage = 1} />
+          <input type="search" bind:value={query} oninput={filterHistory} />
         </label>
         <label class="form-field">
           <span>{$i18n.t('ui:operations.startDate')}</span>
-          <input type="date" bind:value={from} onchange={() => finishedPage = 1} />
+          <input type="date" bind:value={from} onchange={filterHistory} />
         </label>
         <label class="form-field">
           <span>{$i18n.t('ui:operations.endDate')}</span>
-          <input type="date" bind:value={through} onchange={() => finishedPage = 1} />
+          <input type="date" bind:value={through} onchange={filterHistory} />
         </label>
         {#if hasFilters}<button onclick={clearFilters}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>{/if}
       </div>
       {#if invalidDates}
         <p class="error" role="alert">{$i18n.t('ui:operations.invalidDates')}</p>
-      {:else if !filteredFinished.length}
+      {:else if !shownFinished.length}
         <p role="status">{$i18n.t('ui:operations.noHistoryMatches')}</p>
       {/if}
       <ul class="recovery-list">
-        {#each shownFinished as item (item.id)}
+        {#each (invalidDates ? [] : shownFinished) as item (item.id)}
           <li class="recovery-entry" data-operation={item.id} tabindex="-1">
             <time datetime={item.time}>{timeFormat.format(new Date(item.time))}</time>
             <div class="recovery-row">
@@ -430,9 +470,11 @@
                     <button onclick={() => operate(item.id, 'resume', 'ui:operations.continueError')} disabled={busy}>{$i18n.t('ui:operations.resume')}</button>
                   {/if}
                 </div>
-              {:else}
+              {:else if item.kind === 'git'}
                 {@render gitDescription(item.row, false)}
                 <div class="recovery-actions">{@render status(item.row.state)}</div>
+              {:else}
+                {@render syncDescription(item)}
               {/if}
             </div>
           </li>
@@ -441,7 +483,7 @@
       {#if finishedPageCount > 1}
         <div class="section-heading">
           <Pagination page={finishedPage} pageCount={finishedPageCount} label={$i18n.t('ui:operations.finishedPages')}
-            onpage={page => finishedPage = page} />
+            onpage={changePage} disabled={busy} />
         </div>
       {/if}
     {:else if history && !history.recoveryIssue}

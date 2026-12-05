@@ -3,7 +3,7 @@
   import { i18n } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { watchChanges } from './changes';
-  import { command, commandOutcome } from './api';
+  import { command, commandOutcome, readGitProgress } from './api';
   import { useToasts } from './toasts';
   import CloneCompletion from './CloneCompletion.svelte';
   import { githubCloneIdentity, localPath, type CloneResult } from './project-paths';
@@ -61,7 +61,7 @@
   let cancelling = $state(false);
   const failedIds = $derived(batch?.items.filter(item => item.status === 'failed').map(item => item.entityId) ?? []);
   const ended = new Set(['succeeded', 'failed', 'cancelled', 'interrupted']);
-  const completedCount = $derived(progress?.items.filter(item => ended.has(item.status)).length ?? 0);
+  const completedCount = $derived(progress?.items.filter(item => ended.has(item.status) || item.status === 'skipped').length ?? 0);
   let verb = $state('fetch');
   let source = $state('');
   let separateClone = $state(false);
@@ -289,11 +289,8 @@
     signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
     async function observe() {
       try {
-        const history = await command<{ gitOperations?: Batch[] }>('operation.list', {}, undefined, 'execute', signal);
-        if (!signal.aborted) {
-          const current = history.gitOperations?.find(candidate => candidate.plan?.plan.id === planId);
-          if (current) progress = current;
-        }
+        const { progress: current } = await readGitProgress(planId, signal);
+        if (!signal.aborted && current && progress) progress = { ...progress, ...current };
       } catch {
         // Loss of a progress sample does not determine the operation outcome.
       }

@@ -116,6 +116,23 @@ export async function readVault(signal?: AbortSignal): Promise<VaultStatus> {
   return read(await fetch('/api/v1/vault', { credentials: 'same-origin', signal }));
 }
 
+export interface GitProgress {
+  id: string;
+  state: string;
+  items: { entityId: string; status: string; error: { message: string } | null }[];
+}
+
+export async function readGitProgress(planId: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ planId });
+  return read<{ progress: GitProgress | null }>(
+    await fetch(`/api/v1/git-progress?${query}`, { credentials: 'same-origin', signal })
+  );
+}
+
+export async function readOperationHistory<T>(query: URLSearchParams) {
+  return read<T>(await fetch(`/api/v1/operation-history?${query}`, { credentials: 'same-origin' }));
+}
+
 export async function manageVault(action: VaultAction, recoveryCode?: string, signal?: AbortSignal): Promise<VaultStatus> {
   return read(await fetch('/api/v1/vault', {
     method: 'POST',

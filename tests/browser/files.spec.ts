@@ -244,7 +244,12 @@ test('finished history pages contain up to 20 operations and keep recovery actio
     await expect(entries.first()).toHaveAttribute('data-operation', removed.operationId);
     await expect(entries.last()).toHaveAttribute('data-operation', createdIds[1]);
 
+    const nextPageRequest = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/v1/operation-history' && url.searchParams.has('cursor');
+    });
     await bottomNavigation.getByRole('button', { name: 'Next' }).click();
+    await nextPageRequest;
     await expect(navigation.getByRole('status')).toHaveText(['Page 2 of 2', 'Page 2 of 2']);
     await expect(topNavigation.getByRole('button', { name: 'Next' })).toBeDisabled();
     await expect(bottomNavigation.getByRole('button', { name: 'Next' })).toBeDisabled();

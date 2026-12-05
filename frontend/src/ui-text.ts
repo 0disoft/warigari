@@ -20,6 +20,13 @@ export function label(t: Snapshot['t'], value: string): string {
   return value;
 }
 
+export function matchingLabels(t: Snapshot['t'], search: string) {
+  if (!search) return [];
+  return Object.keys(labelMessages ?? {}).filter(key => key.startsWith('label.'))
+    .map(key => key.slice('label.'.length))
+    .filter(value => label(t, value).toLocaleLowerCase().includes(search));
+}
+
 export type Feedback = '' | ((snapshot: Snapshot) => string);
 
 export function feedback(key: PlainKey, cause?: unknown): Feedback {

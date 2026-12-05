@@ -633,7 +633,7 @@ func (s *Store) GitApply(ctx context.Context, p GitPlan, requestID, digest strin
 				}
 			}
 		}
-		batch = GitBatch{Format: "warigari.git-batch", Version: 1, ID: domain.ID("op"), DeviceID: p.Plan.DeviceID, Plan: p, RequestID: requestID, Digest: digest, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano), Items: []GitItem{}}
+		batch = GitBatch{Format: "warigari.git-batch", Version: 1, ID: gitOperationID(p.Plan.ID), DeviceID: p.Plan.DeviceID, Plan: p, RequestID: requestID, Digest: digest, State: "running", Started: time.Now().UTC().Format(time.RFC3339Nano), Items: []GitItem{}}
 		for _, t := range p.Targets {
 			batch.Items = append(batch.Items, GitItem{EntityID: t.Repository.ID, State: "pending"})
 		}

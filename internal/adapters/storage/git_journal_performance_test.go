@@ -18,7 +18,7 @@ func TestGitJournalLookupDetectsChangedHistory(t *testing.T) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	current := GitBatch{
-		Format: "warigari.git-batch", Version: 1, ID: domain.ID("op"), Plan: plan, DeviceID: plan.Plan.DeviceID,
+		Format: "warigari.git-batch", Version: 1, ID: gitOperationID(plan.Plan.ID), Plan: plan, DeviceID: plan.Plan.DeviceID,
 		State: "running", Started: now, RequestID: domain.ID("req"), Digest: domain.Hash("current"),
 		Items: []GitItem{{EntityID: repo, State: "running"}}, Cancel: true,
 	}
@@ -43,6 +43,10 @@ func TestGitJournalLookupDetectsChangedHistory(t *testing.T) {
 	}
 	if stop, err := s.gitCancellationRequested(ctx, current.ID); err != nil || !stop {
 		t.Fatalf("poll could not read the current cancellation: %t, %v", stop, err)
+	}
+	progress, err := s.GitProgress(ctx, plan.Plan.ID)
+	if err != nil || progress == nil || progress.ID != current.ID || len(progress.Items) != 1 || progress.Items[0].State != "running" {
+		t.Fatalf("progress could not read only the requested journal: %+v, %v", progress, err)
 	}
 	_, err = s.updateGit(ctx, current.ID, func(*GitBatch) error {
 		t.Error("historical corruption must block checkpoint writes")

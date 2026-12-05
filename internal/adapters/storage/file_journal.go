@@ -1037,6 +1037,10 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 }
 
 func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any, error) {
+	return s.operate(ctx, id, action, nil)
+}
+
+func (s *Store) operate(ctx context.Context, id, action string, visit func([]FileOperation)) (map[string]any, error) {
 	result := map[string]any{}
 	inspecting := action == "show" || action == "list"
 	err := s.locked(ctx, !inspecting, func(root *os.Root) error {
@@ -1117,6 +1121,10 @@ func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any,
 			}
 		}
 		if action == "list" {
+			if visit != nil {
+				visit(ops)
+				return nil
+			}
 			rows := []any{}
 			for _, op := range ops {
 				rows = append(rows, operationData(op, ops))
