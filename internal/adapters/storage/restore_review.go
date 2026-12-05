@@ -38,7 +38,7 @@ type SavedRestoreReview struct {
 	CloneGroups       [][]string                        `json:"cloneGroups"`
 }
 
-func (s *Store) loadSavedRestoreReview(ctx context.Context, workspaceID, expected string) (View, savedRestoreSelection, error) {
+func (s *Store) loadRestoreReview(ctx context.Context, workspaceID, expected string) (View, savedRestoreSelection, error) {
 	var view View
 	var saved savedRestoreSelection
 	err := s.locked(ctx, false, func(data *os.Root) error {
@@ -49,6 +49,9 @@ func (s *Store) loadSavedRestoreReview(ctx context.Context, workspaceID, expecte
 		}
 		if workspace, local := view.Snapshot.Find(workspaceID); workspace == nil || local == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "Select a workspace with a local folder.")
+		}
+		if expected == "" {
+			return nil
 		}
 		var revision string
 		saved, revision, err = readRestoreSelection(data, "restore-projects-"+workspaceID+".json", workspaceID)
@@ -65,11 +68,19 @@ func (s *Store) loadSavedRestoreReview(ctx context.Context, workspaceID, expecte
 
 // ReviewSavedRestore inspects one saved selection without creating plans or changing project files.
 func (s *Store) ReviewSavedRestore(ctx context.Context, workspaceID, expected string) (SavedRestoreReview, error) {
+	return s.ReviewRestore(ctx, workspaceID, expected, nil)
+}
+
+// ReviewRestore inspects a reviewed saved selection or explicit project IDs.
+func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string, ids []string) (SavedRestoreReview, error) {
 	result := SavedRestoreReview{
 		WorkspaceID: workspaceID, SelectionRevision: expected, Projects: []SavedRestoreReviewRow{},
 		Checkouts: map[string][]SavedRestoreCheckout{}, CloneGroups: [][]string{},
 	}
-	view, saved, err := s.loadSavedRestoreReview(ctx, workspaceID, expected)
+	if (expected != "") == (len(ids) != 0) {
+		return result, domain.Fail("INVALID_ARGUMENT", "Choose a saved selection revision or explicit repository IDs.")
+	}
+	view, saved, err := s.loadRestoreReview(ctx, workspaceID, expected)
 	if err != nil {
 		return result, err
 	}
@@ -93,6 +104,12 @@ func (s *Store) ReviewSavedRestore(ctx context.Context, workspaceID, expected st
 	repos := make(map[string]domain.Repository, len(w.Repositories))
 	for _, repo := range w.Repositories {
 		repos[repo.ID] = repo
+	}
+	if expected == "" {
+		saved.Projects, err = selectRestoreProjects(nil, repos, paths, ids)
+		if err != nil {
+			return result, err
+		}
 	}
 	data, err := os.OpenRoot(s.Directory)
 	if err != nil {
@@ -161,7 +178,7 @@ func (s *Store) ReviewSavedRestore(ctx context.Context, workspaceID, expected st
 	if ctx.Err() != nil {
 		return result, domain.Fail("CANCELLED", "The saved restore review was cancelled.")
 	}
-	current, _, err := s.loadSavedRestoreReview(ctx, workspaceID, expected)
+	current, _, err := s.loadRestoreReview(ctx, workspaceID, expected)
 	if err != nil {
 		return result, err
 	}

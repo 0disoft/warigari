@@ -94,6 +94,19 @@ If the reviewed file or the local metadata changes, preview the import again.
 
 ### Keep a restore selection on this device
 
+The browser's single-project and saved-selection previews use the same local
+read command. Pass the revision from `wrgr workspace restore-selection` to
+review a saved selection, or repeat `--repository` to review explicit IDs.
+
+```text
+wrgr workspace restore-review --workspace WORKSPACE_ID --selection-revision REVISION --json
+wrgr workspace restore-review --workspace WORKSPACE_ID --repository REPOSITORY_ID --json
+```
+
+The report includes matching checkout evidence and eligible clone groups. It
+creates no saved plan and changes no files. To restore, choose a checkout or
+clone group and preview the corresponding bind or clone plan before applying it.
+
 In the project restore list, select the projects you want to revisit and choose
 **Save projects on this device**. The workbench loads those repository IDs
 the next time you open the restore list. **Show selected projects only** narrows

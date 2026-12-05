@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { root, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
+import { validateContract } from '../../scripts/contract-validator.mjs';
 
 async function restoreFixture(attach = true, secondClone = false, gitLab = false) {
   const fixture = syncFixture();
@@ -60,7 +61,10 @@ async function reviewProject(page: Page, launchURL: string, guided = false, unco
   }
   await expect(projectRow(page)).toContainText(state);
   await projectRow(page).getByRole('button', { name: projectPath, exact: true }).click();
+  const request = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
+    response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-review');
   await page.getByRole('button', { name: 'Review this project' }).click();
+  expect((await request).ok()).toBe(true);
 }
 
 for (const scan of ['complete', 'incomplete'] as const) {
@@ -207,20 +211,36 @@ async function reviewSavedProjects(page: Page, launchURL: string, projects: stri
 }
 
 test('saved restore selection previews and applies two clones in an empty workspace', async ({ page }) => {
-  const { fixture, runtime, project, otherProject } = await restoreFixture(true, true);
+  const { fixture, runtime, project, otherProject, workspaceId } = await restoreFixture(true, true);
   try {
     const clones: string[][] = [];
     let reviews = 0;
+    const sharedReview = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
+      response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-review');
     page.on('request', request => {
       if (request.method() !== 'POST') return;
-      if (request.url().endsWith('/api/v1/restore-review')) reviews++;
       if (!request.url().endsWith('/api/v1/commands')) return;
       const body = request.postDataJSON();
+      if (body.command === 'workspace.restore-review') reviews++;
       if (body.command === 'repo.clone' && body.mode === 'plan') clones.push(body.arguments.repositoryIds);
     });
     const otherPath = 'company/blog-copy';
     const batch = await reviewSavedProjects(page, runtime.launchURL, [projectPath, otherPath]);
     await expect(batch.getByText('New clone', { exact: true })).toHaveCount(2);
+    const response = await sharedReview;
+    const reviewData = (await response.json()).data;
+    expect(validateContract('workspace-restore-review', reviewData)).toEqual([]);
+    const cliReview = JSON.parse(execFileSync(fixture.executable, [
+      'workspace', 'restore-review', '--workspace', workspaceId, '--selection-revision', reviewData.selectionRevision, '--json'
+    ], { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory } }));
+    expect(cliReview.data).toEqual(reviewData);
+    const headers = await response.request().allHeaders();
+    const legacy = await page.request.post(new URL('/api/v1/restore-review', response.url()).toString(), {
+      headers: { origin: new URL(response.url()).origin, 'x-warigari-csrf': headers['x-warigari-csrf'] },
+      data: { workspaceId, selectionRevision: reviewData.selectionRevision }
+    });
+    expect(legacy.ok()).toBe(true);
+    expect((await legacy.json()).data).toEqual(reviewData);
     await page.getByText('Workspace readiness', { exact: true }).click();
     await page.getByLabel('Optional vault entry names').fill('PROJECT_TOKEN');
     await page.getByRole('button', { name: 'Check saved project readiness' }).click();
@@ -235,7 +255,10 @@ test('saved restore selection previews and applies two clones in an empty worksp
     expect(reviews).toBe(1);
     expect(clones).toEqual([[project.id, otherProject.id]]);
     expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+    const applied = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
+      response.request().method() === 'POST' && response.request().postDataJSON().command === 'plan.apply');
     await plan.getByRole('button', { name: 'Clone 2 repositories', exact: true }).click();
+    expect((await applied).ok()).toBe(true);
     const completion = page.getByRole('region', { name: 'Clone complete', exact: true });
     await expect(completion.getByText(projectPath, { exact: true })).toBeVisible();
     await expect(completion.getByText(otherPath, { exact: true })).toBeVisible();

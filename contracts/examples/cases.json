@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "workspace-restore-review",
+      "file": "workspace-restore-review.json",
+      "schema": "workspace-restore-review",
+      "valid": true
+    },
+    {
       "name": "workspace-readiness",
       "file": "workspace-readiness.json",
       "schema": "workspace-readiness",

@@ -1,6 +1,9 @@
 package application
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 func (s *Service) RestoreProjects(ctx context.Context, id, workspace string, expected *string, ids []string) Result {
 	return s.restoreProjects(ctx, id, workspace, expected, ids, false)
@@ -47,11 +50,27 @@ func (s *Service) ReviewSavedRestore(ctx context.Context, workspace, revision st
 	if !sha256Revision.MatchString(revision) {
 		return Failure(id, "INVALID_ARGUMENT", "Save a restore selection, then use its observed revision.")
 	}
+	return s.reviewRestore(ctx, id, workspace, revision, nil)
+}
+
+func (s *Service) dispatchRestoreReview(ctx context.Context, request Request) Result {
+	var args struct {
+		Revision      string   `json:"selectionRevision"`
+		RepositoryIDs []string `json:"repositoryIds"`
+	}
+	raw, _ := json.Marshal(request.Arguments)
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return Failure(request.RequestID, "INVALID_ARGUMENT", "Choose a saved selection revision or explicit repository IDs.")
+	}
+	return s.reviewRestore(ctx, request.RequestID, request.WorkspaceID, args.Revision, args.RepositoryIDs)
+}
+
+func (s *Service) reviewRestore(ctx context.Context, id, workspace, revision string, ids []string) Result {
 	store, err := s.stateStore()
 	if err != nil {
 		return failResult(id, err)
 	}
-	result, err := store.ReviewSavedRestore(ctx, workspace, revision)
+	result, err := store.ReviewRestore(ctx, workspace, revision, ids)
 	if err != nil {
 		return failResult(id, err)
 	}

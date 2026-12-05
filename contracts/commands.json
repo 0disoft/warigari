@@ -3,6 +3,47 @@
   "apiVersion": 1,
   "commands": [
     {
+      "id": "workspace.restore-review",
+      "words": "workspace restore-review",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "selectionRevision": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "maxItems": 512,
+            "uniqueItems": true
+          }
+        },
+        "required": [],
+        "minProperties": 1,
+        "maxProperties": 1
+      },
+      "resultDataSchema": "urn:warigari:schema:workspace-restore-review:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:workspace-restore-review:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "repo.gitlab",
       "words": "repo gitlab",
       "scope": "workspace",

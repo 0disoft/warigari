@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-restore-review:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "selectionRevision": {
+      "type": "string",
+      "pattern": "^(?:sha256:[a-f0-9]{64})?$"
+    },
+    "catalogRevision": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "localStateRevision": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "scanComplete": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "previousPath": {
+            "type": "string"
+          },
+          "desiredPath": {
+            "type": "string"
+          },
+          "actualPath": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "missing",
+              "unconfirmed",
+              "pending",
+              "local-only",
+              "connected",
+              "conflict"
+            ]
+          },
+          "moved": {
+            "type": "boolean"
+          },
+          "action": {
+            "enum": [
+              "connected",
+              "existing",
+              "clone",
+              "attention"
+            ]
+          },
+          "reason": {
+            "enum": [
+              "missing",
+              "local-only",
+              "incomplete",
+              "ambiguous",
+              "conflict",
+              "unconfirmed",
+              "pending"
+            ]
+          },
+          "checkoutGroup": {
+            "type": "string"
+          },
+          "problem": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/error"
+          }
+        },
+        "required": [
+          "id",
+          "previousPath",
+          "state",
+          "moved",
+          "action"
+        ]
+      }
+    },
+    "checkouts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "relativePath": {
+              "type": "string"
+            },
+            "directoryIdentity": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dirty": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "relativePath",
+            "directoryIdentity",
+            "branch",
+            "dirty"
+          ]
+        }
+      }
+    },
+    "cloneGroups": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+        },
+        "minItems": 1,
+        "maxItems": 128
+      }
+    }
+  },
+  "required": [
+    "workspaceId",
+    "selectionRevision",
+    "catalogRevision",
+    "localStateRevision",
+    "scanComplete",
+    "projects",
+    "checkouts",
+    "cloneGroups"
+  ]
+}

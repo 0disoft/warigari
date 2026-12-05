@@ -18,7 +18,7 @@
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, reviewSavedRestore, saveRestoreSelection, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, reviewRestore, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -228,12 +228,7 @@
   const placementWorkspaces = $derived(
     [...new Set(pendingPlacements.map(item => item.workspaceId))].map(id => ({ id, name: workspaceNames.get(id) ?? id }))
   );
-  interface CheckoutCandidate {
-    relativePath: string;
-    directoryIdentity: string;
-    checkout?: { branch: string | null; dirty: boolean | null };
-  }
-  let checkoutSearch = $state<{ repositoryId: string; complete: boolean; matches: CheckoutCandidate[] } | null>(null);
+  let checkoutSearch = $state<{ repositoryId: string; complete: boolean; matches: SavedRestoreCheckout[] } | null>(null);
   let boundProject = $state<{ workspace: string; repository: string } | null>(null);
   let restoreOpen = $state(false);
   let restoreWorkspaceChoice = $state('');
@@ -368,7 +363,7 @@
     busy = true;
     abort = controller;
     try {
-      savedReview = await reviewSavedRestore(workspaceId, revision, controller.signal);
+      savedReview = await reviewRestore(workspaceId, { selectionRevision: revision }, controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted) savedReviewError = feedback('ui:restoreBatch.error', cause);
     } finally {
@@ -409,17 +404,27 @@
     checkoutSearch = null;
     delete restoreFailures[item.id];
     clearReview('restore-project');
+    const controller = new AbortController();
+    abort = controller;
     try {
-      const scan = await command<{ complete: boolean; candidates: CheckoutCandidate[] }>(
-        'scan', { repositoryId: item.id }, workspaceId
-      );
+      const result = await reviewRestore(workspaceId, { repositoryIds: [item.id] }, controller.signal);
       if (restoreProjectId !== item.id || restoreWorkspace?.id !== workspaceId) return;
-      const matches = scan.candidates.filter(candidate => candidate.checkout);
-      if (!matches.length && scan.complete && !item.actualPath) await previewFreshClone(item, workspaceId);
-      else checkoutSearch = { repositoryId: item.id, complete: scan.complete, matches };
+      const row = result.projects[0];
+      const complete = result.scanComplete === true;
+      const matches = row?.checkoutGroup ? result.checkouts[row.checkoutGroup] ?? [] : [];
+      if (row?.action === 'connected') {
+        await refresh(true);
+      } else if (row?.action === 'clone' || (row?.reason === 'conflict' && complete && !matches.length && !item.actualPath)) {
+        await previewFreshClone(item, workspaceId);
+      } else {
+        checkoutSearch = { repositoryId: item.id, complete, matches };
+      }
     } catch (cause) {
-      error = feedback('ui:sync.planError', cause);
-    } finally { busy = false; }
+      if (!controller.signal.aborted) error = feedback('ui:sync.planError', cause);
+    } finally {
+      if (abort === controller) abort = null;
+      busy = false;
+    }
   }
 
   const selectedItems = $derived(pendingPlacements.filter(item => batchPlacementType(item) && selectedPlacements.includes(item.entityId)));
@@ -1050,12 +1055,11 @@
                 <h5>{$i18n.t('ui:restore.checkouts')}</h5>
                 <ul class="preview-list">
                   {#each checkoutSearch.matches as candidate (candidate.relativePath)}
-                    {@const status = candidate.checkout}
                     <li>
                       <strong class="root-path">{candidate.relativePath}</strong>
-                      <p>{status?.dirty == null ? $i18n.t('ui:restore.unknown') :
-                        (status.branch ?? $i18n.t('ui:projects.detached')) + ' · ' +
-                        $i18n.t(status.dirty ? 'ui:git.localChanges' : 'ui:restore.clean')}</p>
+                      <p>{candidate.dirty == null ? $i18n.t('ui:restore.unknown') :
+                        (candidate.branch ?? $i18n.t('ui:projects.detached')) + ' · ' +
+                        $i18n.t(candidate.dirty ? 'ui:git.localChanges' : 'ui:restore.clean')}</p>
                       <button type="button" disabled={busy} onclick={() => plan('repo.bind', {
                         repositoryId: item.id, relativePath: candidate.relativePath,
                         expectedDirectoryIdentity: candidate.directoryIdentity

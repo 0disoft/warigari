@@ -34,3 +34,23 @@ func addRestoreSelectionCommand(group *cobra.Command, dispatch commandDispatcher
 	}
 	group.AddCommand(command)
 }
+
+func addRestoreReviewCommand(group *cobra.Command, dispatch commandDispatcher) {
+	var revision string
+	var repositories []string
+	cmd := &cobra.Command{Use: "restore-review", Short: "Preview local checkout candidates and clone groups without saving plans", Args: cobra.NoArgs}
+	cmd.Flags().StringVar(&revision, "selection-revision", "", "Revision from workspace restore-selection")
+	cmd.Flags().StringArrayVar(&repositories, "repository", nil, "Explicit repository ID; repeat to review multiple projects")
+	cmd.MarkFlagsMutuallyExclusive("selection-revision", "repository")
+	cmd.MarkFlagsOneRequired("selection-revision", "repository")
+	cmd.Run = func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{}
+		if cmd.Flags().Changed("selection-revision") {
+			args["selectionRevision"] = revision
+		} else {
+			args["repositoryIds"] = repositories
+		}
+		dispatch.run(cmd, "workspace.restore-review", "execute", args)
+	}
+	group.AddCommand(cmd)
+}

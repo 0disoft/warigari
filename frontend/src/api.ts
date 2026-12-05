@@ -241,12 +241,10 @@ export interface SavedRestoreReviewResult {
   cloneGroups: string[][];
 }
 
-export async function reviewSavedRestore(workspaceId: string, selectionRevision: string, signal: AbortSignal): Promise<SavedRestoreReviewResult> {
-  return read(await fetch('/api/v1/restore-review', {
-    method: 'POST', credentials: 'same-origin', signal,
-    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
-    body: JSON.stringify({ workspaceId, selectionRevision }),
-  }));
+export function reviewRestore(
+  workspaceId: string, selection: { selectionRevision: string } | { repositoryIds: string[] }, signal?: AbortSignal
+): Promise<SavedRestoreReviewResult> {
+  return command<SavedRestoreReviewResult>('workspace.restore-review', selection, workspaceId, 'execute', signal);
 }
 
 export async function readVault(signal?: AbortSignal): Promise<VaultStatus> {

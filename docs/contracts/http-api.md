@@ -299,3 +299,8 @@ require one decision per conflict ID and appropriate placement fields. New publi
 preview/receipt/status schemas and mode-specific metadata apply to both adapters.
 Partial Git/file result schema coverage now matches durable runtime evidence.
 Sessions, origin/CSRF checks, byte bounds, and cancellation remain unchanged.
+
+`workspace.restore-review` uses the shared command endpoint and accepts either
+`selectionRevision` or `repositoryIds`. The result is a read-only
+`workspace-restore-review` projection. The existing `POST /api/v1/restore-review`
+continues to accept the saved selection revision and returns the same fields.
