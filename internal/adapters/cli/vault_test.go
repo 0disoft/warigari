@@ -23,6 +23,8 @@ func TestVaultCLIDoesNotExposeSecretsInAutomation(t *testing.T) {
 		{"vault", "run", "--json", "cloudflare", "--", "untrusted"},
 		{"vault", "unlock", "--json"},
 		{"vault", "upload", "--json"},
+		{"vault", "merge", "--review", "test-review", "--json"},
+		{"vault", "merge", "--yes", "--json"},
 		{"vault", "download", "--keep-backup", "--json"},
 	} {
 		var output bytes.Buffer
@@ -50,6 +52,8 @@ func TestConfirmedVaultAutomationReachesTheConfiguredStore(t *testing.T) {
 		{"vault", "update", "SERVICE_TOKEN", "--name", "NEW_TOKEN", "--yes", "--json"},
 		{"vault", "remove", "SERVICE_TOKEN", "--yes", "--json"},
 		{"vault", "list", "--json"},
+		{"vault", "merge-preview", "--json"},
+		{"vault", "merge", "--review", "test-review", "--choose", "SERVICE_TOKEN=local", "--yes", "--json"},
 	} {
 		var output bytes.Buffer
 		Execute(t.Context(), args, forbiddenReader{}, &output, io.Discard, application.New())

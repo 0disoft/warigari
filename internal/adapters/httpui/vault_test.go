@@ -44,6 +44,10 @@ func TestVaultHTTPManagesEntriesWithoutReturningValues(t *testing.T) {
 		}
 		return result.Data
 	}
+	call(vaultBody{Action: "merge", Review: "review", RecoveryCode: code}, http.StatusBadRequest)
+	call(vaultBody{Action: "download", KeepBackup: true, RecoveryCode: code}, http.StatusBadRequest)
+	call(vaultBody{Action: "merge-preview", Choices: map[string]string{"SERVICE_TOKEN": "remote"}}, http.StatusBadRequest)
+	call(vaultBody{Action: "merge-preview", RecoveryCode: code}, http.StatusNotFound)
 	initial := call(vaultBody{Action: "list", RecoveryCode: code}, http.StatusOK)
 	if initial.EntryNames == nil || len(*initial.EntryNames) != 0 || initial.Revision == "" {
 		t.Fatal("unexpected empty vault response")

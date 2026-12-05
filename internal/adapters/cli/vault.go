@@ -36,13 +36,16 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 		{"lock", "Forget this device's remembered vault key"},
 		{"upload", "Commit the encrypted vault to the connected private catalog after confirmation"},
 		{"download", "Download and authenticate the connected catalog's encrypted vault"},
+		{"merge-preview", "Review local and remote vault changes by entry"},
+		{"merge", "Apply a reviewed vault merge locally"},
 		{"restore <name> <backup-name>", "Restore one entry from an encrypted local backup after confirmation"},
 		{"run <name> -- <program> [args...]", "Approve a trusted local program and give it one vault credential"},
 	} {
 		action, _, _ := strings.Cut(item.use, " ")
 		command := &cobra.Command{Use: item.use, Short: item.description, Args: cobra.NoArgs}
 		var fromEnv, keepBackup, recoveryStdin bool
-		var newName string
+		var newName, mergeReview string
+		var choices []string
 		switch action {
 		case "add", "update", "import", "remove":
 			command.Args = cobra.ExactArgs(1)
@@ -105,6 +108,17 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 					fail("USER_SELECTION_REQUIRED", "Pass --yes to confirm this vault operation.")
 					return
 				}
+			case "merge":
+				if !*yes || mergeReview == "" {
+					fail("USER_SELECTION_REQUIRED", "Pass the --review from vault merge-preview and --yes to confirm the local merge.")
+					return
+				}
+				parsed, err := vaultMergeChoices(choices)
+				if err != nil {
+					fail("INVALID_ARGUMENT", err.Error())
+					return
+				}
+				request.MergeReview, request.MergeChoices = mergeReview, parsed
 			case "download":
 				if keepBackup && !*yes {
 					fail("USER_SELECTION_REQUIRED", "Pass --yes to accept the remote vault and keep an encrypted backup of local changes.")
@@ -142,12 +156,28 @@ func addVaultCommands(root *cobra.Command, app *application.Service, write func(
 		if action == "download" {
 			command.Flags().BoolVar(&keepBackup, "keep-backup", false, "Preserve a local encrypted backup before accepting conflicting remote changes")
 		}
+		if action == "merge" {
+			command.Flags().StringVar(&mergeReview, "review", "", "Use the review returned by vault merge-preview")
+			command.Flags().StringArrayVar(&choices, "choose", nil, "Resolve a conflicting entry with NAME=local or NAME=remote; repeat for each conflict")
+		}
 		switch action {
-		case "list", "add", "update", "import", "remove", "upload", "download", "restore":
+		case "merge-preview", "merge", "list", "add", "update", "import", "remove", "upload", "download", "restore":
 			command.Flags().BoolVar(&recoveryStdin, "recovery-stdin", false, "Read one recovery code from a secure standard input pipe")
 		}
 		vault.AddCommand(command)
 	}
+}
+
+func vaultMergeChoices(values []string) (map[string]string, error) {
+	choices := make(map[string]string, len(values))
+	for _, value := range values {
+		name, side, _ := strings.Cut(value, "=")
+		if name == "" || (side != "local" && side != "remote") || choices[name] != "" {
+			return nil, fmt.Errorf("Use one NAME=local or NAME=remote choice per conflicting entry.")
+		}
+		choices[name] = side
+	}
+	return choices, nil
 }
 
 func readVaultRecoveryStdin(input io.Reader) ([]byte, error) {

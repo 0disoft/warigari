@@ -84,6 +84,15 @@ export interface AutoSyncActivity {
 
 let csrf = '';
 
+export type VaultEntryChange = 'unchanged' | 'added' | 'updated' | 'deleted';
+export type VaultMergeSide = 'local' | 'remote';
+
+export interface VaultMergePreview {
+  review: string;
+  available: boolean;
+  entries?: { name: string; local: VaultEntryChange; remote: VaultEntryChange; conflict: boolean }[];
+}
+
 export interface VaultStatus {
   scope: string;
   initialized: boolean;
@@ -94,10 +103,14 @@ export interface VaultStatus {
   entryNames?: string[];
   namedEntryFormat?: boolean;
   outcome: string;
+  encryptedBackup?: string;
+  merge?: VaultMergePreview;
 }
 
 export type VaultAction =
-  | { action: 'list' | 'unlock' | 'lock' | 'download' }
+  | { action: 'list' | 'unlock' | 'lock' | 'download' | 'merge-preview' }
+  | { action: 'download'; confirmed: true; keepBackup: true; review: string }
+  | { action: 'merge'; confirmed: true; review: string; choices: Record<string, VaultMergeSide> }
   | { action: 'upload'; confirmed: true; revision: string }
   | { action: 'add'; name: string; value: string; revision: string }
   | { action: 'update'; name: string; newName?: string; value?: string; revision: string }

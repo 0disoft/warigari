@@ -9,20 +9,34 @@ import (
 )
 
 type vaultBody struct {
-	Action       string  `json:"action"`
-	Name         string  `json:"name,omitempty"`
-	NewName      string  `json:"newName,omitempty"`
-	Value        *string `json:"value,omitempty"`
-	RecoveryCode string  `json:"recoveryCode,omitempty"`
-	Revision     string  `json:"revision,omitempty"`
-	Confirmed    bool    `json:"confirmed,omitempty"`
+	Action       string            `json:"action"`
+	Name         string            `json:"name,omitempty"`
+	NewName      string            `json:"newName,omitempty"`
+	Value        *string           `json:"value,omitempty"`
+	RecoveryCode string            `json:"recoveryCode,omitempty"`
+	Revision     string            `json:"revision,omitempty"`
+	Confirmed    bool              `json:"confirmed,omitempty"`
+	KeepBackup   bool              `json:"keepBackup,omitempty"`
+	Review       string            `json:"review,omitempty"`
+	Choices      map[string]string `json:"choices,omitempty"`
 }
 
 func (body vaultBody) valid() bool {
 	entryRequest := body.Name != "" && body.Revision != ""
 	noEntryFields := body.Name == "" && body.NewName == "" && body.Value == nil && body.Revision == ""
 	switch body.Action {
-	case "list", "download":
+	case "download":
+		return noEntryFields && len(body.Choices) == 0 &&
+			((!body.KeepBackup && !body.Confirmed && body.Review == "") ||
+				(body.KeepBackup && body.Confirmed && body.Review != ""))
+	case "merge":
+		return noEntryFields && !body.KeepBackup && body.Confirmed && body.Review != ""
+	}
+	if body.KeepBackup || body.Review != "" || len(body.Choices) != 0 {
+		return false
+	}
+	switch body.Action {
+	case "list", "merge-preview":
 		return noEntryFields && !body.Confirmed
 	case "unlock":
 		return noEntryFields && !body.Confirmed && body.RecoveryCode != ""
@@ -58,7 +72,7 @@ func (s *Server) vaultHandler(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Provide valid vault action fields and any required confirmation.")
 			return
 		}
-		if body.Action == "upload" || body.Action == "download" {
+		if body.Action == "upload" || body.Action == "download" || body.Action == "merge-preview" || body.Action == "merge" {
 			if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
 				s.fail(w, http.StatusServiceUnavailable, "IO_FAILED", "The vault transfer response could not be prepared.")
 				return
@@ -66,6 +80,7 @@ func (s *Server) vaultHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		request := storage.VaultRequest{
 			Action: body.Action, Provider: body.Name, NewName: body.NewName, ExpectedRevision: body.Revision,
+			KeepBackup: body.KeepBackup, MergeReview: body.Review, MergeChoices: body.Choices,
 		}
 		if body.RecoveryCode != "" {
 			request.RecoveryCode = func() ([]byte, error) { return []byte(body.RecoveryCode), nil }

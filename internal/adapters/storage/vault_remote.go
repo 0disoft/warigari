@@ -173,26 +173,32 @@ func (s *Store) syncVault(ctx context.Context, root *os.Root, c domain.Sync, sta
 		return VaultStatus{}, err
 	}
 	remoteRevision := vaultDigest(remote.document)
+	if request.MergeReview != "" && request.MergeReview != vaultReview(state, remote) {
+		return VaultStatus{}, staleVaultReview()
+	}
 	if localRevision == remoteRevision {
 		if localRevision == "" {
 			return VaultStatus{}, domain.Fail("VAULT_NOT_FOUND", "No encrypted vault has been uploaded to this catalog.")
 		}
+		outcome := "unchanged"
 		if state.RemoteBase != remoteRevision {
 			// Recover from an upload that committed before the local receipt was saved.
-			state.RemoteBase = remoteRevision
-			return state.status("confirmed"), state.save(root)
+			outcome = "confirmed"
 		}
-		return state.status("unchanged"), nil
+		if err := state.acceptVaultBase(root, remote.document); err != nil {
+			return VaultStatus{}, err
+		}
+		return state.status(outcome), nil
 	}
 	if upload && state.RemoteBase != remoteRevision {
-		return VaultStatus{}, domain.Fail("VAULT_CONFLICT", "The remote vault changed. Use vault download before uploading; local changes were preserved.")
+		return VaultStatus{}, domain.Fail("VAULT_CONFLICT", "The remote vault changed. Review the vault changes before uploading.")
 	}
 	if !upload && remoteRevision == "" {
 		return VaultStatus{}, domain.Fail("VAULT_NOT_FOUND", "No encrypted vault was found. The local vault was preserved.")
 	}
 	dirty := localRevision != state.RemoteBase
 	if !upload && dirty && !request.KeepBackup {
-		return VaultStatus{}, domain.Fail("VAULT_CONFLICT", "The local vault has unpublished changes. Use vault download --keep-backup --yes to retain an encrypted backup and accept the remote vault.")
+		return VaultStatus{}, domain.Fail("VAULT_CONFLICT", "The local vault has unpublished changes. Review the vault changes, or use vault download --keep-backup --yes to preserve an encrypted backup.")
 	}
 	key, err := state.key(ctx, request)
 	if err != nil {
@@ -212,18 +218,33 @@ func (s *Store) syncVault(ctx context.Context, root *os.Root, c domain.Sync, sta
 		if err := s.publishVault(ctx, c, remote.head, document); err != nil {
 			return VaultStatus{}, err
 		}
-		state.RemoteBase = localRevision
-		return state.entriesStatus("uploaded", &secrets), state.save(root)
+		if err := state.acceptVaultBase(root, document); err != nil {
+			return VaultStatus{}, err
+		}
+		return state.entriesStatus("uploaded", &secrets), nil
 	}
-	backup := ""
-	if dirty {
-		backup = "credential-vault-backup-" + domain.ID("op") + ".json"
-		if err := atomic(root, backup, state.Document); err != nil {
+	if request.MergeReview != "" {
+		if err := s.verifyVaultReview(ctx, c, state, request.MergeReview); err != nil {
 			return VaultStatus{}, err
 		}
 	}
-	state.Document, state.RemoteBase = document, remoteRevision
+	backup := ""
+	if dirty {
+		backup, err = saveVaultBackup(root, state.Document)
+		if err != nil {
+			return VaultStatus{}, err
+		}
+	}
+	state.Document = document
+	if err := state.acceptVaultBase(root, document); err != nil {
+		return VaultStatus{}, err
+	}
 	result := state.entriesStatus("downloaded", &secrets)
 	result.EncryptedBackup = backup
-	return result, state.save(root)
+	return result, nil
+}
+
+func saveVaultBackup(root *os.Root, document []byte) (string, error) {
+	name := "credential-vault-backup-" + domain.ID("op") + ".json"
+	return name, atomic(root, name, document)
 }

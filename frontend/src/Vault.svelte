@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { manageVault, readVault, type VaultAction, type VaultStatus } from './api';
+  import { manageVault, readVault, type VaultAction, type VaultMergePreview, type VaultMergeSide, type VaultStatus } from './api';
   import { i18n } from './i18n';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
 
@@ -11,7 +11,16 @@
   let showRecovery = $state(false);
   let editor = $state<{ existing?: string } | null>(null);
   let entryName = $state('');
-  let confirmation = $state<{ action: 'upload'; revision: string; namedEntryFormat: boolean } | { action: 'remove'; name: string } | null>(null);
+  let confirmation = $state<{ action: 'upload'; revision: string; namedEntryFormat: boolean } | { action: 'remove'; name: string } | { action: 'backup-download'; review: string } | null>(null);
+  let review = $state<VaultMergePreview | null>(null);
+  let choices = $state<Record<string, VaultMergeSide | undefined>>({});
+  let backup = $state<string | undefined>();
+  const mergeLabels = {
+    unchanged: 'ui:vault.mergeUnchanged',
+    added: 'ui:vault.mergeAdded',
+    updated: 'ui:vault.mergeUpdated',
+    deleted: 'ui:vault.mergeDeleted',
+  } as const;
   let busy = $state(false);
   let error = $state<Feedback>('');
   let message = $state<Feedback>('');
@@ -55,11 +64,15 @@
       if (recoveryInput) recoveryInput.value = '';
       const next = await manageVault(action, recovery, controller.signal);
       updateStatus(next);
+      review = next.merge ?? null;
+      choices = {};
+      backup = next.encryptedBackup;
       if (action.action === 'add' || action.action === 'update' || action.action === 'remove') {
         editor = null;
         message = feedback('ui:vault.saved');
       } else if (action.action === 'upload') message = feedback('ui:vault.uploaded');
       else if (action.action === 'download') message = feedback('ui:vault.downloaded');
+      else if (action.action === 'merge') message = feedback('ui:vault.merged');
     });
   }
 
@@ -89,9 +102,23 @@
     confirmation = null;
     if (selected.action === 'upload') {
       void apply({ action: 'upload', confirmed: true, revision: selected.revision });
+    } else if (selected.action === 'backup-download') {
+      void apply({ action: 'download', keepBackup: true, confirmed: true, review: selected.review });
     } else if (status?.revision) {
       void apply({ action: 'remove', name: selected.name, revision: status.revision, confirmed: true });
     }
+  }
+
+  function applyMerge() {
+    if (!review?.available) return;
+    const selected: Record<string, VaultMergeSide> = {};
+    for (const entry of review.entries ?? []) {
+      if (!entry.conflict) continue;
+      const side = choices[entry.name];
+      if (!side) return;
+      selected[entry.name] = side;
+    }
+    void apply({ action: 'merge', confirmed: true, review: review.review, choices: selected });
   }
 
   function reviewUpload() {
@@ -130,6 +157,7 @@
       {/if}
       <button type="button" disabled={busy} onclick={() => apply({ action: 'download' })}>{$i18n.t('ui:vault.download')}</button>
       {#if status.initialized}
+        <button type="button" disabled={busy || !status.localChanges} onclick={() => { confirmation = null; void apply({ action: 'merge-preview' }); }}>{$i18n.t('ui:vault.reviewMerge')}</button>
         <button type="button" disabled={busy || !status.localChanges || !status.revision} onclick={reviewUpload}>{$i18n.t('ui:vault.upload')}</button>
       {/if}
     </div>
@@ -140,9 +168,48 @@
   {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
   {#if message}<p role="status">{renderFeedback($i18n, message)}</p>{/if}
 
+  {#if backup}<p>{$i18n.t('ui:vault.encryptedBackup', { name: backup })}</p>{/if}
+
+  {#if review}
+    <div class="vault-panel" role="group" aria-label={$i18n.t('ui:vault.reviewMerge')}>
+      {#if review.available}
+        <p>{$i18n.t('ui:vault.mergeHelp')}</p>
+        {#if review.entries?.length}
+          <ul class="vault-entries">
+            {#each review.entries as entry (entry.name)}
+              <li>
+                <div>
+                  <code>{entry.name}</code>
+                  <div>{$i18n.t('ui:vault.mergeSides', { local: $i18n.t(mergeLabels[entry.local]), remote: $i18n.t(mergeLabels[entry.remote]) })}</div>
+                </div>
+                {#if entry.conflict}
+                  <select aria-label={$i18n.t('ui:vault.chooseSide', { name: entry.name })} bind:value={choices[entry.name]} disabled={busy}>
+                    <option value={undefined}>{$i18n.t('ui:vault.choose')}</option>
+                    <option value="local">{$i18n.t('ui:vault.keepLocal')}</option>
+                    <option value="remote">{$i18n.t('ui:vault.keepRemote')}</option>
+                  </select>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <div><button type="button" disabled={busy || review.entries?.some(entry => entry.conflict && !choices[entry.name])} onclick={applyMerge}>{$i18n.t('ui:vault.applyMerge')}</button></div>
+      {:else}
+        <p>{$i18n.t('ui:vault.mergeUnavailable')}</p>
+        <div><button type="button" disabled={busy} onclick={() => { if (review) confirmation = { action: 'backup-download', review: review.review }; }}>{$i18n.t('ui:vault.backupDownload')}</button></div>
+      {/if}
+    </div>
+  {/if}
+
   {#if confirmation}
     <div class="vault-panel" role="group" aria-label={$i18n.t('ui:vault.confirm')}>
-      <p>{confirmation.action === 'upload' ? $i18n.t('ui:vault.confirmUpload') : $i18n.t('ui:vault.confirmRemove', { name: confirmation.name })}</p>
+      {#if confirmation.action === 'upload'}
+        <p>{$i18n.t('ui:vault.confirmUpload')}</p>
+      {:else if confirmation.action === 'remove'}
+        <p>{$i18n.t('ui:vault.confirmRemove', { name: confirmation.name })}</p>
+      {:else}
+        <p>{$i18n.t('ui:vault.confirmBackupDownload')}</p>
+      {/if}
       {#if confirmation.action === 'upload' && confirmation.namedEntryFormat}
         <p>{$i18n.t('ui:vault.namedEntryCompatibility')}</p>
       {/if}

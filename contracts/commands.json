@@ -3080,6 +3080,63 @@
       "replayPolicy": "inspect-before-retry"
     },
     {
+      "id": "vault.merge-preview",
+      "words": "vault merge-preview",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recoveryStdin": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "requestModes": [],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "vault.merge",
+      "words": "vault merge",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recoveryStdin": {
+            "type": "boolean"
+          },
+          "review": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "choose": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z_][A-Z0-9_]{0,63}=(local|remote)$"
+            }
+          }
+        },
+        "required": [
+          "review"
+        ]
+      },
+      "executionConfirmation": "required",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
       "id": "vault.restore",
       "words": "vault restore",
       "scope": "global",

@@ -88,9 +88,26 @@ status. Use a hidden terminal prompt for manual value entry.
 ## Conflicting updates and rotation
 
 Update one device and upload, then download on your other devices. If both
-devices edited the vault, Warigari preserves both versions. To accept the
-remote version and save an encrypted copy of your local edits, run
-`warigari vault download --keep-backup --yes`. To recover one entry while
+devices edited the vault, open **Review vault changes** or run:
+
+```text
+warigari vault merge-preview --json
+warigari vault merge --review <review-from-preview> --choose BOTH_EDITED_TOKEN=local --yes
+```
+
+The review lists entry names and changes on each side. Warigari combines
+independent changes. Choose `local` or `remote` for every entry with conflicting
+changes, including edits on one device and deletion on the other. Omit `--choose`
+if there are no conflicts. Warigari checks the local revision and GitHub branch
+head before applying the merge locally. Review and confirm a separate upload
+to publish it.
+
+Warigari saves the last accepted encrypted version after a successful
+transfer. On a device upgrading from an earlier release, download while the
+local and remote versions agree to establish this baseline. If a common
+version cannot be verified, use **Back up and download** or run
+`warigari vault download --keep-backup --yes` to accept the remote version
+while preserving an encrypted copy of your local edits. To recover one entry while
 keeping all other entries in the downloaded version, run
 `warigari vault restore openai <backup-name> --yes` with the filename returned
 by the download. Upload the resolved vault when ready.

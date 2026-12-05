@@ -24,22 +24,25 @@ type VaultRequest struct {
 	Run              func(environment string, secret []byte, entryNames []string) error
 	KeepBackup       bool
 	BackupName       string
+	MergeReview      string
+	MergeChoices     map[string]string
 }
 
 var vaultBackupName = regexp.MustCompile(`^credential-vault-backup-op_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.json$`)
 
 type VaultStatus struct {
-	Scope            string    `json:"scope"`
-	Initialized      bool      `json:"initialized"`
-	LocalChanges     bool      `json:"localChanges"`
-	Remembered       bool      `json:"remembered"`
-	CanRemember      bool      `json:"canRemember"`
-	RemoteRevision   string    `json:"remoteRevision,omitempty"`
-	Revision         string    `json:"revision,omitempty"`
-	EntryNames       *[]string `json:"entryNames,omitempty"`
-	Outcome          string    `json:"outcome"`
-	EncryptedBackup  string    `json:"encryptedBackup,omitempty"`
-	NamedEntryFormat bool      `json:"-"`
+	Scope            string             `json:"scope"`
+	Initialized      bool               `json:"initialized"`
+	LocalChanges     bool               `json:"localChanges"`
+	Remembered       bool               `json:"remembered"`
+	CanRemember      bool               `json:"canRemember"`
+	RemoteRevision   string             `json:"remoteRevision,omitempty"`
+	Revision         string             `json:"revision,omitempty"`
+	EntryNames       *[]string          `json:"entryNames,omitempty"`
+	Outcome          string             `json:"outcome"`
+	EncryptedBackup  string             `json:"encryptedBackup,omitempty"`
+	Merge            *VaultMergePreview `json:"merge,omitempty"`
+	NamedEntryFormat bool               `json:"-"`
 }
 
 type localVault struct {
@@ -148,7 +151,7 @@ func (s *Store) CredentialVault(ctx context.Context, request VaultRequest) (Vaul
 	var environment string
 	var entryNames []string
 	defer func() { clear(selected) }()
-	readOnly := request.Action == "status" || request.Action == "run" || request.Action == "list"
+	readOnly := request.Action == "status" || request.Action == "run" || request.Action == "list" || request.Action == "merge-preview"
 	err = s.withStoreLock(ctx, !readOnly, ".vault-lock", func(root *os.Root) error {
 		state, err := loadVault(root, scope)
 		if err != nil {
@@ -212,6 +215,8 @@ func (s *Store) changeVault(ctx context.Context, root *os.Root, c domain.Sync, s
 		}
 		state.DeviceKey = nil
 		return state.status("locked"), state.save(root)
+	case "merge-preview", "merge":
+		return s.mergeVault(ctx, root, c, state, request)
 	case "upload", "download":
 		return s.syncVault(ctx, root, c, state, request)
 	case "unlock":

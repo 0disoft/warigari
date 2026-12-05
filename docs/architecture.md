@@ -80,7 +80,8 @@ and modes are preserved.
 The credential vault stores a versioned AES-256-GCM document under its own
 local lock and remote tree entry. Associated data binds the document to the
 configured repository and branch. A separate random recovery code unlocks the
-vault. Windows can remember the key with user-scoped DPAPI. GitHub CLI checks
+vault. Windows DPAPI, macOS Keychain, and Linux Secret Service can optionally
+remember the key. GitHub CLI checks
 the selected account and private repository. Upload uses the observed branch
 head as a compare-and-swap precondition and writes only the encrypted file.
 
@@ -89,8 +90,12 @@ writes. It accepts credentials only in request bodies and returns entry names
 and status. The endpoint and vault CLI call the same Go operations. An edit
 from the dashboard checks the reviewed local vault revision before applying
 changes. The CLI can read a named environment variable for a confirmed write.
-A human can approve a local child process to receive one of the built-in
-provider credentials through its environment.
+A human can approve a local child process to receive one named credential
+through its environment. The accepted encrypted baseline is stored by digest
+alongside local vault metadata. Merge reviews expose only entry names and
+change states. A merge binds the base and both vault revisions to the observed
+branch head, requires explicit choices for overlapping changes, and applies
+locally. Publishing a merge uses the existing upload confirmation.
 
 Maintain durable baselines and journals. Acquire cross-process locks in a fixed
 order (catalog, workspace IDs in sorted order, then repository IDs in sorted

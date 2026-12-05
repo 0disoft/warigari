@@ -68,3 +68,60 @@ test('the vault dashboard registers, edits and deletes names without revealing s
     await runtime.stop();
   }
 });
+
+test('the vault reviews each conflict and applies locally only after a choice', async ({ page }) => {
+  const runtime = await startRuntime();
+  const actions: unknown[] = [];
+  let available = true;
+  try {
+    await page.route('**/api/v1/vault', async (route) => {
+      const data = {
+        scope: 'github.com/developer/catalog#main', initialized: true, localChanges: true,
+        remembered: true, canRemember: true, revision: '2', outcome: 'status',
+      };
+      if (route.request().method() === 'GET') return route.fulfill({ json: { ok: true, data } });
+      const action = route.request().postDataJSON();
+      actions.push(action);
+      if (action.action === 'merge-preview') {
+        return route.fulfill({ json: { ok: true, data: {
+          ...data, merge: { review: available ? 'merge-review' : 'fallback-review', available, entries: available ? [
+            { name: 'SHARED_TOKEN', local: 'deleted', remote: 'updated', conflict: true },
+            { name: 'NEW_TOKEN', local: 'added', remote: 'unchanged', conflict: false },
+          ] : [] },
+        } } });
+      }
+      const changed = action.action === 'merge' || action.action === 'download';
+      return route.fulfill({ json: { ok: true, data: {
+        ...data, ...(changed ? { revision: '3', encryptedBackup: 'credential-vault-backup-fixture.json' } : {}),
+        entryNames: ['NEW_TOKEN'],
+      } } });
+    });
+    await page.goto(runtime.launchURL);
+    await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
+    await openView(page, 'Credential vault');
+    const vault = page.getByRole('region', { name: 'Credential vault' });
+    await vault.getByRole('button', { name: 'Review vault changes' }).click();
+    const preview = vault.getByRole('group', { name: 'Review vault changes' });
+    await expect(preview.getByText('Local Deleted · Remote Updated')).toBeVisible();
+    await expect(preview.getByText('Local Added · Remote Unchanged')).toBeVisible();
+    const apply = preview.getByRole('button', { name: 'Apply merge locally' });
+    await expect(apply).toBeDisabled();
+    await preview.getByLabel('Choose a version for SHARED_TOKEN').selectOption('local');
+    await apply.click();
+    await expect(vault.getByRole('status')).toContainText('Vault changes merged on this device');
+    expect(actions.at(-1)).toEqual({
+      action: 'merge', confirmed: true, review: 'merge-review', choices: { SHARED_TOKEN: 'local' },
+    });
+    expect(actions).not.toContainEqual(expect.objectContaining({ action: 'upload' }));
+
+    available = false;
+    await vault.getByRole('button', { name: 'Review vault changes' }).click();
+    await vault.getByRole('button', { name: 'Back up and download' }).click();
+    expect(actions.at(-1)).toMatchObject({ action: 'merge-preview' });
+    await vault.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(vault.getByText(/Encrypted backup saved as/)).toBeVisible();
+    expect(actions.at(-1)).toEqual({ action: 'download', keepBackup: true, confirmed: true, review: 'fallback-review' });
+  } finally {
+    await runtime.stop();
+  }
+});
