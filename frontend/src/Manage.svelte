@@ -63,6 +63,7 @@
   let relative = $state('');
   let policy = $state('keep-files');
   let risk = $state(false);
+  let checkoutDeletion = $state<'recoverable' | 'permanent'>('recoverable');
   let preview = $state<Preview | null>(null);
   let resolutionName = $state('');
   let resolutionChoice = $state('choose-placement');
@@ -150,6 +151,7 @@
     error = '';
     policy = 'keep-files';
     risk = false;
+    checkoutDeletion = 'recoverable';
     const item = selected;
     const repository = next === 'repo.edit' && item && 'directoryName' in item ? item : null;
     tagsInput = repository?.tags?.join(', ') ?? '';
@@ -212,6 +214,7 @@
       args.acknowledgeRisk = risk;
     } else if (mode === 'repo.remove-checkout') {
       args.acknowledgeRisk = risk;
+      args.permanent = checkoutDeletion === 'permanent';
     } else if (mode === 'repo.bind') {
       args.relativePath = relative;
     } else {
@@ -276,7 +279,8 @@
       await command('plan.apply', { planId: preview.plan.id }, workspace.id);
       await refresh(true);
       await onchanged();
-      message = feedback(mode === 'repo.remove-checkout' ? 'ui:manage.checkoutRemoved' :
+      message = feedback(mode === 'repo.remove-checkout' ?
+        (checkoutDeletion === 'permanent' ? 'ui:manage.checkoutPermanentlyDeleted' : 'ui:manage.checkoutRemoved') :
         metadataOnlyEdit ? 'ui:manage.detailsApplied' : 'ui:manage.applied');
       fileBusy = false;
       await close();
@@ -374,10 +378,17 @@
           </label>
         {/if}
         {#if mode === 'repo.remove-checkout'}
-          <p>{$i18n.t('ui:manage.removeCheckoutHint')}</p>
+          <label class="form-field">
+            <span>{$i18n.t('ui:manage.checkoutDeletionMethod')}</span>
+            <select bind:value={checkoutDeletion} onchange={() => { risk = false; preview = null; error = ''; }} disabled={busy}>
+              <option value="recoverable">{$i18n.t('ui:manage.quarantine')}</option>
+              <option value="permanent">{$i18n.t('ui:manage.permanentlyDeleteCheckout')}</option>
+            </select>
+          </label>
+          <p>{$i18n.t(checkoutDeletion === 'permanent' ? 'ui:manage.permanentCheckoutHint' : 'ui:manage.removeCheckoutHint')}</p>
           <label class="risk-option">
             <input type="checkbox" bind:checked={risk} onchange={() => preview = null} disabled={busy} />
-            {$i18n.t('ui:manage.removeCheckoutRisk')}
+            {$i18n.t(checkoutDeletion === 'permanent' ? 'ui:manage.permanentCheckoutRisk' : 'ui:manage.removeCheckoutRisk')}
           </label>
         {:else if mode.endsWith('.remove')}
           <p>{mode === 'workspace.remove' ? $i18n.t('ui:manage.removeWorkspaceHint') : $i18n.t('ui:manage.removeTree', { name })}</p>
@@ -467,7 +478,8 @@
             {/each}</ul>
             <div class="workspace-actions">
               <button class="primary-button" onclick={apply} disabled={busy}>
-                {$i18n.t(mode === 'repo.remove-checkout' ? 'ui:projectTree.removeCheckout' :
+                {$i18n.t(mode === 'repo.remove-checkout' ?
+                  (checkoutDeletion === 'permanent' ? 'ui:manage.permanentlyDeleteCheckout' : 'ui:projectTree.removeCheckout') :
                   metadataOnlyEdit ? 'ui:manage.applyDetails' : 'ui:manage.apply')}
               </button>
               <button onclick={cancel} disabled={busy}>{$i18n.t('ui:manage.cancel')}</button>

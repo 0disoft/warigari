@@ -280,6 +280,9 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	policy := argString(change.Arguments, "removalPolicy")
 	if change.Command == "repo.remove-checkout" {
 		policy = "quarantine"
+		if permanent, _ := change.Arguments["permanent"].(bool); permanent {
+			policy = "permanent-delete"
+		}
 		draft.StructuralInspection = true
 	}
 	ack, _ := change.Arguments["acknowledgeRisk"].(bool)
@@ -419,7 +422,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			}
 			actionKind = "bind"
 		case "repo.remove-checkout":
-			conflict = s.prepareCheckoutRemoval(ctx, fsRoot, w, local, tl, &draft, ack)
+			conflict = s.prepareCheckoutRemoval(ctx, fsRoot, w, local, tl, &draft, ack, policy == "permanent-delete")
 		case "category.remove", "repo.remove", "workspace.remove":
 			removed := make(map[string]bool)
 			remove := func(id string) {
@@ -690,7 +693,11 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	return plan, nil
 }
 
-func (s *Store) prepareCheckoutRemoval(ctx context.Context, root *os.Root, w *domain.Workspace, local, target *domain.LocalWorkspace, draft *FileDraft, ack bool) error {
+func checkoutDeletionPath(operationID, entityID string) string {
+	return ".warigari/deleting/" + operationID + "/" + entityID
+}
+
+func (s *Store) prepareCheckoutRemoval(ctx context.Context, root *os.Root, w *domain.Workspace, local, target *domain.LocalWorkspace, draft *FileDraft, ack, permanent bool) error {
 	id := draft.SelectedID
 	repo, b := editRepo(w, id), binding(local, id)
 	if repo == nil || repo.GitHub == nil || b == nil || b.Kind != "repository" || b.Orphaned {
@@ -704,7 +711,11 @@ func (s *Store) prepareCheckoutRemoval(ctx context.Context, root *os.Root, w *do
 	if err := s.verifyBoundTree(ctx, root, *w, *local, b.ActualPath); err != nil {
 		return err
 	}
-	step, err := s.observeMove(ctx, root, draft, id, b.ActualPath, ".warigari/trash/"+draft.OperationID+"/"+id, "quarantine", ack)
+	kind, destination := "quarantine", ".warigari/trash/"+draft.OperationID+"/"+id
+	if permanent {
+		kind, destination = "discard", checkoutDeletionPath(draft.OperationID, id)
+	}
+	step, err := s.observeMove(ctx, root, draft, id, b.ActualPath, destination, kind, ack)
 	if err != nil {
 		return err
 	}
@@ -712,6 +723,11 @@ func (s *Store) prepareCheckoutRemoval(ctx context.Context, root *os.Root, w *do
 		return domain.Fail("BINDING_AMBIGUOUS", "The checkout directory changed during inspection.")
 	}
 	draft.Steps = append(draft.Steps, step)
+	if permanent {
+		draft.Steps = append(draft.Steps, FileStep{
+			Kind: "purge", EntityID: id, From: destination, To: destination, Identity: step.Identity,
+		})
+	}
 	target.Bindings = slices.DeleteFunc(target.Bindings, func(b domain.Binding) bool { return b.EntityID == id })
 	return nil
 }
@@ -827,11 +843,11 @@ func (s *Store) observeMove(ctx context.Context, root *os.Root, draft *FileDraft
 	if err = s.parentGuard(root, draft, path.Dir(from)); err != nil {
 		return step, err
 	}
-	if kind == "quarantine" {
+	if kind == "quarantine" || kind == "discard" {
 		if observation.Repositories > 0 {
 			draft.Risk = []string{"status-unknown"}
 			if !ack {
-				return step, domain.Fail("PRECONDITION_FAILED", "Quarantine includes repositories with unknown Git status. Explicit risk acknowledgment is required.")
+				return step, domain.Fail("PRECONDITION_FAILED", "Removal includes repositories with unknown Git status. Explicit risk acknowledgment is required.")
 			}
 		}
 	} else if from != to {
@@ -881,6 +897,10 @@ func fileActions(base domain.Snapshot, plan *WorkspacePlan, command string) ([]m
 			add(map[string]any{"kind": "mkdir", "entityId": step.EntityID, "path": step.To}, []string{"destination-absent"})
 		case "quarantine":
 			add(map[string]any{"kind": "quarantine", "entityId": step.EntityID, "path": step.From}, []string{"source-identity"})
+		case "discard":
+			add(map[string]any{"kind": "purge", "entityId": step.EntityID, "path": step.From}, []string{"source-identity", "destination-absent"})
+		case "purge":
+			// Staging and recursive deletion appear as one removal in the review.
 		case "restore":
 			add(map[string]any{"kind": "restore", "entityId": step.EntityID, "receiptOperationId": draft.RestoreOperation, "to": step.To}, []string{"source-identity", "destination-absent"})
 		default:

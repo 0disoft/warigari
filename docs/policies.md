@@ -114,9 +114,10 @@ Catalog removal defaults to keeping files. Local removal is an explicit
 explicit acknowledgment when risky or unknown, and move to the workspace's
 reserved `.warigari/trash/<operation-id>/` area with a receipt. Reject roots and
 outside paths. Do not follow links. Do not automatically purge quarantine.
-Restoration is another no-clobber plan. Permanent purge is deferred, not hidden
-behind the word "delete". Users can inspect quarantined files before manual
-disposal. Quarantine is outside discovery and catalog synchronization.
+Restoration is another no-clobber plan. Quarantine is outside discovery and
+catalog synchronization. Permanent deletion is a separate, explicitly confirmed
+local checkout policy. It removes only the selected verified checkout and leaves
+the catalog intact. It never purges previously quarantined folders.
 
 Removing a category removes its selected catalog subtree; show all descendant
 repositories and local paths first. A remote deletion never carries a device-

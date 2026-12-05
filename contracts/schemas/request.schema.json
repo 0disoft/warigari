@@ -719,6 +719,9 @@
             },
             "acknowledgeRisk": {
               "type": "boolean"
+            },
+            "permanent": {
+              "type": "boolean"
             }
           },
           "required": [

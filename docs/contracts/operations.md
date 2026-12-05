@@ -34,6 +34,8 @@ Actions have stable IDs within the plan and a closed vocabulary:
 - `move`: relocate a bound ordinary category/repository, no clobber.
 - `bind` / `unbind`: update an explicit local identity association.
 - `quarantine`: move an explicitly selected local subtree to recoverable storage.
+- `purge`: permanently delete a verified local checkout after moving it to the
+  operation's own staging directory. This leaves the repository catalog entry.
 - `restore`: restore an entity from its bound quarantine receipt to an absent
   destination; the caller cannot supply an arbitrary quarantine source.
 - `clone`: clone a selected GitHub repository to an absent relative path.
@@ -42,7 +44,7 @@ Actions have stable IDs within the plan and a closed vocabulary:
 
 No action contains a shell command, raw Git arguments, credentials, an arbitrary
 absolute path, or an executable callback. Paths resolve inside the bound
-workspace; quarantine destinations are core-generated reserved paths. A move
+workspace; quarantine and deletion staging use core-generated reserved paths. A move
 action for a category may cover descendants; do not independently move the same
 subtree twice. Staging/cyclic/case-only moves require internal journal steps
 with no-overwrite checks, not undocumented user actions.
@@ -52,10 +54,11 @@ Preconditions are typed observations (`source-identity`, `destination-absent`,
 digests. They are rechecked, never interpreted as arbitrary code. Plans bind to
 `deviceId`; a plan from another device cannot be applied.
 
-Removal intent is either `keep-files` or `quarantine`. Risky/unknown repository
-state requires explicit `acknowledgeRisk: true` as part of that plan, not generic
-`--yes`. No plan supports permanent deletion, force push, overwrite, reset,
-clean, automatic stash, or automatic merge/rebase.
+Removal intent can be `keep-files`, `quarantine`, or `permanent-delete`.
+`permanent-delete` applies only to local checkout removal. Risky or unknown
+repository state requires explicit `acknowledgeRisk: true` on the plan.
+Force push, overwrite, reset, clean, automatic stash, and automatic merge or
+rebase are outside these plans.
 
 ## Conflicts
 

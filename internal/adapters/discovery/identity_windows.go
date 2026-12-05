@@ -14,6 +14,10 @@ func Identity(value string) (string, error) {
 		return "", err
 	}
 	defer file.Close()
+	return FileIdentity(file)
+}
+
+func FileIdentity(file *os.File) (string, error) {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil {
 		return "", err

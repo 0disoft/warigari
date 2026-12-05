@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
@@ -47,6 +47,60 @@ test('deleting a local clone keeps the project available to clone and recover', 
     await expect(page.getByRole('status').filter({ hasText: 'Folder restore complete.' })).toBeVisible();
     expect(readFileSync(path.join(nested, 'note.txt'), 'utf8')).toBe('local-only');
     expect(existsSync(path.join(checkout, '.git', 'HEAD'))).toBe(true);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('permanent clone deletion removes files without a recovery copy and preserves link targets', async ({ page }) => {
+  const runtime = await startRuntime();
+  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json'], {
+    encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  })).data;
+  try {
+    const { workspaceId } = cli('workspace', 'create', '--root', runtime.workspaceRoot, '--yes').receipt;
+    const checkout = path.join(runtime.workspaceRoot, 'example');
+    const outside = path.join(path.dirname(runtime.workspaceRoot), 'outside-workspace');
+    mkdirSync(checkout);
+    mkdirSync(outside);
+    const outsideFile = path.join(outside, 'keep.txt');
+    writeFileSync(outsideFile, 'keep');
+    execFileSync('git', ['init', '--initial-branch=main'], { cwd: checkout });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/example/example.git'], { cwd: checkout });
+    const nested = path.join(checkout, '.local', 'nested');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(path.join(nested, 'note.txt'), 'local-only');
+    symlinkSync(outside, path.join(checkout, 'outside-link'), process.platform === 'win32' ? 'junction' : 'dir');
+    cli('repo', 'add', '--workspace', workspaceId, '--path', 'example', '--yes');
+    const { repositories: [repo] } = cli('category', 'list', '--workspace', workspaceId);
+    const { plan } = cli('repo', 'remove-checkout', repo.id, '--workspace', workspaceId, '--permanent', '--acknowledge-risk', '--dry-run');
+    expect(plan.removal.policy).toBe('permanent-delete');
+    expect(plan.actions).toContainEqual(expect.objectContaining({ kind: 'purge', path: 'example' }));
+
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByLabel('Workspace to manage').selectOption(workspaceId);
+    await page.getByRole('button', { name: 'More actions for example' }).click();
+    await page.getByRole('menuitem', { name: 'Delete local clone' }).click();
+    const method = page.getByLabel('How to delete the local clone');
+    await expect(method).toHaveValue('recoverable');
+    await page.getByRole('checkbox', { name: /uncommitted or unpushed work/ }).check();
+    await method.selectOption('permanent');
+    const preview = page.getByRole('button', { name: 'Preview file change' });
+    await expect(preview).toBeDisabled();
+    await page.getByRole('checkbox', { name: /will be permanently deleted/ }).check();
+    await preview.click();
+    const remove = page.getByRole('button', { name: 'Permanently delete local clone', exact: true });
+    await expect(remove).toBeVisible();
+    expect(readFileSync(path.join(nested, 'note.txt'), 'utf8')).toBe('local-only');
+    await remove.click();
+    await expect(page.getByRole('button', { name: 'Preview clone for example' })).toBeVisible();
+    expect(existsSync(checkout)).toBe(false);
+    expect(readFileSync(outsideFile, 'utf8')).toBe('keep');
+
+    await openView(page, 'Recovery & history');
+    await expect(page.getByRole('region', { name: 'Needs attention' })
+      .getByRole('button', { name: 'Preview folder restore', exact: true })).toHaveCount(0);
   } finally {
     await runtime.stop();
   }

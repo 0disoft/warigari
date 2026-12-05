@@ -98,6 +98,8 @@
                   "stage",
                   "move",
                   "quarantine",
+                  "discard",
+                  "purge",
                   "restore"
                 ]
               },

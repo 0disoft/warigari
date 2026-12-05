@@ -386,7 +386,7 @@ func semantic(name string, doc map[string]any, catalog any) []Issue {
 			}
 			guards[id][str(g["kind"])] = true
 		}
-		needed := map[string][]string{"mkdir": {"destination-absent"}, "move": {"source-identity", "destination-absent"}, "bind": {"source-identity"}, "quarantine": {"source-identity"}, "clone": {"destination-absent"}, "restore": {"source-identity", "destination-absent"}, "git-pull": {"git-head"}, "git-push": {"git-head"}, "sync-upload": {"remote-head"}, "sync-download": {"remote-head"}}
+		needed := map[string][]string{"mkdir": {"destination-absent"}, "move": {"source-identity", "destination-absent"}, "bind": {"source-identity"}, "quarantine": {"source-identity"}, "purge": {"source-identity", "destination-absent"}, "clone": {"destination-absent"}, "restore": {"source-identity", "destination-absent"}, "git-pull": {"git-head"}, "git-push": {"git-head"}, "sync-upload": {"remote-head"}, "sync-download": {"remote-head"}}
 		for id, a := range actions {
 			kind := str(a["kind"])
 			if (kind == "catalog-write" && a["targetRevision"] != doc["targetCatalogRevision"]) || (kind == "local-state-write" && a["targetStateRevision"] != doc["targetLocalStateRevision"]) {
@@ -407,8 +407,12 @@ func semantic(name string, doc map[string]any, catalog any) []Issue {
 			if kind == "move" && a["from"] == a["to"] {
 				add("PATH_INVALID", "A move must change its path.")
 			}
-			if kind == "quarantine" && object(doc["removal"])["policy"] != "quarantine" {
+			removal := object(doc["removal"])
+			if kind == "quarantine" && removal["policy"] != "quarantine" {
 				add("USER_SELECTION_REQUIRED", "Quarantine requires explicit intent.")
+			}
+			if kind == "purge" && (removal["policy"] != "permanent-delete" || removal["acknowledgeRisk"] != true) {
+				add("USER_SELECTION_REQUIRED", "Permanent deletion requires explicit intent and risk acknowledgment.")
 			}
 			for _, guard := range needed[kind] {
 				if !guards[id][guard] {

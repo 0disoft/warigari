@@ -33,7 +33,7 @@ document is not a claim that the features already exist.
 | R-021 | Renaming or moving a category updates real directories. Downloaded changes generate corresponding local relocation work. |
 | R-022 | Never overwrite an existing destination to resolve a conflict. Let the user choose an explicit resolution. |
 | R-023 | Reuse existing repositories only after identity and local binding are verified; a matching remote is not sufficient evidence. |
-| R-024 | Removal offers catalog-only removal or local folder removal. Default to keeping files. Local folder removal uses recoverable quarantine. Users can also remove only a local GitHub checkout and clone again from the retained catalog entry. |
+| R-024 | Catalog removal defaults to keeping files and offers recoverable quarantine. Users can remove only a local GitHub checkout using recoverable quarantine or explicitly confirmed permanent deletion, then clone again from the retained catalog entry. |
 | R-025 | Preview mutations, revalidate before execution, record partial work, and recover interrupted operations without inventing success. |
 | R-026 | Enforce cross-platform path rules and reject root escapes. Never remove a workspace root or a path outside it. |
 | R-027 | Catalog removal on one device never grants permission to delete another device's files. |

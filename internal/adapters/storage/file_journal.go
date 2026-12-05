@@ -174,6 +174,22 @@ func (s *Store) decodeFileOperation(raw []byte, name string, validated bool) (Fi
 		if err = fileops.Relative(step.To, true); err != nil {
 			return op, err
 		}
+		if step.Kind == "discard" || step.Kind == "purge" {
+			permanent, _ := op.Plan.Arguments["permanent"].(bool)
+			destination := checkoutDeletionPath(op.Operation.ID, step.EntityID)
+			if op.Plan.Command != "repo.remove-checkout" || !permanent || len(op.Steps) != 2 ||
+				step.EntityID != op.Plan.File.SelectedID || step.To != destination ||
+				op.Steps[0].Kind != "discard" || op.Steps[1].Kind != "purge" ||
+				op.Steps[0].Identity != op.Steps[1].Identity ||
+				(step.Kind == "purge" && step.From != destination) {
+				return op, domain.Fail("SCHEMA_INVALID", "A permanent deletion must target its own staged checkout.")
+			}
+			if step.Kind == "discard" {
+				if err = fileops.Relative(step.From, false); err != nil {
+					return op, err
+				}
+			}
+		}
 		if step.Kind == "mkdir" {
 			if step.From != ".warigari/staging/"+op.Operation.ID+"/"+step.EntityID || step.Identity == "" {
 				return op, domain.Fail("SCHEMA_INVALID", "Invalid owned creation staging path.")
@@ -261,6 +277,12 @@ func (s *Store) event(op *FileOperation, index int, state, actual string) {
 			state = "started"
 		}
 	}
+	if kind == "discard" {
+		kind = "purge"
+		if state == "succeeded" {
+			state = "started"
+		}
+	}
 	for _, action := range op.Plan.Plan.Actions {
 		if action["entityId"] == step.EntityID && action["kind"] == kind {
 			s.actionEvent(op, action["id"].(string), state, actual)
@@ -300,6 +322,20 @@ func (s *Store) inferStep(root *os.Root, op *FileOperation) error {
 	}
 	step := &op.Steps[op.Pending]
 	source, se := fileops.ID(root, step.From)
+	if step.Kind == "purge" {
+		parent := path.Dir(step.From)
+		if actual, err := fileops.ID(root, parent); err != nil || actual != op.Parents[parent] {
+			return domain.Fail("PLAN_STALE", "The deletion staging directory changed.")
+		}
+		if errors.Is(se, os.ErrNotExist) {
+			step.Done = true
+			s.event(op, op.Pending, "succeeded", "")
+		} else if se != nil || source != step.Identity {
+			return domain.Fail("PLAN_STALE", "The staged checkout was replaced before deletion could be confirmed.")
+		}
+		op.Pending = -1
+		return nil
+	}
 	target, te := fileops.ID(root, step.To)
 	if te == nil && target == step.Identity && errors.Is(se, os.ErrNotExist) {
 		step.Done = true
@@ -430,11 +466,9 @@ func checkpoint(op FileOperation) domain.Snapshot {
 		finalPaths = domain.WorkspacePaths(*w)
 	}
 	previous := bindingsByID(baseLocal)
-	if op.Plan.Command == "repo.remove-checkout" {
-		for _, step := range op.Steps {
-			if old := previous[step.EntityID]; !step.Done && old != nil {
-				local.Bindings = append(local.Bindings, *old)
-			}
+	if op.Plan.Command == "repo.remove-checkout" && len(op.Steps) > 0 && !op.Steps[0].Done {
+		if old := previous[op.Steps[0].EntityID]; old != nil {
+			local.Bindings = append(local.Bindings, *old)
 		}
 	}
 	for i := range local.Bindings {
@@ -887,12 +921,17 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 				return stop(domain.Fail("PLAN_STALE", "A recorded parent directory changed or became linked."))
 			}
 		}
-		observation, e := inspect(ctx, workspace, step.From)
-		if e != nil {
-			return stop(e)
-		}
-		if observation.Identity != step.Identity || observation.Evidence != step.Evidence {
-			return stop(domain.Fail("PLAN_STALE", "The source tree changed after planning."))
+		before, after := "before-file-move", "after-file-move"
+		if step.Kind == "purge" {
+			before, after = "before-file-purge", "after-file-purge"
+		} else {
+			observation, e := inspect(ctx, workspace, step.From)
+			if e != nil {
+				return stop(e)
+			}
+			if observation.Identity != step.Identity || observation.Evidence != step.Evidence {
+				return stop(domain.Fail("PLAN_STALE", "The source tree changed after planning."))
+			}
 		}
 		op.Pending = index
 		s.event(op, index, "intent", step.From)
@@ -900,11 +939,20 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 			return stop(err)
 		}
 		if s.Fault != nil {
-			if err = s.Fault("before-file-move"); err != nil {
+			if err = s.Fault(before); err != nil {
 				return stop(err)
 			}
 		}
-		if err = fileops.Move(workspace, step.From, step.To, step.Identity, parents); err != nil {
+		if step.Kind == "purge" {
+			if index != 1 || !op.Steps[0].Done || op.Steps[0].Kind != "discard" ||
+				step.From != checkoutDeletionPath(op.Operation.ID, step.EntityID) {
+				return stop(domain.Fail("PRECONDITION_FAILED", "Only this operation's staged checkout can be deleted."))
+			}
+			err = fileops.Purge(ctx, workspace, step.From, parents[path.Dir(step.From)], step.Identity)
+		} else {
+			err = fileops.Move(workspace, step.From, step.To, step.Identity, parents)
+		}
+		if err != nil {
 			if !anyDone && index == 0 {
 				if actual, idErr := fileops.ID(workspace, step.From); idErr == nil && actual == step.Identity {
 					op.Operation.State = "failed"
@@ -924,7 +972,7 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 			return stop(err)
 		}
 		if s.Fault != nil {
-			if err = s.Fault("after-file-move"); err != nil {
+			if err = s.Fault(after); err != nil {
 				return stop(err)
 			}
 		}
@@ -933,7 +981,11 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 			parents[step.To] = step.Identity
 		}
 		op.Pending = -1
-		s.event(op, index, "succeeded", step.To)
+		actual := step.To
+		if step.Kind == "purge" {
+			actual = ""
+		}
+		s.event(op, index, "succeeded", actual)
 		if err = s.saveOperation(root, *op); err != nil {
 			return stop(err)
 		}
@@ -1086,6 +1138,9 @@ func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any,
 				return nil
 			}
 			if action == "cancel" {
+				if len(op.Steps) == 2 && op.Steps[0].Kind == "discard" && op.Steps[0].Done {
+					return domain.Fail("PRECONDITION_FAILED", "The checkout already left its original path. Resume the permanent deletion to finish it.")
+				}
 				now := time.Now().UTC().Format(time.RFC3339Nano)
 				op.Operation.State = "cancelled"
 				op.Operation.Finished = &now

@@ -187,6 +187,10 @@ These reserved directories are excluded from discovery and future synchronizatio
 binding is cleared after the move and the catalog entry keeps the same identity.
 Restoring the receipt can rebind the same entry if it still points to that
 remote and has no replacement checkout. Restore keeps current catalog metadata.
+Explicit permanent deletion stages the checkout under `.warigari/deleting`,
+clears its binding, then deletes the staged tree. An interrupted purge can be
+resumed against the same staged directory identity. Permanent deletion creates
+no quarantine receipt and does not descend into links or mounted filesystems.
 
 Desired catalog publication and actual file placement are separate checkpoints.
 A read reconciles a pending step's physical outcome but does not execute new

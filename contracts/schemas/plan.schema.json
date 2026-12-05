@@ -59,7 +59,8 @@
             "policy": {
               "enum": [
                 "keep-files",
-                "quarantine"
+                "quarantine",
+                "permanent-delete"
               ]
             },
             "acknowledgeRisk": {
@@ -244,7 +245,7 @@
                 "$ref": "urn:warigari:schema:common:1#/$defs/actionId"
               },
               "kind": {
-                "const": "quarantine"
+                "enum": ["quarantine", "purge"]
               },
               "dependsOn": {
                 "type": "array",

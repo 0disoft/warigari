@@ -292,6 +292,10 @@ To remove a checkout from this device and keep the catalog entry, choose
 Applying the plan moves the entire checkout to local quarantine, including Git
 history and untracked files. The catalog entry can be cloned again. Use Recovery
 or `trash restore` to bring back the previous checkout before cloning again.
+Add `--permanent` to select permanent deletion of the entire checkout, including
+uncommitted and unpushed work. This mode does not create a restore receipt. It
+still requires `--acknowledge-risk` and an explicit apply or `--yes`. If deletion
+is interrupted after staging, use `operation resume` to finish it.
 
 ## Implemented phase-6 Git and GitHub interface
 

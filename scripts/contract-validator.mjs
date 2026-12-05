@@ -147,16 +147,20 @@ function planProblems(plan) {
   for (const action of plan.actions) {
     if (action.kind === 'catalog-write' && action.targetRevision !== plan.targetCatalogRevision) issues.push(problem('PLAN_STALE', 'A catalog action must target the plan draft.'));
     if (action.kind === 'local-state-write' && action.targetStateRevision !== plan.targetLocalStateRevision) issues.push(problem('PLAN_STALE', 'A local settings action must target the plan local draft.'));
-    const pathAction = ['mkdir', 'move', 'bind', 'quarantine', 'clone', 'restore'].includes(action.kind);
+    const pathAction = ['mkdir', 'move', 'bind', 'quarantine', 'purge', 'clone', 'restore'].includes(action.kind);
     if (pathAction && plan.workspaceId === null) issues.push(problem('INVALID_ARGUMENT', 'Filesystem actions require a bound workspace.'));
     if (action.kind === 'move' && action.from === action.to) issues.push(problem('PATH_INVALID', 'A move must change the path.'));
     for (const field of ['path', 'from', 'to']) {
       if (typeof action[field] === 'string' && action[field].split('/').some((part) => ['.git', '.warigari'].includes(fold(part)))) issues.push(problem('PATH_INVALID', 'Caller-selected action paths cannot enter reserved administrative directories.'));
     }
     if (action.kind === 'quarantine' && plan.removal?.policy !== 'quarantine') issues.push(problem('USER_SELECTION_REQUIRED', 'Quarantine needs explicit local removal intent.'));
+    if (action.kind === 'purge' && (plan.removal?.policy !== 'permanent-delete' || plan.removal?.acknowledgeRisk !== true)) {
+      issues.push(problem('USER_SELECTION_REQUIRED', 'Permanent deletion requires explicit intent and risk acknowledgment.'));
+    }
     const needed = {
       mkdir: ['destination-absent'], move: ['source-identity', 'destination-absent'],
       bind: ['source-identity'], quarantine: ['source-identity'],
+      purge: ['source-identity', 'destination-absent'],
       clone: ['destination-absent'], restore: ['source-identity', 'destination-absent'],
       'git-pull': ['git-head'], 'git-push': ['git-head'],
       'sync-upload': ['remote-head'], 'sync-download': ['remote-head']

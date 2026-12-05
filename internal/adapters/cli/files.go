@@ -28,7 +28,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 		}
 		return value
 	}
-	var checkoutPlan, checkoutDry, checkoutRisk bool
+	var checkoutPlan, checkoutDry, checkoutRisk, checkoutPermanent bool
 	removeCheckout := &cobra.Command{
 		Use:   "remove-checkout REPOSITORY_ID",
 		Short: "Move a local checkout to recovery and keep its catalog entry",
@@ -45,13 +45,14 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				return
 			}
 			dispatch.run(cmd, "repo.remove-checkout", mode, map[string]any{
-				"repositoryId": values[0], "acknowledgeRisk": checkoutRisk,
+				"repositoryId": values[0], "acknowledgeRisk": checkoutRisk, "permanent": checkoutPermanent,
 			})
 		},
 	}
 	removeCheckout.Flags().BoolVar(&checkoutPlan, "plan", false, "Save a removal plan")
 	removeCheckout.Flags().BoolVar(&checkoutDry, "dry-run", false, "Preview without saving a plan")
 	removeCheckout.Flags().BoolVar(&checkoutRisk, "acknowledge-risk", false, "Explicitly acknowledge unknown Git status")
+	removeCheckout.Flags().BoolVar(&checkoutPermanent, "permanent", false, "Permanently delete the checkout and its local files")
 	removeCheckout.MarkFlagsMutuallyExclusive("plan", "dry-run")
 	group("repo").AddCommand(removeCheckout)
 	for _, kind := range []string{"category", "repo"} {
