@@ -279,6 +279,10 @@ func (s *Store) guardGit(root *os.Root) error {
 	return nil
 }
 func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (gitclient.Status, error) {
+	return s.gitSafeWithConfigCache(ctx, root, target, nil)
+}
+
+func (s *Store) gitSafeWithConfigCache(ctx context.Context, root *os.Root, target GitTarget, cache *discovery.GitConfigCache) (gitclient.Status, error) {
 	if e := fileops.Relative(target.Path, false); e != nil {
 		return gitclient.Status{}, e
 	}
@@ -286,7 +290,7 @@ func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (g
 	if e != nil || id != target.Identity {
 		return gitclient.Status{}, domain.Fail("BINDING_AMBIGUOUS", "The repository directory no longer matches its native binding.")
 	}
-	observed, e := discovery.Observe(ctx, root, target.Path)
+	observed, e := cache.Observe(ctx, root, target.Path)
 	if e != nil {
 		return gitclient.Status{}, e
 	}

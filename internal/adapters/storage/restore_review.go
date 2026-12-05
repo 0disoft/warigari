@@ -117,6 +117,8 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 	}
 	defer data.Close()
 	wanted := map[string]GitTarget{}
+	localRemotes := map[string]string{}
+	var preferred []string
 	for _, entry := range describeRestoreProjects(saved.Projects, local, repos, paths, nil, false) {
 		row := SavedRestoreReviewRow{RestoreSelectionEntry: entry, Action: "attention"}
 		if entry.State == "missing" {
@@ -126,6 +128,9 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 			gitlab, err := gitLabForRepository(data, repo)
 			if err != nil {
 				return result, err
+			}
+			if repo.GitHub == nil {
+				localRemotes[repo.ID] = gitlab
 			}
 			key := gitremote.Key(repo.GitHub, gitlab)
 			verified := b != nil && !b.Orphaned && placementIdentityVerified(root, b)
@@ -137,41 +142,44 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 			case key != "":
 				row.CheckoutGroup = key
 				wanted[key] = GitTarget{Repository: repo, GitLab: gitlab}
+				preferred = append(preferred, row.DesiredPath)
+				if b != nil && b.ActualPath != row.DesiredPath {
+					preferred = append(preferred, b.ActualPath)
+				}
 			}
 		}
 		result.Projects = append(result.Projects, row)
 	}
-	if len(wanted) == 0 {
-		return result, nil
-	}
-	report, err := discovery.Scan(ctx, canonical, *w, *local, discovery.Options{}, discovery.DefaultLimits)
-	if err != nil {
-		return result, err
-	}
-	result.ScanComplete = &report.Complete
-	result.Checkouts = s.savedRestoreCheckouts(ctx, root, report.Candidates, wanted)
-	categories := cloneCategoryPaths(w, paths)
 	var clones []string
-	for i := range result.Projects {
-		row := &result.Projects[i]
-		if row.CheckoutGroup == "" {
-			continue
+	if len(wanted) != 0 {
+		report, err := discovery.ScanRestore(ctx, canonical, *w, *local, preferred, &s.restoreGitConfig)
+		if err != nil {
+			return result, err
 		}
-		matches := result.Checkouts[row.CheckoutGroup]
-		switch {
-		case !report.Complete:
-			row.Reason = "incomplete"
-		case len(matches) > 1:
-			row.Reason = "ambiguous"
-		case len(matches) == 1:
-			row.Action, row.Reason = "existing", ""
-		default:
-			_, _, row.Problem = inspectCloneTarget(root, local, categories, rootID, bindings[row.ID], row.DesiredPath, true)
-			if row.Problem == nil {
-				row.Action, row.Reason = "clone", ""
-				clones = append(clones, row.ID)
-			} else {
-				row.Reason = "conflict"
+		result.ScanComplete = &report.Complete
+		result.Checkouts = s.savedRestoreCheckouts(ctx, root, report.Candidates, wanted)
+		categories := cloneCategoryPaths(w, paths)
+		for i := range result.Projects {
+			row := &result.Projects[i]
+			if row.CheckoutGroup == "" {
+				continue
+			}
+			matches := result.Checkouts[row.CheckoutGroup]
+			switch {
+			case !report.Complete:
+				row.Reason = "incomplete"
+			case len(matches) > 1:
+				row.Reason = "ambiguous"
+			case len(matches) == 1:
+				row.Action, row.Reason = "existing", ""
+			default:
+				_, _, row.Problem = inspectCloneTarget(root, local, categories, rootID, bindings[row.ID], row.DesiredPath, true)
+				if row.Problem == nil {
+					row.Action, row.Reason = "clone", ""
+					clones = append(clones, row.ID)
+				} else {
+					row.Reason = "conflict"
+				}
 			}
 		}
 	}
@@ -187,6 +195,15 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 		result.LocalRevision != current.Snapshot.Local.Revision ||
 		result.CatalogRevision != current.Snapshot.CatalogRevision() {
 		return result, domain.Fail("PLAN_STALE", "The workspace changed during restore review. Review the selection again.")
+	}
+	for id, previous := range localRemotes {
+		remote, err := gitLabForRepository(data, repos[id])
+		if err != nil {
+			return result, err
+		}
+		if remote != previous {
+			return result, domain.Fail("PLAN_STALE", "A local remote mapping changed during restore review. Review the selection again.")
+		}
 	}
 	for group := range slices.Chunk(clones, gitPlanTargetLimit) {
 		result.CloneGroups = append(result.CloneGroups, group)
@@ -213,7 +230,7 @@ func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candid
 			identity, err := fileops.ID(root, candidate.Path)
 			if err == nil && domain.Digest([]byte(identity)) == candidate.DirectoryIdentity {
 				target.Path, target.Identity, target.Evidence = candidate.Path, identity, candidate.Evidence
-				status, _ := s.gitSafe(statusCtx, root, target)
+				status, _ := s.gitSafeWithConfigCache(statusCtx, root, target, &s.restoreGitConfig)
 				if status.Head != "" {
 					checkout.Branch, checkout.Dirty = status.Branch, &status.Dirty
 				}

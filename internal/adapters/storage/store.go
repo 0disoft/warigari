@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
 )
@@ -37,6 +38,7 @@ type Store struct {
 	stateValidationMu sync.Mutex
 	validatedState    string
 	workbench         workbenchObserver
+	restoreGitConfig  discovery.GitConfigCache
 }
 type Pending struct {
 	Format  string  `json:"format"`

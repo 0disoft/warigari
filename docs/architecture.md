@@ -185,6 +185,12 @@ uses the existing metadata planner/executor and revalidates selected physical
 identities and ancestors under the lock. CLI, HTTP, and Svelte selection flows
 all use this core. See the [phase record](phase-4.md) for guarantees and limits.
 
+Restore review checks selected paths and prior placements first, then looks for
+other checkouts within the same discovery limits. Every review rechecks directory
+entries and ignore rules. The running process reuses only remote classification
+for identical Git config bytes. Restore connections and cloning still use the
+reviewed planner and its fresh filesystem checks.
+
 ## Phase-5 file execution
 
 `fileops` owns rooted inspection, native directory identity, anchored parent

@@ -190,6 +190,23 @@ func PolicyFor(root *os.Root, configured domain.Scan, options Options) (Policy, 
 }
 
 func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, local domain.LocalWorkspace, options Options, limits Limits) (Report, error) {
+	return scanWorkspace(ctx, rootPath, workspace, local, options, limits, nil, nil)
+}
+
+// ScanRestore prioritizes the selected paths and retains the full discovery
+// rules and limits when looking for additional matching checkouts.
+func ScanRestore(ctx context.Context, rootPath string, workspace domain.Workspace, local domain.LocalWorkspace, preferred []string, cache *GitConfigCache) (Report, error) {
+	prefixes := map[string]bool{}
+	for _, relative := range preferred {
+		for folder := relative; folder != "." && folder != "/"; folder = path.Dir(folder) {
+			prefixes[folder] = true
+		}
+	}
+	return scanWorkspace(ctx, rootPath, workspace, local, Options{}, DefaultLimits, prefixes, cache)
+}
+
+func scanWorkspace(ctx context.Context, rootPath string, workspace domain.Workspace, local domain.LocalWorkspace, options Options, limits Limits,
+	preferred map[string]bool, cache *GitConfigCache) (Report, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(limits.Seconds)*time.Second)
 	defer cancel()
 	root, err := os.OpenRoot(rootPath)
@@ -213,7 +230,7 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 			report.Omitted++
 		}
 	}
-	observation, err := Observe(ctx, root, ".")
+	observation, err := observe(ctx, root, ".", cache, preferred != nil)
 	if err != nil {
 		return report, err
 	}
@@ -270,7 +287,17 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 		if truncated {
 			entries = entries[:remaining]
 		}
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		sort.Slice(entries, func(i, j int) bool {
+			left, right := entries[i].Name(), entries[j].Name()
+			if preferred != nil {
+				a, b := preferred[path.Join(current.p, left)], preferred[path.Join(current.p, right)]
+				if a != b {
+					return a
+				}
+			}
+			return left < right
+		})
+		var priority []item
 		if readErr != nil {
 			add(current.p, "ACCESS_DENIED", "Directory enumeration was incomplete.", true)
 		}
@@ -307,10 +334,11 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 			}
 			if len(report.Candidates) >= limits.Candidates {
 				add(relative, "SCAN_INCOMPLETE", "Discovery reached its candidate limit.", true)
+				priority = nil
 				queue = nil
 				break
 			}
-			observed, e := Observe(ctx, root, relative)
+			observed, e := observe(ctx, root, relative, cache, preferred != nil && len(bindingsByPath[relative]) == 0)
 			if e != nil {
 				add(relative, "IO_FAILED", "The directory could not be inspected safely.", true)
 				continue
@@ -345,10 +373,15 @@ func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, loca
 			if observed.Kind == "category" {
 				if current.depth+1 >= limits.Depth {
 					add(relative, "SCAN_INCOMPLETE", "Discovery reached its depth limit.", true)
+				} else if preferred[relative] {
+					priority = append(priority, item{relative, current.depth + 1})
 				} else {
 					queue = append(queue, item{relative, current.depth + 1})
 				}
 			}
+		}
+		if ctx.Err() == nil {
+			queue = append(queue, priority...)
 		}
 		if truncated {
 			add(current.p, "SCAN_INCOMPLETE", "Discovery reached its entry limit.", true)

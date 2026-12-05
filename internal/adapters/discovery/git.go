@@ -38,11 +38,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 
 // Config parsing uses only the supplied bytes. Includes, hooks, transport,
 // credential helpers and global configuration are never executed for discovery.
-func configValues(ctx context.Context, data []byte) (map[string][]string, error) {
-	executable, err := exec.LookPath("git")
-	if err != nil {
-		return nil, domain.Fail("DEPENDENCY_MISSING", "Git is required to inspect repository configuration.")
-	}
+func configValues(ctx context.Context, executable string, data []byte) (map[string][]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "config", "--null", "--no-includes", "--file", "-", "--get-regexp", `^(remote\..*\.url|include.*\.path|core\.(bare|worktree)|extensions\..*)$`)
@@ -58,7 +54,7 @@ func configValues(ctx context.Context, data []byte) (map[string][]string, error)
 	cmd.Stdout = output
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 200 * time.Millisecond
-	err = cmd.Run()
+	err := cmd.Run()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
 		return nil, domain.Fail("GIT_FAILED", "Git configuration could not be inspected within its limits.")
@@ -85,19 +81,18 @@ func GitHubIdentity(remote string) *domain.GitHub {
 }
 
 func Observe(ctx context.Context, root *os.Root, relative string) (Candidate, error) {
+	return observe(ctx, root, relative, nil, false)
+}
+
+// Observe rechecks rooted metadata while reusing parsed Git configuration when possible.
+func (cache *GitConfigCache) Observe(ctx context.Context, root *os.Root, relative string) (Candidate, error) {
+	return observe(ctx, root, relative, cache, false)
+}
+
+func observe(ctx context.Context, root *os.Root, relative string, cache *GitConfigCache, skipCategoryIdentity bool) (Candidate, error) {
 	c := Candidate{Path: relative, Kind: "category", Structure: "ordinary", Registerable: true, Diagnostics: []Diagnostic{}}
 	if err := NoLinks(root, relative, true); err != nil {
 		return c, err
-	}
-	identity, err := Identity(filepath.Join(root.Name(), filepath.FromSlash(relative)))
-	if err != nil {
-		return c, err
-	}
-	c.DirectoryIdentity = domain.Digest([]byte(identity))
-	metadata := []string{identity}
-	diagnostic := func(code, message string) {
-		c.Registerable = false
-		c.Diagnostics = append(c.Diagnostics, Diagnostic{relative, code, message})
 	}
 	admin := path.Join(relative, ".git")
 	info, gitErr := root.Lstat(filepath.FromSlash(admin))
@@ -108,13 +103,27 @@ func Observe(ctx context.Context, root *os.Root, relative string) (Candidate, er
 		_, oErr := root.Lstat(filepath.FromSlash(path.Join(relative, "objects")))
 		_, rErr := root.Lstat(filepath.FromSlash(path.Join(relative, "refs")))
 		bare = headErr == nil && oErr == nil && rErr == nil
-		if !bare {
-			c.Evidence = domain.Hash(metadata)
+		if bare {
+			admin = relative
+		} else if skipCategoryIdentity {
 			return c, nil
 		}
-		admin = relative
 	} else if gitErr != nil {
 		return c, gitErr
+	}
+	identity, err := Identity(filepath.Join(root.Name(), filepath.FromSlash(relative)))
+	if err != nil {
+		return c, err
+	}
+	c.DirectoryIdentity = domain.Digest([]byte(identity))
+	metadata := []string{identity}
+	if errors.Is(gitErr, os.ErrNotExist) && !bare {
+		c.Evidence = domain.Hash(metadata)
+		return c, nil
+	}
+	diagnostic := func(code, message string) {
+		c.Registerable = false
+		c.Diagnostics = append(c.Diagnostics, Diagnostic{relative, code, message})
 	}
 	c.Kind = "repository"
 	c.Structure = "invalid-git"
@@ -163,13 +172,14 @@ func Observe(ctx context.Context, root *os.Root, relative string) (Candidate, er
 		c.Evidence = domain.Hash(metadata)
 		return c, nil
 	}
-	metadata = append(metadata, domain.Digest(head), domain.Digest(configuration))
+	configDigest := domain.Digest(configuration)
+	metadata = append(metadata, domain.Digest(head), configDigest)
 	c.Evidence = domain.Hash(metadata)
 	if !strings.HasPrefix(string(head), "ref: refs/") && !regexp.MustCompile(`^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?\s*$`).Match(head) {
 		diagnostic("GIT_FAILED", "Git HEAD is malformed.")
 		return c, nil
 	}
-	values, err := configValues(ctx, configuration)
+	config, err := cache.classify(ctx, configDigest, configuration)
 	if err != nil {
 		if fault, ok := err.(*domain.Fault); ok {
 			diagnostic(fault.Code, fault.Message)
@@ -181,51 +191,14 @@ func Observe(ctx context.Context, root *os.Root, relative string) (Candidate, er
 		diagnostic("GIT_STRUCTURE_UNSUPPORTED", "A bare repository is not a portable working-tree target.")
 		return c, nil
 	}
-	for key, values := range values {
-		if strings.HasPrefix(key, "include") || key == "core.worktree" || strings.HasPrefix(key, "extensions.") || (key == "core.bare" && len(values) > 0 && values[0] != "false") {
-			c.Structure = "special-config"
-			diagnostic("GIT_STRUCTURE_UNSUPPORTED", "Configuration includes, extensions, or custom working trees require explicit inspection.")
-			return c, nil
-		}
+	c.Structure, c.GitHub, c.GitLab = config.structure, config.github, config.gitlab
+	if c.GitHub != nil {
+		identity := *c.GitHub
+		c.GitHub = &identity
 	}
-	identities := map[string]*domain.GitHub{}
-	gitLabProjects := map[string]bool{}
-	unsupported := false
-	remoteCount := 0
-	for key, urls := range values {
-		if strings.HasPrefix(key, "remote.") && strings.HasSuffix(key, ".url") {
-			for _, remote := range urls {
-				remoteCount++
-				identity := GitHubIdentity(remote)
-				if identity != nil {
-					identities[gitremote.Key(identity, "")] = identity
-				} else if project := gitremote.GitLabIdentity(remote); project != "" {
-					gitLabProjects[project] = true
-				} else {
-					unsupported = true
-				}
-			}
-		}
-	}
-	c.Structure = "local-only"
-	if len(identities) == 1 && len(gitLabProjects) == 0 && !unsupported {
-		for _, identity := range identities {
-			c.GitHub = identity
-		}
-		c.Structure = "github"
-	}
-	if len(identities) > 1 || (len(identities) > 0 && (unsupported || len(gitLabProjects) > 0)) {
-		c.Structure = "ambiguous-remotes"
-		diagnostic("BINDING_AMBIGUOUS", "Multiple remote identities require an explicit remote choice.")
-	}
-	if len(identities) == 0 && len(gitLabProjects) == 1 && !unsupported {
-		for project := range gitLabProjects {
-			c.GitLab = project
-		}
-	}
-	if remoteCount > 0 && len(identities) == 0 {
-		c.Structure = "unsupported-remote"
-		c.Diagnostics = append(c.Diagnostics, Diagnostic{relative, "GIT_STRUCTURE_UNSUPPORTED", "No supported GitHub identity was found. Registration keeps this repository local-only."})
+	if config.code != "" {
+		c.Diagnostics = append(c.Diagnostics, Diagnostic{relative, config.code, config.message})
+		c.Registerable = c.Registerable && !config.blocked
 	}
 	return c, nil
 }
