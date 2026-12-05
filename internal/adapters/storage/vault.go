@@ -136,6 +136,10 @@ func (v localVault) key(ctx context.Context, request VaultRequest) ([]byte, erro
 	return decodeVaultKey(code)
 }
 
+func vaultScope(c domain.Sync) string {
+	return strings.ToLower(c.Repository.Host+"/"+c.Repository.Owner+"/"+c.Repository.Name) + "#" + c.Branch
+}
+
 func (s *Store) CredentialVault(ctx context.Context, request VaultRequest) (VaultStatus, error) {
 	view, err := s.Load(ctx)
 	if err != nil {
@@ -145,7 +149,7 @@ func (s *Store) CredentialVault(ctx context.Context, request VaultRequest) (Vaul
 	if c == nil {
 		return VaultStatus{}, domain.Fail("USER_SELECTION_REQUIRED", "Connect a private GitHub catalog before using its vault.")
 	}
-	scope := strings.ToLower(c.Repository.Host+"/"+c.Repository.Owner+"/"+c.Repository.Name) + "#" + c.Branch
+	scope := vaultScope(*c)
 	var result VaultStatus
 	var selected []byte
 	var environment string

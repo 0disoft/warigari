@@ -292,3 +292,13 @@ If metadata cannot be read, use the workspace recovery panel to preview a select
 backup before restoring it. Metadata recovery does not undo physical folder moves.
 Unsupported or unknown data is preserved and blocks writes. See the phase records
 for tested guarantees and platform/integration checks still pending.
+
+### Check saved project readiness
+
+In Catalog Sync, open **Workspace readiness** below the saved restore selection.
+The report checks local root and checkout identity, available tools, and the
+status of any explicitly entered vault entry names. Remote access remains
+unverified. The command-line equivalent is
+`wrgr workspace readiness --workspace WORKSPACE_ID --json`. Use repeated
+`--repository` flags to check an explicit selection and repeated `--credential`
+flags to check entry names. The report contains no credential values.

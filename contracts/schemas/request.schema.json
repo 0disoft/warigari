@@ -13,6 +13,7 @@
     },
     "command": {
       "enum": [
+        "workspace.readiness",
         "workspace.list",
         "workspace.create",
         "workspace.select",
@@ -100,6 +101,50 @@
     "arguments"
   ],
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.readiness"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 512,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+              }
+            },
+            "credentialNames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+              }
+            }
+          },
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
     {
       "type": "object",
       "properties": {

@@ -221,6 +221,12 @@ test('saved restore selection previews and applies two clones in an empty worksp
     const otherPath = 'company/blog-copy';
     const batch = await reviewSavedProjects(page, runtime.launchURL, [projectPath, otherPath]);
     await expect(batch.getByText('New clone', { exact: true })).toHaveCount(2);
+    await page.getByText('Workspace readiness', { exact: true }).click();
+    await page.getByLabel('Optional vault entry names').fill('PROJECT_TOKEN');
+    await page.getByRole('button', { name: 'Check saved project readiness' }).click();
+    await expect(page.getByText('Remote access: unverified.')).toBeVisible();
+    await expect(page.getByText('Checkout needs review')).toHaveCount(2);
+    await expect(page.getByText('PROJECT_TOKEN', { exact: true })).toBeVisible();
     expect(clones).toEqual([]);
     expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
     await batch.getByRole('button', { name: 'Preview 2 new clones' }).click();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -207,6 +207,41 @@ test('HTTP rejects extra, duplicate, malformed, or unscoped input before writing
       );
     }
     assert.equal(existsSync(runtime.dataDirectory), false);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('readiness reads only the selected projects and credential names through CLI and HTTP', async () => {
+  const runtime = await startRuntime();
+  try {
+    const api = await session(runtime);
+    const workspace = await cli(runtime, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes']);
+    assert.equal(workspace.ok, true);
+    const workspaceId = workspace.data.receipt.workspaceId;
+    const folder = path.join(runtime.workspaceRoot, 'chosen');
+    mkdirSync(folder);
+    execFileSync('git', ['init', '--quiet', folder]);
+    const listed = await api.command('repo.add', { relativePath: 'chosen', categoryId: null }, workspaceId, 'plan');
+    assert.equal(listed.ok, true, JSON.stringify(listed));
+    assert.equal((await api.command('plan.apply', { planId: listed.data.plan.id })).ok, true);
+    const catalog = await api.command('repo.list', {}, workspaceId);
+    const project = catalog.data.repositories[0].id;
+    const flags = ['--workspace', workspaceId, '--repository', project, '--credential', 'PROJECT_TOKEN'];
+    const result = await cli(runtime, ['workspace', 'readiness', ...flags]);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(validateContract('workspace-readiness', result.data), []);
+    const http = await api.command('workspace.readiness', { repositoryIds: [project], credentialNames: ['PROJECT_TOKEN'] }, workspaceId);
+    assert.deepEqual(http.data, result.data);
+    assert.deepEqual(result.data.projects, [{ id: project, path: 'chosen', state: 'ready', remoteAccess: 'unverified' }]);
+    assert.deepEqual(result.data.credentials, [{ name: 'PROJECT_TOKEN', state: 'unavailable' }]);
+    const empty = await api.command('workspace.readiness', {}, workspaceId);
+    assert.deepEqual(empty.data.projects, []);
+    assert.deepEqual(empty.data.credentials, []);
+    const selection = await cli(runtime, ['workspace', 'restore-selection', ...flags.slice(0, 4), '--expect-revision=', '--yes']);
+    assert.equal(selection.ok, true, JSON.stringify(selection));
+    const saved = await api.command('workspace.readiness', {}, workspaceId);
+    assert.deepEqual(saved.data.projects, result.data.projects);
   } finally {
     await runtime.stop();
   }

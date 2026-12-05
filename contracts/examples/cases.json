@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "workspace-readiness",
+      "file": "workspace-readiness.json",
+      "schema": "workspace-readiness",
+      "valid": true
+    },
+    {
       "name": "project-publication",
       "file": "project-publication.json",
       "schema": "project-publication",

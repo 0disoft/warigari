@@ -16,6 +16,7 @@
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
+  import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import { command, commandOutcome, readRestoreInventory, readRestoreSelection, reviewSavedRestore, saveRestoreSelection, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
@@ -984,6 +985,9 @@
           <label><input type="checkbox" bind:checked={savedOnly} onchange={() => { restorePage = 1; }} /> {$i18n.t('ui:restoreSelection.only')}</label>
           <span>{$i18n.t('ui:restoreSelection.count', { count: selectedRestoreIDs.length })}</span>
         </div>
+        {#key workspaceId}
+          <WorkspaceReadiness {workspaceId} disabled={busy || selectionChanged} />
+        {/key}
         {#each savedSelection.entries.filter(item => item.state === 'missing' && selectedRestoreIDs.includes(item.id)) as item (item.id)}
           <p>
             <label><input type="checkbox" checked disabled={busy} onchange={() => pickRestoreProject(item.id, false)} />

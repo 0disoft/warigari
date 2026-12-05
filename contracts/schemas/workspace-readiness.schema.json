@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-readiness:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "workspaceId",
+    "root",
+    "tools",
+    "projects",
+    "credentials"
+  ],
+  "properties": {
+    "workspaceId": {
+      "type": "string"
+    },
+    "root": {
+      "enum": [
+        "unlinked",
+        "unavailable",
+        "available"
+      ]
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "git",
+        "gh",
+        "ssh"
+      ],
+      "properties": {
+        "git": {
+          "enum": [
+            "missing",
+            "available"
+          ]
+        },
+        "gh": {
+          "enum": [
+            "missing",
+            "available"
+          ]
+        },
+        "ssh": {
+          "enum": [
+            "missing",
+            "available"
+          ]
+        }
+      }
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "path",
+          "state",
+          "remoteAccess"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "catalog-missing",
+              "root-unavailable",
+              "tool-missing",
+              "checkout-review"
+            ]
+          },
+          "remoteAccess": {
+            "enum": [
+              "unverified"
+            ]
+          }
+        }
+      }
+    },
+    "credentials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "missing",
+              "unavailable",
+              "locked"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

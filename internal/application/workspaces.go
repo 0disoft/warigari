@@ -88,6 +88,8 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 	}
 	digest := domain.Hash(map[string]any{"command": request.Command, "workspaceId": request.WorkspaceID, "mode": request.Mode, "arguments": request.Arguments})
 	switch request.Command {
+	case "workspace.readiness":
+		return s.workspaceReadiness(ctx, request, store)
 	case "repo.publish":
 		return dispatchPublish(ctx, request, store)
 	case "plan.list", "plan.show", "plan.apply", "plan.cancel", "plan.resolve":

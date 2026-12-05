@@ -73,6 +73,14 @@ func TestVaultTwoDevicesAndConcurrentChanges(t *testing.T) {
 	call(a, VaultRequest{Action: "init", NewCode: recovery}, "")
 	importKey(a, "openai", "fixture-openai-one")
 	importKey(a, "cloudflare", "fixture-cloudflare-one")
+	view, err := a.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := a.credentialReadiness(ctx, view.Snapshot.Local.Sync, []string{"OPENAI_API_KEY"})
+	if len(checks) != 1 || checks[0] != (CredentialReadiness{Name: "OPENAI_API_KEY", State: "locked"}) {
+		t.Fatalf("locked readiness should report only the requested entry: %+v", checks)
+	}
 	legacy := call(a, VaultRequest{Action: "status"}, "")
 	if legacy.NamedEntryFormat {
 		t.Fatal("built-in credentials no longer use the legacy format")
