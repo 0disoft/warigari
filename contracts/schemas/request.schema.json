@@ -44,6 +44,7 @@
         "plan.resolve",
         "plan.apply",
         "plan.cancel",
+        "operation.history",
         "operation.list",
         "operation.show",
         "operation.cancel",
@@ -1589,6 +1590,54 @@
             "execute"
           ]
         }
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "operation.history"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            },
+            "search": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "from": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "until": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
       }
     },
     {

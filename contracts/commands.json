@@ -1652,6 +1652,30 @@
       "replayPolicy": "saved-identity"
     },
     {
+      "id": "operation.history",
+      "words": "operation history",
+      "scope": "global",
+      "effect": "read",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {"type": "string", "maxLength": 128},
+          "operationId": {"$ref": "urn:warigari:schema:common:1#/$defs/operationId"},
+          "search": {"type": "string", "maxLength": 512},
+          "from": {"type": "string", "format": "date-time"},
+          "until": {"type": "string", "format": "date-time"}
+        },
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:operation-history:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {"execute": "urn:warigari:schema:operation-history:1"},
+      "requestModes": ["execute"],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "operation.list",
       "words": "operation list",
       "scope": "global",

@@ -1,0 +1,15 @@
+{
+  "entries": [
+    {
+      "id": "op_00000000-0000-4000-8000-000000000001",
+      "kind": "git",
+      "command": "repo.clone",
+      "state": "partially-succeeded",
+      "time": "2026-01-01T00:00:00Z",
+      "actions": ["operation.retry"]
+    }
+  ],
+  "count": 1,
+  "page": 1,
+  "pageCount": 1
+}

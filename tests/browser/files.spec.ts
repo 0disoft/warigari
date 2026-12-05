@@ -233,6 +233,14 @@ test('finished history pages contain up to 20 operations and keep recovery actio
       (category: { name: string }) => category.name === 'Folder 1'
     );
     const removed = cli('category', 'remove', folder.id, '--workspace', workspaceId, '--quarantine', '--yes').receipt;
+    const firstPage = cli('operation', 'history');
+    expect(firstPage.entries).toHaveLength(20);
+    expect(firstPage.entries[0]).toMatchObject({
+      id: removed.operationId, kind: 'file', state: 'succeeded', actions: []
+    });
+    const secondPage = cli('operation', 'history', '--cursor', firstPage.next);
+    expect(secondPage.entries.map((entry: { id: string }) => entry.id)).toEqual([createdIds[0]]);
+    expect(cli('operation', 'history', '--operation', createdIds[0]).entries).toEqual(secondPage.entries);
     await page.getByRole('button', { name: 'Refresh operation history' }).click();
     await expect(navigation).toHaveCount(2);
     const topNavigation = navigation.first();

@@ -108,6 +108,27 @@ test('CLI and HTTP perform reviewed edits, resolve collisions, keep files, and r
     ).json();
     assert.equal(applied.ok, true, JSON.stringify(applied));
     assert.equal(applied.data.projectFilesChanged, true);
+    const operationId = applied.data.receipt.operationId;
+    const operationPage = cli(runtime, ['operation', 'history', '--operation', operationId]);
+    assert.deepEqual(validateContract('operation-history', operationPage.data), []);
+    assert.deepEqual(operationPage.data.entries.map(({ id, kind, state, actions }) => ({ id, kind, state, actions })), [
+      { id: operationId, kind: 'file', state: 'succeeded', actions: [] }
+    ]);
+    const sharedHistory = await (await fetch(`${url}/api/v1/commands`, {
+      method: 'POST',
+      headers: {
+        Origin: url,
+        'Content-Type': 'application/json',
+        Cookie: session.headers.get('set-cookie').split(';')[0],
+        'X-Warigari-CSRF': csrf
+      },
+      body: JSON.stringify({
+        apiVersion: 1, requestId: `req_${randomUUID()}`, command: 'operation.history',
+        mode: 'execute', arguments: { operationId }
+      })
+    })).json();
+    assert.equal(sharedHistory.ok, true, JSON.stringify(sharedHistory));
+    assert.deepEqual(sharedHistory.data, operationPage.data);
     assert.equal(
       readFileSync(
         path.join(runtime.workspaceRoot, 'Company/Personal/renamed/local-work.txt'),

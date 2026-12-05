@@ -94,6 +94,8 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return dispatchPlan(ctx, request, store, digest)
 	case "operation.list", "operation.show", "operation.resume", "operation.cancel":
 		return dispatchOperation(ctx, request, store)
+	case "operation.history":
+		return operationHistory(ctx, request, store)
 	}
 	if result, handled := s.dispatchSync(ctx, request, store, digest); handled {
 		return result

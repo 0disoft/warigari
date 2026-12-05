@@ -573,6 +573,12 @@
       "valid": true
     },
     {
+      "name": "operation-history-partial",
+      "schema": "operation-history",
+      "file": "operation-history-partial.json",
+      "valid": true
+    },
+    {
       "name": "operation-list-empty",
       "schema": "operation-list",
       "file": "operation-list-empty.json",

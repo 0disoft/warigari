@@ -222,3 +222,18 @@ Removing the last orphan association of a deleted shared workspace preserves
 root/files and updates the local default safely. Quarantine restoration can
 recreate its original workspace shell and catalog subtree through a new guarded
 plan. See [phase 7](../phase-7.md) for recovery and tested boundaries.
+## Reading operation history
+
+Use `warigari operation history --json` or the `operation.history` command over
+the local HTTP API or structured CLI request. Results have up to 20 summaries
+from the file, Git, and catalog journals in one page, including work still in
+progress. Each summary gives the recorded operation ID, kind, command, state,
+and available follow-up command names. Use `--operation ID` for an exact
+lookup or `--cursor CURSOR` with a returned `next` or `previous` value. The date
+filters `--from` and `--until` take RFC 3339 timestamps, with an inclusive
+start and exclusive end.
+
+Follow-up commands still require their usual selection, planning, and
+revalidation. Use `operation show` for full details and repository IDs when
+planning a Git retry. Existing `operation list` and `operation show` results
+retain their original shapes.

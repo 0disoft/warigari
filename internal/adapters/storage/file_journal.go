@@ -1036,6 +1036,10 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 	return receipt, nil
 }
 
+func mustFinishDiscard(op FileOperation) bool {
+	return len(op.Steps) == 2 && op.Steps[0].Kind == "discard" && op.Steps[0].Done
+}
+
 func (s *Store) Operate(ctx context.Context, id, action string) (map[string]any, error) {
 	return s.operate(ctx, id, action, nil)
 }
@@ -1146,7 +1150,7 @@ func (s *Store) operate(ctx context.Context, id, action string, visit func([]Fil
 				return nil
 			}
 			if action == "cancel" {
-				if len(op.Steps) == 2 && op.Steps[0].Kind == "discard" && op.Steps[0].Done {
+				if mustFinishDiscard(*op) {
 					return domain.Fail("PRECONDITION_FAILED", "The checkout already left its original path. Resume the permanent deletion to finish it.")
 				}
 				now := time.Now().UTC().Format(time.RFC3339Nano)

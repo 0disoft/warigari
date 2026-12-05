@@ -191,6 +191,25 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 		}
 	}
 	operations := group("operation")
+	var historyCursor, historyID, historySearch, historyFrom, historyUntil string
+	history := &cobra.Command{Use: "history", Short: "Read a page of file, Git, and catalog operation summaries", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{}
+		for key, value := range map[string]string{
+			"cursor": historyCursor, "operationId": historyID, "search": historySearch,
+			"from": historyFrom, "until": historyUntil,
+		} {
+			if value != "" {
+				args[key] = value
+			}
+		}
+		dispatch.run(cmd, "operation.history", "execute", args)
+	}}
+	history.Flags().StringVar(&historyCursor, "cursor", "", "Read a page using a returned next or previous cursor")
+	history.Flags().StringVar(&historyID, "operation", "", "Show the summary for one operation ID")
+	history.Flags().StringVar(&historySearch, "search", "", "Filter by operation, state, or relative path")
+	history.Flags().StringVar(&historyFrom, "from", "", "Inclusive RFC 3339 timestamp")
+	history.Flags().StringVar(&historyUntil, "until", "", "Exclusive RFC 3339 timestamp")
+	operations.AddCommand(history)
 	operations.AddCommand(&cobra.Command{Use: "list", Short: "Inspect durable file work and recovery receipts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "operation.list", "execute", map[string]any{}) }})
 	for _, verb := range []string{"show", "resume", "cancel"} {
 		operations.AddCommand(&cobra.Command{Use: verb + " OPERATION_ID", Short: "Inspect, resume, or stop recorded file work without rollback", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, values []string) {

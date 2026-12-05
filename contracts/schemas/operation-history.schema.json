@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:operation-history:1",
+  "title": "Warigari operation history v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "entries": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "urn:warigari:schema:common:1#/$defs/operationId"},
+          "kind": {"enum": ["file", "git", "sync"]},
+          "command": {"type": "string"},
+          "state": {"enum": ["running", "succeeded", "partially-succeeded", "failed", "cancelled", "interrupted"]},
+          "time": {"type": "string", "format": "date-time"},
+          "actions": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"enum": ["operation.resume", "operation.cancel", "operation.retry"]}
+          },
+          "error": {"$ref": "urn:warigari:schema:common:1#/$defs/error"}
+        },
+        "required": ["id", "kind", "command", "state", "time", "actions"]
+      }
+    },
+    "count": {"type": "integer", "minimum": 0},
+    "page": {"type": "integer", "minimum": 1},
+    "pageCount": {"type": "integer", "minimum": 1},
+    "previous": {"type": "string"},
+    "next": {"type": "string"}
+  },
+  "required": ["entries", "count", "page", "pageCount"]
+}

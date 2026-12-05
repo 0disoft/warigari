@@ -27,13 +27,14 @@
     items: { entityId: string; status: string; error: Problem | null }[];
   }
   interface SyncHistoryRow {
-    kind: 'sync'; id: string; time: string; command: string; state: string; error?: Problem;
+    kind: 'sync'; id: string; time: string; command: string; state: string; error?: Problem; actions: string[];
   }
   type Finished = SyncHistoryRow |
-    { kind: 'file'; id: string; time: string; row: FileRow } |
-    { kind: 'git'; id: string; time: string; row: GitBatch };
+    { kind: 'file'; id: string; time: string; row: FileRow; actions: string[] } |
+    { kind: 'git'; id: string; time: string; row: GitBatch; actions: string[] };
   interface History {
     operations: FileRow[]; gitOperations: GitBatch[]; syncAttention: SyncHistoryRow[];
+    actions: Record<string, string[]>;
     finished: Finished[]; count: number; page: number; pageCount: number;
     previous?: string; next?: string; recoveryIssue?: Problem;
   }
@@ -144,12 +145,12 @@
     return row.operation.state === 'succeeded' || row.operation.state === 'cancelled';
   }
 
-  function gitCanStop(batch: GitBatch) {
-    return batch.state === 'running' || batch.state === 'interrupted';
+  function can(id: string, action: string) {
+    return history?.actions[id]?.includes(action) === true;
   }
 
   function gitCanRetry(batch: GitBatch) {
-    return !gitCanStop(batch) && batch.state !== 'succeeded' && batch.items.some(item => item.status !== 'succeeded');
+    return can(batch.id, 'operation.retry');
   }
 
   function receiptKey(receipt: Receipt) {
@@ -162,7 +163,7 @@
 
   const historyRead = latestRead(readHistory, next => {
     const nextBatches = next.gitOperations ?? [];
-    const eligible = nextBatches.filter(gitCanRetry);
+    const eligible = nextBatches.filter(batch => next.actions[batch.id]?.includes('operation.retry'));
     selected = Object.fromEntries(eligible.map(batch => [
       batch.id, (selected[batch.id] ?? []).filter(id => batch.items.some(item => item.entityId === id && item.status !== 'succeeded'))
     ]));
@@ -339,10 +340,12 @@
               {@render fileDescription(row, true)}
               <div class="recovery-actions file-actions">
                 <p>{$i18n.t('ui:operations.recoveryHint')}</p>
-                {#if row.operation.state !== 'running'}
+                {#if can(row.operation.id, 'operation.resume')}
                   <button class="primary-button" onclick={() => operate(row.operation.id, 'resume', 'ui:operations.continueError')} disabled={busy}>{$i18n.t('ui:operations.resume')}</button>
                 {/if}
-                <button onclick={() => operate(row.operation.id, 'cancel', 'ui:operations.stopError')} disabled={busy}>{$i18n.t('ui:operations.stop')}</button>
+                {#if can(row.operation.id, 'operation.cancel')}
+                  <button onclick={() => operate(row.operation.id, 'cancel', 'ui:operations.stopError')} disabled={busy}>{$i18n.t('ui:operations.stop')}</button>
+                {/if}
               </div>
             </div>
           </li>
@@ -395,7 +398,7 @@
             <div class="recovery-row">
               {@render gitDescription(batch, gitCanRetry(batch))}
               <div class="recovery-actions">
-                {#if gitCanStop(batch)}
+                {#if can(batch.id, 'operation.cancel')}
                   <p>{$i18n.t('ui:gitHistory.recoveryHint')}</p>
                   <button onclick={() => operate(batch.id, 'cancel', 'ui:gitHistory.stopError')} disabled={busy || stopping}>{stopping ? $i18n.t('ui:gitHistory.stopRequested') : $i18n.t('ui:gitHistory.stop')}</button>
                 {:else if gitCanRetry(batch)}
@@ -466,7 +469,7 @@
                 {@render fileDescription(item.row, false)}
                 <div class="recovery-actions">
                   {@render status(item.row.operation.state)}
-                  {#if item.row.operation.state === 'cancelled'}
+                  {#if item.actions.includes('operation.resume')}
                     <button onclick={() => operate(item.id, 'resume', 'ui:operations.continueError')} disabled={busy}>{$i18n.t('ui:operations.resume')}</button>
                   {/if}
                 </div>

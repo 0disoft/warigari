@@ -31,3 +31,18 @@ func (s *Service) HistoryPage(ctx context.Context, query storage.HistoryQuery) R
 	}
 	return Success(id, page)
 }
+
+func operationHistory(ctx context.Context, request Request, store *storage.Store) Result {
+	value := func(key string) string {
+		text, _ := request.Arguments[key].(string)
+		return text
+	}
+	page, err := store.OperationHistory(ctx, storage.HistoryQuery{
+		Cursor: value("cursor"), OperationID: value("operationId"), Search: value("search"),
+		From: value("from"), Until: value("until"),
+	})
+	if err != nil {
+		return failResult(request.RequestID, err)
+	}
+	return Success(request.RequestID, page)
+}

@@ -236,6 +236,13 @@ test('saved restore selection previews and applies two clones in an empty worksp
     for (const relative of [projectPath, otherPath]) {
       expect(readFileSync(path.join(runtime.workspaceRoot, relative, 'committed.txt'), 'utf8')).toBe('shared Git content');
     }
+    const history = JSON.parse(execFileSync(fixture.executable, ['operation', 'history', '--json'], {
+      encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    })).data.entries;
+    expect(history).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'git', command: 'repo.clone', state: 'succeeded', actions: [] }),
+      expect.objectContaining({ kind: 'sync', command: 'sync.download', state: 'succeeded', actions: [] })
+    ]));
     expect(existsSync(path.join(runtime.workspaceRoot, 'personal'))).toBe(false);
     expect(existsSync(path.join(runtime.workspaceRoot, 'local-notes'))).toBe(false);
   } finally {
