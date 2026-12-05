@@ -34,6 +34,7 @@
   const toasts = useToasts();
   let catalog = $state<Catalog | null>(null);
   let statuses = $state<GitStatus[]>([]);
+  let visibleGitIds = $state<string[]>([]);
   let fileBusy = $state(false);
   let scanBusy = $state(false);
   let gitBusy = $state(false);
@@ -492,7 +493,7 @@
 
   <Git workspaceId={workspace.id} workspaceRoot={workspace.root} onlink={linkExisting} repositories={catalog?.repositories ?? []}
     categories={catalog?.categories ?? []} cloning={panel === 'clone'} paused={panel !== null}
-    onclose={close} bind:busy={gitBusy} bind:statuses>
+    onclose={close} bind:busy={gitBusy} bind:statuses {visibleGitIds}>
     {#snippet actions()}
       <button onclick={event => add(event.currentTarget)} disabled={busy || !catalog}>
         <Plus size={18} strokeWidth={1.7} aria-hidden="true" />
@@ -509,7 +510,7 @@
     {#snippet children(selection, onselection, onclone, onquickfetch)}
       {#if catalog}
         <ProjectTree workspaceId={workspace.id} {archiveRefresh} categories={catalog.categories} repositories={catalog.repositories} {statuses}
-          selected={selection} {busy} {requestedRepository} onedit={edit} onremovecheckout={removeCheckout} {onselection} {onclone} {onquickfetch} />
+          selected={selection} {busy} {requestedRepository} onedit={edit} onremovecheckout={removeCheckout} {onselection} {onclone} {onquickfetch} onvisible={ids => visibleGitIds = ids} />
       {/if}
     {/snippet}
   </Git>

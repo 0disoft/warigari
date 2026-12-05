@@ -5,6 +5,62 @@ import { startRuntime } from '../support/runtime.mjs';
 import { fixture } from '../support/git-fixture.mjs';
 import { openView } from '../support/browser-navigation';
 
+for (const size of [100, 500]) {
+  test(`renders the first project page before refreshing Git status for ${size} repositories`, async ({ page }) => {
+    const runtime = await startRuntime();
+    const gate = Promise.withResolvers<void>();
+    const scopes: { cached?: boolean; all?: boolean; repositoryIds?: string[] }[] = [];
+    try {
+      const f = fixture(runtime);
+      const repos = Array.from({ length: size }, (_, index) => ({
+        id: 'repo-fixture-' + index, directoryName: 'project-' + index,
+        desiredPath: 'project-' + index, actualPath: 'project-' + index,
+        categoryId: null, identityVerified: true, unapplied: false
+      }));
+      await page.route('**/api/v1/commands', async route => {
+        const request = route.request().postDataJSON();
+        if (request.workspaceId !== f.workspace) return route.continue();
+        if (request.command === 'category.list') {
+          const response = await route.fetch();
+          const result = await response.json();
+          return route.fulfill({ response, json: { ...result, data: { ...result.data, categories: [], repositories: repos } } });
+        }
+        if (request.command !== 'repo.status') return route.continue();
+        scopes.push(request.arguments);
+        await gate.promise;
+        const rows = (request.arguments.repositoryIds ?? repos.map(repo => repo.id)).map((repositoryId: string) => ({
+          repositoryId, branch: 'main', upstream: 'origin/main', incoming: 0, outgoing: 0,
+          state: request.arguments.cached ? 'stale' : 'fresh', fetchedAt: null, dirty: false, error: null
+        }));
+        return route.fulfill({ json: {
+          apiVersion: 1, requestId: request.requestId, ok: true, status: 'succeeded', errors: [], data: { repositories: rows }
+        } });
+      });
+      await page.goto(runtime.launchURL);
+      await openView(page, 'Projects');
+      await page.getByLabel('Workspace to manage').selectOption(f.workspace);
+      const table = page.getByRole('table', { name: 'Project hierarchy' });
+      await expect(table.locator('.git-repository')).toHaveCount(40);
+      await expect(table.getByText('unknown', { exact: true }).first()).toBeVisible();
+      await expect.poll(() => scopes[0]?.repositoryIds?.length).toBe(40);
+      gate.resolve();
+      await expect.poll(() => scopes.filter(scope => !scope.cached).length).toBeGreaterThanOrEqual(1);
+      expect(scopes[0].repositoryIds).toEqual(repos.slice(0, 40).map(repo => repo.id));
+      const pagination = page.getByRole('navigation', { name: 'Project list pages' }).first();
+      await pagination.getByRole('button', { name: 'Next' }).click();
+      await expect(table.locator('.git-repository').first()).toHaveAttribute('data-path', 'project-40');
+      await expect.poll(() => scopes.some(scope => !scope.cached && scope.repositoryIds?.includes('repo-fixture-40'))).toBe(true);
+      expect(scopes.every(scope => scope.repositoryIds?.length === 40)).toBe(true);
+      await page.getByRole('button', { name: 'Refresh Git status', exact: true }).click();
+      await expect.poll(() => scopes.some(scope => scope.all === true)).toBe(true);
+    } finally {
+      gate.resolve();
+      await page.unrouteAll({ behavior: 'wait' });
+      await runtime.stop();
+    }
+  });
+}
+
 test('Fetch all processes the repositories after the first bounded batch', async ({ page }) => {
   const runtime = await startRuntime();
   const requests: string[][] = [];

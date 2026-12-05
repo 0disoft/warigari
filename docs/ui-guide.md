@@ -98,8 +98,12 @@ Changing the search or filter clears the selection and its Git preview.
 Use **All Git statuses** to show only repositories with incoming commits,
 outgoing commits, or uncommitted changes. The commit filters use the known counts
 for the current branch and its configured upstream. The uncommitted changes
-filter includes staged, unstaged, and untracked changes. Use **Refresh Git
-status** above the filters to inspect local changes and tracking references.
+filter includes staged, unstaged, and untracked changes. The project list loads
+before Git inspection and displays up to 40 rows per page. Warigari checks
+linked repositories on the current page and selected repositories. Filters use
+observations already available, including cached observations marked stale.
+Use **Refresh Git status** to inspect local changes and tracking references
+for the entire workspace before filtering across all pages.
 
 Select **Hide archived repositories** to hide projects whose GitHub repositories
 are confirmed archived. The filter uses the selected GitHub account. Local-only

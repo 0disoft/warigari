@@ -25,6 +25,7 @@
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import Search from '@lucide/svelte/icons/search';
+  import Pagination from './Pagination.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { i18n } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
@@ -62,7 +63,7 @@
   type GitFilter = '' | 'outgoing' | 'incoming' | 'dirty';
 
   let {
-    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onremovecheckout, onselection, onclone, onquickfetch
+    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onremovecheckout, onselection, onclone, onquickfetch, onvisible
   }: {
     workspaceId: string;
     archiveRefresh: number;
@@ -77,6 +78,7 @@
     onselection: (ids: string[]) => void;
     onclone: (id: string, trigger: HTMLButtonElement) => void;
     onquickfetch?: (id: string) => void;
+    onvisible: (ids: string[]) => void;
   } = $props();
 
   let tree: HTMLTableElement;
@@ -259,7 +261,18 @@
     row.kind === 'category' && row.hasChildren ? [row.item.id] : []));
   const hasExpandedFolders = $derived(folderIds.some(id => !closed.has(id)));
   const hasCollapsedFolders = $derived(folderIds.some(id => closed.has(id)));
-  const visibleIds = $derived(rows.flatMap(row => row.kind === 'repo' ? [row.item.id] : []));
+  const pageSize = 40;
+  let page = $state(1);
+  const pageCount = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
+  const pageRows = $derived(rows.slice((page - 1) * pageSize, page * pageSize));
+  const visibleIds = $derived(pageRows.flatMap(row => row.kind === 'repo' ? [row.item.id] : []));
+  $effect(() => {
+    if (page > pageCount) page = pageCount;
+  });
+  $effect(() => {
+    const visible = visibleIds;
+    untrack(() => onvisible(visible));
+  });
   const hasFolderActions = $derived(repositories.some(repo => repo.github || canOpenFolder(repo)));
   const selectedIds = $derived(new Set(selected));
   const allVisibleSelected = $derived(visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id)));
@@ -288,6 +301,11 @@
     for (let parent = repository.categoryId; parent; parent = parents.get(parent) ?? null) next.delete(parent);
     collapsed = next;
     void tick().then(() => {
+      if (requested !== requestedRepository) return;
+      const index = rows.findIndex(row => row.item.id === requested);
+      if (index >= 0) page = Math.floor(index / pageSize) + 1;
+      return tick();
+    }).then(() => {
       if (requested === requestedRepository) tree?.querySelector<HTMLElement>('[data-entity="' + CSS.escape(requested) + '"]')?.focus();
     });
   });
@@ -309,10 +327,12 @@
   }
 
   function resetFiltersView() {
+    page = 1;
     filteredCollapsed = new Set();
   }
 
   function clearAllFilters() {
+    page = 1;
     query = '';
     tag = '';
     gitFilter = '';
@@ -324,6 +344,7 @@
   }
 
   function toggleSort(column: Exclude<SavedSortBy, ''>) {
+    page = 1;
     const firstDirection = column === 'incoming' || column === 'outgoing' ? 'desc' : 'asc';
     if (sortBy !== column) {
       sortBy = column;
@@ -478,6 +499,7 @@
 {/if}
 
 <!-- svelte-ignore a11y_no_redundant_roles (Preserve table semantics when the rows stack on narrow screens.) -->
+<Pagination {page} {pageCount} label={$i18n.t('ui:projectTree.pages')} onpage={value => page = value} disabled={busy} />
 <table role="table" bind:this={tree} aria-label={$i18n.t('ui:projectTree.hierarchy')}>
   <colgroup>
     <col class="select-column" />
@@ -535,7 +557,7 @@
   </thead>
   <!-- svelte-ignore a11y_no_redundant_roles -->
   <tbody role="rowgroup">
-    {#each rows as row (row.item.id)}
+    {#each pageRows as row (row.item.id)}
       {@const item = row.item}
       {@const branch = row.kind === 'repo' ? statusById.get(item.id) : undefined}
       {@const checked = selectedIds.has(item.id)}
@@ -591,12 +613,15 @@
             {:else}
               {#if item.unapplied}<span class="needs-review">{$i18n.t('ui:projectTree.needsReview')}</span>{/if}
               {#if statusText && (!item.unapplied || branch?.state !== 'unavailable')}<span>{statusText}</span>{/if}
+              {#if branch?.state === 'stale' && (branch.error?.code === 'GIT_DETACHED_HEAD' || branch.error?.code === 'GIT_UPSTREAM_MISSING')}
+                <span>{label($i18n.t, 'stale')}</span>
+              {/if}
               {#if branch?.dirty}<span>{$i18n.t('ui:git.localChanges')}</span>{/if}
               {#if diverged}
                 <span>{$i18n.t('ui:projects.diverged')}</span>
               {/if}
               {#if !item.unapplied && !statusText && !branch?.dirty && !diverged}
-                <span>{branch ? $i18n.t('ui:projects.clean') : '—'}</span>
+                <span>{$i18n.t(branch ? 'ui:projects.clean' : 'ui:git.unknown')}</span>
               {/if}
             {/if}
             {#if folderNotice?.repositoryId === item.id}
@@ -670,6 +695,7 @@
     {/each}
   </tbody>
 </table>
+<Pagination {page} {pageCount} label={$i18n.t('ui:projectTree.pages')} onpage={value => page = value} disabled={busy} />
 {#if !rows.length}
   <p class="empty-projects">{categories.length || repositories.length
     ? $i18n.t('ui:projectTree.noMatches')
