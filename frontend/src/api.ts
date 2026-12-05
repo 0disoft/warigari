@@ -125,6 +125,36 @@ async function read<T>(response: Response): Promise<T> {
   return result.data;
 }
 
+export interface WorkspaceTransferDocument {
+  format: string;
+  schemaVersion: number;
+  catalog: { workspaces: { id: string; name: string; categories: { id: string; name: string; parentId: string | null }[] }[] };
+}
+
+export interface WorkspaceImportReview {
+  review: string;
+  workspaceId: string;
+  workspaceName: string;
+  created: boolean;
+  categories: number;
+  repositories: number;
+  conflicts: { code: 'id' | 'path' | 'workspace-name'; entityId: string; path: string; existingId?: string }[];
+  applied: boolean;
+}
+
+export async function exportWorkspace(workspace: string, category = '', signal?: AbortSignal): Promise<WorkspaceTransferDocument> {
+  const query = new URLSearchParams({ workspaceId: workspace });
+  if (category) query.set('categoryId', category);
+  return read(await fetch('/api/v1/workspace-transfer?' + query, { credentials: 'same-origin', signal }));
+}
+
+export async function importWorkspace(file: File, review?: string, signal?: AbortSignal): Promise<WorkspaceImportReview> {
+  return read(await fetch('/api/v1/workspace-transfer', {
+    method: 'POST', credentials: 'same-origin', signal, body: file,
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf, ...(review ? { 'X-Warigari-Import-Review': review } : {}) },
+  }));
+}
+
 export async function readVault(signal?: AbortSignal): Promise<VaultStatus> {
   return read(await fetch('/api/v1/vault', { credentials: 'same-origin', signal }));
 }

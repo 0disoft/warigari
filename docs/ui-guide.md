@@ -65,6 +65,33 @@ required parent folders before applying. An incomplete scan is marked explicitly
 If a path is occupied, review the conflict in the same panel. You can check a
 parent's binding or review another placement before cloning.
 
+### Restore from a workspace file
+
+In **Catalog sync** or the restore guide, open **Transfer a workspace file**.
+Download a whole workspace or select a category subtree. An export contains
+portable IDs, the paths implied by the category tree, and GitHub repository
+identities. Ancestors are included so a subtree keeps its original paths.
+Device roots, actual bindings, scan settings, repository notes, credentials,
+and project files stay on the source device.
+
+On the receiving device, preview the JSON file and inspect any ID, workspace
+name, or relative path conflicts. A conflict prevents applying the import. A
+successful import adds catalog metadata and preserves the receiving device's
+existing roots and bindings. Open **Review imported projects** to attach a
+local folder, verify an existing checkout, or preview an explicit clone.
+You can import without a GitHub login or a network connection.
+
+The CLI uses the same review and validation:
+
+```sh
+warigari workspace export --workspace WORKSPACE_ID --output development.json
+warigari workspace import development.json --json
+warigari workspace import development.json --expect-review REVIEW_DIGEST --yes
+```
+
+Use `--category CATEGORY_ID` to export a subtree. Export writes a new file.
+If the reviewed file or the local metadata changes, preview the import again.
+
 ## Publish a project folder
 
 In **Projects**, select the workspace and open **Publish a project folder**.

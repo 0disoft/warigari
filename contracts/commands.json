@@ -3,6 +3,61 @@
   "apiVersion": 1,
   "commands": [
     {
+      "id": "workspace.export",
+      "words": "workspace export",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "output": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "workspace.import",
+      "words": "workspace import",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "expectReview": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
       "id": "workspace.list",
       "words": "workspace list",
       "scope": "global",

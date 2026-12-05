@@ -77,6 +77,12 @@ bindings, and accepted baseline content are separate local metadata. Only the
 `catalog.json` tree entry changes in a catalog commit; unrelated remote paths
 and modes are preserved.
 
+An offline workspace transfer wraps one standard catalog workspace in a
+separately versioned document. Export keeps portable identities and paths.
+Import previews collisions against the local catalog, then verifies the document
+and snapshot digests under the writer lock before committing metadata. The
+existing root-assignment and project-restore flows handle local placements.
+
 The credential vault stores a versioned AES-256-GCM document under its own
 local lock and remote tree entry. Associated data binds the document to the
 configured repository and branch. A separate random recovery code unlocks the

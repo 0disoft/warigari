@@ -9,6 +9,7 @@
   import WorkspaceFolderField from './WorkspaceFolderField.svelte';
   import CatalogCheckHistory from './CatalogCheckHistory.svelte';
   import CloneCompletion from './CloneCompletion.svelte';
+  import WorkspaceTransfer from './WorkspaceTransfer.svelte';
   import RestoreInventory, { type RestoreState } from './RestoreInventory.svelte';
   import CommitReference from './CommitReference.svelte';
   import { localPath, type CloneResult } from './project-paths';
@@ -142,13 +143,14 @@
   } as const;
   type PlacementType = keyof typeof placementTypes;
   const toasts = useToasts();
-  let { status = $bindable(null), listing = null, autoSync, targetWorkspaceId, targetTask, restoring, active }: {
+  let { status = $bindable(null), listing = null, autoSync, targetWorkspaceId, targetTask, restoring, offlineRestore, active }: {
     status: SyncStatus | null;
     listing?: WorkspaceListing | null;
     autoSync: AutoSyncActivity | null;
     targetWorkspaceId: string | null;
     targetTask: 'root' | 'placement' | null;
     restoring: boolean;
+    offlineRestore: boolean;
     active: boolean;
   } = $props();
   let connected = $derived(status?.connected ? status.configuration : null);
@@ -156,6 +158,7 @@
     status.pendingPlacements.length || status.unconfiguredWorkspaces.length || status.orphanBindings.length
   ));
   const restoreStages = ['account', 'connection', 'download', 'roots', 'projects'] as const;
+  const offlineStages = ['roots', 'projects'] as const;
   const restoreStageLabels = {
     account: 'ui:restore.account',
     connection: 'ui:restore.connection',
@@ -165,7 +168,9 @@
   } as const;
   let restoreAccountReady = $state(false);
   const restoreStage = $derived(
-    !restoreAccountReady ? 'account'
+    offlineRestore ? !status ? null
+      : status.unconfiguredWorkspaces.some(ws => ws.id === targetWorkspaceId) ? 'roots' : 'done'
+    : !restoreAccountReady ? 'account'
       : !status ? null
       : !connected ? 'connection'
       : !connected.remoteRevision ? 'download'
@@ -242,7 +247,7 @@
   let restoreInventory = $state<RestoreWorkspace | null>(null);
   let restoreInventoryError = $state<Feedback>('');
   let restoreFailures = $state<Partial<Record<string, 'failed' | 'unconfirmed'>>>({});
-  const restoreWorkspaces = $derived((listing?.workspaces ?? []).filter(ws => ws.root));
+  const restoreWorkspaces = $derived((listing?.workspaces ?? []).filter(ws => ws.root && (!offlineRestore || ws.id === targetWorkspaceId)));
   const restoreWorkspace = $derived(restoreWorkspaces.find(ws => ws.id === restoreWorkspaceChoice) ??
     restoreWorkspaces.find(ws => ws.id === listing?.activeWorkspaceId) ?? restoreWorkspaces[0]);
   const restoreProjects = $derived(restoreWorkspace && restoreInventory?.workspaceId === restoreWorkspace.id
@@ -1230,8 +1235,10 @@
         <h2 id="restore-title">{$i18n.t('ui:workspaces.restoreLayout')}</h2>
         <a href="#/catalog-sync">{$i18n.t('ui:restore.exit')}</a>
       </div>
+      {#if !offlineRestore}<WorkspaceTransfer workspaces={listing?.workspaces ?? []} />{/if}
       <ol class="restore-steps">
-        {#each restoreStages as step, index (step)}
+        {#each (offlineRestore ? offlineStages : restoreStages) as step (step)}
+          {@const index = restoreStages.indexOf(step)}
           <li aria-current={index === restoreStageIndex ? 'step' : undefined} class:done={index < restoreStageIndex}>
             {$i18n.t(restoreStageLabels[step])}
           </li>
@@ -1243,9 +1250,11 @@
             {$i18n.t(restoreStage === 'done' ? 'ui:restore.done' : restoreStageLabels[restoreStage])}
           </h3>
         {/if}
-        <div hidden={restoreStage !== 'account'}>
-          <GitHub active={true} accountsOnly onready={value => restoreAccountReady = value} />
-        </div>
+        {#if !offlineRestore}
+          <div hidden={restoreStage !== 'account'}>
+            <GitHub active={true} accountsOnly onready={value => restoreAccountReady = value} />
+          </div>
+        {/if}
         {#if restoreStage === 'connection'}
           {@render connectionForm(true)}
         {:else if restoreStage === 'download' && connected}
@@ -1256,10 +1265,10 @@
           </button>
           {@render reviewAt('sync.download')}
         {:else if restoreStage === 'roots' && status}
-          {@render rootAssignments(status.unconfiguredWorkspaces)}
+          {@render rootAssignments(offlineRestore ? status.unconfiguredWorkspaces.filter(ws => ws.id === targetWorkspaceId) : status.unconfiguredWorkspaces)}
           {@render restorePicker()}
         {:else if restoreStage === 'done'}
-          <p>{$i18n.t('ui:restore.doneHint')}</p>
+          <p>{$i18n.t(offlineRestore ? 'ui:transfer.ready' : 'ui:restore.doneHint')}</p>
           {@render restorePicker()}
           <div class="sync-actions">
             <a class="button-link primary-button" href="#/projects">{$i18n.t('ui:overview.openProjects')}</a>
@@ -1281,6 +1290,7 @@
       </div>
     </section>
   {:else}
+    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} />
     <div class="sync-columns">
       <section aria-labelledby="sync-title">
         <h2 id="sync-title" tabindex="-1">{$i18n.t('ui:sync.repository')}</h2>
