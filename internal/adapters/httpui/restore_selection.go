@@ -1,8 +1,10 @@
 package httpui
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
+	"time"
 
 	"warigari/internal/application"
 )
@@ -48,6 +50,26 @@ func (s *Server) restoreSelection(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.fail(w, 405, "INVALID_ARGUMENT", "Use GET to read or POST to save a restore selection.")
 	}
+}
+
+func (s *Server) reviewSavedRestore(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to review the saved restore selection.")
+		return
+	}
+	var body struct {
+		Workspace string `json:"workspaceId"`
+		Revision  string `json:"selectionRevision"`
+	}
+	if !s.decode(w, r, &body) {
+		return
+	}
+	// The scan and local Git inspection already have individual time limits.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		s.fail(w, 500, "IO_FAILED", "The local response deadline could not be cleared.")
+		return
+	}
+	s.writeCommandResult(w, s.app.ReviewSavedRestore(r.Context(), body.Workspace, body.Revision))
 }
 
 func (s *Server) restoreInventory(w http.ResponseWriter, r *http.Request) {

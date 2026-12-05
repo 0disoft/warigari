@@ -41,3 +41,19 @@ func (s *Service) RestoreInventory(ctx context.Context, workspace, search string
 	}
 	return Success(id, result)
 }
+
+func (s *Service) ReviewSavedRestore(ctx context.Context, workspace, revision string) Result {
+	id := ID("req")
+	if !sha256Revision.MatchString(revision) {
+		return Failure(id, "INVALID_ARGUMENT", "Save a restore selection, then use its observed revision.")
+	}
+	store, err := s.stateStore()
+	if err != nil {
+		return failResult(id, err)
+	}
+	result, err := store.ReviewSavedRestore(ctx, workspace, revision)
+	if err != nil {
+		return failResult(id, err)
+	}
+	return Success(id, result)
+}

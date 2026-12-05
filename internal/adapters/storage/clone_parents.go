@@ -24,6 +24,19 @@ func verifiedCloneCategory(b *domain.Binding, folder, identity string) bool {
 		b.DirectoryIdentity != nil && *b.DirectoryIdentity == domain.Digest([]byte(identity))
 }
 
+func inspectCloneTarget(root *os.Root, local *domain.LocalWorkspace, categories map[string]string, rootIdentity string, existing *domain.Binding, destination string, clonable bool) (string, []string, *domain.Diagnostic) {
+	if !clonable {
+		return "", nil, gitProblem(domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Local-only repositories cannot be cloned."))
+	}
+	if existing != nil {
+		return "", nil, gitProblem(domain.Fail("PATH_CONFLICT", "An existing binding must be inspected or explicitly removed before cloning."))
+	}
+	if _, err := root.Lstat(filepath.FromSlash(destination)); !errors.Is(err, os.ErrNotExist) {
+		return "", nil, gitProblem(domain.Fail("PATH_CONFLICT", "The clone destination is occupied or inaccessible."))
+	}
+	return planCloneParents(root, local, categories, path.Dir(destination), rootIdentity)
+}
+
 func planCloneParents(root *os.Root, local *domain.LocalWorkspace, categories map[string]string, folder, rootIdentity string) (string, []string, *domain.Diagnostic) {
 	var missing []string
 	var blocked *domain.Diagnostic

@@ -291,6 +291,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.restoreSelection(w, r)
 	case "/api/v1/restore-inventory":
 		s.restoreInventory(w, r)
+	case "/api/v1/restore-review":
+		s.reviewSavedRestore(w, r)
 	case "/api/v1/workspace-transfer":
 		s.workspaceTransfer(w, r)
 	case "/api/v1/workspace-folder":

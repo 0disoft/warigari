@@ -11,11 +11,12 @@
   import CloneCompletion from './CloneCompletion.svelte';
   import WorkspaceTransfer from './WorkspaceTransfer.svelte';
   import RestoreInventory, { type RestoreState } from './RestoreInventory.svelte';
+  import SavedRestoreReview from './SavedRestoreReview.svelte';
   import CommitReference from './CommitReference.svelte';
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
-  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, saveRestoreSelection, type RestoreInventoryPage, type RestoreProject, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, reviewSavedRestore, saveRestoreSelection, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -52,7 +53,7 @@
   interface Preview {
     command: string;
     arguments?: { repositoryId?: string };
-    plan?: { id: string; state: string; conflicts: Conflict[]; actions?: { kind: string; path?: string; from?: string; to?: string; target?: string }[] };
+    plan?: { id: string; state: string; catalogRevision?: string; localStateRevision?: string; conflicts: Conflict[]; actions?: { kind: string; path?: string; from?: string; to?: string; target?: string }[] };
     configuration?: Configuration;
     root?: string;
     targets?: CloneTarget[];
@@ -239,6 +240,9 @@
   let restorePage = $state(1);
   let restoreInventoryError = $state<Feedback>('');
   let savedSelection = $state<RestoreSelection | null>(null);
+  const restoreBatchSlot = 'restore-batch';
+  let savedReview = $state<SavedRestoreReviewResult | null>(null);
+  let savedReviewError = $state<Feedback>('');
   let selectedRestoreIDs = $state<string[]>([]);
   let savedOnly = $state(false);
   let restoreSelectionError = $state<Feedback>('');
@@ -314,6 +318,7 @@
   });
 
   function pickRestoreProject(id: string, selected: boolean) {
+    clearSavedReview();
     restoreSelectionSaved = false;
     if (!selected) selectedRestoreIDs = selectedRestoreIDs.filter(item => item !== id);
     else if (savedSelection && selectedRestoreIDs.length < savedSelection.limit && !selectedRestoreIDs.includes(id)) {
@@ -339,10 +344,34 @@
   }
 
   function reloadSelection() {
+    clearSavedReview();
     savedSelection = null;
     selectedRestoreIDs = [];
     restoreSelectionSaved = false;
     selectionReload++;
+  }
+
+  function clearSavedReview() {
+    savedReview = null;
+    savedReviewError = '';
+    clearReview(restoreBatchSlot);
+  }
+
+  async function previewSavedProjects() {
+    if (busy || !savedSelection || selectionChanged || !savedSelection.entries.length) return;
+    const { workspaceId, revision } = savedSelection;
+    const controller = new AbortController();
+    clearSavedReview();
+    busy = true;
+    abort = controller;
+    try {
+      savedReview = await reviewSavedRestore(workspaceId, revision, controller.signal);
+    } catch (cause) {
+      if (!controller.signal.aborted) savedReviewError = feedback('ui:restoreBatch.error', cause);
+    } finally {
+      abort = null;
+      busy = false;
+    }
   }
 
   function selectRestoreProject(id: string) {
@@ -354,7 +383,7 @@
   }
 
   function restoreState(item: RestoreProject): RestoreState {
-    if (item.state === 'connected') return 'connected';
+    if (item.identityVerified) return 'connected';
     const failure = restoreFailures[item.id];
     if (failure) return failure;
     if (item.state === 'conflict' || item.state === 'unconfirmed' || item.state === 'local-only') return item.state;
@@ -580,6 +609,12 @@
     decisions = {};
     try {
       const preview = await command<Preview>(name, args, workspaceId, 'plan');
+      if (slot === restoreBatchSlot && (preview.plan?.catalogRevision !== savedReview?.catalogRevision ||
+          preview.plan?.localStateRevision !== savedReview?.localStateRevision)) {
+        clearSavedReview();
+        savedReviewError = feedback('ui:restoreBatch.stale');
+        return;
+      }
       review = { slot, preview, workspaceId, clonePlacement };
       void focusReview();
     } catch (cause) {
@@ -740,6 +775,7 @@
     } finally {
       abort = null;
       clearReview(current.slot);
+      if (current.slot === restoreBatchSlot) savedReview = null;
       await refresh(true);
       busy = false;
     }
@@ -915,6 +951,7 @@
         <span>{$i18n.t('ui:restore.workspace')}</span>
         <select value={workspaceId} disabled={busy} onchange={event => {
           restoreWorkspaceChoice = event.currentTarget.value;
+          clearSavedReview();
           selectRestoreProject('');
         }}>
           {#each restoreWorkspaces as workspace (workspace.id)}
@@ -936,6 +973,9 @@
         {#if restoreSelectionSaved}<p role="status">{$i18n.t('ui:restoreSelection.saved')}</p>{/if}
         <div class="sync-actions" role="group" aria-label={$i18n.t('ui:restoreSelection.title')}>
           <button type="button" disabled={busy || !canSaveSelection} onclick={saveSelectedProjects}>{$i18n.t('ui:restoreSelection.save')}</button>
+          {#if savedSelection.entries.length}
+            <button type="button" disabled={busy || selectionChanged} onclick={previewSavedProjects}>{$i18n.t('ui:restoreBatch.review')}</button>
+          {/if}
           <label><input type="checkbox" bind:checked={savedOnly} onchange={() => { restorePage = 1; }} /> {$i18n.t('ui:restoreSelection.only')}</label>
           <span>{$i18n.t('ui:restoreSelection.count', { count: selectedRestoreIDs.length })}</span>
         </div>
@@ -947,6 +987,15 @@
             </label>
           </p>
         {/each}
+        {#if savedReviewError}<p class="error" role="alert">{renderFeedback($i18n, savedReviewError)}</p>{/if}
+        {#if savedReview?.workspaceId === workspaceId && savedReview.selectionRevision === savedSelection.revision && !selectionChanged}
+          <SavedRestoreReview result={savedReview} disabled={busy}
+            onbind={(repositoryId, candidate) => plan('repo.bind', {
+              repositoryId, relativePath: candidate.relativePath, expectedDirectoryIdentity: candidate.directoryIdentity,
+            }, restoreBatchSlot, workspaceId)}
+            onclone={repositoryIds => plan('repo.clone', { repositoryIds }, restoreBatchSlot, workspaceId)} />
+          {@render reviewAt(restoreBatchSlot)}
+        {/if}
       {/if}
       {#key workspaceId}
         {@const savedRows = new Map(savedSelection?.entries.map(item => [item.id, item]))}
@@ -968,7 +1017,7 @@
         {@const item = restoreProject}
         <section class="restore-selection" aria-labelledby="restore-selected-title">
           <h4 class="root-path" id="restore-selected-title">{item.desiredPath}</h4>
-          {#if item.actualPath && item.state === 'connected'}
+          {#if item.actualPath && item.identityVerified}
             <p class="root-path">{$i18n.t('ui:restore.connectedAt', { path: item.actualPath })}</p>
             <a href={'#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: item.id })}>{$i18n.t('ui:overview.openProjects')}</a>
             {#if item.actualPath !== item.desiredPath}
@@ -1062,10 +1111,10 @@
       {#if preview.root && preview.command !== 'repo.clone' && !current.clonePlacement}
         <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: preview.root })}</p>
       {/if}
-      {#if slot === 'restore-project' && preview.command === 'repo.bind'}
+      {#if (slot === 'restore-project' || slot === restoreBatchSlot) && preview.command === 'repo.bind'}
         <p>{$i18n.t('ui:restore.bindHint')}</p>
       {/if}
-      {#if slot === 'restore-project' && preview.targets && current.workspaceId}
+      {#if (slot === 'restore-project' || slot === restoreBatchSlot) && preview.targets && current.workspaceId}
         {@const ready = preview.targets.filter(target => !target.error)}
         {@const folders = new Set(ready.flatMap(target => target.createParents ?? []))}
         <p>{$i18n.t('ui:restore.counts', {
@@ -1079,7 +1128,7 @@
             {@const blockingCategory = cloneBlockingCategory(current, target)}
             <li>
               <strong>{target.repository.directoryName}</strong>
-              <div class="root-path">{preview.root && (target.error || slot === 'restore-project') ? localPath(preview.root, target.path) : target.path}</div>
+              <div class="root-path">{preview.root && (target.error || slot === 'restore-project' || slot === restoreBatchSlot) ? localPath(preview.root, target.path) : target.path}</div>
               {#if target.error}
                 <p class="error">
                   {blockingCategory

@@ -309,6 +309,9 @@ func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (g
 	}
 	return s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(target.Path)), target.Repository.ID, nil)
 }
+
+const gitPlanTargetLimit = 128
+
 func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed *GitPlan) (GitPlan, error) {
 	p := GitPlan{Format: "warigari.git-plan", Version: 1, Command: change.Command, Arguments: change.Arguments, RequestID: change.RequestID, Digest: change.RequestDigest, Targets: []GitTarget{}, Draft: snapshotForPlan(view.Snapshot)}
 	w, local := p.Draft.Find(change.WorkspaceID)
@@ -361,7 +364,7 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			ids = append(ids, r.ID)
 		}
 	}
-	if len(ids) == 0 || len(ids) > 128 {
+	if len(ids) == 0 || len(ids) > gitPlanTargetLimit {
 		return p, domain.Fail("INVALID_ARGUMENT", "Explicitly select 1–128 repositories or all within that limit.")
 	}
 	seen := map[string]bool{}
@@ -379,15 +382,7 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 		t := GitTarget{Repository: *r, Path: desired[id], Status: gitclient.Unknown(id, domain.Fail("GIT_UPSTREAM_MISSING", "Status is not available yet."))}
 		b := binding(local, id)
 		if change.Command == "repo.clone" {
-			if r.GitHub == nil {
-				t.Error = gitProblem(domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Local-only repositories cannot be cloned."))
-			} else if b != nil {
-				t.Error = gitProblem(domain.Fail("PATH_CONFLICT", "An existing binding must be inspected or explicitly removed before cloning."))
-			} else if _, e := root.Lstat(filepath.FromSlash(t.Path)); !errors.Is(e, os.ErrNotExist) {
-				t.Error = gitProblem(domain.Fail("PATH_CONFLICT", "The clone destination is occupied or inaccessible."))
-			} else {
-				t.ParentIdentity, t.CreateParents, t.Error = planCloneParents(root, local, categories, path.Dir(t.Path), p.RootIdentity)
-			}
+			t.ParentIdentity, t.CreateParents, t.Error = inspectCloneTarget(root, local, categories, p.RootIdentity, b, t.Path, r.GitHub != nil)
 		} else if b == nil || b.DirectoryIdentity == nil || b.Orphaned {
 			t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "Explicitly verify this repository binding first."))
 		} else {

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { root, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
 
-async function restoreFixture(attach = true) {
+async function restoreFixture(attach = true, secondClone = false) {
   const fixture = syncFixture();
   try {
     const directory = path.dirname(fixture.catalog);
@@ -17,6 +17,8 @@ async function restoreFixture(attach = true) {
     catalog.workspaces = [workspace];
     const project = workspace.repositories[1];
     project.github = { host: 'github.com', owner: 'developer', name: 'project' };
+    const otherProject = workspace.repositories[3];
+    if (secondClone) otherProject.github = project.github;
     writeFileSync(path.join(seed, 'catalog.json'), JSON.stringify(catalog));
     fixture.git(seed, 'add', 'catalog.json');
     fixture.git(seed, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'catalog');
@@ -32,7 +34,7 @@ async function restoreFixture(attach = true) {
         if (attach) run('workspace', 'attach', '--workspace', workspace.id, '--root', workspaceRoot);
       }
     });
-    return { fixture, runtime, project };
+    return { fixture, runtime, project, otherProject };
   } catch (error) {
     fixture.stop();
     throw error;
@@ -184,6 +186,106 @@ test('restore keeps an occupied path intact and reports its conflict in the proj
     await expect(page.getByRole('region', { name: 'Review planned changes' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Clone 1 repository', exact: true })).toHaveCount(0);
     expect(readFileSync(occupied, 'utf8')).toBe('preserve this file');
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+async function reviewSavedProjects(page: Page, launchURL: string, projects: string[]) {
+  await page.goto(launchURL);
+  await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
+  await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
+  for (const project of projects) {
+    await page.getByRole('checkbox', { name: `Select ${project} for this device`, exact: true }).check();
+  }
+  await page.getByRole('button', { name: 'Save projects on this device' }).click();
+  await page.getByRole('button', { name: 'Review saved projects' }).click();
+  const review = page.getByRole('region', { name: 'Saved projects to restore' });
+  await expect(review).toBeVisible();
+  return review;
+}
+
+test('saved restore selection previews and applies two clones in an empty workspace', async ({ page }) => {
+  const { fixture, runtime, project, otherProject } = await restoreFixture(true, true);
+  try {
+    const clones: string[][] = [];
+    let reviews = 0;
+    page.on('request', request => {
+      if (request.method() !== 'POST') return;
+      if (request.url().endsWith('/api/v1/restore-review')) reviews++;
+      if (!request.url().endsWith('/api/v1/commands')) return;
+      const body = request.postDataJSON();
+      if (body.command === 'repo.clone' && body.mode === 'plan') clones.push(body.arguments.repositoryIds);
+    });
+    const otherPath = 'company/blog-copy';
+    const batch = await reviewSavedProjects(page, runtime.launchURL, [projectPath, otherPath]);
+    await expect(batch.getByText('New clone', { exact: true })).toHaveCount(2);
+    expect(clones).toEqual([]);
+    expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+    await batch.getByRole('button', { name: 'Preview 2 new clones' }).click();
+    const plan = page.getByRole('region', { name: 'Review planned changes' });
+    await expect(plan.getByText('Repositories in catalog: 4 · New clones: 2 · Folders to create: 2')).toBeVisible();
+    expect(reviews).toBe(1);
+    expect(clones).toEqual([[project.id, otherProject.id]]);
+    expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+    await plan.getByRole('button', { name: 'Clone 2 repositories', exact: true }).click();
+    const completion = page.getByRole('region', { name: 'Clone complete', exact: true });
+    await expect(completion.getByText(projectPath, { exact: true })).toBeVisible();
+    await expect(completion.getByText(otherPath, { exact: true })).toBeVisible();
+    for (const relative of [projectPath, otherPath]) {
+      expect(readFileSync(path.join(runtime.workspaceRoot, relative, 'committed.txt'), 'utf8')).toBe('shared Git content');
+    }
+    expect(existsSync(path.join(runtime.workspaceRoot, 'personal'))).toBe(false);
+    expect(existsSync(path.join(runtime.workspaceRoot, 'local-notes'))).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('saved restore selection requires choosing an existing checkout and preserves uncommitted work', async ({ page }) => {
+  const { fixture, runtime, project } = await restoreFixture();
+  try {
+    for (const name of ['work', 'backup']) {
+      fixture.git(runtime.workspaceRoot, 'clone', fixture.project, name);
+      fixture.git(path.join(runtime.workspaceRoot, name), 'remote', 'set-url', 'origin', 'git@github.com:Developer/Project.git');
+    }
+    const chosen = path.join(runtime.workspaceRoot, 'work');
+    fixture.git(chosen, 'switch', '-c', 'unfinished');
+    writeFileSync(path.join(chosen, 'draft.txt'), 'keep this draft');
+    const batch = await reviewSavedProjects(page, runtime.launchURL, [projectPath, 'local-notes']);
+    await expect(batch.getByText('Several local checkouts match.', { exact: false })).toBeVisible();
+    await expect(batch.getByRole('button', { name: /Preview.*clone/ })).toHaveCount(0);
+    await batch.getByRole('button', { name: 'Choose a local checkout' }).click();
+    const work = batch.getByRole('listitem').filter({ has: page.getByText('unfinished · Local changes', { exact: true }) }).last();
+    const stateFile = path.join(runtime.dataDirectory, 'state.json');
+    const before = JSON.parse(readFileSync(stateFile, 'utf8'));
+    expect(before.localState.workspaces[0].bindings).toHaveLength(0);
+    await work.getByRole('button', { name: 'Review this folder' }).click();
+    const plan = page.getByRole('region', { name: 'Review planned changes' });
+    await expect(plan.getByText('work', { exact: true })).toBeVisible();
+    await plan.getByRole('button', { name: 'Connect this folder' }).click();
+    await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible();
+    const after = JSON.parse(readFileSync(stateFile, 'utf8'));
+    expect(after.localState.workspaces[0].bindings.map(b => [b.entityId, b.actualRelativePath])).toEqual([[project.id, 'work']]);
+    expect(fixture.git(chosen, 'branch', '--show-current')).toBe('unfinished');
+    expect(readFileSync(path.join(chosen, 'draft.txt'), 'utf8')).toBe('keep this draft');
+    expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('an incomplete saved restore scan keeps unchecked repositories out of clone groups', async ({ page }) => {
+  const { fixture, runtime } = await restoreFixture();
+  try {
+    mkdirSync(path.join(runtime.workspaceRoot, 'unfinished-checkout', '.git'), { recursive: true });
+    const batch = await reviewSavedProjects(page, runtime.launchURL, [projectPath]);
+    await expect(batch.getByRole('status')).toContainText('Some locations could not be checked.');
+    await expect(batch.getByRole('button', { name: /Preview.*clone/ })).toHaveCount(0);
+    expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
   } finally {
     await runtime.stop();
     fixture.stop();

@@ -1,0 +1,201 @@
+package storage
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"warigari/internal/adapters/discovery"
+	"warigari/internal/adapters/fileops"
+	"warigari/internal/domain"
+)
+
+type SavedRestoreCheckout struct {
+	Path              string  `json:"relativePath"`
+	DirectoryIdentity string  `json:"directoryIdentity"`
+	Branch            *string `json:"branch"`
+	Dirty             *bool   `json:"dirty"`
+}
+
+type SavedRestoreReviewRow struct {
+	RestoreSelectionEntry
+	Action        string             `json:"action"`
+	Reason        string             `json:"reason,omitempty"`
+	CheckoutGroup string             `json:"checkoutGroup,omitempty"`
+	Problem       *domain.Diagnostic `json:"problem,omitempty"`
+}
+
+type SavedRestoreReview struct {
+	WorkspaceID       string                            `json:"workspaceId"`
+	SelectionRevision string                            `json:"selectionRevision"`
+	CatalogRevision   string                            `json:"catalogRevision"`
+	LocalRevision     string                            `json:"localStateRevision"`
+	ScanComplete      *bool                             `json:"scanComplete"`
+	Projects          []SavedRestoreReviewRow           `json:"projects"`
+	Checkouts         map[string][]SavedRestoreCheckout `json:"checkouts"`
+	CloneGroups       [][]string                        `json:"cloneGroups"`
+}
+
+func (s *Store) loadSavedRestoreReview(ctx context.Context, workspaceID, expected string) (View, savedRestoreSelection, error) {
+	var view View
+	var saved savedRestoreSelection
+	err := s.locked(ctx, false, func(data *os.Root) error {
+		var err error
+		view, err = s.loadBase(data, false)
+		if err != nil {
+			return err
+		}
+		if workspace, local := view.Snapshot.Find(workspaceID); workspace == nil || local == nil {
+			return domain.Fail("RESOURCE_NOT_FOUND", "Select a workspace with a local folder.")
+		}
+		var revision string
+		saved, revision, err = readRestoreSelection(data, "restore-projects-"+workspaceID+".json", workspaceID)
+		if err != nil {
+			return err
+		}
+		if revision != expected {
+			return domain.Fail("PLAN_STALE", "The saved restore selection changed. Reload it before reviewing.")
+		}
+		return nil
+	})
+	return view, saved, err
+}
+
+// ReviewSavedRestore inspects one saved selection without creating plans or changing project files.
+func (s *Store) ReviewSavedRestore(ctx context.Context, workspaceID, expected string) (SavedRestoreReview, error) {
+	result := SavedRestoreReview{
+		WorkspaceID: workspaceID, SelectionRevision: expected, Projects: []SavedRestoreReviewRow{},
+		Checkouts: map[string][]SavedRestoreCheckout{}, CloneGroups: [][]string{},
+	}
+	view, saved, err := s.loadSavedRestoreReview(ctx, workspaceID, expected)
+	if err != nil {
+		return result, err
+	}
+	w, local := view.Snapshot.Find(workspaceID)
+	result.CatalogRevision, result.LocalRevision = view.Snapshot.CatalogRevision(), view.Snapshot.Local.Revision
+	canonical, evidence, err := VerifyRoot(local.Root, s.Directory, nil)
+	if err != nil {
+		return result, err
+	}
+	root, err := os.OpenRoot(canonical)
+	if err != nil {
+		return result, err
+	}
+	defer root.Close()
+	rootID, err := fileops.ID(root, ".")
+	if err != nil || domain.Digest([]byte(rootID)) != evidence {
+		return result, domain.Fail("PLAN_STALE", "The root directory changed while preparing restore.")
+	}
+	paths := domain.WorkspacePaths(*w)
+	bindings := bindingsByID(local)
+	repos := make(map[string]domain.Repository, len(w.Repositories))
+	for _, repo := range w.Repositories {
+		repos[repo.ID] = repo
+	}
+	wanted := map[string]domain.Repository{}
+	for _, entry := range describeRestoreProjects(saved.Projects, local, repos, paths, false) {
+		row := SavedRestoreReviewRow{RestoreSelectionEntry: entry, Action: "attention"}
+		if entry.State == "missing" {
+			row.Reason = "missing"
+		} else {
+			repo, b := repos[entry.ID], bindings[entry.ID]
+			verified := b != nil && !b.Orphaned && placementIdentityVerified(root, b)
+			row.State = savedProjectState(root, true, b, entry.DesiredPath, repo.GitHub != nil, verified)
+			row.Reason = row.State
+			switch {
+			case verified:
+				row.Action, row.Reason = "connected", ""
+			case repo.GitHub != nil:
+				row.CheckoutGroup = restoreRemoteKey(*repo.GitHub)
+				wanted[row.CheckoutGroup] = repo
+			}
+		}
+		result.Projects = append(result.Projects, row)
+	}
+	if len(wanted) == 0 {
+		return result, nil
+	}
+	report, err := discovery.Scan(ctx, canonical, *w, *local, discovery.Options{}, discovery.DefaultLimits)
+	if err != nil {
+		return result, err
+	}
+	result.ScanComplete = &report.Complete
+	result.Checkouts = s.savedRestoreCheckouts(ctx, root, report.Candidates, wanted)
+	categories := cloneCategoryPaths(w, paths)
+	var clones []string
+	for i := range result.Projects {
+		row := &result.Projects[i]
+		if row.CheckoutGroup == "" {
+			continue
+		}
+		matches := result.Checkouts[row.CheckoutGroup]
+		switch {
+		case !report.Complete:
+			row.Reason = "incomplete"
+		case len(matches) > 1:
+			row.Reason = "ambiguous"
+		case len(matches) == 1:
+			row.Action, row.Reason = "existing", ""
+		default:
+			_, _, row.Problem = inspectCloneTarget(root, local, categories, rootID, bindings[row.ID], row.DesiredPath, true)
+			if row.Problem == nil {
+				row.Action, row.Reason = "clone", ""
+				clones = append(clones, row.ID)
+			} else {
+				row.Reason = "conflict"
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return result, domain.Fail("CANCELLED", "The saved restore review was cancelled.")
+	}
+	current, _, err := s.loadSavedRestoreReview(ctx, workspaceID, expected)
+	if err != nil {
+		return result, err
+	}
+	_, observed, err := VerifyRoot(local.Root, s.Directory, nil)
+	if err != nil || evidence != observed ||
+		result.LocalRevision != current.Snapshot.Local.Revision ||
+		result.CatalogRevision != current.Snapshot.CatalogRevision() {
+		return result, domain.Fail("PLAN_STALE", "The workspace changed during restore review. Review the selection again.")
+	}
+	for group := range slices.Chunk(clones, gitPlanTargetLimit) {
+		result.CloneGroups = append(result.CloneGroups, group)
+	}
+	return result, nil
+}
+
+func restoreRemoteKey(remote domain.GitHub) string {
+	return strings.ToLower(remote.Host + "/" + remote.Owner + "/" + remote.Name)
+}
+
+func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candidates []discovery.Candidate, wanted map[string]domain.Repository) map[string][]SavedRestoreCheckout {
+	result := map[string][]SavedRestoreCheckout{}
+	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for _, candidate := range candidates {
+		if candidate.Kind != "repository" || !candidate.Registerable || candidate.ExistingID != nil ||
+			candidate.GitHub == nil || candidate.DirectoryIdentity == "" {
+			continue
+		}
+		key := restoreRemoteKey(*candidate.GitHub)
+		repo, selected := wanted[key]
+		if !selected {
+			continue
+		}
+		checkout := SavedRestoreCheckout{Path: candidate.Path, DirectoryIdentity: candidate.DirectoryIdentity}
+		if statusCtx.Err() == nil {
+			identity, err := fileops.ID(root, candidate.Path)
+			if err == nil && domain.Digest([]byte(identity)) == candidate.DirectoryIdentity {
+				status, _ := s.gitSafe(statusCtx, root, GitTarget{Repository: repo, Path: candidate.Path, Identity: identity, Evidence: candidate.Evidence})
+				if status.Head != "" {
+					checkout.Branch, checkout.Dirty = status.Branch, &status.Dirty
+				}
+			}
+		}
+		result[key] = append(result[key], checkout)
+	}
+	return result
+}

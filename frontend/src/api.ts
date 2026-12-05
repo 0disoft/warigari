@@ -214,6 +214,39 @@ export async function readRestoreInventory(workspace: string, search: string, pa
   }));
 }
 
+export interface SavedRestoreCheckout {
+  relativePath: string;
+  directoryIdentity: string;
+  branch: string | null;
+  dirty: boolean | null;
+}
+
+export interface SavedRestoreReviewRow extends RestoreSelectionEntry {
+  action: 'connected' | 'existing' | 'clone' | 'attention';
+  reason?: 'missing' | 'local-only' | 'incomplete' | 'ambiguous' | 'conflict' | 'unconfirmed';
+  checkoutGroup?: string;
+  problem?: { code: string; message: string };
+}
+
+export interface SavedRestoreReviewResult {
+  workspaceId: string;
+  selectionRevision: string;
+  catalogRevision: string;
+  localStateRevision: string;
+  scanComplete: boolean | null;
+  projects: SavedRestoreReviewRow[];
+  checkouts: Record<string, SavedRestoreCheckout[]>;
+  cloneGroups: string[][];
+}
+
+export async function reviewSavedRestore(workspaceId: string, selectionRevision: string, signal: AbortSignal): Promise<SavedRestoreReviewResult> {
+  return read(await fetch('/api/v1/restore-review', {
+    method: 'POST', credentials: 'same-origin', signal,
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify({ workspaceId, selectionRevision }),
+  }));
+}
+
 export async function readVault(signal?: AbortSignal): Promise<VaultStatus> {
   return read(await fetch('/api/v1/vault', { credentials: 'same-origin', signal }));
 }

@@ -102,6 +102,15 @@ until you remove it, and an occupied path or unverified binding remains visible
 for review. Each project still uses the normal checkout, placement, or clone
 preview before anything is changed on disk.
 
+Choose **Review saved projects** to inspect the whole saved selection. One
+local scan finds matching checkouts. Review a specific folder before connecting
+it, even when only one matches. When a scan is incomplete, the review shows
+observed matches and leaves unconfirmed projects out of the new clone groups.
+A clone group uses the standard clone preview and requires separate approval.
+Only projects in the approved group are cloned, including their needed parent
+folders. Review the saved projects again after applying a group or connecting a
+folder to see the updated state.
+
 Selections are local to a workspace on this device and are excluded from both
 GitHub sync and offline workspace exports. In the CLI, read the current revision
 before replacing the selection:
