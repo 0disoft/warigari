@@ -498,8 +498,8 @@
   </div>
 {/if}
 
-<!-- svelte-ignore a11y_no_redundant_roles (Preserve table semantics when the rows stack on narrow screens.) -->
 <Pagination {page} {pageCount} label={$i18n.t('ui:projectTree.pages')} onpage={value => page = value} disabled={busy} />
+<!-- svelte-ignore a11y_no_redundant_roles (Preserve table semantics when the rows stack on narrow screens.) -->
 <table role="table" bind:this={tree} aria-label={$i18n.t('ui:projectTree.hierarchy')}>
   <colgroup>
     <col class="select-column" />

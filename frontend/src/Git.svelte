@@ -575,7 +575,7 @@
         </button>
       {/if}
       {#if repositories.length}
-        <button onclick={() => refreshStatus(null)} disabled={busy || statusBusy || paused} title={$i18n.t('ui:git.refreshStatusHint')}>{$i18n.t('ui:git.refreshStatus')}</button>
+        <button onclick={() => { preview = null; void refreshStatus(null); }} disabled={busy || statusBusy || paused} title={$i18n.t('ui:git.refreshStatusHint')}>{$i18n.t('ui:git.refreshStatus')}</button>
       {/if}
       {@render actions()}
     </div>
