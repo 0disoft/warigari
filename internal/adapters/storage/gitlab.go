@@ -90,30 +90,42 @@ func (s *Store) GitLabProject(ctx context.Context, workspaceID, repositoryID str
 		if err := s.guardOperations(data, workspaceID); err != nil {
 			return err
 		}
-		if local != nil && next != "" {
-			if bound := binding(local, repositoryID); bound != nil && !bound.Orphaned {
-				root, err := os.OpenRoot(local.Root)
-				if err != nil {
-					return domain.Fail("BINDING_AMBIGUOUS", "The bound checkout could not be verified.")
-				}
-				defer root.Close()
-				seen, err := discovery.Observe(ctx, root, bound.ActualPath)
-				if err != nil || !placementIdentityVerified(root, bound) || seen.DirectoryIdentity != *bound.DirectoryIdentity || !observedRemoteMatches(seen, *repo, next) {
-					return domain.Fail("BINDING_AMBIGUOUS", "The bound checkout does not match this GitLab project.")
-				}
-			}
+		if !matchesGitLabCheckout(ctx, local, *repo, next) {
+			return domain.Fail("BINDING_AMBIGUOUS", "The bound checkout does not match this GitLab project.")
 		}
 		mapping.Project = next
-		raw, err := domain.Encode(mapping)
-		if err != nil {
-			return err
-		}
-		if err := directory(data, "git-remotes"); err != nil {
-			return err
-		}
-		return atomic(data, "git-remotes/"+repositoryID+".json", raw)
+		return writeGitLabMapping(data, mapping)
 	})
 	return mapping, err
+}
+
+func matchesGitLabCheckout(ctx context.Context, local *domain.LocalWorkspace, repo domain.Repository, project string) bool {
+	if local == nil || project == "" {
+		return true
+	}
+	bound := binding(local, repo.ID)
+	if bound == nil || bound.Orphaned {
+		return true
+	}
+	root, err := os.OpenRoot(local.Root)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	seen, err := discovery.Observe(ctx, root, bound.ActualPath)
+	return err == nil && placementIdentityVerified(root, bound) &&
+		seen.DirectoryIdentity == *bound.DirectoryIdentity && observedRemoteMatches(seen, repo, project)
+}
+
+func writeGitLabMapping(data *os.Root, mapping GitLabMapping) error {
+	raw, err := domain.Encode(mapping)
+	if err != nil {
+		return err
+	}
+	if err := directory(data, "git-remotes"); err != nil {
+		return err
+	}
+	return atomic(data, "git-remotes/"+mapping.RepositoryID+".json", raw)
 }
 
 func gitLabForRepository(root *os.Root, repo domain.Repository) (string, error) {

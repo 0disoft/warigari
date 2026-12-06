@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:gitlab-transfer:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.gitlab-transfer"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "project": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "repositoryId",
+          "project"
+        ]
+      },
+      "maxItems": 48,
+      "minItems": 1
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "entries"
+  ]
+}

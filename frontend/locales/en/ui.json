@@ -985,5 +985,21 @@
   "vault.name": "Environment variable name",
   "vault.optionalValue": "New value (leave blank to keep the current value)",
   "vault.value": "Value",
-  "vault.save": "Save"
+  "vault.save": "Save",
+  "gitlabTransfer.title": "Transfer GitLab mappings",
+  "gitlabTransfer.exportSelection": "Repositories to export (up to 48)",
+  "gitlabTransfer.export": "Download selected GitLab mappings",
+  "gitlabTransfer.file": "GitLab mapping file",
+  "gitlabTransfer.preview": "Preview GitLab mapping import",
+  "gitlabTransfer.apply": "Apply selected GitLab mappings",
+  "gitlabTransfer.applied": "{count} mappings confirmed.",
+  "gitlabTransfer.error": "The GitLab mapping transfer failed.",
+  "gitlabTransfer.tooLarge": "Choose a GitLab mapping file up to 56 KiB.",
+  "gitlabTransfer.current": "Current mapping {path}",
+  "gitlabTransfer.state.ready": "Ready to add",
+  "gitlabTransfer.state.different": "Would replace a different mapping",
+  "gitlabTransfer.state.unchanged": "Already present",
+  "gitlabTransfer.state.missing": "Repository ID missing from this workspace",
+  "gitlabTransfer.state.github": "Repository already uses GitHub",
+  "gitlabTransfer.state.checkout-mismatch": "The existing checkout does not match the imported project"
 }

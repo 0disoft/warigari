@@ -13,7 +13,7 @@ test('an offline workspace can be imported, attached, and reopened with its save
       id: workspace, name: 'Offline fixture', scan: { defaultExclusionsDisabled: [], ignorePatterns: [] },
       categories: [{ id: category, name: 'Tools', parentId: null }],
       repositories: [{ id: repository, directoryName: 'example', categoryId: category,
-        github: { host: 'github.com', owner: 'fixture', name: 'example' } }],
+        github: null }],
     }] },
   };
   try {
@@ -29,6 +29,26 @@ test('an offline workspace can be imported, attached, and reopened with its save
     await expect(review).toContainText('Add 1 categories and 1 repositories.');
     await review.getByRole('button', { name: 'Apply workspace import' }).click();
     await expect(review).toContainText('Workspace metadata imported.');
+    await page.getByText('Transfer GitLab mappings', { exact: true }).click();
+    const mapping = {
+      name: 'mapping.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'warigari.gitlab-transfer', schemaVersion: 1,
+        entries: [{ repositoryId: repository, project: 'example/tools/application' }] })),
+    };
+    await page.getByLabel('GitLab mapping file').setInputFiles(mapping);
+    await page.getByRole('button', { name: 'Preview GitLab mapping import' }).click();
+    const applyMappings = page.getByRole('button', { name: 'Apply selected GitLab mappings' });
+    await expect(page.getByText('Ready to add', { exact: false })).toBeVisible();
+    await expect(applyMappings).toBeDisabled();
+    await page.getByRole('checkbox', { name: /Tools\/example.*example\/tools\/application/ }).check();
+    await applyMappings.click();
+    await expect(page.getByText('1 mappings confirmed.')).toBeVisible();
+    await page.getByLabel('Repositories to export (up to 48)').selectOption(repository);
+    const gitLabDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download selected GitLab mappings' }).click();
+    expect((await gitLabDownload).suggestedFilename()).toBe('warigari-gitlab-' + workspace + '.json');
+    await page.getByRole('button', { name: 'Preview GitLab mapping import' }).click();
+    await expect(page.getByText('Already present', { exact: false })).toBeVisible();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download workspace file' }).click();
     expect((await download).suggestedFilename()).toBe('warigari-' + workspace + '.json');

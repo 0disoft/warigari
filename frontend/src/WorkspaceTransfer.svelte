@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { exportWorkspace, importWorkspace, type Workspace, type WorkspaceImportReview, type WorkspaceTransferDocument } from './api';
   import { refreshWorkbench } from './changes';
   import { i18n } from './i18n';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
+  import GitLabTransfer from './GitLabTransfer.svelte';
 
   let { workspaces }: { workspaces: Workspace[] } = $props();
   let visible = $state(false);
@@ -25,8 +26,10 @@
     const workspace = selected?.id;
     if (!visible || !workspace) return;
     const request = new AbortController();
-    scope = '';
-    document = null;
+    if (untrack(() => document?.catalog.workspaces[0]?.id) !== workspace) {
+      scope = '';
+      document = null;
+    }
     void exportWorkspace(workspace, '', request.signal).then(value => {
       if (!request.signal.aborted) document = value;
     }).catch(cause => {
@@ -141,6 +144,11 @@
         {/if}
       {/if}
     </section>
+  {/if}
+  {#if selected && document?.catalog.workspaces[0]?.id === selected.id}
+    {#key selected.id}
+      <GitLabTransfer workspaceId={selected.id} repositories={document.catalog.workspaces[0].repositories} />
+    {/key}
   {/if}
 </details>
 

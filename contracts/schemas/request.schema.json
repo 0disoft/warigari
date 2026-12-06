@@ -14,6 +14,8 @@
     "command": {
       "enum": [
         "workspace.restore-review",
+        "workspace.gitlab-export",
+        "workspace.gitlab-import",
         "workspace.restore-progress",
         "workspace.restore-apply",
         "repo.gitlab",
@@ -137,6 +139,85 @@
         },
         "mode": {
           "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.gitlab-export"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "maxItems": 48,
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "repositoryIds"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.gitlab-import"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "document": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 57344
+            },
+            "review": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "maxItems": 48,
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "document"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "plan",
             "execute"
           ]
         },

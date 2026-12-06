@@ -1,0 +1,10 @@
+{
+  "format": "warigari.gitlab-transfer",
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "project": "example/tools/application"
+    }
+  ]
+}

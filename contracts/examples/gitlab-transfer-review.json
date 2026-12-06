@@ -1,0 +1,14 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "review": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "entries": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "project": "example/tools/application",
+      "path": "application",
+      "current": "example/application",
+      "state": "different"
+    }
+  ],
+  "applied": []
+}

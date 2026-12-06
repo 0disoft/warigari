@@ -9,6 +9,18 @@
       "valid": true
     },
     {
+      "name": "gitlab-transfer",
+      "file": "gitlab-transfer.json",
+      "schema": "gitlab-transfer",
+      "valid": true
+    },
+    {
+      "name": "gitlab-transfer-review",
+      "file": "gitlab-transfer-review.json",
+      "schema": "gitlab-transfer-review",
+      "valid": true
+    },
+    {
       "name": "workspace-restore-progress",
       "file": "workspace-restore-progress.json",
       "schema": "workspace-restore-progress",

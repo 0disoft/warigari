@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:gitlab-transfer-review:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "review": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "project": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1024
+          },
+          "path": {
+            "type": "string"
+          },
+          "current": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "different",
+              "unchanged",
+              "missing",
+              "github",
+              "checkout-mismatch"
+            ]
+          }
+        },
+        "required": [
+          "repositoryId",
+          "project",
+          "path",
+          "current",
+          "state"
+        ]
+      },
+      "maxItems": 48,
+      "minItems": 1
+    },
+    "applied": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+      },
+      "maxItems": 48,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "workspaceId",
+    "review",
+    "entries",
+    "applied"
+  ]
+}

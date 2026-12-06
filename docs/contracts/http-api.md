@@ -318,3 +318,11 @@ using HTTPS by default or a requested SSH transport. It observes each canonical
 remote with the existing Git credentials and returns per-project status and
 observation time. It creates no checkout and returns no refs or subprocess
 output. `workspace.readiness` stays offline with its existing result shape.
+
+`workspace.gitlab-export` emits a version 1 GitLab transfer document for
+explicitly selected repository IDs. `workspace.gitlab-import` previews the
+document string in plan mode. Execution requires the exact previous review
+digest and explicit approved IDs. The preview distinguishes missing entries,
+GitHub identities, mismatching checkouts, and changes to local mappings.
+Each approved sidecar is written atomically and partial writes report the IDs
+already applied. The workspace transfer and shared catalog formats stay at v1.

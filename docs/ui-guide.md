@@ -344,8 +344,20 @@ wrgr workspace remote-access --workspace WORKSPACE_ID --repository REPOSITORY_ID
 For an existing local-only catalog project, open **GitLab.com remote on this
 device** in Projects or the selected project in Catalog Sync. Enter its
 namespace/project path, including any subgroups, and save it. To register a
-project first, add its existing working folder in Projects. On another device,
-download the catalog and enter the mapping for that project there.
+project first, add its existing working folder in Projects.
+
+To move mappings to another device, first bring over the matching catalog
+workspace. In **Transfer a workspace file**, open **Transfer GitLab mappings**.
+Select repositories and download the mapping file. On the receiving device,
+preview it and select the individual additions or replacements to apply.
+The file contains stable repository IDs and GitLab.com project paths.
+Each file contains up to 48 mappings. Filesystem roots and credentials stay local.
+
+```text
+wrgr workspace gitlab-export --workspace WORKSPACE_ID --repository REPO_ID --output mappings.json --json
+wrgr workspace gitlab-import mappings.json --workspace WORKSPACE_ID --json
+wrgr workspace gitlab-import mappings.json --workspace WORKSPACE_ID --expect-review REVIEW --repository REPO_ID --yes --json
+```
 
 Review the project to find a matching local checkout or preview a clone to its
 catalog path. Confirm the existing folder or the clone plan to apply it.
