@@ -854,6 +854,80 @@ func TestCloneUsesStagingNoClobberAndStableIdentity(t *testing.T) {
 		t.Fatal("occupied clone ran transport")
 	}
 }
+func TestCloneKeepsPublishedOutcomeWhenStatusCacheCannotBeWritten(t *testing.T) {
+	ctx := t.Context()
+	s, root, workspace, _ := gitWorkspace(t)
+	project := filepath.Join(root, "project")
+	remote := gitFixture(t, project, "remote", "get-url", "origin")
+	wantHead := gitFixture(t, project, "rev-parse", "HEAD")
+	plan, err := s.GitPrepare(ctx, change("repo.clone", workspace, map[string]any{
+		"github": "developer/fixture", "directoryName": "cloned", "categoryId": nil,
+	}), true)
+	if err != nil || len(plan.Targets) != 1 {
+		t.Fatalf("clone plan: %+v, %v", plan.Targets, err)
+	}
+	id := plan.Targets[0].Repository.ID
+	const url = "https://github.com/developer/fixture.git"
+	var clones syncatomic.Int32
+	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		if tool != "git" {
+			return nil, fmt.Errorf("unexpected tool in the local clone fixture: %s", tool)
+		}
+		if !slices.Contains(args, "clone") {
+			return gitclient.Execute(ctx, tool, dir, args...)
+		}
+		origin := slices.Index(args, url)
+		if origin < 0 {
+			return nil, fmt.Errorf("unexpected clone origin in the local fixture")
+		}
+		args = slices.Clone(args)
+		args[origin] = remote
+		if _, err := gitclient.Execute(ctx, tool, dir, args...); err != nil {
+			return nil, err
+		}
+		if _, err := gitclient.Execute(ctx, tool, dir, "-c", "core.longpaths=true", "remote", "set-url", "origin", url); err != nil {
+			return nil, err
+		}
+		clones.Add(1)
+		// Only the later status cache write is blocked.
+		return nil, os.MkdirAll(filepath.Join(s.Directory, "git-status", id+".json"), 0700)
+	}}
+	batch, err := s.GitApply(ctx, plan, domain.ID("req"), domain.Hash("clone with cache failure"))
+	if err != nil || batch.ID == "" {
+		t.Fatalf("clone apply: %s, %v", batch.State, err)
+	}
+	reopened, err := New(s.Directory, s.Validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.Git = s.Git
+	operations, err := reopened.GitOperations(ctx, batch.ID, "show")
+	if err != nil || len(operations) != 1 || operations[0].State != "succeeded" || len(operations[0].Items) != 1 {
+		t.Fatalf("expected a durable successful clone: %+v, %v", operations, err)
+	}
+	item := operations[0].Items[0]
+	if item.State != "succeeded" || !item.Published || item.Error != nil || item.Status == nil ||
+		item.Status.Head != wantHead || item.Status.Error == nil || item.Status.Error.Code != "IO_FAILED" {
+		t.Fatalf("published clone lost its observation or carried an operation failure: %+v", item)
+	}
+	view, err := reopened.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, local := view.Snapshot.Find(workspace)
+	if local == nil || binding(local, id) == nil || binding(local, id).ActualPath != "cloned" {
+		t.Fatal("the clone binding did not survive reopening the store")
+	}
+	if content, err := os.ReadFile(filepath.Join(root, "cloned", "file")); err != nil || string(content) != "preserve" {
+		t.Fatalf("the published checkout did not preserve its files: %q, %v", content, err)
+	}
+	_, err = reopened.GitRetry(ctx, batch.ID, []string{id}, domain.ID("req"), domain.Hash("retry"), false)
+	requireCode(t, err, "INVALID_ARGUMENT")
+	if clones.Load() != 1 {
+		t.Fatalf("the successful clone was replayed: %d clone calls", clones.Load())
+	}
+}
+
 func TestCloneDoesNotPublishAfterRecordedCancellation(t *testing.T) {
 	ctx := context.Background()
 	s, root, workspace, _ := gitWorkspace(t)
