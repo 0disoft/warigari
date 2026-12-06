@@ -298,7 +298,7 @@ func (s *Store) publishPlacement(ctx context.Context, root *os.Root, base domain
 			}
 		}
 		if b := binding(local, id); b != nil {
-			if b.Orphaned || b.ActualPath != relative || b.DirectoryIdentity == nil || *b.DirectoryIdentity != digest {
+			if b.Orphaned || b.ActualPath != relative || !matchesDirectoryDigest(b, digest) {
 				return target, domain.Fail("BINDING_AMBIGUOUS", "A registered folder has different placement or identity.")
 			}
 		} else {

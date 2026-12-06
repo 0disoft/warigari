@@ -10,18 +10,6 @@ import (
 	"warigari/internal/domain"
 )
 
-func hasRecordedPlacement(b *domain.Binding, desired string) bool {
-	return b != nil && b.ActualPath == desired && b.AppliedRevision != nil
-}
-
-func placementIdentityVerified(root *os.Root, b *domain.Binding) bool {
-	if root == nil || b == nil || b.DirectoryIdentity == nil {
-		return false
-	}
-	actual, err := fileops.ID(root, b.ActualPath)
-	return err == nil && *b.DirectoryIdentity == domain.Digest([]byte(actual))
-}
-
 func (s *Store) RepositoryDirectory(ctx context.Context, workspaceID, repositoryID string) (string, error) {
 	view, err := s.Load(ctx)
 	if err != nil {

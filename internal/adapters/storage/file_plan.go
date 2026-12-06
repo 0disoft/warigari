@@ -85,27 +85,6 @@ func hasID(ids []string, id string) bool {
 	}
 	return false
 }
-func binding(local *domain.LocalWorkspace, id string) *domain.Binding {
-	for i := range local.Bindings {
-		if local.Bindings[i].EntityID == id {
-			return &local.Bindings[i]
-		}
-	}
-	return nil
-}
-
-func bindingsByID(local *domain.LocalWorkspace) map[string]*domain.Binding {
-	if local == nil {
-		return nil
-	}
-	bindings := make(map[string]*domain.Binding, len(local.Bindings))
-	for i := range local.Bindings {
-		b := &local.Bindings[i]
-		bindings[b.EntityID] = b
-	}
-	return bindings
-}
-
 func filePlacementApplied(b *domain.Binding, desired string, previous *domain.Binding, draft *FileDraft, command string) bool {
 	if b.Orphaned || b.ActualPath != desired {
 		return false
@@ -723,7 +702,7 @@ func (s *Store) prepareCheckoutRemoval(ctx context.Context, data, root *os.Root,
 	if err != nil {
 		return err
 	}
-	if domain.Digest([]byte(step.Identity)) != *b.DirectoryIdentity {
+	if !matchesNativeDirectoryIdentity(b, step.Identity) {
 		return domain.Fail("BINDING_AMBIGUOUS", "The checkout directory changed during inspection.")
 	}
 	draft.Steps = append(draft.Steps, step)
@@ -742,7 +721,7 @@ func (s *Store) verifyBoundTree(ctx context.Context, data, root *os.Root, worksp
 			continue
 		}
 		actual, err := fileops.ID(root, b.ActualPath)
-		if err != nil || b.DirectoryIdentity == nil || *b.DirectoryIdentity != domain.Digest([]byte(actual)) {
+		if err != nil || !matchesNativeDirectoryIdentity(&b, actual) {
 			return domain.Fail("BINDING_AMBIGUOUS", "A bound folder was replaced or lacks verified native identity. Explicitly re-scan/register or bind it before moving files.")
 		}
 		if b.Kind == "repository" {

@@ -288,7 +288,7 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 		if ids[b.EntityID] && under(b.ActualPath, step.From) {
 			quarantined := step.To + strings.TrimPrefix(b.ActualPath, step.From)
 			identity, e := fileops.ID(workspace, quarantined)
-			if e != nil || b.DirectoryIdentity == nil || *b.DirectoryIdentity != domain.Digest([]byte(identity)) {
+			if e != nil || !matchesNativeDirectoryIdentity(&b, identity) {
 				return target, draft, "", "", domain.Fail("BINDING_AMBIGUOUS", "A quarantined folder no longer matches its recorded directory identity.")
 			}
 			copy := b

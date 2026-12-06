@@ -165,7 +165,7 @@ func (s *Store) Restore(ctx context.Context, backupID string, expected *string, 
 			}
 			for _, b := range local.Bindings {
 				actual, e := fileops.ID(workspace, b.ActualPath)
-				if e != nil || b.DirectoryIdentity == nil || *b.DirectoryIdentity != domain.Digest([]byte(actual)) {
+				if e != nil || !matchesNativeDirectoryIdentity(&b, actual) {
 					workspace.Close()
 					return domain.Fail("PRECONDITION_FAILED", "This metadata backup does not match actual folder identities. Use file-operation recovery instead.")
 				}

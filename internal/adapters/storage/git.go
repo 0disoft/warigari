@@ -164,8 +164,8 @@ func (s *Store) validateGitPlan(p GitPlan) error {
 		} else if len(t.CreateParents) != 0 {
 			return domain.Fail("SCHEMA_INVALID", "Only clone plans can create parent categories.")
 		} else if t.Error == nil {
-			binding := binding(local, t.Repository.ID)
-			if binding == nil || binding.DirectoryIdentity == nil || binding.ActualPath != t.Path || *binding.DirectoryIdentity != domain.Digest([]byte(t.Identity)) {
+			b := binding(local, t.Repository.ID)
+			if b == nil || b.ActualPath != t.Path || !matchesNativeDirectoryIdentity(b, t.Identity) {
 				return domain.Fail("SCHEMA_INVALID", "Git plan source does not match its native binding.")
 			}
 		}
@@ -406,7 +406,7 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 		} else {
 			t.Path = b.ActualPath
 			t.Identity, e = fileops.ID(root, t.Path)
-			if e != nil || *b.DirectoryIdentity != domain.Digest([]byte(t.Identity)) {
+			if e != nil || !matchesNativeDirectoryIdentity(b, t.Identity) {
 				t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "This directory no longer matches the recorded native identity."))
 			} else {
 				observed, inspectErr := discovery.Observe(ctx, root, t.Path)
@@ -1070,7 +1070,7 @@ func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, it
 		w.Repositories = append(w.Repositories, t.Repository)
 	}
 	if old := binding(local, t.Repository.ID); old != nil {
-		if old.ActualPath == t.Path && old.DirectoryIdentity != nil && *old.DirectoryIdentity == domain.Digest([]byte(item.StageIdentity)) {
+		if old.ActualPath == t.Path && matchesNativeDirectoryIdentity(old, item.StageIdentity) {
 			return nil
 		}
 		return domain.Fail("BINDING_AMBIGUOUS", "Another clone binding exists.")
@@ -1246,7 +1246,7 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 		b := bindings[id]
 		if b != nil && b.DirectoryIdentity != nil && !b.Orphaned {
 			identity, err := fileops.ID(root, b.ActualPath)
-			if err == nil && *b.DirectoryIdentity == domain.Digest([]byte(identity)) {
+			if err == nil && matchesNativeDirectoryIdentity(b, identity) {
 				jobs = append(jobs, &statusJob{
 					index:      i,
 					id:         id,

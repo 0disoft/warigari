@@ -109,7 +109,7 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 		case b != nil && !b.Orphaned && placementIdentityVerified(root, b):
 			observed, err := discovery.Observe(ctx, root, b.ActualPath)
 			if err == nil && observedRemoteMatches(observed, repos[item.ID], remotes[item.ID]) &&
-				observed.DirectoryIdentity == *b.DirectoryIdentity {
+				matchesDirectoryDigest(b, observed.DirectoryIdentity) {
 				row.Path, row.State = b.ActualPath, "ready"
 			}
 		}

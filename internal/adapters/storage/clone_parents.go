@@ -21,7 +21,7 @@ func cloneCategoryPaths(w *domain.Workspace, desired map[string]string) map[stri
 
 func verifiedCloneCategory(b *domain.Binding, folder, identity string) bool {
 	return b != nil && b.Kind == "category" && !b.Orphaned && b.ActualPath == folder &&
-		b.DirectoryIdentity != nil && *b.DirectoryIdentity == domain.Digest([]byte(identity))
+		matchesNativeDirectoryIdentity(b, identity)
 }
 
 func inspectCloneTarget(root *os.Root, local *domain.LocalWorkspace, categories map[string]string, rootIdentity string, existing *domain.Binding, destination string, clonable bool) (string, []string, *domain.Diagnostic) {

@@ -120,7 +120,7 @@ func repositoryBindingVerified(ctx context.Context, root *os.Root, bound *domain
 		return false
 	}
 	seen, err := cache.Observe(ctx, root, bound.ActualPath)
-	return err == nil && seen.DirectoryIdentity == *bound.DirectoryIdentity && observedRemoteMatches(seen, repo, gitlab)
+	return err == nil && matchesDirectoryDigest(bound, seen.DirectoryIdentity) && observedRemoteMatches(seen, repo, gitlab)
 }
 
 func writeGitLabMapping(data *os.Root, mapping GitLabMapping) error {

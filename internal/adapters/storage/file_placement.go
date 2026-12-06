@@ -18,8 +18,8 @@ func verifyPlacementParent(ctx context.Context, root *os.Root, workspace *domain
 		b := binding(local, category.ID)
 		identity, err := fileops.ID(root, parent)
 		observed, observeErr := discovery.Observe(ctx, root, parent)
-		if b == nil || b.Orphaned || b.ActualPath != parent || b.DirectoryIdentity == nil || err != nil ||
-			*b.DirectoryIdentity != domain.Digest([]byte(identity)) || observeErr != nil || observed.Kind != "category" {
+		if b == nil || b.Orphaned || b.ActualPath != parent || err != nil ||
+			!matchesNativeDirectoryIdentity(b, identity) || observeErr != nil || observed.Kind != "category" {
 			return domain.Fail("BINDING_AMBIGUOUS", "The destination parent needs its verified desired category binding.")
 		}
 		return nil

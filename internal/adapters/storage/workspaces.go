@@ -142,7 +142,7 @@ func (s *Store) derive(ctx context.Context, data *os.Root, base domain.Snapshot,
 				}
 				id, e := fileops.ID(root, b.ActualPath)
 				observed, inspectErr := discovery.Observe(ctx, root, b.ActualPath)
-				if e != nil || inspectErr != nil || b.DirectoryIdentity == nil || *b.DirectoryIdentity != domain.Digest([]byte(id)) || observed.Kind != b.Kind {
+				if e != nil || inspectErr != nil || !matchesNativeDirectoryIdentity(&b, id) || observed.Kind != b.Kind {
 					return target, "", domain.Fail("BINDING_AMBIGUOUS", "A binding does not identify the same directory at the new root. Existing bindings were preserved.")
 				}
 				if b.Kind == "repository" && !b.Orphaned {
