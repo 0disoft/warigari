@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v0.13.0.**
+**Development version: v0.14.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -31,6 +31,10 @@ In v0.13.0, the local UI and `wrgr workspace restore-review` use the same
 read-only review for saved selections and explicitly selected repositories.
 Repeated reviews in the running workbench reuse Git config parsing while
 checking for new folders, changed remotes, and alternate checkouts.
+In v0.14.0, approved restore groups retain their progress on this device.
+The workbench shows completed work after restart and reviews remaining projects.
+Workspace readiness also offers an explicit Git read-access check for individual
+GitHub and GitLab.com projects.
 
 In v0.11.0, `wrgr operation history` pages through file, Git, and catalog
 operations together. The workbench rereads affected views after changes from
