@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,10 +253,42 @@ func TestHandoffKeepsManualLaunchFileWhenBrowserIsUnavailable(t *testing.T) {
 	if err != nil || ready.LaunchFile == "" {
 		t.Fatalf("handoff failed: %v", err)
 	}
-	defer os.Remove(filepath.Dir(ready.LaunchFile))
-	defer os.Remove(ready.LaunchFile)
+	if filepath.Dir(ready.LaunchFile) != cache.Name() {
+		t.Fatal("handoff file must remain in the private profile cache")
+	}
 	raw, err := os.ReadFile(ready.LaunchFile)
 	if err != nil || !strings.Contains(string(raw), srv.URL+"/#bootstrap="+token) || !strings.Contains(diagnostics.String(), "private launch file") {
 		t.Fatalf("manual launch fallback unavailable: %v", err)
+	}
+}
+
+func TestBrowserLauncherOnlyReceivesPrivateFileURL(t *testing.T) {
+	cache, err := openSessionCache(filepath.Join(t.TempDir(), "start here #1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	token := secret()
+	launchFile, err := writeLaunchFile(cache, testOrigin+"/#bootstrap="+token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := launchBrowserCommand(t.Context(), launchFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range cmd.Args {
+		if strings.Contains(arg, token) || strings.Contains(arg, "#bootstrap=") {
+			t.Fatal("browser launcher received a session credential")
+		}
+	}
+	target, err := url.Parse(cmd.Args[len(cmd.Args)-1])
+	if err != nil || target.Scheme != "file" || target.Fragment != "" || target.RawQuery != "" ||
+		!strings.HasSuffix(target.Path, "/start here #1/open.html") {
+		t.Fatal("browser launcher did not receive the escaped private file URL")
+	}
+	page, err := os.ReadFile(launchFile)
+	if err != nil || !strings.Contains(string(page), token) {
+		t.Fatal("private launch file did not receive the session token")
 	}
 }

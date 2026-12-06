@@ -8,11 +8,13 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 	"warigari/frontend"
 	"warigari/internal/adapters/updates"
@@ -25,14 +27,19 @@ type Ready struct {
 	Version    string `json:"version"`
 }
 
-func writeLaunchFile(directory, launchURL string) (string, error) {
+func writeLaunchFile(directory *os.Root, launchURL string) (string, error) {
 	encoded, _ := json.Marshal(launchURL)
-	launchFile := filepath.Join(directory, "open.html")
+	const launchFile = "open.html"
 	page := "<!doctype html><meta charset=\"utf-8\"><title>Open Warigari</title><p>Connecting to your local Warigari session…</p><script>location.replace(" + string(encoded) + ")</script>"
-	if err := os.WriteFile(launchFile, []byte(page), 0600); err != nil {
+	temporary := ".launch-" + secret()
+	if err := createSessionFile(directory, temporary, []byte(page)); err != nil {
 		return "", fmt.Errorf("could not write the private launch file")
 	}
-	return launchFile, nil
+	defer directory.Remove(temporary)
+	if err := directory.Rename(temporary, launchFile); err != nil {
+		return "", fmt.Errorf("could not publish the private launch file")
+	}
+	return filepath.Join(directory.Name(), launchFile), nil
 }
 
 func savePreferredPort(cache *os.Root, port int) error {
@@ -71,24 +78,19 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 				return fmt.Errorf("could not confirm existing UI instance: %w", handoffErr)
 			}
 			if running {
-				directory, dirErr := os.MkdirTemp("", "warigari-ui-")
-				if dirErr != nil {
-					return fmt.Errorf("could not create a private launch directory")
-				}
-				launchFile, writeErr := writeLaunchFile(directory, handoff.LaunchURL)
+				// A browser may open the handoff file after this process exits.
+				// The private profile cache retains one file for the current handoff.
+				launchFile, writeErr := writeLaunchFile(cache, handoff.LaunchURL)
 				if writeErr != nil {
-					_ = os.RemoveAll(directory)
 					return writeErr
 				}
 				ready(Ready{URL: handoff.URL, LaunchFile: launchFile, Version: handoff.Version})
 				if !noOpen {
 					launchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-					openErr := openBrowser(launchCtx, handoff.LaunchURL)
+					openErr := openBrowser(launchCtx, launchFile)
 					cancel()
 					if openErr != nil {
 						_, _ = fmt.Fprintln(diagnostics, "The browser could not be opened. Open the private launch file shown above.")
-					} else {
-						_ = os.RemoveAll(directory)
 					}
 				}
 				return nil
@@ -132,8 +134,12 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 		return fmt.Errorf("could not create a private launch directory")
 	}
 	defer os.RemoveAll(directory)
-	launchURL := handler.LaunchURL()
-	launchFile, err := writeLaunchFile(directory, launchURL)
+	launchDirectory, err := os.OpenRoot(directory)
+	if err != nil {
+		return fmt.Errorf("could not open the private launch directory")
+	}
+	launchFile, err := writeLaunchFile(launchDirectory, handler.LaunchURL())
+	_ = launchDirectory.Close()
 	if err != nil {
 		return err
 	}
@@ -158,7 +164,7 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 	ready(Ready{origin, launchFile, version})
 	if !noOpen {
 		launchCtx, cancel := context.WithTimeout(runCtx, 5*time.Second)
-		if err := openBrowser(launchCtx, launchURL); err != nil {
+		if err := openBrowser(launchCtx, launchFile); err != nil {
 			_, _ = fmt.Fprintln(diagnostics, "The browser could not be opened. Open the private launch file shown above.")
 		}
 		cancel()
@@ -191,16 +197,38 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 	}
 }
 
-func openBrowser(ctx context.Context, target string) error {
-	var command *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		command = exec.CommandContext(ctx, "rundll32.exe", "url.dll,FileProtocolHandler", target)
-	case "darwin":
-		command = exec.CommandContext(ctx, "open", target)
-	default:
-		command = exec.CommandContext(ctx, "xdg-open", target)
+func openBrowser(ctx context.Context, launchFile string) error {
+	command, err := launchBrowserCommand(ctx, launchFile)
+	if err != nil {
+		return err
 	}
 	command.Stdout, command.Stderr = io.Discard, io.Discard
 	return command.Run()
+}
+
+func launchBrowserCommand(ctx context.Context, launchFile string) (*exec.Cmd, error) {
+	if !filepath.IsAbs(launchFile) {
+		return nil, fmt.Errorf("the private launch file must have an absolute path")
+	}
+	fileURL := url.URL{Scheme: "file", Path: filepath.ToSlash(launchFile)}
+	if runtime.GOOS == "windows" {
+		if unc, ok := strings.CutPrefix(fileURL.Path, "//"); ok {
+			host, path, ok := strings.Cut(unc, "/")
+			if !ok || host == "" {
+				return nil, fmt.Errorf("invalid private launch file path")
+			}
+			fileURL.Host, fileURL.Path = host, "/"+path
+		} else {
+			fileURL.Path = "/" + fileURL.Path
+		}
+	}
+	target := fileURL.String()
+	switch runtime.GOOS {
+	case "windows":
+		return exec.CommandContext(ctx, "rundll32.exe", "url.dll,FileProtocolHandler", target), nil
+	case "darwin":
+		return exec.CommandContext(ctx, "open", target), nil
+	default:
+		return exec.CommandContext(ctx, "xdg-open", target), nil
+	}
 }

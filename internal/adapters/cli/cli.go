@@ -260,7 +260,7 @@ func execute(ctx context.Context, args []string, input io.Reader, output, diagno
 				write(application.Failure(application.ID("req"), "RESOURCE_NOT_FOUND", "No running local UI server was found. Start one with wrgr ui."))
 				return nil
 			}
-			if err := httpui.OpenBrowser(ctx, handoff.LaunchURL); err != nil {
+			if err := httpui.OpenBrowser(ctx, app, handoff); err != nil {
 				write(application.Failure(application.ID("req"), "IO_FAILED", "The browser could not be opened."))
 				return nil
 			}

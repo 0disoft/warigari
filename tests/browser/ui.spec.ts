@@ -4,9 +4,10 @@ import { binary } from '../support/runtime.mjs';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { openView } from '../support/browser-navigation';
 
-test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser', async ({
+test('private launch file, diagnostics, refresh, reload, and logout work in a real browser', async ({
   page,
   context
 }) => {
@@ -18,7 +19,7 @@ test('bootstrap, diagnostics, refresh, reload, and logout work in a real browser
     if (message.type() === 'error') failures.push(message.text());
   });
   try {
-    await page.goto(runtime.launchURL);
+    await page.goto(pathToFileURL(runtime.result.data.launchFile).href);
     await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
     await openView(page, 'Diagnostics & updates');
     await expect(page.getByTestId('app-version')).toHaveText(runtime.result.data.version);

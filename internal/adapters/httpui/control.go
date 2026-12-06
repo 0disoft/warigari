@@ -294,7 +294,20 @@ func RequestStop(ctx context.Context, app *application.Service) (bool, error) {
 	return true, nil
 }
 
-// OpenBrowser opens the target URL using the platform default browser.
-func OpenBrowser(ctx context.Context, target string) error {
-	return openBrowser(ctx, target)
+// OpenBrowser opens a private handoff file without passing its bootstrap token to the OS launcher.
+func OpenBrowser(ctx context.Context, app *application.Service, handoff LaunchHandoff) error {
+	cacheDir, err := app.UISessionCache()
+	if err != nil {
+		return err
+	}
+	cache, err := openSessionCache(cacheDir)
+	if err != nil {
+		return err
+	}
+	defer cache.Close()
+	launchFile, err := writeLaunchFile(cache, handoff.LaunchURL)
+	if err != nil {
+		return err
+	}
+	return openBrowser(ctx, launchFile)
 }
