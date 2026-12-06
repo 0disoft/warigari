@@ -1,0 +1,12 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "transport": "https",
+  "projects": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "path": "project",
+      "state": "readable",
+      "observedAt": "2026-01-01T12:00:00Z"
+    }
+  ]
+}

@@ -29,3 +29,19 @@ func (s *Service) workspaceReadiness(ctx context.Context, r Request, store *stor
 	}
 	return Success(r.RequestID, report)
 }
+
+func workspaceRemoteAccess(ctx context.Context, r Request, store *storage.Store) Result {
+	var args struct {
+		Repositories []string `json:"repositoryIds"`
+		Transport    string   `json:"transport"`
+	}
+	raw, _ := json.Marshal(r.Arguments)
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Choose repository IDs and an optional Git transport.")
+	}
+	report, err := store.CheckRemoteAccess(ctx, r.WorkspaceID, args.Transport, args.Repositories)
+	if err != nil {
+		return failResult(r.RequestID, err)
+	}
+	return Success(r.RequestID, report)
+}

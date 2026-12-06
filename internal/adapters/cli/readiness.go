@@ -18,4 +18,15 @@ func addReadinessCommand(group *cobra.Command, dispatch commandDispatcher) {
 		dispatch.run(cmd, "workspace.readiness", "execute", args)
 	}
 	group.AddCommand(cmd)
+
+	var remoteIDs []string
+	var transport string
+	probe := &cobra.Command{Use: "remote-access", Short: "Explicitly check Git read access for selected catalog projects", Args: cobra.NoArgs}
+	probe.Flags().StringArrayVar(&remoteIDs, "repository", nil, "Repository ID to check; repeat for up to 32 IDs")
+	_ = probe.MarkFlagRequired("repository")
+	probe.Flags().StringVar(&transport, "transport", "https", "Git transport to check: https or ssh")
+	probe.Run = func(cmd *cobra.Command, _ []string) {
+		dispatch.run(cmd, "workspace.remote-access", "execute", map[string]any{"repositoryIds": remoteIDs, "transport": transport})
+	}
+	group.AddCommand(probe)
 }

@@ -19,6 +19,7 @@
         "repo.gitlab",
         "repo.set-gitlab",
         "workspace.readiness",
+        "workspace.remote-access",
         "workspace.list",
         "workspace.create",
         "workspace.select",
@@ -305,6 +306,47 @@
             }
           },
           "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.remote-access"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            },
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            }
+          },
+          "required": [
+            "repositoryIds"
+          ]
         },
         "mode": {
           "enum": [

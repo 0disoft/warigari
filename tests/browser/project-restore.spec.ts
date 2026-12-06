@@ -354,6 +354,39 @@ test('an incomplete saved restore scan keeps unchecked repositories out of clone
   }
 });
 
+test('readiness suggests the restore review and checks only the explicitly chosen remote', async ({ page }) => {
+  const { fixture, runtime, project, workspaceId } = await restoreFixture();
+  try {
+    const probes: string[][] = [];
+    page.on('request', request => {
+      if (request.method() !== 'POST' || !request.url().endsWith('/api/v1/commands')) return;
+      const body = request.postDataJSON();
+      if (body.command === 'workspace.remote-access') probes.push(body.arguments.repositoryIds);
+    });
+    await reviewSavedProjects(page, runtime.launchURL, [projectPath, 'local-notes']);
+    await page.getByText('Workspace readiness', { exact: true }).click();
+    await page.getByRole('button', { name: 'Check saved project readiness', exact: true }).click();
+    await expect(page.getByText('Remote access: unverified.')).toBeVisible();
+    expect(probes).toEqual([]);
+    const selected = page.getByRole('listitem').filter({ hasText: 'Checkout needs review' })
+      .filter({ has: page.getByText(projectPath, { exact: true }) }).last();
+    await expect(selected.getByRole('button', { name: 'Review existing checkouts and clone options' })).toBeVisible();
+    const observation = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
+      response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.remote-access');
+    await selected.getByRole('button', { name: 'Check remote read access' }).click();
+    const data = (await (await observation).json()).data;
+    expect(validateContract('workspace-remote-access', data)).toEqual([]);
+    expect(data).toMatchObject({ workspaceId, transport: 'https', projects: [{ repositoryId: project.id, state: 'readable' }] });
+    await expect(selected.getByText('Remote read access confirmed')).toBeVisible();
+    await expect(selected.locator('time')).toHaveAttribute('datetime', data.projects[0].observedAt);
+    expect(probes).toEqual([[project.id]]);
+    expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
 test('a device GitLab mapping connects the selected matching checkout', async ({ page }) => {
   const { fixture, runtime, project, workspaceId } = await restoreFixture(true, false, true);
   try {

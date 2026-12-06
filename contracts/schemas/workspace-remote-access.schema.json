@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-remote-access:1",
+  "title": "Warigari selected remote access v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "transport": {
+      "enum": [
+        "https",
+        "ssh"
+      ]
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "enum": [
+              "readable",
+              "authentication-required",
+              "connection-failed",
+              "no-remote",
+              "tool-missing",
+              "unknown"
+            ]
+          },
+          "observedAt": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+          }
+        },
+        "required": [
+          "repositoryId",
+          "path",
+          "state",
+          "observedAt"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 32
+    }
+  },
+  "required": [
+    "workspaceId",
+    "transport",
+    "projects"
+  ]
+}

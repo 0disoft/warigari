@@ -218,6 +218,49 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "workspace.remote-access",
+      "words": "workspace remote-access",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "maxItems": 32,
+            "uniqueItems": true
+          },
+          "transport": {
+            "enum": [
+              "https",
+              "ssh"
+            ]
+          }
+        },
+        "required": [
+          "repositoryIds"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:workspace-remote-access:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:workspace-remote-access:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "workspace.export",
       "words": "workspace export",
       "scope": "workspace",

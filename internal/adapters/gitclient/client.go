@@ -84,7 +84,9 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 			return nil, domain.Fail("PATH_INVALID", "Git for Windows could not open a repository at this depth. Choose a shorter workspace path.")
 		}
 		code := "GIT_FAILED"
-		if strings.Contains(message, "authentication") || strings.Contains(message, "publickey") || strings.Contains(message, "could not read username") || strings.Contains(message, "gh auth login") || strings.Contains(message, "bad credentials") {
+		if tool == "git" && len(args) >= 5 && args[len(args)-5] == "ls-remote" && args[len(args)-4] == "--symref" {
+			code = remoteReadFailure(message)
+		} else if strings.Contains(message, "authentication") || strings.Contains(message, "publickey") || strings.Contains(message, "could not read username") || strings.Contains(message, "gh auth login") || strings.Contains(message, "bad credentials") {
 			code = "AUTH_REQUIRED"
 		} else if strings.Contains(message, "could not resolve") || strings.Contains(message, "unable to access") || strings.Contains(message, "connection timed out") {
 			code = "NETWORK_FAILED"

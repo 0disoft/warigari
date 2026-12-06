@@ -312,3 +312,9 @@ before the normal plan executor starts and returns the existing mutation result.
 explicit prior revision. Its groups resolve operation IDs and item outcomes
 from existing journals and receipts. Reading progress never starts transport
 or reapplies an approved plan.
+
+`workspace.remote-access` explicitly checks up to 32 supplied repository IDs
+using HTTPS by default or a requested SSH transport. It observes each canonical
+remote with the existing Git credentials and returns per-project status and
+observation time. It creates no checkout and returns no refs or subprocess
+output. `workspace.readiness` stays offline with its existing result shape.
