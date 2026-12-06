@@ -113,3 +113,61 @@ func TestGitLabTransferBetweenDevicesReviewsAndApprovesByID(t *testing.T) {
 		t.Fatalf("workspace format was changed: %+v: %v", standard, err)
 	}
 }
+
+func TestGitLabTransferRechecksBoundCheckoutAfterReview(t *testing.T) {
+	ctx := t.Context()
+	target, root, workspaceID := registeredFixture(t)
+	checkout := filepath.Join(root, "project")
+	original, proposed, empty := "fixture/previous", "fixture/approved", ""
+	remote := func(project string) string { return "https://gitlab.com/" + project + ".git" }
+	initRepository(t, checkout)
+	gitFixture(t, checkout, "remote", "add", "origin", remote(original))
+	if _, err := target.Execute(ctx, change("repo.add", workspaceID, map[string]any{"relativePath": "project", "categoryId": nil})); err != nil {
+		t.Fatal(err)
+	}
+	view, err := target.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, local := view.Snapshot.Find(workspaceID)
+	if w == nil || len(w.Repositories) != 1 {
+		t.Fatalf("expected a registered checkout: %+v", w)
+	}
+	id := w.Repositories[0].ID
+	if local == nil || binding(local, id) == nil {
+		t.Fatal("import fixture has no bound checkout")
+	}
+	if _, err := target.GitLabProject(ctx, workspaceID, id, &original, &empty); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := domain.Encode(GitLabTransfer{Format: gitLabTransferFormat, Version: 1,
+		Entries: []GitLabTransferEntry{{RepositoryID: id, Project: proposed}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := func(want string) GitLabTransferReview {
+		t.Helper()
+		review, err := target.ImportGitLabTransfer(ctx, workspaceID, raw, "", nil)
+		if err != nil || len(review.Entries) != 1 || review.Entries[0].Current != original || review.Entries[0].State != want {
+			t.Fatalf("expected %s review with the original mapping: %+v, %v", want, review, err)
+		}
+		return review
+	}
+
+	gitFixture(t, checkout, "remote", "set-url", "origin", remote(proposed))
+	review := preview("different")
+	// Only the checkout changes. The catalog and device mapping stay as reviewed.
+	gitFixture(t, checkout, "remote", "set-url", "origin", remote(original))
+	rejected, err := target.ImportGitLabTransfer(ctx, workspaceID, raw, review.Review, []string{id})
+	requireCode(t, err, "PLAN_STALE")
+	if len(rejected.Applied) != 0 {
+		t.Fatalf("a stale approval applied mappings: %v", rejected.Applied)
+	}
+	blocked := preview("checkout-mismatch")
+	_, err = target.ImportGitLabTransfer(ctx, workspaceID, raw, blocked.Review, []string{id})
+	requireCode(t, err, "PLAN_BLOCKED")
+	mapping, err := target.GitLabProject(ctx, workspaceID, id, nil, nil)
+	if err != nil || mapping.Project != original || gitFixture(t, checkout, "remote", "get-url", "origin") != remote(original) {
+		t.Fatalf("the rejected transfer modified the mapping or remote: %+v, %v", mapping, err)
+	}
+}
