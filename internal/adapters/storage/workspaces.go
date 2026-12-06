@@ -48,11 +48,11 @@ type Change struct {
 	Arguments                                      map[string]any
 }
 
-func (s *Store) derive(ctx context.Context, root *os.Root, base domain.Snapshot, change Change, id string) (domain.Snapshot, string, error) {
+func (s *Store) derive(ctx context.Context, data *os.Root, base domain.Snapshot, change Change, id string) (domain.Snapshot, string, error) {
 	target := domain.Clone(base)
 	switch change.Command {
 	case "scan.register":
-		return s.deriveRegistration(ctx, root, base, change)
+		return s.deriveRegistration(ctx, data, base, change)
 	case "workspace.create":
 		name, _ := change.Arguments["name"].(string)
 		root, _ := change.Arguments["root"].(string)
@@ -147,7 +147,14 @@ func (s *Store) derive(ctx context.Context, root *os.Root, base domain.Snapshot,
 				}
 				if b.Kind == "repository" && !b.Orphaned {
 					repository := editRepo(w, b.EntityID)
-					if repository == nil || !domain.SameGitHub(repository.GitHub, observed.GitHub) {
+					if repository == nil {
+						return target, "", domain.Fail("BINDING_AMBIGUOUS", "The repository identity differs at the proposed root.")
+					}
+					gitlab, err := gitLabForRepository(data, *repository)
+					if err != nil {
+						return target, "", err
+					}
+					if !observedRemoteMatches(observed, *repository, gitlab) {
 						return target, "", domain.Fail("BINDING_AMBIGUOUS", "The repository identity differs at the proposed root.")
 					}
 				}

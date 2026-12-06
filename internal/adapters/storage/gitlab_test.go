@@ -215,3 +215,40 @@ func TestGitLabFilePlansRejectChangedRemote(t *testing.T) {
 		t.Fatalf("restored checkout did not preserve its files: %v", err)
 	}
 }
+
+func TestGitLabRootReconciliationRejectsChangedRemote(t *testing.T) {
+	ctx := context.Background()
+	s, root, workspace, repository := gitWorkspace(t)
+	project, empty := "org/tools/project", ""
+	url := "https://gitlab.com/" + project + ".git"
+	gitFixture(t, filepath.Join(root, "project"), "remote", "set-url", "origin", url)
+	if _, err := s.GitLabProject(ctx, workspace, repository, &project, &empty); err != nil {
+		t.Fatal(err)
+	}
+	relocated := filepath.Join(t.TempDir(), "relocated")
+	if err := os.Rename(root, relocated); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(relocated, "project")
+	gitFixture(t, checkout, "remote", "set-url", "origin", "https://gitlab.com/different/project.git")
+	c := change("workspace.set-root", workspace, map[string]any{"root": relocated, "reconcileBindings": true})
+	_, err := s.Prepare(ctx, c, false)
+	requireCode(t, err, "BINDING_AMBIGUOUS")
+	gitFixture(t, checkout, "remote", "set-url", "origin", url)
+	c = change("workspace.set-root", workspace, c.Arguments)
+	if _, err := s.Execute(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := filepath.EvalSymlinks(relocated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, local := view.Snapshot.Find(workspace)
+	if local == nil || local.Root != canonical || binding(local, repository) == nil {
+		t.Fatalf("the matching checkout was not preserved at the new root: %+v", local)
+	}
+}
