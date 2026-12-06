@@ -123,6 +123,58 @@ func TestPublishResumesAfterLosingInitializationCheckpoint(t *testing.T) {
 	}
 }
 
+func TestPublishPreservesCheckoutCreatedAfterStagingCheckpoint(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("example", 0700); err != nil {
+		t.Fatal(err)
+	}
+	folderID, err := fileops.ID(root, "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := PublishProject{Path: "example", FolderIdentity: folderID, Stage: "initialize"}
+	var saved PublishProject
+	const gitPath = "example/.git"
+	project := filepath.Join(root.Name(), "example")
+	var otherID string
+	s := &Store{}
+	err = s.initializePublish(t.Context(), root, &p, func() error {
+		if p.Stage != "initialize" || p.GitIdentity == "" || p.GitStage == "" {
+			t.Fatalf("expected the staging checkpoint before placement: %+v", p)
+		}
+		saved = p
+		gitFixture(t, project, "init", "--template=", "--initial-branch=external")
+		var err error
+		otherID, err = fileops.ID(root, gitPath)
+		return err
+	})
+	requireCode(t, err, "PATH_CONFLICT")
+	if id, err := fileops.ID(root, gitPath); err != nil || id != otherID {
+		t.Fatalf("the concurrent checkout was replaced: identity=%s, error=%v", id, err)
+	}
+	if branch := gitFixture(t, project, "symbolic-ref", "HEAD"); branch != "refs/heads/external" {
+		t.Fatalf("the concurrent checkout was modified: HEAD=%s", branch)
+	}
+	if id, err := fileops.ID(root, "example/"+saved.GitStage+"/.git"); err != nil || id != saved.GitIdentity {
+		t.Fatalf("the blocked publication lost its staged Git directory: identity=%s, error=%v", id, err)
+	}
+
+	if err := root.Rename(filepath.FromSlash(gitPath), "external.git"); err != nil {
+		t.Fatal(err)
+	}
+	p = saved
+	if err := s.initializePublish(t.Context(), root, &p, func() error { return nil }); err != nil {
+		t.Fatalf("could not resume the original publication: %v", err)
+	}
+	if id, err := fileops.ID(root, gitPath); err != nil || id != saved.GitIdentity || p.Stage != "commit" {
+		t.Fatalf("the resumed publication lost its staged identity: stage=%s, identity=%s, error=%v", p.Stage, id, err)
+	}
+}
+
 func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 	s, workspaceRoot, workspace := registeredFixture(t)
 	ctx := context.Background()
