@@ -42,3 +42,27 @@ func BenchmarkCatalogChanges(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkSnapshotRefreshWithBindings(b *testing.B) {
+	for _, n := range []int{114, 2000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			catalog := benchmarkCatalog(n)
+			workspace := catalog.Workspaces[0]
+			revision := Hash(catalog)
+			bindings := make([]Binding, len(workspace.Repositories))
+			for i, repo := range workspace.Repositories {
+				identity := Hash(repo.ID)
+				bindings[i] = Binding{EntityID: repo.ID, Kind: "repository", ActualPath: "projects/" + repo.DirectoryName,
+					AppliedRevision: &revision, DirectoryIdentity: &identity}
+			}
+			snapshot := Snapshot{Catalog: catalog, Local: LocalState{ActiveID: &workspace.ID, Workspaces: []LocalWorkspace{{
+				WorkspaceID: workspace.ID, Root: "/fixture", TargetRevision: &revision, Bindings: bindings, Diagnostics: []Diagnostic{},
+			}}}}
+			b.ReportAllocs()
+			for b.Loop() {
+				next := snapshot
+				next.Refresh()
+			}
+		})
+	}
+}

@@ -205,12 +205,30 @@ func (c Catalog) Canonical() Catalog {
 	return c
 }
 func (s LocalState) Canonical() LocalState {
-	s = Clone(s)
+	s.ActiveID = clonePtr(s.ActiveID)
+	s.Sync = clonePtr(s.Sync)
+	if s.Sync != nil {
+		s.Sync.AcceptedRevision = clonePtr(s.Sync.AcceptedRevision)
+		s.Sync.RemoteRevision = clonePtr(s.Sync.RemoteRevision)
+	}
+	s.Workspaces = slices.Clone(s.Workspaces)
 	sort.Slice(s.Workspaces, func(i, j int) bool { return s.Workspaces[i].WorkspaceID < s.Workspaces[j].WorkspaceID })
 	for i := range s.Workspaces {
-		sort.Slice(s.Workspaces[i].Bindings, func(a, b int) bool {
-			return s.Workspaces[i].Bindings[a].EntityID < s.Workspaces[i].Bindings[b].EntityID
+		w := &s.Workspaces[i]
+		w.TargetRevision = clonePtr(w.TargetRevision)
+		w.Bindings = slices.Clone(w.Bindings)
+		sort.Slice(w.Bindings, func(a, b int) bool {
+			return w.Bindings[a].EntityID < w.Bindings[b].EntityID
 		})
+		for j := range w.Bindings {
+			binding := &w.Bindings[j]
+			binding.AppliedRevision = clonePtr(binding.AppliedRevision)
+			binding.DirectoryIdentity = clonePtr(binding.DirectoryIdentity)
+		}
+		w.Diagnostics = slices.Clone(w.Diagnostics)
+		for j := range w.Diagnostics {
+			w.Diagnostics[j].Retryable = clonePtr(w.Diagnostics[j].Retryable)
+		}
 	}
 	return s
 }
