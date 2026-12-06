@@ -79,6 +79,7 @@
         "initialize",
         "commit",
         "create",
+        "metadata",
         "push",
         "register",
         "done"
@@ -92,6 +93,29 @@
     },
     "review": {
       "type": "string"
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/publicationDescription"
+        },
+        "homepage": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/publicationHomepage"
+        },
+        "topics": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/publicationTopics"
+        },
+        "skipMetadata": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/publicationMetadataMode"
+        }
+      ]
     }
   }
 }

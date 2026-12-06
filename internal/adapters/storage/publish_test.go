@@ -175,7 +175,12 @@ func TestPublishPreservesCheckoutCreatedAfterStagingCheckpoint(t *testing.T) {
 	}
 }
 
-func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
+func TestPublishExistingFolderResumesAfterPartialFailure(t *testing.T) {
+	t.Run("required metadata", func(t *testing.T) { testPublishExistingFolder(t, false) })
+	t.Run("explicit skip", func(t *testing.T) { testPublishExistingFolder(t, true) })
+}
+
+func testPublishExistingFolder(t *testing.T, skip bool) {
 	s, workspaceRoot, workspace := registeredFixture(t)
 	ctx := context.Background()
 	remote := filepath.Join(t.TempDir(), "empty.git")
@@ -189,11 +194,26 @@ func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	creates, pushes := 0, 0
+	creates, edits, pushes := 0, 0, 0
 	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
 		if tool == "gh" {
 			if args[0] == "auth" {
 				return []byte(`{"hosts":{"github.com":[{"login":"developer","active":true,"state":"success"}]}}`), nil
+			}
+			if args[0] == "repo" {
+				if args[1] == "view" && args[2] == "developer/example" {
+					return []byte(`{"nameWithOwner":"developer/example","isPrivate":true,"viewerPermission":"ADMIN"}`), nil
+				}
+				expected := []string{"repo", "edit", "github.com/developer/example", "--description=Example repository",
+					"--homepage=https://example.org/project", "--add-topic=cli,developer-tools"}
+				if skip || !slices.Equal(args, expected) {
+					t.Fatalf("unexpected metadata edit: %v", args)
+				}
+				edits++
+				if edits == 1 {
+					return nil, domain.Fail("NETWORK_FAILED", "Disposable metadata update failed.")
+				}
+				return nil, nil
 			}
 			if !slices.Contains(args, "private=true") {
 				t.Fatalf("missing private creation: %v", args)
@@ -207,6 +227,9 @@ func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 		}
 		if slices.Contains(args, "push") || slices.Contains(args, "fetch") {
 			if slices.Contains(args, "push") {
+				if !skip && edits != 2 {
+					t.Fatal("push started before the reviewed metadata was applied")
+				}
 				pushes++
 				if pushes == 1 {
 					return nil, domain.Fail("NETWORK_FAILED", "Disposable transport failed.")
@@ -220,7 +243,16 @@ func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	const relative = "Ideas/example"
-	review, err := s.Publish(ctx, workspace, relative, "", "example", nil, "", false)
+	request := PublishRequest{PublishDestination: PublishDestination{RelativePath: relative, Name: "example"}}
+	_, err := s.Publish(ctx, workspace, request, false)
+	requireCode(t, err, "INVALID_ARGUMENT")
+	request.PublicationMetadata = domain.PublicationMetadata{SkipMetadata: true}
+	if !skip {
+		request.PublicationMetadata = domain.PublicationMetadata{
+			Description: "Example repository", Homepage: "https://example.org/project", Topics: []string{"developer-tools", "cli"},
+		}
+	}
+	review, err := s.Publish(ctx, workspace, request, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,11 +265,21 @@ func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 		}
 	}
 	selected := []string{"README.md"}
+	request.Files, request.Review = selected, review.review()
+	if !skip {
+		changed := request
+		changed.Description = "A different description"
+		_, err := s.Publish(ctx, workspace, changed, true)
+		requireCode(t, err, "PLAN_STALE")
+		if _, err := os.Stat(filepath.Join(project, ".git")); !errors.Is(err, os.ErrNotExist) || creates != 0 || edits != 0 {
+			t.Fatalf("publishing changed metadata bypassed the preview: %v, creates %d, edits %d", err, creates, edits)
+		}
+	}
 	source := filepath.Join(project, "README.md")
 	if err := os.WriteFile(source, []byte("changed since review\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.Publish(ctx, workspace, relative, "developer", "example", selected, review.review(), true)
+	_, err = s.Publish(ctx, workspace, request, true)
 	requireCode(t, err, "PLAN_STALE")
 	if _, err := os.Stat(filepath.Join(project, ".git")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a stale review initialized the checkout: %v", err)
@@ -245,15 +287,50 @@ func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 	if err := os.WriteFile(source, []byte("reviewed\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	first, err := s.Publish(ctx, workspace, relative, "developer", "example", selected, review.review(), true)
-	if err == nil || first.Stage != "push" || creates != 1 {
-		t.Fatalf("expected retryable failure after private creation: %s, %d, %v", first.Stage, creates, err)
+	first, err := s.Publish(ctx, workspace, request, true)
+	if !skip {
+		if err == nil || first.Result()["stage"] != "metadata" || creates != 1 || pushes != 0 {
+			t.Fatalf("expected a resumable metadata failure: %v, %d, %d, %v", first.Result()["stage"], creates, pushes, err)
+		}
+		changed := request
+		changed.PublicationMetadata = domain.PublicationMetadata{SkipMetadata: true}
+		saved, previewErr := s.Publish(ctx, workspace, changed, false)
+		if previewErr != nil || saved.Metadata == nil || !saved.Metadata.Equal(*review.Metadata) || saved.review() != review.review() {
+			t.Fatalf("review did not return saved metadata: %+v, %v", saved.Metadata, previewErr)
+		}
+		_, err = s.Publish(ctx, workspace, changed, true)
+		requireCode(t, err, "PLAN_STALE")
+
+		// Simulate an older journal that lost its creation checkpoint but has the creation receipt.
+		legacy := first
+		legacy.Version, legacy.Stage, legacy.Metadata = 1, "create", nil
+		key := strings.TrimPrefix(domain.Hash([]string{workspace, domain.Fold(relative)}), "sha256:")
+		err = s.locked(ctx, true, func(data *os.Root) error {
+			raw, err := domain.Encode(legacy)
+			if err != nil {
+				return err
+			}
+			return atomic(data, "publish-projects/"+key+".json", raw)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		migration, migrationErr := s.Publish(ctx, workspace, request, false)
+		if migrationErr != nil || migration.Version != 2 || migration.review() != request.Review {
+			t.Fatalf("legacy publication could not review its metadata: %+v, %v", migration, migrationErr)
+		}
+		first, err = s.Publish(ctx, workspace, request, true)
 	}
-	resume, err := s.Publish(ctx, workspace, relative, "", "example", nil, "", false)
+	requireCode(t, err, "NETWORK_FAILED")
+	if first.Stage != "push" || creates != 1 || pushes != 1 {
+		t.Fatalf("expected retryable failure on the first push: %s, %d creates, %d pushes", first.Stage, creates, pushes)
+	}
+	resume, err := s.Publish(ctx, workspace, request, false)
 	if err != nil || !slices.Equal(resume.Selected, selected) {
 		t.Fatalf("resume review is unavailable: %+v, %v", resume, err)
 	}
-	result, err := s.Publish(ctx, workspace, relative, "developer", "example", resume.Selected, resume.review(), true)
+	request.Files, request.Review = resume.Selected, resume.review()
+	result, err := s.Publish(ctx, workspace, request, true)
 	if err != nil || result.Stage != "done" || creates != 1 || pushes != 2 {
 		t.Fatalf("publication did not resume once: %+v, %d, %d, %v", result, creates, pushes, err)
 	}
@@ -276,7 +353,10 @@ func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 	if repo == nil || repo.GitHub == nil || !strings.EqualFold(repo.GitHub.Name, "example") || b == nil || b.ActualPath != relative || b.DirectoryIdentity == nil {
 		t.Fatalf("expected verified catalog binding: %+v, %+v", repo, b)
 	}
-	if _, err := s.Publish(ctx, workspace, relative, "developer", "example", selected, review.review(), true); err != nil || creates != 1 || pushes != 2 {
+	if _, err := s.Publish(ctx, workspace, request, true); err != nil || creates != 1 || pushes != 2 {
 		t.Fatalf("completed execution was replayed: %d, %d, %v", creates, pushes, err)
+	}
+	if skip && edits != 0 || !skip && edits != 2 {
+		t.Fatalf("unexpected number of metadata edit attempts: %d", edits)
 	}
 }

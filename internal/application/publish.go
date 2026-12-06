@@ -7,13 +7,13 @@ import (
 )
 
 // ReviewPublication adds browser diagnostics without changing the strict CLI result.
-func (s *Service) ReviewPublication(ctx context.Context, workspace, relative, owner, name string) Result {
+func (s *Service) ReviewPublication(ctx context.Context, workspace string, destination storage.PublishDestination) Result {
 	id := ID("req")
 	store, err := s.stateStore()
 	if err != nil {
 		return failResult(id, err)
 	}
-	p, err := store.Publish(ctx, workspace, relative, owner, name, nil, "", false)
+	p, err := store.Publish(ctx, workspace, storage.PublishRequest{PublishDestination: destination}, false)
 	if err != nil {
 		return failResult(id, err)
 	}
@@ -27,11 +27,12 @@ func (s *Service) ReviewPublication(ctx context.Context, workspace, relative, ow
 }
 
 func dispatchPublish(ctx context.Context, r Request, store *storage.Store) Result {
-	arg := func(key string) string { value, _ := r.Arguments[key].(string); return value }
-	var files []string
-	raw, _ := json.Marshal(r.Arguments["files"])
-	_ = json.Unmarshal(raw, &files)
-	p, err := store.Publish(ctx, r.WorkspaceID, arg("relativePath"), arg("owner"), arg("name"), files, arg("review"), r.Mode == "execute")
+	var request storage.PublishRequest
+	raw, err := json.Marshal(r.Arguments)
+	if err != nil || json.Unmarshal(raw, &request) != nil {
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "The publication arguments could not be read.")
+	}
+	p, err := store.Publish(ctx, r.WorkspaceID, request, r.Mode == "execute")
 	data := p.Result()
 	if err != nil {
 		result := failResult(r.RequestID, err)

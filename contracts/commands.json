@@ -2575,6 +2575,18 @@
           },
           "review": {
             "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          },
+          "description": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/publicationDescription"
+          },
+          "homepage": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/publicationHomepage"
+          },
+          "topics": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/publicationTopics"
+          },
+          "skipMetadata": {
+            "type": "boolean"
           }
         },
         "dependentRequired": {
@@ -2588,6 +2600,11 @@
         "required": [
           "relativePath",
           "name"
+        ],
+        "allOf": [
+          {
+            "$ref": "urn:warigari:schema:common:1#/$defs/publicationMetadataMode"
+          }
         ]
       },
       "executionConfirmation": "required",

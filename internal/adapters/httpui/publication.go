@@ -1,6 +1,10 @@
 package httpui
 
-import "net/http"
+import (
+	"net/http"
+
+	"warigari/internal/adapters/storage"
+)
 
 func (s *Server) publicationPreview(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -8,13 +12,11 @@ func (s *Server) publicationPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		WorkspaceID  string `json:"workspaceId"`
-		RelativePath string `json:"relativePath"`
-		Owner        string `json:"owner"`
-		Name         string `json:"name"`
+		WorkspaceID string `json:"workspaceId"`
+		storage.PublishDestination
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
-	s.writeCommandResult(w, s.app.ReviewPublication(r.Context(), body.WorkspaceID, body.RelativePath, body.Owner, body.Name))
+	s.writeCommandResult(w, s.app.ReviewPublication(r.Context(), body.WorkspaceID, body.PublishDestination))
 }

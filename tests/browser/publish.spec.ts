@@ -12,6 +12,7 @@ test('publish reviews a chosen folder and submits only its selected files', asyn
     });
     const project = path.join(runtime.workspaceRoot, 'Ideas', 'new-project');
     const review = 'sha256:' + 'b'.repeat(64);
+    const metadata = { description: 'Example developer workspace', homepage: 'https://example.org/project', topics: ['cli', 'developer-tools'] };
     const publication = {
       path: 'Ideas/new-project', owner: 'developer', name: 'new-project', stage: '', selected: null, commit: '', review,
       files: [{ path: 'README.md', size: 42 }, { path: 'draft.md', size: 88 }]
@@ -22,9 +23,11 @@ test('publish reviews a chosen folder and submits only its selected files', asyn
       json: { apiVersion: 1, ok: true, status: 'succeeded', data: { path: project }, errors: [] }
     }));
     await page.route('**/api/v1/publication-preview', route => {
-      previews.push(route.request().postDataJSON());
+      const request = route.request().postDataJSON();
+      previews.push(request);
+      const reviewedMetadata = request.skipMetadata ? { skipMetadata: true } : metadata;
       return route.fulfill({ json: { apiVersion: 1, ok: true, status: 'planned', errors: [],
-        data: { ...publication, reviewCounts: { candidates: 3, excluded: 1 } } } });
+        data: { ...publication, metadata: reviewedMetadata, reviewCounts: { candidates: 3, excluded: 1 } } } });
     });
     await page.route('**/api/v1/commands', route => {
       const body = route.request().postDataJSON();
@@ -40,16 +43,32 @@ test('publish reviews a chosen folder and submits only its selected files', asyn
     await page.getByRole('button', { name: 'Choose existing folder' }).click();
     await expect(page.getByLabel('Folder path within the workspace')).toHaveValue('Ideas/new-project');
     await expect(page.getByLabel('Repository name', { exact: true })).toHaveValue('new-project');
-    await page.getByRole('button', { name: 'Review publication' }).click();
+    const reviewButton = page.getByRole('button', { name: 'Review publication' });
+    await reviewButton.click();
+    expect(previews).toHaveLength(0);
+    const skip = page.getByRole('checkbox', { name: 'Skip GitHub description, homepage and topics' });
+    await skip.check();
+    await reviewButton.click();
+    await expect(page.getByText('GitHub metadata will be skipped.')).toBeVisible();
+    await skip.uncheck();
+    await expect(page.getByRole('button', { name: 'Publish privately and register' })).toHaveCount(0);
+    await page.getByLabel('GitHub description', { exact: true }).fill(metadata.description);
+    await page.getByLabel('Homepage URL').fill(metadata.homepage);
+    await page.getByLabel('GitHub topics').fill(metadata.topics.join(', '));
+    await reviewButton.click();
+    await expect(page.getByText(metadata.description, { exact: true })).toBeVisible();
     await expect(page.getByText('Git candidates: 3 · Excluded from review: 1.', { exact: false })).toBeVisible();
     const apply = page.getByRole('button', { name: 'Publish privately and register' });
     await expect(apply).toBeDisabled();
     await page.getByRole('checkbox', { name: 'README.md' }).check();
     await apply.click();
     await expect(page.getByRole('status').filter({ hasText: 'Project published and registered.' })).toBeVisible();
-    expect(previews).toEqual([expect.objectContaining({ relativePath: 'Ideas/new-project', owner: '', name: 'new-project' })]);
+    expect(previews).toEqual([
+      expect.objectContaining({ relativePath: 'Ideas/new-project', owner: '', name: 'new-project', skipMetadata: true }),
+      expect.objectContaining({ relativePath: 'Ideas/new-project', owner: '', name: 'new-project', ...metadata })
+    ]);
     expect(calls.map(call => call.mode)).toEqual(['execute']);
-    expect(calls[0].arguments).toEqual({ relativePath: 'Ideas/new-project', owner: 'developer', name: 'new-project', files: ['README.md'], review });
+    expect(calls[0].arguments).toEqual({ relativePath: 'Ideas/new-project', owner: 'developer', name: 'new-project', ...metadata, files: ['README.md'], review });
   } finally {
     await page.unrouteAll({ behavior: 'wait' });
     await runtime.stop();

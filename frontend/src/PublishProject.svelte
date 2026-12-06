@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commandOutcome, requestWorkspaceFolder, reviewPublication, type Workspace } from './api';
+  import { commandOutcome, requestWorkspaceFolder, reviewPublication, type PublicationMetadata, type Workspace } from './api';
   import { i18n } from './i18n';
 
   interface Publication {
@@ -8,7 +8,8 @@
     name: string;
     files: { path: string; size: number }[] | null;
     selected: string[] | null;
-    stage: '' | 'initialize' | 'commit' | 'create' | 'push' | 'register' | 'done';
+    stage: '' | 'initialize' | 'commit' | 'create' | 'metadata' | 'push' | 'register' | 'done';
+    metadata?: PublicationMetadata;
     commit: string;
     review: string;
     reviewCounts?: { candidates: number; excluded: number };
@@ -18,6 +19,10 @@
   let relative = $state('');
   let owner = $state('');
   let name = $state('');
+  let description = $state('');
+  let homepage = $state('');
+  let topics = $state('');
+  let skipMetadata = $state(false);
   let preview = $state<Publication | null>(null);
   let selected = $state<string[]>([]);
   let busy = $state(false);
@@ -54,11 +59,24 @@
     preview = null;
     selected = [];
     try {
+      const metadata: PublicationMetadata = skipMetadata ? { skipMetadata: true } : {
+        description: description.trim(),
+        homepage: homepage.trim(),
+        topics: topics.split(',').map(topic => topic.trim()).filter(Boolean)
+      };
       const result = await reviewPublication<Publication>(workspace.id, {
-        relativePath: relative.trim(), owner: owner.trim(), name: name.trim()
+        relativePath: relative.trim(), owner: owner.trim(), name: name.trim(), ...metadata
       });
       preview = result;
       selected = result.selected ?? [];
+      if (result.stage && result.metadata) {
+        skipMetadata = !!result.metadata.skipMetadata;
+        if (!result.metadata.skipMetadata) {
+          description = result.metadata.description;
+          homepage = result.metadata.homepage;
+          topics = result.metadata.topics.join(', ');
+        }
+      }
     } catch (cause) {
       error = cause instanceof Error ? cause.message : $i18n.t('ui:publish.failed');
     } finally {
@@ -68,12 +86,12 @@
 
   async function publish() {
     const plan = preview;
-    if (!plan) return;
+    if (!plan?.metadata) return;
     busy = true;
     error = '';
     try {
       const result = await commandOutcome<Publication>('repo.publish', {
-        relativePath: plan.path, owner: plan.owner, name: plan.name, files: selected, review: plan.review
+        relativePath: plan.path, owner: plan.owner, name: plan.name, ...plan.metadata, files: selected, review: plan.review
       }, workspace.id);
       if (result.ok || result.data?.stage) preview = result.data;
       if (!result.ok) error = result.errors[0]?.message ?? $i18n.t('ui:publish.failed');
@@ -88,6 +106,7 @@
     initialize: 'ui:publish.stage.initialize',
     commit: 'ui:publish.stage.commit',
     create: 'ui:publish.stage.create',
+    metadata: 'ui:publish.stage.metadata',
     push: 'ui:publish.stage.push',
     register: 'ui:publish.stage.register'
   } as const;
@@ -113,6 +132,27 @@
         <input required bind:value={name} disabled={busy} oninput={() => preview = null} />
       </label>
     </div>
+    <label class="skip-metadata">
+      <input type="checkbox" bind:checked={skipMetadata} disabled={busy} onchange={() => preview = null} />
+      {$i18n.t('ui:publish.skipMetadata')}
+    </label>
+    {#if !skipMetadata}
+      <div class="metadata-inputs">
+        <label>
+          {$i18n.t('ui:publish.description')}
+          <input required bind:value={description} maxlength="350" disabled={busy} oninput={() => preview = null} />
+        </label>
+        <label>
+          {$i18n.t('ui:publish.homepage')}
+          <input type="url" required bind:value={homepage} maxlength="2048" disabled={busy} oninput={() => preview = null} />
+        </label>
+        <label>
+          {$i18n.t('ui:publish.topics')}
+          <input required bind:value={topics} maxlength="1040" disabled={busy} oninput={() => preview = null} aria-describedby="publication-topics-help" />
+        </label>
+        <small id="publication-topics-help">{$i18n.t('ui:publish.topicsHelp')}</small>
+      </div>
+    {/if}
     <button type="submit" disabled={busy}>{$i18n.t('ui:publish.review')}</button>
   </form>
   {#if error}<p role="alert">{error}</p>{/if}
@@ -122,6 +162,18 @@
       <p role="status">{$i18n.t('ui:publish.done')} <a href={`https://github.com/${preview.owner}/${preview.name}`} target="_blank" rel="noreferrer">{preview.owner}/{preview.name}</a></p>
     {:else}
       <p>{$i18n.t('ui:publish.privateTarget')} <code>{preview.owner}/{preview.name}</code></p>
+      {#if preview.metadata?.skipMetadata}
+        <p>{$i18n.t('ui:publish.metadataSkipped')}</p>
+      {:else if preview.metadata}
+        <dl class="metadata-review">
+          <dt>{$i18n.t('ui:publish.description')}</dt>
+          <dd>{preview.metadata.description}</dd>
+          <dt>{$i18n.t('ui:publish.homepage')}</dt>
+          <dd>{preview.metadata.homepage}</dd>
+          <dt>{$i18n.t('ui:publish.topics')}</dt>
+          <dd>{preview.metadata.topics.join(', ')}</dd>
+        </dl>
+      {/if}
       {#if preview.stage}<p>{$i18n.t(stageKeys[preview.stage])}</p>{/if}
       {#if preview.reviewCounts}
         <p>{$i18n.t('ui:publish.reviewCounts', {
@@ -139,7 +191,7 @@
           <p>{$i18n.t('ui:publish.noFiles')}</p>
         {/each}
       </fieldset>
-      <button type="button" class="primary-button" onclick={publish} disabled={busy || selected.length === 0 || selected.length > 128}>
+      <button type="button" class="primary-button" onclick={publish} disabled={busy || !preview.metadata || selected.length === 0 || selected.length > 128}>
         {$i18n.t(preview.stage ? 'ui:publish.resume' : 'ui:publish.apply')}
       </button>
     {/if}
@@ -151,7 +203,11 @@
   summary { cursor: pointer; width: fit-content; font-weight: 650; }
   form, fieldset { margin-block: 0.75rem; }
   .folder, .destination { display: flex; align-items: end; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
-  label:not(.file) { display: grid; gap: 0.25rem; }
+  label:not(.file, .skip-metadata) { display: grid; gap: 0.25rem; }
+  .skip-metadata { display: flex; align-items: center; gap: 0.5rem; margin-block: 0.75rem; }
+  .metadata-inputs { display: grid; gap: 0.5rem; max-width: 36rem; margin-block: 0.75rem; }
+  .metadata-review { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; }
+  .metadata-review dd { margin: 0; overflow-wrap: anywhere; }
   fieldset { max-height: 14rem; overflow: auto; }
   .file { display: flex; gap: 0.5rem; margin-block: 0.25rem; overflow-wrap: anywhere; }
 </style>

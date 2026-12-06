@@ -29,23 +29,38 @@ type PublishReviewCounts struct {
 	Excluded   int `json:"excluded"`
 }
 
+type PublishDestination struct {
+	RelativePath string `json:"relativePath"`
+	Owner        string `json:"owner"`
+	Name         string `json:"name"`
+	domain.PublicationMetadata
+}
+
+type PublishRequest struct {
+	PublishDestination
+	Files  []string `json:"files"`
+	Review string   `json:"review"`
+}
+
 type PublishProject struct {
-	ReviewCounts   *PublishReviewCounts `json:"-"`
-	Version        int                  `json:"schemaVersion"`
-	Path           string               `json:"path"`
-	Owner          string               `json:"owner"`
-	Name           string               `json:"name"`
-	Account        string               `json:"account"`
-	Files          []PublishFile        `json:"files"`
-	FolderIdentity string               `json:"folderIdentity"`
-	RootEvidence   string               `json:"rootEvidence"`
-	Selected       []string             `json:"selected,omitempty"`
-	Stage          string               `json:"stage"`
-	RequestID      string               `json:"requestId,omitempty"`
-	GitStage       string               `json:"gitStage,omitempty"`
-	GitIdentity    string               `json:"gitIdentity,omitempty"`
-	Commit         string               `json:"commit,omitempty"`
-	RepositoryID   string               `json:"repositoryId,omitempty"`
+	ReviewCounts   *PublishReviewCounts        `json:"-"`
+	Version        int                         `json:"schemaVersion"`
+	Path           string                      `json:"path"`
+	Owner          string                      `json:"owner"`
+	Name           string                      `json:"name"`
+	Account        string                      `json:"account"`
+	Metadata       *domain.PublicationMetadata `json:"metadata,omitempty"`
+	MetadataReady  bool                        `json:"metadataReady,omitempty"`
+	Files          []PublishFile               `json:"files"`
+	FolderIdentity string                      `json:"folderIdentity"`
+	RootEvidence   string                      `json:"rootEvidence"`
+	Selected       []string                    `json:"selected,omitempty"`
+	Stage          string                      `json:"stage"`
+	RequestID      string                      `json:"requestId,omitempty"`
+	GitStage       string                      `json:"gitStage,omitempty"`
+	GitIdentity    string                      `json:"gitIdentity,omitempty"`
+	Commit         string                      `json:"commit,omitempty"`
+	RepositoryID   string                      `json:"repositoryId,omitempty"`
 }
 
 func (s *Store) publishWorkspace(ctx context.Context, workspace string) (View, string, string, error) {
@@ -69,8 +84,14 @@ func (s *Store) publishWorkspace(ctx context.Context, workspace string) (View, s
 	return view, root, evidence, err
 }
 
-func (s *Store) Publish(ctx context.Context, workspace, relative, owner, name string, selected []string, review string, execute bool) (PublishProject, error) {
+func (s *Store) Publish(ctx context.Context, workspace string, request PublishRequest, execute bool) (PublishProject, error) {
 	var p PublishProject
+	metadata, err := request.PublicationMetadata.Normalize()
+	if err != nil {
+		return p, err
+	}
+	relative, owner, name := request.RelativePath, request.Owner, request.Name
+	selected, review := request.Files, request.Review
 	if err := fileops.Relative(relative, false); err != nil {
 		return p, err
 	}
@@ -113,8 +134,15 @@ func (s *Store) Publish(ctx context.Context, workspace, relative, owner, name st
 		if _, err := domain.Parse(raw); err != nil || json.Unmarshal(raw, &p) != nil {
 			return domain.Fail("SCHEMA_INVALID", "The saved publication cannot be read.")
 		}
-		if p.Version != 1 || p.Stage == "" || validatePublishSelection(p.Files, p.Selected) != nil {
+		if (p.Version != 1 && p.Version != 2) || p.Stage == "" || validatePublishSelection(p.Files, p.Selected) != nil ||
+			(p.Version == 2 && p.Metadata == nil) || (p.Version == 1 && (p.Metadata != nil || p.MetadataReady)) {
 			return domain.Fail("SCHEMA_INVALID", "The saved publication is invalid or uses an unsupported version.")
+		}
+		if p.Metadata != nil {
+			normalized, err := p.Metadata.Normalize()
+			if err != nil || !p.Metadata.Equal(normalized) {
+				return domain.Fail("SCHEMA_INVALID", "The saved publication metadata is invalid.")
+			}
 		}
 		return nil
 	}
@@ -141,7 +169,15 @@ func (s *Store) Publish(ctx context.Context, workspace, relative, owner, name st
 		if p.FolderIdentity != identity || p.RootEvidence != evidence {
 			return p, domain.Fail("PLAN_STALE", "The original workspace or project folder changed.")
 		}
-		if !execute || p.Stage == "done" {
+		if p.Stage == "done" {
+			return p, nil
+		}
+		if p.Version == 1 {
+			p.Version, p.Metadata = 2, &metadata
+		} else if execute && !p.Metadata.Equal(metadata) {
+			return p, domain.Fail("PLAN_STALE", "Resume with the previously reviewed GitHub metadata.")
+		}
+		if !execute {
 			return p, nil
 		}
 		if review != p.review() || domain.Hash(p.Selected) != domain.Hash(selected) {
@@ -154,7 +190,7 @@ func (s *Store) Publish(ctx context.Context, workspace, relative, owner, name st
 		if _, err := root.Lstat(filepath.FromSlash(relative + "/.git")); !errors.Is(err, os.ErrNotExist) {
 			return p, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Select a project folder that has not been initialized as a Git repository.")
 		}
-		p = PublishProject{Version: 1, Path: relative, Owner: owner, Name: name, Account: account, FolderIdentity: identity, RootEvidence: evidence, RepositoryID: domain.ID("repo")}
+		p = PublishProject{Version: 2, Path: relative, Owner: owner, Name: name, Account: account, Metadata: &metadata, FolderIdentity: identity, RootEvidence: evidence, RepositoryID: domain.ID("repo")}
 		if _, err := s.publishPlacement(ctx, root, view.Snapshot, workspace, p); err != nil {
 			return p, err
 		}
@@ -199,13 +235,33 @@ func (s *Store) Publish(ctx context.Context, workspace, relative, owner, name st
 	return p, err
 }
 
+func (p PublishProject) reviewInputs() []any {
+	return []any{p.Path, p.Owner, p.Name, p.Account, p.FolderIdentity, p.RootEvidence, p.Files}
+}
+
 func (p PublishProject) review() string {
-	return domain.Hash([]any{p.Path, p.Owner, p.Name, p.Account, p.FolderIdentity, p.RootEvidence, p.Files})
+	inputs := p.reviewInputs()
+	if p.Metadata != nil {
+		inputs = append(inputs, p.Metadata)
+	}
+	return domain.Hash(inputs)
+}
+
+func (p PublishProject) pendingMetadata() bool {
+	return (p.Stage == "push" || p.Stage == "register") && p.Metadata != nil && !p.Metadata.SkipMetadata && !p.MetadataReady
 }
 
 func (p PublishProject) Result() map[string]any {
-	return map[string]any{"path": p.Path, "owner": p.Owner, "name": p.Name, "files": p.Files, "selected": p.Selected,
-		"stage": p.Stage, "commit": p.Commit, "repositoryId": p.RepositoryID, "review": p.review()}
+	stage := p.Stage
+	if p.pendingMetadata() {
+		stage = "metadata"
+	}
+	result := map[string]any{"path": p.Path, "owner": p.Owner, "name": p.Name, "files": p.Files, "selected": p.Selected,
+		"stage": stage, "commit": p.Commit, "repositoryId": p.RepositoryID, "review": p.review()}
+	if p.Metadata != nil {
+		result["metadata"] = p.Metadata
+	}
+	return result
 }
 
 func validatePublishSelection(files []PublishFile, names []string) error {
@@ -266,10 +322,21 @@ func (s *Store) applyPublish(ctx context.Context, root *os.Root, workspace strin
 	}
 	url := "https://github.com/" + p.Owner + "/" + p.Name + ".git"
 	if p.Stage == "create" {
-		if _, err := s.createGitHub(ctx, p.Owner, p.Name, p.Account, p.RequestID, p.review()); err != nil {
+		// Keep the creation digest compatible with receipts written before metadata was added.
+		if _, err := s.createGitHub(ctx, p.Owner, p.Name, p.Account, p.RequestID, domain.Hash(p.reviewInputs())); err != nil {
 			return err
 		}
 		p.Stage = "push"
+		if err := save(); err != nil {
+			return err
+		}
+	}
+	if p.pendingMetadata() {
+		repository := domain.GitHub{Host: "github.com", Owner: p.Owner, Name: p.Name}
+		if err := client.ApplyPublicationMetadata(ctx, repository, *p.Metadata); err != nil {
+			return err
+		}
+		p.MetadataReady = true
 		if err := save(); err != nil {
 			return err
 		}

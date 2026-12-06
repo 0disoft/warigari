@@ -104,11 +104,26 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 	retry.Flags().BoolVar(&retryDry, "dry-run", false, "Do not save a retry plan")
 	group("operation").AddCommand(retry)
 	var publishPath, publishOwner, publishName, publishReview string
-	var publishFiles []string
-	var publishPlan bool
+	var publishDescription, publishHomepage string
+	var publishFiles, publishTopics []string
+	var publishPlan, skipPublishMetadata bool
 	publish := &cobra.Command{Use: "publish", Short: "Publish an existing folder as a private GitHub repository", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		mode := "execute"
 		args := map[string]any{"relativePath": publishPath, "name": publishName}
+		flags := cmd.Flags()
+		if skipPublishMetadata {
+			if flags.Changed("description") || flags.Changed("homepage") || flags.Changed("topic") {
+				dispatch.write(application.Failure(dispatch.effectiveRequestID(), "INVALID_ARGUMENT", "Use --skip-metadata on its own, without --description, --homepage or --topic."))
+				return
+			}
+			args["skipMetadata"] = true
+		} else {
+			if !flags.Changed("description") || !flags.Changed("homepage") || !flags.Changed("topic") {
+				dispatch.write(application.Failure(dispatch.effectiveRequestID(), "INVALID_ARGUMENT", "Provide --description, --homepage and at least one --topic, or explicitly use --skip-metadata."))
+				return
+			}
+			args["description"], args["homepage"], args["topics"] = publishDescription, publishHomepage, publishTopics
+		}
 		if publishOwner != "" {
 			args["owner"] = publishOwner
 		}
@@ -126,6 +141,10 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 	publish.Flags().StringVar(&publishPath, "path", "", "Existing folder relative to the workspace")
 	publish.Flags().StringVar(&publishOwner, "owner", "", "GitHub owner, default selected account")
 	publish.Flags().StringVar(&publishName, "name", "", "New private GitHub repository name")
+	publish.Flags().StringVar(&publishDescription, "description", "", "GitHub repository description")
+	publish.Flags().StringVar(&publishHomepage, "homepage", "", "GitHub repository homepage URL")
+	publish.Flags().StringArrayVar(&publishTopics, "topic", nil, "GitHub repository topic; repeat to add more")
+	publish.Flags().BoolVar(&skipPublishMetadata, "skip-metadata", false, "Explicitly skip the GitHub description, homepage and topics")
 	publish.Flags().StringVar(&publishReview, "review", "", "Revision returned by the preview")
 	publish.Flags().StringArrayVar(&publishFiles, "file", nil, "Reviewed file to include in the initial commit; repeat to select more")
 	publish.Flags().BoolVar(&publishPlan, "plan", false, "Review files and repository destination")

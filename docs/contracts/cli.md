@@ -338,20 +338,23 @@ These commands do not connect the created repository to catalog synchronization.
 To publish a project from a folder that has not been initialized with Git,
 preview the files with `repo publish`. Pass the returned `data.review`,
 the same destination, and one or more exact paths selected from `data.files`.
+Provide a single-line GitHub description, an HTTP or HTTPS homepage URL, and
+one or more lowercase GitHub topics at each step. Repeat `--topic` to add more.
+To omit all three fields, pass `--skip-metadata` for both preview and execution.
 Git ignore rules narrow the candidate paths before Warigari inspects them.
 Warigari also excludes sensitive filenames and oversized or non-regular
 files. File selection and content are checked again before the first commit.
 
 ```text
-wrgr repo publish --workspace ws_<uuid> --path Ideas/new-project --name new-project --plan --json
-wrgr repo publish --workspace ws_<uuid> --path Ideas/new-project --name new-project --review sha256:<review> --file README.md --yes --json
+wrgr repo publish --workspace ws_<uuid> --path Ideas/new-project --name new-project --description "Developer workspace tool" --homepage https://example.org/project --topic cli --topic developer-tools --plan --json
+wrgr repo publish --workspace ws_<uuid> --path Ideas/new-project --name new-project --description "Developer workspace tool" --homepage https://example.org/project --topic cli --topic developer-tools --review sha256:<review> --file README.md --yes --json
 ```
 
 Use `--owner` to specify a GitHub user or organization. The selected GitHub
-account is the default. The command initializes a local `main`, pushes the
-reviewed first commit to a new private repository, and registers the existing
-folder. Preview the same destination again after partial completion to recover
-the saved review and selection. An uncertain GitHub creation remains blocked
+account is the default. The command initializes a local `main`, creates the
+private repository, applies the reviewed GitHub metadata, pushes the first
+commit, and registers the existing folder. Preview the same destination again
+after partial completion to recover the saved metadata, review, and files. An uncertain GitHub creation remains blocked
 until inspected, and its creation request is never replayed automatically.
 
 ## Implemented phase-7 synchronization interface

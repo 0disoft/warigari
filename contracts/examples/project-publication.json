@@ -14,5 +14,13 @@
   "stage": "",
   "commit": "",
   "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
-  "review": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  "review": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "metadata": {
+    "description": "Example developer workspace",
+    "homepage": "https://example.org/new-project",
+    "topics": [
+      "cli",
+      "developer-tools"
+    ]
+  }
 }

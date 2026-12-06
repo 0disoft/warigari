@@ -199,3 +199,13 @@ func (c *Client) Create(ctx context.Context, owner, name, active string) (Remote
 	}
 	return RemoteRepository{result.FullName, true, "ADMIN"}, nil
 }
+
+// ApplyPublicationMetadata updates the reviewed About fields before the first push.
+func (c *Client) ApplyPublicationMetadata(ctx context.Context, repository domain.GitHub, metadata domain.PublicationMetadata) error {
+	if _, err := c.PrivateRepository(ctx, repository); err != nil {
+		return err
+	}
+	_, err := c.Run(ctx, "gh", "", "repo", "edit", repository.Host+"/"+repository.Owner+"/"+repository.Name,
+		"--description="+metadata.Description, "--homepage="+metadata.Homepage, "--add-topic="+strings.Join(metadata.Topics, ","))
+	return err
+}
