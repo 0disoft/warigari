@@ -119,7 +119,7 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 	wanted := map[string]GitTarget{}
 	localRemotes := map[string]string{}
 	var preferred []string
-	for _, entry := range describeRestoreProjects(saved.Projects, local, repos, paths, nil, false) {
+	for _, entry := range s.describeRestoreProjects(ctx, saved.Projects, local, repos, paths, nil, false) {
 		row := SavedRestoreReviewRow{RestoreSelectionEntry: entry, Action: "attention"}
 		if entry.State == "missing" {
 			row.Reason = "missing"
@@ -133,7 +133,7 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 				localRemotes[repo.ID] = gitlab
 			}
 			key := gitremote.Key(repo.GitHub, gitlab)
-			verified := b != nil && !b.Orphaned && placementIdentityVerified(root, b)
+			verified := repositoryBindingVerified(ctx, root, b, repo, gitlab, &s.restoreGitConfig)
 			row.State = savedProjectState(root, true, b, entry.DesiredPath, key != "", verified)
 			row.Reason = row.State
 			switch {

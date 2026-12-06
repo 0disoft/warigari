@@ -150,7 +150,7 @@ func (s *Store) restoreProjects(ctx context.Context, workspaceID string, expecte
 		return nil
 	})
 	if err == nil {
-		result.Entries = describeRestoreProjects(selected, observedLocal, repositories, paths, gitLabProjects, verify)
+		result.Entries = s.describeRestoreProjects(ctx, selected, observedLocal, repositories, paths, gitLabProjects, verify)
 	}
 	return result, err
 }
@@ -188,7 +188,7 @@ func selectRestoreProjects(saved []savedRestoreProject, repositories map[string]
 	return selection, nil
 }
 
-func describeRestoreProjects(saved []savedRestoreProject, local *domain.LocalWorkspace, repositories map[string]domain.Repository, paths, gitLabProjects map[string]string, verify bool) []RestoreSelectionEntry {
+func (s *Store) describeRestoreProjects(ctx context.Context, saved []savedRestoreProject, local *domain.LocalWorkspace, repositories map[string]domain.Repository, paths, gitLabProjects map[string]string, verify bool) []RestoreSelectionEntry {
 	var root *os.Root
 	if verify && local != nil && len(saved) != 0 {
 		root, _ = os.OpenRoot(local.Root)
@@ -210,7 +210,9 @@ func describeRestoreProjects(saved []savedRestoreProject, local *domain.LocalWor
 			row.State = "unconfirmed"
 			if verify {
 				b := bindings[item.ID]
-				row.State = savedProjectState(root, local != nil, b, row.DesiredPath, repo.GitHub != nil || gitLabProjects[item.ID] != "", placementIdentityVerified(root, b))
+				gitlab := gitLabProjects[item.ID]
+				verified := repositoryBindingVerified(ctx, root, b, repo, gitlab, &s.restoreGitConfig)
+				row.State = savedProjectState(root, local != nil, b, row.DesiredPath, repo.GitHub != nil || gitlab != "", verified)
 			}
 		}
 		rows = append(rows, row)

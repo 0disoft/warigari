@@ -112,9 +112,15 @@ func matchesGitLabCheckout(ctx context.Context, local *domain.LocalWorkspace, re
 		return false
 	}
 	defer root.Close()
-	seen, err := discovery.Observe(ctx, root, bound.ActualPath)
-	return err == nil && placementIdentityVerified(root, bound) &&
-		seen.DirectoryIdentity == *bound.DirectoryIdentity && observedRemoteMatches(seen, repo, project)
+	return repositoryBindingVerified(ctx, root, bound, repo, project, nil)
+}
+
+func repositoryBindingVerified(ctx context.Context, root *os.Root, bound *domain.Binding, repo domain.Repository, gitlab string, cache *discovery.GitConfigCache) bool {
+	if bound == nil || bound.Orphaned || !placementIdentityVerified(root, bound) {
+		return false
+	}
+	seen, err := cache.Observe(ctx, root, bound.ActualPath)
+	return err == nil && seen.DirectoryIdentity == *bound.DirectoryIdentity && observedRemoteMatches(seen, repo, gitlab)
 }
 
 func writeGitLabMapping(data *os.Root, mapping GitLabMapping) error {
