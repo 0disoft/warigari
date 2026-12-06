@@ -19,7 +19,7 @@
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, reviewRestore, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, reviewRestore, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -84,13 +84,14 @@
   }
   interface Operation {
     id: string;
+    command: string;
     state: string;
     metadataAccepted: boolean;
     commit: string;
     startedAt: string;
     finishedAt: string | null;
-    trigger?: 'automatic' | 'manual';
-    plan: { command: string; configuration?: Configuration; remoteHead?: string };
+    trigger: 'automatic' | 'manual';
+    repository: { owner: string; name: string };
     error: Problem | null;
   }
   interface Review {
@@ -553,8 +554,8 @@
       if (request !== refreshRequest) return;
       status = nextStatus;
       if (includeHistory) {
-        const operations = await command<{ syncOperations: Operation[] }>('operation.list');
-        if (request === refreshRequest) history = operations.syncOperations ?? [];
+        const operations = await readSyncTransferHistory<Operation[]>();
+        if (request === refreshRequest) history = operations;
       }
     } catch (cause) {
       if (request === refreshRequest) {
@@ -1774,16 +1775,13 @@
           {#each history as item (item.id)}
             {@const canInspect = item.state === 'running' || item.state === 'interrupted'}
             {@const observedAt = item.finishedAt ?? item.startedAt}
-            {@const commit = item.commit || (item.metadataAccepted ? item.plan.remoteHead : '')}
             <li>
               <div class="sync-history-row">
-                <strong>{commandTitle(item.plan.command)}</strong>
+                <strong>{commandTitle(item.command)}</strong>
                 <span>{item.metadataAccepted ? $i18n.t('ui:sync.metadataAccepted') : label($i18n.t, item.state)}</span>
-                {#if item.trigger}
-                  <span>{$i18n.t(item.trigger === 'automatic' ? 'ui:sync.automaticTransfer' : 'ui:sync.manualTransfer')}</span>
-                {/if}
+                <span>{$i18n.t(item.trigger === 'automatic' ? 'ui:sync.automaticTransfer' : 'ui:sync.manualTransfer')}</span>
                 {#if observedAt}<time datetime={observedAt}>{transferTime.format(new Date(observedAt))}</time>{/if}
-                {#if commit}<CommitReference revision={commit} repository={item.plan.configuration?.repository} />{/if}
+                {#if item.commit}<CommitReference revision={item.commit} repository={item.repository} />{/if}
               </div>
               {#if item.error || canInspect}
                 <p class="root-path">{item.id}</p>

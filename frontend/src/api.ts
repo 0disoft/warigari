@@ -285,6 +285,10 @@ export async function readOperationHistory<T>(query: URLSearchParams) {
   return read<T>(await fetch(`/api/v1/operation-history?${query}`, { credentials: 'same-origin' }));
 }
 
+export async function readSyncTransferHistory<T>() {
+  return read<T>(await fetch('/api/v1/sync-history', { credentials: 'same-origin' }));
+}
+
 export async function reviewPublication<T>(workspaceId: string, folder: { relativePath: string; owner: string; name: string }) {
   return read<T>(await fetch('/api/v1/publication-preview', {
     method: 'POST',

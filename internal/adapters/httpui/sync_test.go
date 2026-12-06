@@ -105,6 +105,28 @@ func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 	if e = validator.CheckTyped("sync-operation", uploaded.Data, nil); e != nil {
 		t.Fatal(e)
 	}
+	history := request(server, "GET", "/api/v1/sync-history", "", testOrigin, cookie, "")
+	var transfers struct {
+		OK   bool
+		Data []map[string]any
+	}
+	if err := json.Unmarshal(history.Body.Bytes(), &transfers); err != nil || history.Code != 200 || !transfers.OK || len(transfers.Data) != 2 {
+		t.Fatalf("unexpected transfer history: %s, %v", history.Body.String(), err)
+	}
+	uploadedData := uploaded.Data.(map[string]any)
+	match := false
+	for _, row := range transfers.Data {
+		if _, hasPlan := row["plan"]; hasPlan {
+			t.Fatal("transfer history included a full sync plan")
+		}
+		if row["id"] == uploadedData["id"] {
+			match = row["command"] == "sync.upload" && row["trigger"] == "manual" && row["metadataAccepted"] == true &&
+				row["commit"] == uploadedData["commit"] && row["finishedAt"] == uploadedData["finishedAt"]
+		}
+	}
+	if !match {
+		t.Fatalf("the transfer summary lost the completed upload details: %+v", transfers.Data)
+	}
 	status := call(domain.ID("req"), "sync.status", "execute", map[string]any{})
 	if status.Data.(map[string]any)["connected"] != true {
 		t.Fatal(status)

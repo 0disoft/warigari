@@ -40,6 +40,44 @@ func (s *Service) AutoDownloadCatalog(ctx context.Context) (storage.AutomaticCat
 	return store.AutoDownload(ctx)
 }
 
+type syncTransferRow struct {
+	ID         string             `json:"id"`
+	Command    string             `json:"command"`
+	State      string             `json:"state"`
+	Accepted   bool               `json:"metadataAccepted"`
+	Commit     string             `json:"commit"`
+	Started    string             `json:"startedAt"`
+	Finished   *string            `json:"finishedAt"`
+	Trigger    string             `json:"trigger"`
+	Repository domain.GitHub      `json:"repository"`
+	Error      *domain.Diagnostic `json:"error"`
+}
+
+func (s *Service) SyncTransferHistory(ctx context.Context) Result {
+	id := ID("req")
+	store, err := s.stateStore()
+	if err != nil {
+		return failResult(id, err)
+	}
+	operations, err := store.SyncOperations(ctx, "", "list")
+	if err != nil {
+		return failResult(id, err)
+	}
+	rows := make([]syncTransferRow, 0, len(operations))
+	for _, op := range operations {
+		commit := op.Commit
+		if commit == "" && op.Accepted {
+			commit = op.Plan.RemoteHead
+		}
+		rows = append(rows, syncTransferRow{
+			ID: op.ID, Command: op.Plan.Command, State: op.State, Accepted: op.Accepted, Commit: commit,
+			Started: op.Started, Finished: op.Finished, Trigger: op.Trigger(),
+			Repository: op.Plan.Configuration.Repository, Error: op.Error,
+		})
+	}
+	return Success(id, rows)
+}
+
 func (s *Service) dispatchSync(ctx context.Context, r Request, store *storage.Store, digest string) (Result, bool) {
 	if strings.HasPrefix(r.Command, "sync.") && r.WorkspaceID != "" {
 		return Failure(r.RequestID, "INVALID_ARGUMENT", "Catalog synchronization is global; omit workspace selection."), true
