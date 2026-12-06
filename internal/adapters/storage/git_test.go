@@ -628,6 +628,43 @@ func TestGitPullPushStaySuccessfulWhenStatusRefreshFails(t *testing.T) {
 	}
 }
 
+func TestGitPushKeepsItsOutcomeWhenStatusCacheCannotBeWritten(t *testing.T) {
+	ctx := context.Background()
+	s, root, workspace, repo := gitWorkspace(t)
+	project := filepath.Join(root, "project")
+	remote := gitFixture(t, project, "remote", "get-url", "origin")
+	gitFixture(t, project, "commit", "--allow-empty", "-m", "send this commit")
+	wantHead := gitFixture(t, project, "rev-parse", "HEAD")
+	plan, err := s.GitPrepare(ctx, change("repo.push", workspace, map[string]any{"repositoryIds": []string{repo}}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		out, err := gitclient.Execute(ctx, tool, dir, args...)
+		if err == nil && slices.Contains(args, "push") {
+			// Block the cache write after Git succeeds and after plan validation.
+			err = os.MkdirAll(filepath.Join(s.Directory, "git-status", repo+".json"), 0700)
+		}
+		return out, err
+	}}
+	batch, err := s.GitApply(ctx, plan, domain.ID("req"), domain.Hash("push with cache failure"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head := gitFixture(t, remote, "rev-parse", "HEAD"); head != wantHead {
+		t.Fatalf("remote HEAD=%s, want %s", head, wantHead)
+	}
+	item := batch.Items[0]
+	if batch.State != "succeeded" || item.State != "succeeded" || item.Error != nil {
+		t.Fatalf("the completed push carried a Git operation error (batch=%s, item=%s): %+v", batch.State, item.State, item.Error)
+	}
+	if item.Status == nil || item.Status.Head != wantHead || item.Status.Error == nil || item.Status.Error.Code != "IO_FAILED" {
+		t.Fatalf("expected the fresh observation with a cache-write diagnostic: %+v", item.Status)
+	}
+	_, err = s.GitRetry(ctx, batch.ID, []string{repo}, domain.ID("req"), domain.Hash("retry"), false)
+	requireCode(t, err, "INVALID_ARGUMENT")
+}
+
 func TestGitCancelPreservesTerminalBatch(t *testing.T) {
 	ctx := context.Background()
 	s, root, workspace, _ := gitWorkspace(t)

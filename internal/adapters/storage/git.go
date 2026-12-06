@@ -926,9 +926,7 @@ func (s *Store) runGitItem(ctx context.Context, b GitBatch, i int) GitItem {
 		return fail(e)
 	}
 	item.State = "succeeded"
-	if e = s.saveGitStatus(context.Background(), st, t.Identity); e != nil {
-		return fail(e)
-	}
+	st = s.cacheGitResult(st, t.Identity)
 	return item
 }
 
@@ -1033,11 +1031,9 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	item.Published = true
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	st, _ := s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(t.Path)), t.Repository.ID, &now)
+	st = s.cacheGitResult(st, identity)
 	item.Status = &st
 	item.State = "succeeded"
-	if e = s.saveGitStatus(context.Background(), st, identity); e != nil {
-		return fail(e)
-	}
 	return item
 }
 func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, item GitItem) error {
@@ -1122,10 +1118,24 @@ func (s *Store) writeGitStatus(root *os.Root, status gitclient.Status, identity 
 	return atomic(root, "git-status/"+status.RepositoryID+".json", raw)
 }
 
-func (s *Store) saveGitStatus(ctx context.Context, status gitclient.Status, identity string) error {
-	return s.locked(ctx, true, func(root *os.Root) error {
+func (s *Store) cacheGitResult(status gitclient.Status, identity string) gitclient.Status {
+	err := s.locked(context.Background(), true, func(root *os.Root) error {
 		return s.writeGitStatus(root, status, identity)
 	})
+	if err == nil {
+		return status
+	}
+	// The operation already took effect. Only the cached observation failed.
+	const message = "The repository status cache could not be saved."
+	if status.State == "fresh" {
+		status.State = "stale"
+	}
+	if status.Error == nil {
+		status.Error = &domain.Diagnostic{Code: gitProblem(err).Code, Message: message}
+	} else {
+		status.Error = &domain.Diagnostic{Code: status.Error.Code, Message: status.Error.Message + " " + message}
+	}
+	return status
 }
 
 func (s *Store) publishGitObservation(ctx context.Context, status gitclient.Status, identity string, observedCache []byte) (gitclient.Status, error) {
