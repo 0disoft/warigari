@@ -271,8 +271,12 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 		b := actualBindings[r.ID]
 		if b != nil && under(b.ActualPath, step.From) {
 			actual := step.To + strings.TrimPrefix(b.ActualPath, step.From)
-			observed, e := discovery.Observe(ctx, workspace, actual)
-			if e != nil || !observed.Registerable || !domain.SameGitHub(observed.GitHub, r.GitHub) {
+			gitlab, err := gitLabForRepository(root, r)
+			if err != nil {
+				return target, draft, "", "", err
+			}
+			observed, err := discovery.Observe(ctx, workspace, actual)
+			if err != nil || !observedRemoteMatches(observed, r, gitlab) {
 				return target, draft, "", "", domain.Fail("BINDING_AMBIGUOUS", "A quarantined repository no longer matches its recorded identity.")
 			}
 		}

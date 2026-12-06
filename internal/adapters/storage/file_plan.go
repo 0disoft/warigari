@@ -426,7 +426,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			}
 			actionKind = "bind"
 		case "repo.remove-checkout":
-			conflict = s.prepareCheckoutRemoval(ctx, fsRoot, w, local, tl, &draft, ack, policy == "permanent-delete")
+			conflict = s.prepareCheckoutRemoval(ctx, root, fsRoot, w, local, tl, &draft, ack, policy == "permanent-delete")
 		case "category.remove", "repo.remove", "workspace.remove":
 			removed := make(map[string]bool)
 			remove := func(id string) {
@@ -493,7 +493,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 						}
 					}
 					if conflict == nil {
-						if e := s.verifyBoundTree(ctx, fsRoot, *w, *local, b.ActualPath); e != nil {
+						if e := s.verifyBoundTree(ctx, root, fsRoot, *w, *local, b.ActualPath); e != nil {
 							conflict = e
 							continue
 						}
@@ -591,7 +591,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			}
 			if conflict == nil {
 				if actionKind != "mkdir" && actionKind != "bind" && change.Command != "trash.restore" {
-					if e := s.verifyBoundTree(ctx, fsRoot, *w, *local, source); e != nil {
+					if e := s.verifyBoundTree(ctx, root, fsRoot, *w, *local, source); e != nil {
 						conflict = e
 					}
 				}
@@ -701,7 +701,7 @@ func checkoutDeletionPath(operationID, entityID string) string {
 	return ".warigari/deleting/" + operationID + "/" + entityID
 }
 
-func (s *Store) prepareCheckoutRemoval(ctx context.Context, root *os.Root, w *domain.Workspace, local, target *domain.LocalWorkspace, draft *FileDraft, ack, permanent bool) error {
+func (s *Store) prepareCheckoutRemoval(ctx context.Context, data, root *os.Root, w *domain.Workspace, local, target *domain.LocalWorkspace, draft *FileDraft, ack, permanent bool) error {
 	id := draft.SelectedID
 	repo, b := editRepo(w, id), binding(local, id)
 	if repo == nil || repo.GitHub == nil || b == nil || b.Kind != "repository" || b.Orphaned {
@@ -712,7 +712,7 @@ func (s *Store) prepareCheckoutRemoval(ctx context.Context, root *os.Root, w *do
 			return domain.Fail("BINDING_AMBIGUOUS", "The checkout contains another entity's local binding.")
 		}
 	}
-	if err := s.verifyBoundTree(ctx, root, *w, *local, b.ActualPath); err != nil {
+	if err := s.verifyBoundTree(ctx, data, root, *w, *local, b.ActualPath); err != nil {
 		return err
 	}
 	kind, destination := "quarantine", ".warigari/trash/"+draft.OperationID+"/"+id
@@ -736,7 +736,7 @@ func (s *Store) prepareCheckoutRemoval(ctx context.Context, root *os.Root, w *do
 	return nil
 }
 
-func (s *Store) verifyBoundTree(ctx context.Context, root *os.Root, workspace domain.Workspace, local domain.LocalWorkspace, source string) error {
+func (s *Store) verifyBoundTree(ctx context.Context, data, root *os.Root, workspace domain.Workspace, local domain.LocalWorkspace, source string) error {
 	for _, b := range local.Bindings {
 		if !under(b.ActualPath, source) {
 			continue
@@ -747,8 +747,15 @@ func (s *Store) verifyBoundTree(ctx context.Context, root *os.Root, workspace do
 		}
 		if b.Kind == "repository" {
 			repository := editRepo(&workspace, b.EntityID)
-			observed, e := discovery.Observe(ctx, root, b.ActualPath)
-			if repository == nil || e != nil || !observed.Registerable || !domain.SameGitHub(observed.GitHub, repository.GitHub) {
+			if repository == nil {
+				return domain.Fail("BINDING_AMBIGUOUS", "The bound repository no longer matches its recorded remote identity.")
+			}
+			gitlab, err := gitLabForRepository(data, *repository)
+			if err != nil {
+				return err
+			}
+			observed, err := discovery.Observe(ctx, root, b.ActualPath)
+			if err != nil || !observedRemoteMatches(observed, *repository, gitlab) {
 				return domain.Fail("BINDING_AMBIGUOUS", "The bound repository no longer matches its recorded remote identity.")
 			}
 		}

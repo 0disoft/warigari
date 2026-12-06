@@ -168,3 +168,50 @@ func TestGitLabLocalMappingRestoreAndClone(t *testing.T) {
 		t.Fatalf("cloned file missing: %v", err)
 	}
 }
+
+func TestGitLabFilePlansRejectChangedRemote(t *testing.T) {
+	ctx := context.Background()
+	s, root, workspace, repository := gitWorkspace(t)
+	original := "org/tools/project"
+	other := "other/tools/project"
+	empty := ""
+	url := func(project string) string { return "https://gitlab.com/" + project + ".git" }
+	checkout := filepath.Join(root, "project")
+	gitFixture(t, checkout, "remote", "set-url", "origin", url(original))
+	if _, err := s.GitLabProject(ctx, workspace, repository, &original, &empty); err != nil {
+		t.Fatal(err)
+	}
+	checkBlocked := func(c Change) {
+		t.Helper()
+		plan, err := s.Prepare(ctx, c, false)
+		if err != nil || plan.Plan.State != "blocked" || len(plan.File.Steps) != 0 {
+			t.Errorf("%s: expected a blocked plan with no file steps, got %s: %v", c.Command, plan.Plan.State, err)
+		}
+	}
+	gitFixture(t, checkout, "remote", "set-url", "origin", url(other))
+	checkBlocked(change("repo.rename", workspace, map[string]any{"repositoryId": repository, "directoryName": "renamed"}))
+	removal := map[string]any{"repositoryId": repository, "removalPolicy": "quarantine", "acknowledgeRisk": true}
+	checkBlocked(change("repo.remove", workspace, removal))
+
+	gitFixture(t, checkout, "remote", "set-url", "origin", url(original))
+	receipt, err := s.Execute(ctx, change("repo.remove", workspace, removal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quarantined := filepath.Join(root, ".warigari", "trash", receipt.OperationID, repository)
+	restore := map[string]any{"operationId": receipt.OperationID, "entityId": repository}
+	gitFixture(t, quarantined, "remote", "set-url", "origin", url(other))
+	plan, err := s.Prepare(ctx, change("trash.restore", workspace, restore), false)
+	requireCode(t, err, "BINDING_AMBIGUOUS")
+	if plan.Plan.State != "blocked" || plan.File == nil || len(plan.File.Steps) != 0 {
+		t.Fatalf("expected no file steps for a mismatched quarantine, got %s", plan.Plan.State)
+	}
+
+	gitFixture(t, quarantined, "remote", "set-url", "origin", url(original))
+	if _, err := s.Execute(ctx, change("trash.restore", workspace, restore)); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(checkout, "file")); err != nil || string(raw) != "preserve" {
+		t.Fatalf("restored checkout did not preserve its files: %v", err)
+	}
+}
