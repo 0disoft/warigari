@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ type PublishProject struct {
 	Selected       []string             `json:"selected,omitempty"`
 	Stage          string               `json:"stage"`
 	RequestID      string               `json:"requestId,omitempty"`
+	GitStage       string               `json:"gitStage,omitempty"`
 	GitIdentity    string               `json:"gitIdentity,omitempty"`
 	Commit         string               `json:"commit,omitempty"`
 	RepositoryID   string               `json:"repositoryId,omitempty"`
@@ -249,21 +251,7 @@ func (s *Store) applyPublish(ctx context.Context, root *os.Root, workspace strin
 		return err
 	}
 	if p.Stage == "initialize" {
-		if p.GitIdentity == "" {
-			if _, err := root.Lstat(filepath.FromSlash(p.Path + "/.git")); !errors.Is(err, os.ErrNotExist) {
-				return domain.Fail("PLAN_STALE", "A Git directory appeared before initialization was confirmed. Inspect the folder before continuing.")
-			}
-			if _, err := git("init", "--template=", "--object-format=sha1", "--initial-branch=main"); err != nil {
-				return err
-			}
-			var err error
-			p.GitIdentity, err = fileops.ID(root, p.Path+"/.git")
-			if err != nil {
-				return err
-			}
-		}
-		p.Stage = "commit"
-		if err := save(); err != nil {
+		if err := s.initializePublish(ctx, root, p, save); err != nil {
 			return err
 		}
 	}
@@ -327,5 +315,66 @@ func (s *Store) applyPublish(ctx context.Context, root *os.Root, workspace strin
 		return err
 	}
 	p.Stage = "done"
+	return save()
+}
+
+func (s *Store) initializePublish(ctx context.Context, root *os.Root, p *PublishProject, save func() error) error {
+	project, err := root.OpenRoot(filepath.FromSlash(p.Path))
+	if err != nil {
+		return err
+	}
+	defer project.Close()
+	if actual, err := fileops.ID(project, "."); err != nil || actual != p.FolderIdentity {
+		return domain.Fail("PLAN_STALE", "The selected folder was replaced.")
+	}
+
+	const stagePrefix = ".warigari-init-"
+	_, destinationErr := project.Lstat(".git")
+	if p.GitIdentity == "" {
+		if !errors.Is(destinationErr, os.ErrNotExist) {
+			return domain.Fail("PLAN_STALE", "A Git directory appeared before initialization was confirmed. Inspect the folder before continuing.")
+		}
+		// Stage on the project volume so the final placement is one native rename.
+		p.GitStage = stagePrefix + strings.TrimPrefix(domain.ID("stage"), "stage_")
+		if err := project.Mkdir(p.GitStage, 0700); err != nil {
+			return err
+		}
+		if _, err := s.gitClient().Git(ctx, filepath.Join(project.Name(), p.GitStage), "init", "--template=", "--object-format=sha1", "--initial-branch=main"); err != nil {
+			return err
+		}
+		p.GitIdentity, err = fileops.ID(project, p.GitStage+"/.git")
+		if err != nil {
+			return err
+		}
+		// Persist ownership before exposing the Git directory at the project path.
+		if err := save(); err != nil {
+			return err
+		}
+	}
+
+	if errors.Is(destinationErr, os.ErrNotExist) {
+		stage := p.GitStage
+		if path.Base(stage) != stage || !strings.HasPrefix(stage, stagePrefix) || fileops.Relative(stage, false) != nil {
+			return domain.Fail("SCHEMA_INVALID", "The saved Git initialization stage is invalid.")
+		}
+		if _, err := fileops.ID(project, stage); err != nil {
+			return domain.Fail("PLAN_STALE", "The saved Git initialization stage is unavailable.")
+		}
+		staged, err := project.OpenRoot(stage)
+		if err != nil {
+			return err
+		}
+		err = fileops.InstallGitDirectory(staged, project, p.GitIdentity)
+		staged.Close()
+		if err != nil {
+			return err
+		}
+		_ = project.Remove(stage)
+	}
+	if actual, err := fileops.ID(project, ".git"); err != nil || actual != p.GitIdentity {
+		return domain.Fail("PLAN_STALE", "The initialized Git directory was replaced.")
+	}
+	p.GitStage = ""
+	p.Stage = "commit"
 	return save()
 }

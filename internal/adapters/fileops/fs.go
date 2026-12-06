@@ -66,11 +66,21 @@ func Move(root *os.Root, from, to, identity string, parents ...map[string]string
 			}
 		}
 	}
-	actual, err := ID(source, path.Base(from))
+	return moveDirectory(source, path.Base(from), target, path.Base(to), identity)
+}
+
+// InstallGitDirectory places previously staged Git metadata without replacing
+// an existing checkout. The caller supplies rooted staging and project handles.
+func InstallGitDirectory(source, target *os.Root, identity string) error {
+	return moveDirectory(source, ".git", target, ".git", identity)
+}
+
+func moveDirectory(source *os.Root, from string, target *os.Root, to, identity string) error {
+	actual, err := ID(source, from)
 	if err != nil || actual != identity {
 		return domain.Fail("PLAN_STALE", "The source directory identity changed.")
 	}
-	err = renameExclusive(source, path.Base(from), target, path.Base(to), identity)
+	err = renameExclusive(source, from, target, to, identity)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return domain.Fail("PATH_CONFLICT", "The destination is occupied. Nothing was overwritten.")

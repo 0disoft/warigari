@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
 )
@@ -57,6 +58,71 @@ func TestPublishReviewSkipsLargeGitIgnoredTrees(t *testing.T) {
 	requireCode(t, err, "GIT_STRUCTURE_UNSUPPORTED")
 }
 
+func TestPublishResumesAfterLosingInitializationCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("example", 0700); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := fileops.ID(root, "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := PublishProject{Path: "example", FolderIdentity: identity, Account: "developer", Stage: "initialize"}
+	legacy := p
+	saved := p
+	initCalls := 0
+	s := &Store{Git: &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+		if tool == "gh" && args[0] == "auth" {
+			return []byte(`{"hosts":{"github.com":[{"login":"developer","active":true,"state":"success"}]}}`), nil
+		}
+		if tool != "git" || !slices.Contains(args, "init") {
+			return nil, fmt.Errorf("unexpected command after initialization: %s %v", tool, args)
+		}
+		initCalls++
+		return gitclient.Execute(ctx, tool, dir, args...)
+	}}}
+	checkpointErr := errors.New("fixture: publication checkpoint could not be saved")
+	save := func() error {
+		if p.Stage == "commit" {
+			return checkpointErr
+		}
+		saved = p
+		// Simulate losing the result after durably recording the staging evidence.
+		return checkpointErr
+	}
+	if err := s.applyPublish(ctx, root, "", &p, save); !errors.Is(err, checkpointErr) {
+		t.Fatalf("expected interruption after recording staged initialization: %v", err)
+	}
+	if _, err := root.Lstat(filepath.FromSlash("example/.git")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the initialized directory was installed before the journal confirmed staging: %v", err)
+	}
+	p = saved
+	if err := s.applyPublish(ctx, root, "", &p, save); !errors.Is(err, checkpointErr) {
+		t.Fatalf("expected failed checkpoint after local initialization: %v", err)
+	}
+	gitID, err := fileops.ID(root, "example/.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.applyPublish(ctx, root, "", &legacy, save); err == nil {
+		t.Fatal("adopted a Git directory without a recorded identity")
+	} else {
+		requireCode(t, err, "PLAN_STALE")
+	}
+	p = saved
+	if err := s.applyPublish(ctx, root, "", &p, save); !errors.Is(err, checkpointErr) {
+		t.Fatalf("publication did not resume from its recorded initialization: %v", err)
+	}
+	if p.GitIdentity != gitID || p.Stage != "commit" || initCalls != 1 {
+		t.Fatalf("resume lost the installed Git directory: stage=%s, identity=%s, init calls=%d", p.Stage, p.GitIdentity, initCalls)
+	}
+}
+
 func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 	s, workspaceRoot, workspace := registeredFixture(t)
 	ctx := context.Background()
@@ -66,7 +132,7 @@ func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 	if err := os.MkdirAll(project, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{"README.md": "reviewed\n", "local.txt": "private draft\n", ".env": "private variable\n", ".gitignore": "ignored.txt\n", "ignored.txt": "ignored\n"} {
+	for name, text := range map[string]string{"README.md": "reviewed\n", "local.txt": "private draft\n", ".env": "private variable\n", ".gitignore": "ignored.txt\n", "ignored.txt": "ignored\n", ".warigari": "existing local file\n"} {
 		if err := os.WriteFile(filepath.Join(project, name), []byte(text), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +176,7 @@ func TestPublishExistingFolderResumesAfterFailedPush(t *testing.T) {
 		t.Fatalf("preview mutated the folder or remote: %v, %d", err, creates)
 	}
 	for _, file := range review.Files {
-		if file.Path == ".env" || file.Path == "ignored.txt" {
+		if file.Path == ".env" || file.Path == "ignored.txt" || file.Path == ".warigari" {
 			t.Fatalf("preview contained excluded file %s", file.Path)
 		}
 	}
