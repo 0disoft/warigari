@@ -338,3 +338,12 @@ the metadata lock. A GitHub catalog identity takes precedence. Discovery
 checks GitLab.com identity in memory so saved scans retain their existing
 shape. A reviewed GitLab clone stores its mapping with the target and
 revalidates it before execution. GitHub-only plans retain their previous form.
+
+## Operation history index
+
+History queries reuse a versioned device-local index of validated journal
+summaries. The index compares native file identity and change time, including
+when a writer restores the ordinary modification time. It is rebuildable from
+the three original journal directories. The CLI reads summary pages, and the
+workbench loads original detail for the visible page and records needing
+attention. Reconciliation and other recovery actions verify original journals.

@@ -39,6 +39,7 @@ type Store struct {
 	validatedState    string
 	workbench         workbenchObserver
 	restoreGitConfig  discovery.GitConfigCache
+	historyIndex      historyIndex
 }
 type Pending struct {
 	Format  string  `json:"format"`

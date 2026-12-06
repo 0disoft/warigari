@@ -33,7 +33,7 @@ type HistoryRow struct {
 	Row   any    `json:"row,omitempty"`
 	paths []string
 	file  *FileOperation
-	git   *GitBatch
+	at    time.Time
 }
 
 type HistoryPage struct {
@@ -107,9 +107,7 @@ func historyRowCursor(row HistoryRow) string {
 }
 
 func compareHistory(a, b HistoryRow) int {
-	left, _ := time.Parse(time.RFC3339Nano, a.Time)
-	right, _ := time.Parse(time.RFC3339Nano, b.Time)
-	if order := right.Compare(left); order != 0 {
+	if order := b.at.Compare(a.at); order != 0 {
 		return order
 	}
 	return strings.Compare(a.ID, b.ID)
@@ -139,6 +137,37 @@ func gitHistoryActions(batch GitBatch) []string {
 	return []string{}
 }
 
+func (page *HistoryPage) fileHistory(op FileOperation, files []FileOperation, all bool) (HistoryRow, bool) {
+	entry := indexFileHistory(op)
+	row := entry.row()
+	row.paths = nil
+	ended := row.State == "succeeded" || row.State == "cancelled"
+	hasQuarantine := slices.ContainsFunc(op.Steps, func(step FileStep) bool { return step.Kind == "quarantine" && step.Done })
+	if all {
+		row.paths = entry.Paths
+	} else if !all && (!ended || hasQuarantine) {
+		detail := operationData(op, files)
+		row.Row = detail
+		activeQuarantine := false
+		for _, receipt := range detail["quarantine"].([]map[string]any) {
+			if value, ok := receipt["originalRelativePath"].(string); ok {
+				row.paths = append(row.paths, value)
+			}
+			if value, ok := receipt["restoredRelativePath"].(*string); ok && value != nil {
+				row.paths = append(row.paths, *value)
+			}
+			if receipt["state"] == "quarantined" {
+				activeQuarantine = true
+			}
+		}
+		if !ended || activeQuarantine {
+			page.Operations = append(page.Operations, detail)
+			page.Actions[row.ID] = row.Actions
+		}
+	}
+	return row, all || ended
+}
+
 func (s *Store) HistoryPage(ctx context.Context, q HistoryQuery) (HistoryPage, error) {
 	page := HistoryPage{Operations: []map[string]any{}, GitOperations: []HistoryGit{}, SyncAttention: []HistoryRow{},
 		Finished: []HistoryRow{}, Actions: map[string][]string{}}
@@ -161,118 +190,50 @@ func (s *Store) HistoryPage(ctx context.Context, q HistoryQuery) (HistoryPage, e
 	var cursor HistoryRow
 	if q.Cursor != "" {
 		at, id, ok := strings.Cut(q.Cursor, "|")
-		if _, err := time.Parse(time.RFC3339Nano, at); !ok || err != nil || !gitOperationPattern.MatchString(id) {
+		timestamp, err := time.Parse(time.RFC3339Nano, at)
+		if !ok || err != nil || !gitOperationPattern.MatchString(id) {
 			return page, domain.Fail("INVALID_ARGUMENT", "Invalid operation history cursor.")
 		}
 		cursor.OperationSummary = OperationSummary{Time: at, ID: id}
+		cursor.at = timestamp
+	}
+	rows, needsFiles, err := s.collectIndexedHistory(ctx, q.all, &page)
+	if err != nil {
+		return page, err
 	}
 	var files []FileOperation
-	result, err := s.operate(ctx, "", "list", func(ops []FileOperation) { files = ops })
-	if err != nil {
-		return page, err
-	}
-	page.RecoveryIssue = result["recoveryIssue"]
-	rows := make([]HistoryRow, 0, len(files))
-	for i := range files {
-		op := &files[i]
-		row := HistoryRow{OperationSummary: OperationSummary{ID: op.Operation.ID, Kind: "file", Command: op.Plan.Command,
-			State: op.Operation.State, Time: historyTime(op.Operation.Started, op.Operation.Finished),
-			Actions: fileHistoryActions(*op)}, file: op}
-		if len(op.Operation.Errors) > 0 {
-			row.Error = &op.Operation.Errors[len(op.Operation.Errors)-1]
+	if needsFiles {
+		result, err := s.operate(ctx, "", "list", func(ops []FileOperation) { files = ops })
+		if err != nil {
+			return page, err
 		}
-		ended := row.State == "succeeded" || row.State == "cancelled"
-		hasQuarantine := slices.ContainsFunc(op.Steps, func(step FileStep) bool { return step.Kind == "quarantine" && step.Done })
-		if q.all && q.Search != "" {
-			for _, step := range op.Steps {
-				row.paths = append(row.paths, step.From, step.To)
+		page.RecoveryIssue = result["recoveryIssue"]
+		for i := range files {
+			row, include := page.fileHistory(files[i], files, q.all)
+			if include {
+				row.file = &files[i]
+				rows = append(rows, row)
 			}
-		} else if !q.all && (!ended || hasQuarantine) {
-			detail := operationData(*op, files)
-			row.Row = detail
-			activeQuarantine := false
-			for _, receipt := range detail["quarantine"].([]map[string]any) {
-				if value, ok := receipt["originalRelativePath"].(string); ok {
-					row.paths = append(row.paths, value)
-				}
-				if value, ok := receipt["restoredRelativePath"].(*string); ok && value != nil {
-					row.paths = append(row.paths, *value)
-				}
-				if receipt["state"] == "quarantined" {
-					activeQuarantine = true
-				}
-			}
-			if !ended || activeQuarantine {
-				page.Operations = append(page.Operations, detail)
-				page.Actions[row.ID] = row.Actions
-			}
-		}
-		if row.State == "cancelled" {
-			row.Next = "resume"
-		}
-		if q.all || ended {
-			rows = append(rows, row)
-		}
-	}
-	batches, err := s.GitOperations(ctx, "", "list")
-	if err != nil {
-		return page, err
-	}
-	for i := range batches {
-		batch := &batches[i]
-		actions := gitHistoryActions(*batch)
-		if !q.all && batch.State != "succeeded" {
-			page.GitOperations = append(page.GitOperations, historyGit(*batch))
-			page.Actions[batch.ID] = actions
-			continue
-		}
-		row := HistoryRow{OperationSummary: OperationSummary{ID: batch.ID, Kind: "git", Command: batch.Plan.Command,
-			State: batch.State, Time: historyTime(batch.Started, batch.Finished), Actions: actions}, git: batch}
-		for _, item := range batch.Items {
-			if item.Error != nil {
-				row.Error = item.Error
-				break
-			}
-		}
-		for _, target := range batch.Plan.Targets {
-			row.paths = append(row.paths, target.Path)
-		}
-		rows = append(rows, row)
-	}
-	syncs, err := s.SyncOperations(ctx, "", "list")
-	if err != nil {
-		return page, err
-	}
-	for _, operation := range syncs {
-		row := HistoryRow{OperationSummary: OperationSummary{ID: operation.ID, Kind: "sync", Command: operation.Plan.Command,
-			State: operation.State, Time: historyTime(operation.Started, operation.Finished), Error: operation.Error, Actions: []string{}}}
-		attention := !operation.Accepted && (operation.State == "running" || operation.State == "interrupted") && !operation.Cancel
-		if attention {
-			row.Next = "sync"
-			row.Actions = append(row.Actions, "operation.cancel")
-			if operation.State == "interrupted" {
-				row.Actions = append(row.Actions, "operation.resume")
-			}
-		}
-		if attention && !q.all {
-			page.SyncAttention = append(page.SyncAttention, row)
-		} else {
-			rows = append(rows, row)
 		}
 	}
 	page.Count = len(rows)
 	search := strings.ToLower(strings.TrimSpace(q.Search))
+	for i := range rows {
+		rows[i].at, _ = time.Parse(time.RFC3339Nano, rows[i].Time)
+	}
 	rows = slices.DeleteFunc(rows, func(row HistoryRow) bool {
 		if q.OperationID != "" && row.ID != q.OperationID {
 			return true
 		}
-		at, _ := time.Parse(time.RFC3339Nano, row.Time)
-		if !from.IsZero() && at.Before(from) || !until.IsZero() && !at.Before(until) {
+		if !from.IsZero() && row.at.Before(from) || !until.IsZero() && !row.at.Before(until) {
 			return true
+		}
+		if search == "" {
+			return false
 		}
 		fields := []string{row.ID, row.Command, row.State}
 		fields = append(fields, row.paths...)
-		return search != "" && !slices.Contains(q.Aliases, row.Command) && !slices.Contains(q.Aliases, row.State) &&
+		return !slices.Contains(q.Aliases, row.Command) && !slices.Contains(q.Aliases, row.State) &&
 			!slices.ContainsFunc(fields, func(v string) bool { return strings.Contains(strings.ToLower(v), search) })
 	})
 	if q.all {
@@ -311,10 +272,13 @@ func (s *Store) HistoryPage(ctx context.Context, q HistoryQuery) (HistoryPage, e
 		}
 		if row.file != nil && row.Row == nil {
 			row.Row = operationData(*row.file, files)
-		} else if row.git != nil {
-			row.Row = historyGit(*row.git)
 		}
 		page.Finished = append(page.Finished, row)
+	}
+	if !q.all && len(page.Finished) > 0 {
+		if err := s.loadHistoryDetails(ctx, page.Finished); err != nil {
+			return page, err
+		}
 	}
 	return page, nil
 }
