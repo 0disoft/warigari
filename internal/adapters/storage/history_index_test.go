@@ -148,6 +148,63 @@ func TestHistoryIndexReusesPagesAndRebuildsFromJournals(t *testing.T) {
 	requireCode(t, err, "SCHEMA_INVALID")
 }
 
+func TestOperationHistoryPaginatesEqualTimestampsWithinDateBounds(t *testing.T) {
+	s, rows := historyFileFixture(t, historyPageSize+5)
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	slices.Sort(ids)
+	const from = "2025-11-02T00:00:00Z"
+	const until = "2025-11-03T00:00:00Z"
+	for i, id := range ids {
+		at := from
+		switch i {
+		case 0:
+			at = "2025-11-01T23:59:59Z"
+		case len(ids) - 1:
+			at = until
+		}
+		name := filepath.Join(s.Directory, "operations", id+".json")
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var op FileOperation
+		if err := json.Unmarshal(raw, &op); err != nil {
+			t.Fatal(err)
+		}
+		op.Operation.Started, op.Operation.Finished = at, &at
+		updated, err := domain.Encode(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, updated, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pageIDs := func(page OperationHistory) []string {
+		result := make([]string, 0, len(page.Entries))
+		for _, row := range page.Entries {
+			result = append(result, row.ID)
+		}
+		return result
+	}
+	want := ids[1 : len(ids)-1]
+	query := HistoryQuery{From: from, Until: until}
+	first, err := s.OperationHistory(t.Context(), query)
+	if err != nil || first.Count != len(want) || first.Page != 1 || first.PageCount != 2 ||
+		first.Next == "" || !slices.Equal(pageIDs(first), want[:historyPageSize]) {
+		t.Fatalf("first page at the inclusive bound: ids=%v, count=%d, next=%q, error=%v", pageIDs(first), first.Count, first.Next, err)
+	}
+	query.Cursor = first.Next
+	second, err := s.OperationHistory(t.Context(), query)
+	if err != nil || second.Count != len(want) || second.Page != 2 || second.PageCount != 2 ||
+		second.Next != "" || !slices.Equal(pageIDs(second), want[historyPageSize:]) {
+		t.Fatalf("continuation at equal timestamps: ids=%v, count=%d, next=%q, error=%v", pageIDs(second), second.Count, second.Next, err)
+	}
+}
+
 func BenchmarkHistoryIndexPages(b *testing.B) {
 	for _, count := range []int{1000, 10000} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {

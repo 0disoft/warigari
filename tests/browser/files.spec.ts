@@ -209,6 +209,8 @@ test('the UI creates, renames, resolves, keeps files, quarantines, and restores 
 });
 
 test('finished history pages contain up to 20 operations and keep recovery actions visible', async ({ page }) => {
+  // Budget for the real filesystem transactions used to cross a page boundary.
+  test.setTimeout(90_000);
   const runtime = await startRuntime();
   const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json'], {
     encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
