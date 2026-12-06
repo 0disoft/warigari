@@ -27,7 +27,7 @@ type Store struct {
 	Fault func(string) error
 
 	gitValidationMu sync.Mutex
-	gitValidated    map[string][32]byte
+	gitValidated    map[string]gitJournalEvidence
 
 	syncValidationMu sync.Mutex
 	syncValidated    map[string][32]byte

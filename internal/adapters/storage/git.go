@@ -667,6 +667,12 @@ var gitOperationPattern = regexp.MustCompile(`^op_[0-9a-f-]{36}$`)
 func (s *Store) batchLock(id string) *flock.Flock {
 	return flock.New(filepath.Join(s.Directory, "git-operations", id+".lock"), flock.SetPermissions(0600))
 }
+
+type gitJournalEvidence struct {
+	stamp  string
+	digest [32]byte
+}
+
 func (s *Store) readGitBatch(root *os.Root, id string) (GitBatch, error) {
 	var current GitBatch
 	missing := domain.Fail("RESOURCE_NOT_FOUND", "The Git operation was not found.")
@@ -682,27 +688,45 @@ func (s *Store) readGitBatch(root *os.Root, id string) (GitBatch, error) {
 	}
 	s.gitValidationMu.Lock()
 	defer s.gitValidationMu.Unlock()
-	validated := make(map[string][32]byte)
+	validated := make(map[string]gitJournalEvidence, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
 		if !operationFile.MatchString(name) {
 			continue
 		}
 		operationID := strings.TrimSuffix(name, ".json")
-		raw, err := read(root, "git-operations/"+name)
+		relative := "git-operations/" + name
+		previous, known := s.gitValidated[operationID]
+		var evidence gitJournalEvidence
+		if operationID != id {
+			info, err := entry.Info()
+			if err != nil {
+				return GitBatch{}, err
+			}
+			if info.Mode().IsRegular() && info.Size() <= domain.MaxDocumentBytes {
+				evidence.stamp = historyJournalStamp(root, relative, info)
+			}
+			// The stamp includes native identity and change time. If unavailable,
+			// keep checking the historical file's bytes on every checkpoint.
+			if known && evidence.stamp != "" && evidence.stamp == previous.stamp {
+				validated[operationID] = previous
+				continue
+			}
+		}
+		raw, err := read(root, relative)
 		if err != nil {
 			return GitBatch{}, err
 		}
-		digest := sha256.Sum256(raw)
-		if previous, ok := s.gitValidated[operationID]; operationID != id && ok && previous == digest {
-			validated[operationID] = digest
+		evidence.digest = sha256.Sum256(raw)
+		if operationID != id && known && previous.digest == evidence.digest {
+			validated[operationID] = evidence
 			continue
 		}
 		batch, err := s.decodeGitBatch(raw, operationID)
 		if err != nil {
 			return GitBatch{}, err
 		}
-		validated[operationID] = digest
+		validated[operationID] = evidence
 		if operationID == id {
 			current = batch
 		}
