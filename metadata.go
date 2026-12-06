@@ -7,7 +7,7 @@ import (
 	"io/fs"
 )
 
-//go:embed package.json contracts/commands.json contracts/errors.json contracts/schemas/*.json
+//go:embed package.json contracts/commands.json contracts/errors.json contracts/schemas/*.json packages/targets.json
 var metadata embed.FS
 
 // Set by scripts/build.mjs for the binaries that go into release archives.
@@ -23,6 +23,29 @@ func Version() string {
 		panic("invalid embedded package version")
 	}
 	return manifest.Version
+}
+
+// ReleaseTarget identifies a single build and distribution platform.
+type ReleaseTarget struct {
+	OS     string `json:"os"`
+	CPU    string `json:"cpu"`
+	GoOS   string `json:"goos"`
+	GoArch string `json:"goarch"`
+}
+
+func (t ReleaseTarget) Platform() string { return t.OS + "-" + t.CPU }
+
+func (t ReleaseTarget) ArchiveName(version string) string {
+	return "warigari-" + version + "-" + t.Platform() + ".zip"
+}
+
+// ReleaseTargets uses the same manifest as the build and packaging scripts.
+func ReleaseTargets() []ReleaseTarget {
+	var targets []ReleaseTarget
+	if err := json.Unmarshal(mustRead("packages/targets.json"), &targets); err != nil || len(targets) == 0 {
+		panic("invalid embedded release targets")
+	}
+	return targets
 }
 
 func mustRead(name string) []byte {

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -16,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"warigari"
 	"warigari/internal/domain"
 )
 
@@ -104,9 +105,8 @@ func checkArchive(ctx context.Context, endpoint, installed, osName, arch string)
 	if local == nil {
 		return status, nil, domain.Fail("SCHEMA_INVALID", "The installed build version is invalid.")
 	}
-	platform := map[string]string{"linux": "linux", "darwin": "darwin", "windows": "win32"}[osName]
-	cpu := map[string]string{"amd64": "x64", "arm64": "arm64"}[arch]
-	if platform == "" || cpu == "" {
+	target, supported := matchReleaseTarget(warigari.ReleaseTargets(), osName, arch)
+	if !supported {
 		return status, nil, domain.Fail("PLATFORM_UNSUPPORTED", "This OS and CPU have no Warigari release archive.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -148,7 +148,7 @@ func checkArchive(ctx context.Context, endpoint, installed, osName, arch string)
 		status.State = "current"
 		return status, nil, nil
 	}
-	name := fmt.Sprintf("warigari-%s-%s-%s.zip", version, platform, cpu)
+	name := target.ArchiveName(version)
 	for _, asset := range selected.Assets {
 		if asset.Name != name || asset.State != "uploaded" {
 			continue

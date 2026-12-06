@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"warigari"
 	"warigari/internal/domain"
 )
 
@@ -148,6 +150,15 @@ func get(ctx context.Context, client *http.Client, address string, data any) err
 	return decodeReleaseMetadata(response.Body, data)
 }
 
+func matchReleaseTarget(targets []warigari.ReleaseTarget, osName, arch string) (warigari.ReleaseTarget, bool) {
+	for _, target := range targets {
+		if target.GoOS == osName && target.GoArch == arch {
+			return target, true
+		}
+	}
+	return warigari.ReleaseTarget{}, false
+}
+
 func Check(ctx context.Context, installed, osName, arch, override string) (Status, error) {
 	result := Status{Installed: installed, State: "unpublished", CheckedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	base, err := registry(override)
@@ -158,9 +169,9 @@ func Check(ctx context.Context, installed, osName, arch, override string) (Statu
 	if local == nil {
 		return result, domain.Fail("SCHEMA_INVALID", "The installed build version is invalid.")
 	}
-	platform := map[string]string{"linux": "linux", "darwin": "darwin", "windows": "win32"}[osName]
-	cpu := map[string]string{"amd64": "x64", "arm64": "arm64"}[arch]
-	if platform == "" || cpu == "" {
+	targets := warigari.ReleaseTargets()
+	platform, supported := matchReleaseTarget(targets, osName, arch)
+	if !supported {
 		return result, domain.Fail("PLATFORM_UNSUPPORTED", "This OS and CPU have no Warigari release package.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -209,14 +220,12 @@ func Check(ctx context.Context, installed, osName, arch, override string) (Statu
 	if release.Name != "warigari" || release.Version != tags.Latest || release.Schema != 1 || release.API != 1 {
 		return result, domain.Fail("SCHEMA_UNSUPPORTED", "The latest launcher does not advertise compatible API and metadata versions. Review its release instructions.")
 	}
-	for _, osName := range []string{"linux", "darwin", "win32"} {
-		for _, cpuName := range []string{"x64", "arm64"} {
-			if release.Targets["@warigari/cli-"+osName+"-"+cpuName] != tags.Latest {
-				return result, domain.Fail("SCHEMA_INVALID", "The release does not pin every platform package to the launcher version.")
-			}
+	for _, target := range targets {
+		if release.Targets["@warigari/cli-"+target.Platform()] != tags.Latest {
+			return result, domain.Fail("SCHEMA_INVALID", "The release does not pin every platform package to the launcher version.")
 		}
 	}
-	name := "@warigari/cli-" + platform + "-" + cpu
+	name := "@warigari/cli-" + platform.Platform()
 	var target struct {
 		Name    string   `json:"name"`
 		Version string   `json:"version"`
@@ -229,7 +238,7 @@ func Check(ctx context.Context, installed, osName, arch, override string) (Statu
 		}
 		return result, err
 	}
-	if target.Name != name || target.Version != tags.Latest || len(target.OS) != 1 || target.OS[0] != platform || len(target.CPU) != 1 || target.CPU[0] != cpu {
+	if target.Name != name || target.Version != tags.Latest || len(target.OS) != 1 || target.OS[0] != platform.OS || len(target.CPU) != 1 || target.CPU[0] != platform.CPU {
 		return result, domain.Fail("SCHEMA_INVALID", "The release platform package does not match this OS, CPU, and version.")
 	}
 	result.State = "available"

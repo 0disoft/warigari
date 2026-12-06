@@ -12,12 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"warigari"
 )
 
-type target struct {
-	OS  string
-	CPU string
-}
 type entry struct {
 	File   string `json:"file"`
 	SHA256 string `json:"sha256"`
@@ -80,14 +78,6 @@ func prepare() error {
 	if err = json.Unmarshal(raw, &manifest); err != nil || manifest.Version == "" || strings.ContainsAny(manifest.Version, "/\\:") {
 		return fmt.Errorf("invalid release metadata")
 	}
-	raw, err = os.ReadFile("packages/targets.json")
-	if err != nil {
-		return err
-	}
-	var targets []target
-	if err = json.Unmarshal(raw, &targets); err != nil || len(targets) != 6 {
-		return fmt.Errorf("expected six release targets")
-	}
 	directory := filepath.Join("dist", "release")
 	if err = os.MkdirAll(directory, 0755); err != nil {
 		return err
@@ -98,13 +88,13 @@ func prepare() error {
 	}
 	defer os.RemoveAll(staging)
 	files := []entry{}
-	for _, t := range targets {
-		platform := t.OS + "-" + t.CPU
+	for _, t := range warigari.ReleaseTargets() {
+		platform := t.Platform()
 		binary := "warigari"
 		if t.OS == "win32" {
 			binary += ".exe"
 		}
-		name := "warigari-" + manifest.Version + "-" + platform + ".zip"
+		name := t.ArchiveName(manifest.Version)
 		output := filepath.Join(staging, name)
 		sources := map[string]string{
 			binary:    filepath.Join("dist", "platforms", platform, binary),
