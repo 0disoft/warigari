@@ -90,6 +90,22 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 	}
 	digest := domain.Hash(map[string]any{"command": request.Command, "workspaceId": request.WorkspaceID, "mode": request.Mode, "arguments": request.Arguments})
 	switch request.Command {
+	case "workspace.restore-progress":
+		revision, _ := request.Arguments["selectionRevision"].(string)
+		progress, err := store.RestoreProgress(ctx, request.WorkspaceID, revision)
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		return Success(request.RequestID, progress)
+	case "workspace.restore-apply":
+		planID, _ := request.Arguments["planId"].(string)
+		revision, _ := request.Arguments["selectionRevision"].(string)
+		if err := store.RecordRestoreApproval(ctx, request.WorkspaceID, revision, planID); err != nil {
+			return failResult(request.RequestID, err)
+		}
+		request.Command = "plan.apply"
+		request.Arguments = map[string]any{"planId": planID}
+		return dispatchPlan(ctx, request, store, digest)
 	case "repo.gitlab", "repo.set-gitlab":
 		return repositoryGitLab(ctx, request, store)
 	case "workspace.readiness":

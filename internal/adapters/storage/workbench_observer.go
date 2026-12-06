@@ -101,7 +101,7 @@ func (o *workbenchObserver) observe(ctx context.Context, dataDirectory string, n
 			return ok && restoreRepositoryID.MatchString(id)
 		}},
 		{".", &revisions.Selection, func(name string) bool {
-			return strings.HasPrefix(name, "restore-projects-") && strings.HasSuffix(name, ".json")
+			return (strings.HasPrefix(name, "restore-projects-") || strings.HasPrefix(name, "restore-progress-")) && strings.HasSuffix(name, ".json")
 		}},
 	} {
 		value, err := o.directories[i].revisionAt(ctx, root, now, directory.path, directory.matches)

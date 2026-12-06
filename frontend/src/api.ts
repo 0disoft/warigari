@@ -241,6 +241,19 @@ export interface SavedRestoreReviewResult {
   cloneGroups: string[][];
 }
 
+export interface RestoreProgress {
+  workspaceId: string;
+  selectionRevision: string;
+  groups: {
+    planId: string;
+    operationId?: string;
+    command: 'repo.bind' | 'repo.clone';
+    state: 'complete' | 'partial' | 'running' | 'needs-review';
+    observedAt: string;
+    items: { repositoryId: string; path: string; state: 'complete' | 'remaining' | 'needs-review' }[];
+  }[];
+}
+
 export function reviewRestore(
   workspaceId: string, selection: { selectionRevision: string } | { repositoryIds: string[] }, signal?: AbortSignal
 ): Promise<SavedRestoreReviewResult> {

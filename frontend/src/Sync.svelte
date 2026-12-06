@@ -12,13 +12,14 @@
   import WorkspaceTransfer from './WorkspaceTransfer.svelte';
   import RestoreInventory, { type RestoreState } from './RestoreInventory.svelte';
   import SavedRestoreReview from './SavedRestoreReview.svelte';
+  import RestoreProgressPanel from './RestoreProgress.svelte';
   import CommitReference from './CommitReference.svelte';
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, reviewRestore, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, reviewRestore, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -97,6 +98,7 @@
     preview: Preview;
     workspaceId?: string;
     clonePlacement?: ClonePlacement;
+    restoreRevision?: string;
     createArgs?: { owner: string; name: string; branch: string; transport: string };
   }
 
@@ -241,6 +243,8 @@
   const restoreBatchSlot = 'restore-batch';
   let savedReview = $state<SavedRestoreReviewResult | null>(null);
   let savedReviewError = $state<Feedback>('');
+  let restoreProgress = $state<RestoreProgress | null>(null);
+  let restoreProgressError = $state<Feedback>('');
   let selectedRestoreIDs = $state<string[]>([]);
   let savedOnly = $state(false);
   let restoreSelectionError = $state<Feedback>('');
@@ -312,6 +316,20 @@
         restoreSelectionError = feedback('ui:restoreSelection.error', cause);
       }
     });
+    return () => controller.abort();
+  });
+
+  $effect(() => {
+    const selection = savedSelection;
+    if (!status || !restoreVisible || !selection?.revision) return;
+    const controller = new AbortController();
+    restoreProgressError = '';
+    void command<RestoreProgress>('workspace.restore-progress', { selectionRevision: selection.revision },
+      selection.workspaceId, 'execute', controller.signal).then(progress => {
+        if (!controller.signal.aborted) restoreProgress = progress;
+      }).catch(cause => {
+        if (!controller.signal.aborted) restoreProgressError = feedback('ui:restoreProgress.error', cause);
+      });
     return () => controller.abort();
   });
 
@@ -625,7 +643,8 @@
         savedReviewError = feedback('ui:restoreBatch.stale');
         return;
       }
-      review = { slot, preview, workspaceId, clonePlacement };
+      review = { slot, preview, workspaceId, clonePlacement,
+        restoreRevision: slot === restoreBatchSlot ? savedReview?.selectionRevision : undefined };
       void focusReview();
     } catch (cause) {
       error = feedback('ui:sync.planError', cause);
@@ -757,7 +776,10 @@
     try {
       const outcome = current.createArgs
         ? await commandOutcome<CloneResult>('sync.create', current.createArgs, undefined, 'execute', controller.signal)
-        : await commandOutcome<CloneResult>('plan.apply', { planId: current.preview.plan?.id }, current.workspaceId, 'execute', controller.signal);
+        : await commandOutcome<CloneResult>(current.restoreRevision ? 'workspace.restore-apply' : 'plan.apply', {
+          planId: current.preview.plan?.id,
+          ...(current.restoreRevision ? { selectionRevision: current.restoreRevision } : {})
+        }, current.workspaceId, 'execute', controller.signal);
       finish?.(outcome);
       succeeded = outcome.ok;
       if (restoredId && !outcome.ok) restoreFailures[restoredId] = 'failed';
@@ -885,7 +907,7 @@
   $effect(() => {
     if (active) untrack(() => { void refresh(true); });
   });
-  onMount(() => watchChanges(() => refresh(true, active), () => busy, undefined, ['state', 'sync', 'profile', 'selection', 'remotes']));
+  onMount(() => watchChanges(() => refresh(true, active), () => busy, undefined, ['state', 'sync', 'profile', 'selection', 'remotes', 'git', 'files']));
 </script>
 
 {#snippet reviewValue(data: unknown, title: string)}
@@ -995,6 +1017,10 @@
         {#key workspaceId}
           <WorkspaceReadiness {workspaceId} disabled={busy || selectionChanged} />
         {/key}
+        {#if restoreProgress?.workspaceId === workspaceId && restoreProgress.selectionRevision === savedSelection.revision && restoreProgress.groups.length}
+          <RestoreProgressPanel progress={restoreProgress} disabled={busy || selectionChanged} onreview={previewSavedProjects} />
+        {/if}
+        {#if restoreProgressError}<p class="error" role="alert">{renderFeedback($i18n, restoreProgressError)}</p>{/if}
         {#each savedSelection.entries.filter(item => item.state === 'missing' && selectedRestoreIDs.includes(item.id)) as item (item.id)}
           <p>
             <label><input type="checkbox" checked disabled={busy} onchange={() => pickRestoreProject(item.id, false)} />

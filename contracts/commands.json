@@ -44,6 +44,70 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "workspace.restore-progress",
+      "words": "workspace restore-progress",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "selectionRevision": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          }
+        },
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:workspace-restore-progress:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:workspace-restore-progress:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "workspace.restore-apply",
+      "words": "workspace restore-apply",
+      "scope": "workspace",
+      "effect": "execution",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          },
+          "selectionRevision": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          }
+        },
+        "required": [
+          "planId",
+          "selectionRevision"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:mutation-result:1",
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:mutation-result:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "saved-identity"
+    },
+    {
       "id": "repo.gitlab",
       "words": "repo gitlab",
       "scope": "workspace",
@@ -893,7 +957,10 @@
       "words": "repo remove-checkout",
       "scope": "workspace",
       "effect": "mutation",
-      "transports": ["cli", "http"],
+      "transports": [
+        "cli",
+        "http"
+      ],
       "argumentsSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -908,7 +975,9 @@
             "type": "boolean"
           }
         },
-        "required": ["repositoryId"]
+        "required": [
+          "repositoryId"
+        ]
       },
       "executionConfirmation": "required",
       "resultDataSchema": "urn:warigari:schema:mutation-result:1#/$defs/local",
@@ -917,7 +986,11 @@
         "plan": "urn:warigari:schema:plan-preview:1",
         "dry-run": "urn:warigari:schema:plan-preview:1"
       },
-      "requestModes": ["execute", "plan", "dry-run"],
+      "requestModes": [
+        "execute",
+        "plan",
+        "dry-run"
+      ],
       "replayPolicy": "durable-outcome"
     },
     {
@@ -1807,23 +1880,44 @@
       "words": "operation history",
       "scope": "global",
       "effect": "read",
-      "transports": ["cli", "http"],
+      "transports": [
+        "cli",
+        "http"
+      ],
       "argumentsSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "cursor": {"type": "string", "maxLength": 128},
-          "operationId": {"$ref": "urn:warigari:schema:common:1#/$defs/operationId"},
-          "search": {"type": "string", "maxLength": 512},
-          "from": {"type": "string", "format": "date-time"},
-          "until": {"type": "string", "format": "date-time"}
+          "cursor": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          }
         },
         "required": []
       },
       "resultDataSchema": "urn:warigari:schema:operation-history:1",
       "executionConfirmation": "none",
-      "resultDataSchemas": {"execute": "urn:warigari:schema:operation-history:1"},
-      "requestModes": ["execute"],
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:operation-history:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
       "replayPolicy": "new-observation"
     },
     {

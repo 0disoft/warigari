@@ -54,3 +54,30 @@ func addRestoreReviewCommand(group *cobra.Command, dispatch commandDispatcher) {
 	}
 	group.AddCommand(cmd)
 }
+
+func addRestoreProgressCommands(group *cobra.Command, dispatch commandDispatcher, yes *bool) {
+	var revision string
+	progress := &cobra.Command{Use: "restore-progress", Short: "Read recorded approvals and observed restore outcomes", Args: cobra.NoArgs}
+	progress.Flags().StringVar(&revision, "selection-revision", "", "Read this previous selection revision instead of the current selection")
+	progress.Run = func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{}
+		if revision != "" {
+			args["selectionRevision"] = revision
+		}
+		dispatch.run(cmd, "workspace.restore-progress", "execute", args)
+	}
+	group.AddCommand(progress)
+
+	var approved string
+	apply := &cobra.Command{Use: "restore-apply PLAN_ID", Short: "Apply a reviewed bind or clone plan and record progress", Args: cobra.ExactArgs(1)}
+	apply.Flags().StringVar(&approved, "selection-revision", "", "Revision from the saved restore review")
+	_ = apply.MarkFlagRequired("selection-revision")
+	apply.Run = func(cmd *cobra.Command, values []string) {
+		if !*yes {
+			dispatch.write(application.Failure(dispatch.effectiveRequestID(), "USER_SELECTION_REQUIRED", "Review the restore plan, then confirm it with --yes."))
+			return
+		}
+		dispatch.run(cmd, "workspace.restore-apply", "execute", map[string]any{"planId": values[0], "selectionRevision": approved})
+	}
+	group.AddCommand(apply)
+}

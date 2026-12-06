@@ -9,6 +9,12 @@
       "valid": true
     },
     {
+      "name": "workspace-restore-progress",
+      "file": "workspace-restore-progress.json",
+      "schema": "workspace-restore-progress",
+      "valid": true
+    },
+    {
       "name": "workspace-readiness",
       "file": "workspace-readiness.json",
       "schema": "workspace-readiness",

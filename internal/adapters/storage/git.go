@@ -1352,33 +1352,11 @@ func (s *Store) GitOperations(ctx context.Context, id, action string) ([]GitBatc
 				continue
 			}
 			if action == "list" || action == "show" {
-				lock := s.batchLock(b.ID)
-				ok, lockErr := lock.TryLock()
-				if lockErr != nil {
-					return lockErr
+				if err := s.observeGitBatch(root, &b); err != nil {
+					return err
 				}
-				if ok {
-					changed, e := s.reconcileClone(root, &b)
-					if e != nil {
-						_ = lock.Close()
-						return e
-					}
-					if state := gitBatchOutcome(b.Items); state != "interrupted" && (b.State != state || b.Finished == nil) {
-						b.State = state
-						if b.Finished == nil {
-							now := time.Now().UTC().Format(time.RFC3339Nano)
-							b.Finished = &now
-						}
-						changed = true
-					}
-					if changed {
-						if e = s.saveGit(root, b); e != nil {
-							_ = lock.Close()
-							return e
-						}
-					}
-					_ = lock.Close()
-				}
+				result = append(result, b)
+				continue
 			}
 			if action == "cancel" && (b.State == "running" || b.State == "interrupted") {
 				b.Cancel = true
@@ -1419,6 +1397,38 @@ func (s *Store) GitOperations(ctx context.Context, id, action string) ([]GitBatc
 		return nil
 	})
 	return result, e
+}
+
+// observeGitBatch reconciles only already-published work while holding the
+// store lock. It never starts Git transport or replays an interrupted item.
+func (s *Store) observeGitBatch(root *os.Root, batch *GitBatch) error {
+	lock := s.batchLock(batch.ID)
+	ok, err := lock.TryLock()
+	if err != nil || !ok {
+		return err
+	}
+	defer lock.Close()
+	changed, err := s.reconcileClone(root, batch)
+	if err != nil {
+		return err
+	}
+	if state := gitBatchOutcome(batch.Items); state != "interrupted" && (batch.State != state || batch.Finished == nil) {
+		batch.State = state
+		if batch.Finished == nil {
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			batch.Finished = &now
+		}
+		changed = true
+	}
+	if changed {
+		if err := s.saveGit(root, *batch); err != nil {
+			return err
+		}
+	}
+	if batch.State == "running" {
+		batch.State = "interrupted"
+	}
+	return nil
 }
 func (s *Store) reconcileClone(data *os.Root, b *GitBatch) (bool, error) {
 	if b.Plan.Command != "repo.clone" {

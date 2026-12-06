@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-restore-progress:1",
+  "title": "Warigari device restore progress v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "selectionRevision": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+        },
+        {
+          "const": ""
+        }
+      ]
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          },
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          },
+          "command": {
+            "enum": [
+              "repo.bind",
+              "repo.clone"
+            ]
+          },
+          "state": {
+            "enum": [
+              "complete",
+              "partial",
+              "running",
+              "needs-review"
+            ]
+          },
+          "observedAt": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "repositoryId": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "complete",
+                    "remaining",
+                    "needs-review"
+                  ]
+                }
+              },
+              "required": [
+                "repositoryId",
+                "path",
+                "state"
+              ]
+            },
+            "maxItems": 128,
+            "minItems": 1
+          }
+        },
+        "required": [
+          "planId",
+          "command",
+          "state",
+          "observedAt",
+          "items"
+        ]
+      },
+      "maxItems": 1024
+    }
+  },
+  "required": [
+    "workspaceId",
+    "selectionRevision",
+    "groups"
+  ]
+}

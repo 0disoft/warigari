@@ -1,0 +1,20 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "selectionRevision": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "groups": [
+    {
+      "planId": "plan_00000000-0000-4000-8000-000000000001",
+      "operationId": "op_00000000-0000-4000-8000-000000000001",
+      "command": "repo.bind",
+      "state": "complete",
+      "observedAt": "2026-01-01T12:00:00Z",
+      "items": [
+        {
+          "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+          "path": "projects/example",
+          "state": "complete"
+        }
+      ]
+    }
+  ]
+}

@@ -89,6 +89,12 @@ Reads compare selected IDs with the current catalog and observe only those
 checkout locations. A selection revision prevents overwriting another local
 editor's changes. Selecting projects never starts Git or changes project files.
 
+A locally approved restore group records the selection revision, plan ID, and
+journal key in a separate versioned file. The existing Git and filesystem
+journals and receipts determine whether work completed. Reopening progress
+recovers evidence for published work. Running another plan still requires a
+fresh review and explicit approval.
+
 The credential vault stores a versioned AES-256-GCM document under its own
 local lock and remote tree entry. Associated data binds the document to the
 configured repository and branch. A separate random recovery code unlocks the

@@ -304,3 +304,11 @@ Sessions, origin/CSRF checks, byte bounds, and cancellation remain unchanged.
 `selectionRevision` or `repositoryIds`. The result is a read-only
 `workspace-restore-review` projection. The existing `POST /api/v1/restore-review`
 continues to accept the saved selection revision and returns the same fields.
+
+`workspace.restore-apply` accepts a saved selection revision and a ready
+`repo.bind` or `repo.clone` plan in the same workspace. Approval is recorded
+before the normal plan executor starts and returns the existing mutation result.
+`workspace.restore-progress` reads the current selection by default or an
+explicit prior revision. Its groups resolve operation IDs and item outcomes
+from existing journals and receipts. Reading progress never starts transport
+or reapplies an approved plan.

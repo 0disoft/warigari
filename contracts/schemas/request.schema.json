@@ -14,6 +14,8 @@
     "command": {
       "enum": [
         "workspace.restore-review",
+        "workspace.restore-progress",
+        "workspace.restore-apply",
         "repo.gitlab",
         "repo.set-gitlab",
         "workspace.readiness",
@@ -131,6 +133,66 @@
           "required": [],
           "minProperties": 1,
           "maxProperties": 1
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.restore-progress"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "selectionRevision": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.restore-apply"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            },
+            "selectionRevision": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "required": [
+            "planId",
+            "selectionRevision"
+          ]
         },
         "mode": {
           "enum": [

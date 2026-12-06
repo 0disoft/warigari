@@ -103,6 +103,17 @@ wrgr workspace restore-review --workspace WORKSPACE_ID --selection-revision REVI
 wrgr workspace restore-review --workspace WORKSPACE_ID --repository REPOSITORY_ID --json
 ```
 
+When you approve a saved-selection clone or checkout connection, the workbench
+records its plan under **Restore progress**. Reopen the restore view after a
+restart to see completed groups and those that need review. **Review remaining
+projects** opens a fresh preview. For interrupted work, follow the operation
+link to inspect or stop the old operation before approving a retry.
+
+```text
+wrgr workspace restore-apply PLAN_ID --workspace WORKSPACE_ID --selection-revision REVISION --yes --json
+wrgr workspace restore-progress --workspace WORKSPACE_ID --json
+```
+
 The report includes matching checkout evidence and eligible clone groups. It
 creates no saved plan and changes no files. To restore, choose a checkout or
 clone group and preview the corresponding bind or clone plan before applying it.

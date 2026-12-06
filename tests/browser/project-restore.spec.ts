@@ -256,7 +256,7 @@ test('saved restore selection previews and applies two clones in an empty worksp
     expect(clones).toEqual([[project.id, otherProject.id]]);
     expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
     const applied = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
-      response.request().method() === 'POST' && response.request().postDataJSON().command === 'plan.apply');
+      response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-apply');
     await plan.getByRole('button', { name: 'Clone 2 repositories', exact: true }).click();
     expect((await applied).ok()).toBe(true);
     const completion = page.getByRole('region', { name: 'Clone complete', exact: true });
@@ -265,6 +265,15 @@ test('saved restore selection previews and applies two clones in an empty worksp
     for (const relative of [projectPath, otherPath]) {
       expect(readFileSync(path.join(runtime.workspaceRoot, relative, 'committed.txt'), 'utf8')).toBe('shared Git content');
     }
+    const progress = JSON.parse(execFileSync(fixture.executable, [
+      'workspace', 'restore-progress', '--workspace', workspaceId, '--json'
+    ], { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory } }));
+    expect(validateContract('workspace-restore-progress', progress.data)).toEqual([]);
+    expect(progress.data.groups).toEqual([expect.objectContaining({
+      state: 'complete', operationId: expect.stringMatching(/^op_/),
+      items: expect.arrayContaining([expect.objectContaining({ path: projectPath, state: 'complete' }),
+        expect.objectContaining({ path: otherPath, state: 'complete' })])
+    })]);
     const history = JSON.parse(execFileSync(fixture.executable, ['operation', 'history', '--json'], {
       encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory }
     })).data.entries;
@@ -280,7 +289,7 @@ test('saved restore selection previews and applies two clones in an empty worksp
   }
 });
 
-test('saved restore selection requires choosing an existing checkout and preserves uncommitted work', async ({ page }) => {
+test('saved restore selection recovers an existing checkout binding after its response is lost', async ({ page }) => {
   const { fixture, runtime, project } = await restoreFixture();
   try {
     for (const name of ['work', 'backup']) {
@@ -301,8 +310,25 @@ test('saved restore selection requires choosing an existing checkout and preserv
     await work.getByRole('button', { name: 'Review this folder' }).click();
     const plan = page.getByRole('region', { name: 'Review planned changes' });
     await expect(plan.getByText('work', { exact: true })).toBeVisible();
+    await page.route('**/api/v1/commands', async route => {
+      if (route.request().postDataJSON().command !== 'workspace.restore-apply') {
+        await route.continue();
+        return;
+      }
+      const remote = await route.fetch();
+      expect((await remote.json()).ok).toBe(true);
+      await route.abort();
+    });
     await plan.getByRole('button', { name: 'Connect this folder' }).click();
-    await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Completed group', { exact: true })).toBeVisible();
+    await page.reload();
+    const reopen = page.locator('summary').filter({ hasText: 'Project to restore' });
+    await reopen.click();
+    await expect(page.getByText('Completed group', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Review remaining projects', exact: true }).click();
+    const resumed = page.getByRole('region', { name: 'Saved projects to restore' });
+    await expect(resumed.getByText('Already connected', { exact: true })).toBeVisible();
+    await expect(resumed.getByRole('button', { name: /Preview.*clone/ })).toHaveCount(0);
     const after = JSON.parse(readFileSync(stateFile, 'utf8'));
     expect(after.localState.workspaces[0].bindings.map(b => [b.entityId, b.actualRelativePath])).toEqual([[project.id, 'work']]);
     expect(fixture.git(chosen, 'branch', '--show-current')).toBe('unfinished');
