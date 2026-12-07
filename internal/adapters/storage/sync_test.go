@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"warigari/internal/adapters/gitclient"
@@ -943,8 +944,53 @@ func TestSyncCancelledBeforePushAdmissionDoesNotPush(t *testing.T) {
 	}
 }
 
+func TestSyncCancellationPollRetriesFailedChecks(t *testing.T) {
+	readFailure := syncCancellationCheckError("read", &os.PathError{Op: "open", Path: "private-path", Err: syscall.EACCES})
+	if !strings.Contains(readFailure.Error(), syscall.EACCES.Error()) || strings.Contains(readFailure.Error(), "private-path") {
+		t.Fatalf("expected the OS cause without the local path: %v", readFailure)
+	}
+	validationFailure := syncCancellationCheckError("validate", domain.Fail("SCHEMA_INVALID", "The operation identity does not match."))
+	busy := domain.Fail("STATE_LOCKED", "The store is busy.")
+	unsupported := syncCancellationCheckError("validate", domain.Fail("SCHEMA_UNSUPPORTED", "The format is unsupported."))
+	for _, scenario := range []struct {
+		name       string
+		checks     []error
+		cancelCode string
+		cause      error
+	}{
+		{"successful read resets retries", []error{readFailure, readFailure, nil, readFailure, nil, nil}, "CANCELLED", nil},
+		{"persistent failures preserve their cause", []error{readFailure, busy, readFailure, validationFailure}, "SCHEMA_INVALID", validationFailure},
+		{"explicit stop after a read failure", []error{readFailure, nil}, "CANCELLED", nil},
+		{"unsupported record stops immediately", []error{unsupported}, "SCHEMA_UNSUPPORTED", unsupported},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx, deadline := context.WithTimeout(t.Context(), 5*time.Second)
+			defer deadline()
+			work, cancel := context.WithCancelCause(ctx)
+			defer cancel(nil)
+			calls := 0
+			watchSyncCancellation(work, cancel, func(context.Context) (bool, error) {
+				if calls == len(scenario.checks) {
+					t.Fatal("the monitor kept checking after it should have stopped")
+				}
+				err := scenario.checks[calls]
+				calls++
+				return calls == len(scenario.checks) && err == nil, err
+			})
+			cause := context.Cause(work)
+			if calls != len(scenario.checks) {
+				t.Fatalf("read %d times instead of %d: %v", calls, len(scenario.checks), cause)
+			}
+			requireCode(t, cause, scenario.cancelCode)
+			if scenario.cause != nil && cause != scenario.cause {
+				t.Fatalf("lost the original monitor failure: %v", cause)
+			}
+		})
+	}
+}
+
 func TestSyncCancellationPollStopsBlockedTransport(t *testing.T) {
-	for _, scenario := range []string{"cancel requested", "journal missing", "store busy before cancel"} {
+	for _, scenario := range []string{"cancel requested", "journal missing", "journal invalid", "store busy before cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			f := syncRemotes(t)
@@ -958,7 +1004,11 @@ func TestSyncCancellationPollStopsBlockedTransport(t *testing.T) {
 			stopped := false
 			run := s.Git.Run
 			s.Git.Run = func(work context.Context, tool, dir string, args ...string) ([]byte, error) {
-				if !slices.Contains(args, "ls-remote") {
+				command := "ls-remote"
+				if scenario == "journal invalid" {
+					command = "push"
+				}
+				if !slices.Contains(args, command) {
 					return run(work, tool, dir, args...)
 				}
 				ops, err := s.SyncOperations(ctx, "", "list")
@@ -988,11 +1038,40 @@ func TestSyncCancellationPollStopsBlockedTransport(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if scenario == "journal missing" {
+				journal := "sync-operations/" + id + ".json"
+				switch scenario {
+				case "journal missing":
 					err = s.locked(ctx, true, func(root *os.Root) error {
-						return root.Remove("sync-operations/" + id + ".json")
+						return root.Remove(journal)
 					})
-				} else {
+				case "journal invalid":
+					var original []byte
+					err = s.locked(ctx, true, func(root *os.Root) error {
+						var e error
+						original, e = read(root, journal)
+						if e != nil {
+							return e
+						}
+						var document map[string]any
+						if e = json.Unmarshal(original, &document); e != nil {
+							return e
+						}
+						document["cancelRequested"] = "invalid"
+						raw, e := domain.Encode(document)
+						if e != nil {
+							return e
+						}
+						return atomic(root, journal, raw)
+					})
+					defer func() {
+						// Restore the record so the worker can persist its diagnostic.
+						if err := s.locked(ctx, true, func(root *os.Root) error {
+							return atomic(root, journal, original)
+						}); err != nil {
+							t.Error(err)
+						}
+					}()
+				default:
 					_, err = s.SyncOperations(ctx, id, "cancel")
 				}
 				if err != nil {
@@ -1012,6 +1091,18 @@ func TestSyncCancellationPollStopsBlockedTransport(t *testing.T) {
 			}
 			if scenario == "journal missing" {
 				requireCode(t, err, "RESOURCE_NOT_FOUND")
+				if !strings.Contains(err.Error(), "Could not read the catalog cancellation record") {
+					t.Fatalf("failure to save the journal hid the read error: %v", err)
+				}
+			} else if scenario == "journal invalid" {
+				if err != nil || op.State != "interrupted" || op.Commit == "" || op.Error == nil ||
+					op.Error.Code != "SCHEMA_INVALID" || !strings.Contains(op.Error.Message, "Could not validate the catalog cancellation record") {
+					t.Fatalf("expected a recorded validation failure after push intent: %+v, %v", op.Error, err)
+				}
+				rows, err := s.SyncOperations(ctx, op.ID, "show")
+				if err != nil || len(rows) != 1 || rows[0].Error == nil || *rows[0].Error != *op.Error {
+					t.Fatalf("failure did not survive a journal read: %v", err)
+				}
 			} else if err != nil || op.State != "cancelled" {
 				t.Fatalf("expected a cancelled transfer, got %q: %v", op.State, err)
 			}

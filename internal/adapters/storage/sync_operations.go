@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/gofrs/flock"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"warigari/internal/domain"
 )
@@ -101,12 +104,63 @@ func (s *Store) syncCancellationRequested(ctx context.Context, id string) (bool,
 		return e
 	})
 	if e != nil {
-		return false, e
+		return false, syncCancellationCheckError("read", e)
 	}
 	// Validation can rebuild a large catalog comparison. Release the metadata
 	// lock before inspecting these journal bytes.
 	op, e := s.decodeSyncOperation(raw, id, false)
-	return op.Cancel, e
+	if e != nil {
+		return false, syncCancellationCheckError("validate", e)
+	}
+	return op.Cancel, nil
+}
+
+// Retain the OS cause without logging paths from errors such as os.PathError.
+func syncCancellationCheckError(stage string, err error) error {
+	problem := gitProblem(err)
+	var errno syscall.Errno
+	if errors.Is(err, os.ErrNotExist) {
+		problem.Code = "RESOURCE_NOT_FOUND"
+		problem.Message = "The sync operation record or its directory was not found."
+	} else if errors.As(err, &errno) {
+		problem.Message = errno.Error()
+	}
+	return domain.Fail(problem.Code, fmt.Sprintf("Could not %s the catalog cancellation record. %s", stage, problem.Message))
+}
+
+func watchSyncCancellation(ctx context.Context, cancel context.CancelCauseFunc, check func(context.Context) (bool, error)) {
+	const maxFailedChecks = 3
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	failedChecks := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			stop, err := check(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				problem := gitProblem(err)
+				if problem.Code == "STATE_LOCKED" {
+					continue
+				}
+				failedChecks++
+				if failedChecks >= maxFailedChecks || problem.Code == "SCHEMA_UNSUPPORTED" {
+					cancel(err)
+					return
+				}
+				continue
+			}
+			failedChecks = 0
+			if stop {
+				cancel(domain.Fail("CANCELLED", "The catalog transfer was explicitly stopped."))
+				return
+			}
+		}
+	}
 }
 
 func (s *Store) guardSync(root *os.Root) error {
@@ -254,35 +308,21 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 	if op.Cancel {
 		return op, domain.Fail("PLAN_BLOCKED", "This transfer was explicitly stopped. Review a fresh comparison.")
 	}
-	work, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		timer := time.NewTicker(100 * time.Millisecond)
-		defer timer.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-work.Done():
-				return
-			case <-timer.C:
-				stop, e := s.syncCancellationRequested(work, op.ID)
-				var fault *domain.Fault
-				if errors.As(e, &fault) && fault.Code == "STATE_LOCKED" {
-					continue
-				}
-				if e != nil || stop {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
+	work, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	operationID := op.ID
+	go watchSyncCancellation(work, cancel, func(ctx context.Context) (bool, error) {
+		return s.syncCancellationRequested(ctx, operationID)
+	})
 	finish := func(err error, uncertain bool) (SyncOperation, error) {
-		saved, e := s.syncUpdate(context.Background(), op.ID, func(v *SyncOperation) error {
-			v.Error = gitProblem(err)
+		// Transport reports cancellation without the reason the monitor stopped it.
+		var cause *domain.Fault
+		if ctx.Err() == nil && errors.As(context.Cause(work), &cause) {
+			err = cause
+		}
+		problem := gitProblem(err)
+		saved, e := s.syncUpdate(context.Background(), operationID, func(v *SyncOperation) error {
+			v.Error = problem
 			v.State = "failed"
 			if uncertain {
 				v.State = "interrupted"
@@ -297,7 +337,13 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 			v.Finished = &now
 			return nil
 		})
-		return saved, e
+		if e != nil {
+			journalProblem := gitProblem(e)
+			message := fmt.Sprintf("%s Could not record the failure for catalog transfer %s (%s). %s", problem.Message, operationID, journalProblem.Code, journalProblem.Message)
+			log.Printf("Catalog transfer failed [%s]. %s", problem.Code, message)
+			return saved, domain.Fail(problem.Code, message)
+		}
+		return saved, nil
 	}
 	// A metadata WAL may already have accepted the exact request before its reply was lost.
 	accepted := false
