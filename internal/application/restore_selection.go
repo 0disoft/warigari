@@ -62,6 +62,17 @@ func (s *Service) dispatchRestoreReview(ctx context.Context, request Request) Re
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return Failure(request.RequestID, "INVALID_ARGUMENT", "Choose a saved selection revision or explicit repository IDs.")
 	}
+	if request.Command == "workspace.restore-next" {
+		store, err := s.stateStore()
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		result, err := store.NextRestoreActions(ctx, request.WorkspaceID, args.Revision, args.RepositoryIDs)
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		return Success(request.RequestID, result)
+	}
 	return s.reviewRestore(ctx, request.RequestID, request.WorkspaceID, args.Revision, args.RepositoryIDs)
 }
 

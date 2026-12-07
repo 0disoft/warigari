@@ -43,6 +43,13 @@ func TestRestoreProgressRecoversCloneAfterProcessExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	guidance, err := store.NextRestoreActions(ctx, workspaceID, selection.Revision, nil)
+	if err != nil || len(guidance.Actions) != 1 || guidance.Actions[0].Kind != "preview-clone" ||
+		len(guidance.CloneGroups) != 1 || len(guidance.CloneGroups[0]) != 1 || guidance.CloneGroups[0][0] != repoID {
+		t.Fatalf("empty workspace did not offer a clone: %+v: %v", guidance, err)
+	}
+	_, err = store.NextRestoreActions(ctx, workspaceID, domain.Digest(nil), nil)
+	requireCode(t, err, "PLAN_STALE")
 	plan, err := store.GitPrepare(ctx, change("repo.clone", workspaceID, map[string]any{"repositoryIds": []string{repoID}}), true)
 	if err != nil || plan.Plan.State != "ready" {
 		t.Fatalf("clone plan = %s: %v", plan.Plan.State, err)
@@ -88,9 +95,9 @@ func TestRestoreProgressRecoversCloneAfterProcessExit(t *testing.T) {
 	if err != nil || replay.ID != progress.Groups[0].OperationID || replay.State != "succeeded" {
 		t.Fatalf("replay = %+v: %v", replay, err)
 	}
-	review, err := reopened.ReviewSavedRestore(ctx, workspaceID, selection.Revision)
-	if err != nil || len(review.CloneGroups) != 0 || review.Projects[0].Action != "connected" {
-		t.Fatalf("fresh review offered completed work: %+v: %v", review, err)
+	guidance, err = reopened.NextRestoreActions(ctx, workspaceID, selection.Revision, nil)
+	if err != nil || len(guidance.CloneGroups) != 0 || len(guidance.Actions) != 1 || guidance.Actions[0].Kind != "connected" {
+		t.Fatalf("fresh review offered completed work: %+v: %v", guidance, err)
 	}
 	if next := gitFixture(t, checkout, "rev-parse", "HEAD"); next != head {
 		t.Fatalf("checkout changed from %s to %s", head, next)

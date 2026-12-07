@@ -101,7 +101,14 @@ review a saved selection, or repeat `--repository` to review explicit IDs.
 ```text
 wrgr workspace restore-review --workspace WORKSPACE_ID --selection-revision REVISION --json
 wrgr workspace restore-review --workspace WORKSPACE_ID --repository REPOSITORY_ID --json
+wrgr workspace restore-next --workspace WORKSPACE_ID --selection-revision REVISION --json
 ```
+
+The restore screen and `workspace restore-next` use the same review. Review
+an existing checkout to keep its branch and local changes, or preview a new
+clone if the destination is free. The saved review links to Recovery & history
+when a prior restore needs attention. If the workspace changes after review,
+review the project again before approving its bind or clone plan.
 
 When you approve a saved-selection clone or checkout connection, the workbench
 records its plan under **Restore progress**. Reopen the restore view after a

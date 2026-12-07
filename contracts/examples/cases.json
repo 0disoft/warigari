@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "workspace-restore-next",
+      "file": "workspace-restore-next.json",
+      "schema": "workspace-restore-next",
+      "valid": true
+    },
+    {
       "name": "workspace-restore-review",
       "file": "workspace-restore-review.json",
       "schema": "workspace-restore-review",

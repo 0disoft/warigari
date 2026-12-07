@@ -13,6 +13,7 @@
     },
     "command": {
       "enum": [
+        "workspace.restore-next",
         "workspace.restore-review",
         "workspace.gitlab-export",
         "workspace.gitlab-import",
@@ -111,6 +112,45 @@
     "arguments"
   ],
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.restore-next"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "selectionRevision": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "maxItems": 512,
+              "uniqueItems": true
+            }
+          },
+          "required": [],
+          "minProperties": 1,
+          "maxProperties": 1
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
     {
       "type": "object",
       "properties": {

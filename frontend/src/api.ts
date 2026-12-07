@@ -249,7 +249,7 @@ export interface SavedRestoreCheckout {
 
 export interface SavedRestoreReviewRow extends RestoreSelectionEntry {
   action: 'connected' | 'existing' | 'clone' | 'attention';
-  reason?: 'missing' | 'local-only' | 'incomplete' | 'ambiguous' | 'conflict' | 'unconfirmed';
+  reason?: 'missing' | 'local-only' | 'incomplete' | 'ambiguous' | 'conflict' | 'unconfirmed' | 'pending';
   checkoutGroup?: string;
   problem?: { code: string; message: string };
 }
@@ -278,10 +278,24 @@ export interface RestoreProgress {
   }[];
 }
 
-export function reviewRestore(
+export interface RestoreNextAction {
+  repositoryId: string;
+  kind: 'connected' | 'choose-checkout' | 'preview-clone' | 'review-placement' | 'scan-incomplete' |
+    'wait-for-restore' | 'review-recovery' | 'attention';
+  alternativeClone?: boolean;
+  operationId?: string;
+}
+
+export interface RestoreNext {
+  review: SavedRestoreReviewResult;
+  actions: RestoreNextAction[];
+  cloneGroups: string[][];
+}
+
+export function readRestoreNext(
   workspaceId: string, selection: { selectionRevision: string } | { repositoryIds: string[] }, signal?: AbortSignal
-): Promise<SavedRestoreReviewResult> {
-  return command<SavedRestoreReviewResult>('workspace.restore-review', selection, workspaceId, 'execute', signal);
+): Promise<RestoreNext> {
+  return command<RestoreNext>('workspace.restore-next', selection, workspaceId, 'execute', signal);
 }
 
 export async function readVault(signal?: AbortSignal): Promise<VaultStatus> {

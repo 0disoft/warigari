@@ -1,0 +1,37 @@
+{
+  "review": {
+    "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+    "selectionRevision": "",
+    "catalogRevision": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "localStateRevision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "scanComplete": true,
+    "projects": [
+      {
+        "id": "repo_00000000-0000-4000-8000-000000000001",
+        "previousPath": "project",
+        "desiredPath": "project",
+        "state": "pending",
+        "moved": false,
+        "action": "clone",
+        "checkoutGroup": "github.com/example/project"
+      }
+    ],
+    "checkouts": {},
+    "cloneGroups": [
+      [
+        "repo_00000000-0000-4000-8000-000000000001"
+      ]
+    ]
+  },
+  "actions": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "kind": "preview-clone"
+    }
+  ],
+  "cloneGroups": [
+    [
+      "repo_00000000-0000-4000-8000-000000000001"
+    ]
+  ]
+}

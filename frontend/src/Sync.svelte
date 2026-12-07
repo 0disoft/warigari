@@ -19,7 +19,7 @@
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, reviewRestore, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreNext, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -239,7 +239,13 @@
   const selectedPlacements = $derived(selectedItems.map(item => item.entityId));
   const workspaceNames = $derived(new Map((listing?.workspaces ?? []).map(ws => [ws.id, ws.name])));
   const placementWorkspaces = $derived(status?.workspaces.filter(ws => ws.pending || ws.recorded) ?? []);
-  let checkoutSearch = $state<{ repositoryId: string; complete: boolean; matches: SavedRestoreCheckout[] } | null>(null);
+  type RestoreEvidence = Pick<SavedRestoreReviewResult, 'catalogRevision' | 'localStateRevision'>;
+  let checkoutSearch = $state<{
+    action: RestoreNextAction;
+    row: SavedRestoreReviewRow;
+    matches: SavedRestoreCheckout[];
+    evidence: RestoreEvidence;
+  } | null>(null);
   let boundProject = $state<{ workspace: string; repository: string } | null>(null);
   let restoreOpen = $state(false);
   let restoreWorkspaceChoice = $state('');
@@ -250,7 +256,7 @@
   let restoreInventoryError = $state<Feedback>('');
   let savedSelection = $state<RestoreSelection | null>(null);
   const restoreBatchSlot = 'restore-batch';
-  let savedReview = $state<SavedRestoreReviewResult | null>(null);
+  let savedReview = $state<RestoreNext | null>(null);
   let savedReviewError = $state<Feedback>('');
   let restoreProgress = $state<RestoreProgress | null>(null);
   let restoreProgressError = $state<Feedback>('');
@@ -390,7 +396,7 @@
     busy = true;
     abort = controller;
     try {
-      savedReview = await reviewRestore(workspaceId, { selectionRevision: revision }, controller.signal);
+      savedReview = await readRestoreNext(workspaceId, { selectionRevision: revision }, controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted) savedReviewError = feedback('ui:restoreBatch.error', cause);
     } finally {
@@ -416,12 +422,12 @@
       if (review.preview.plan?.state === 'blocked' || review.preview.targets?.some(target => target.error)) return 'conflict';
       if (review.preview.command === 'repo.clone') return 'clone';
     }
-    if (checkoutSearch?.repositoryId === item.id && checkoutSearch.matches.length) return 'existing';
+    if (checkoutSearch?.action.repositoryId === item.id && checkoutSearch.action.kind === 'choose-checkout') return 'existing';
     return 'review';
   }
 
-  function previewFreshClone(item: RestoreProject, workspaceId: string) {
-    return plan('repo.clone', { repositoryIds: [item.id] }, 'restore-project', workspaceId);
+  function previewFreshClone(item: RestoreProject, workspaceId: string, evidence: RestoreEvidence) {
+    return plan('repo.clone', { repositoryIds: [item.id] }, 'restore-project', workspaceId, undefined, evidence);
   }
 
   async function findCheckout(item: RestoreProject, workspaceId: string) {
@@ -434,17 +440,18 @@
     const controller = new AbortController();
     abort = controller;
     try {
-      const result = await reviewRestore(workspaceId, { repositoryIds: [item.id] }, controller.signal);
+      const result = await readRestoreNext(workspaceId, { repositoryIds: [item.id] }, controller.signal);
       if (restoreProjectId !== item.id || restoreWorkspace?.id !== workspaceId) return;
-      const row = result.projects[0];
-      const complete = result.scanComplete === true;
-      const matches = row?.checkoutGroup ? result.checkouts[row.checkoutGroup] ?? [] : [];
-      if (row?.action === 'connected') {
+      const row = result.review.projects[0];
+      const action = result.actions[0];
+      if (!row || !action) return;
+      if (action.kind === 'connected') {
         await refresh(true);
-      } else if (row?.action === 'clone' || (row?.reason === 'conflict' && complete && !matches.length && !item.actualPath)) {
-        await previewFreshClone(item, workspaceId);
+      } else if (action.kind === 'preview-clone' || (action.kind === 'review-placement' && action.alternativeClone)) {
+        await previewFreshClone(item, workspaceId, result.review);
       } else {
-        checkoutSearch = { repositoryId: item.id, complete, matches };
+        const matches = row.checkoutGroup ? result.review.checkouts[row.checkoutGroup] ?? [] : [];
+        checkoutSearch = { action, row, matches, evidence: result.review };
       }
     } catch (cause) {
       if (!controller.signal.aborted) error = feedback('ui:sync.planError', cause);
@@ -660,7 +667,7 @@
     editing = true;
   }
 
-  async function plan(name: string, args: Record<string, unknown>, slot = name, workspaceId?: string, clonePlacement?: ClonePlacement) {
+  async function plan(name: string, args: Record<string, unknown>, slot = name, workspaceId?: string, clonePlacement?: ClonePlacement, restoreEvidence?: RestoreEvidence) {
     const activeElement = document.activeElement;
     if (activeElement instanceof HTMLElement && !activeElement.closest('.sync-preview')) reviewOrigin = activeElement;
     busy = true;
@@ -670,20 +677,29 @@
     review = null;
     alternate = null;
     decisions = {};
+    const batchReview = slot === restoreBatchSlot ? savedReview : null;
+    const expected = batchReview?.review ?? restoreEvidence;
     try {
       const preview = await command<Preview>(name, args, workspaceId, 'plan');
-      if (slot === restoreBatchSlot && (preview.plan?.catalogRevision !== savedReview?.catalogRevision ||
-          preview.plan?.localStateRevision !== savedReview?.localStateRevision)) {
-        clearSavedReview();
-        savedReviewError = feedback('ui:restoreBatch.stale');
+      if (slot === restoreBatchSlot && (!batchReview || batchReview !== savedReview)) return;
+      if (expected && (preview.plan || batchReview) && (preview.plan?.catalogRevision !== expected.catalogRevision ||
+          preview.plan?.localStateRevision !== expected.localStateRevision)) {
+        if (slot === restoreBatchSlot) {
+          clearSavedReview();
+          savedReviewError = feedback('ui:restoreBatch.stale');
+        } else {
+          checkoutSearch = null;
+          error = feedback('ui:restore.staleReview');
+        }
         return;
       }
       const relatedIds = [...new Set(preview.targets?.flatMap(target => target.error?.entityId ? [target.error.entityId] : []) ?? [])];
       const relatedPlacements = relatedIds.length && workspaceId
         ? (await command<SyncPlacements>('sync.placements', { summaryOnly: true, filterWorkspaceId: workspaceId, entityIds: relatedIds })).requested
         : undefined;
+      if (batchReview && batchReview !== savedReview) return;
       review = { slot, preview, workspaceId, clonePlacement, relatedPlacements,
-        restoreRevision: slot === restoreBatchSlot ? savedReview?.selectionRevision : undefined };
+        restoreRevision: batchReview?.review.selectionRevision };
       void focusReview();
     } catch (cause) {
       error = feedback('ui:sync.planError', cause);
@@ -1063,7 +1079,7 @@
           </p>
         {/each}
         {#if savedReviewError}<p class="error" role="alert">{renderFeedback($i18n, savedReviewError)}</p>{/if}
-        {#if savedReview?.workspaceId === workspaceId && savedReview.selectionRevision === savedSelection.revision && !selectionChanged}
+        {#if savedReview?.review.workspaceId === workspaceId && savedReview.review.selectionRevision === savedSelection.revision && !selectionChanged}
           <SavedRestoreReview result={savedReview} disabled={busy}
             onbind={(repositoryId, candidate) => plan('repo.bind', {
               repositoryId, relativePath: candidate.relativePath, expectedDirectoryIdentity: candidate.directoryIdentity,
@@ -1108,12 +1124,13 @@
             <button type="button" disabled={busy} onclick={() => findCheckout(item, workspaceId)}>
               {$i18n.t('ui:restore.reviewProject')}
             </button>
-            {#if checkoutSearch?.repositoryId === item.id}
-              {#if !checkoutSearch.complete}<p role="status">{$i18n.t(item.actualPath ? 'ui:restore.partialBound' : 'ui:restore.partial')}</p>{/if}
-              {#if checkoutSearch.matches.length}
+            {#if checkoutSearch?.action.repositoryId === item.id}
+              {@const { action, row, matches, evidence } = checkoutSearch}
+              {#if row.reason === 'incomplete'}<p role="status">{$i18n.t(row.actualPath ? 'ui:restore.partialBound' : 'ui:restore.partial')}</p>{/if}
+              {#if action.kind === 'choose-checkout'}
                 <h5>{$i18n.t('ui:restore.checkouts')}</h5>
                 <ul class="preview-list">
-                  {#each checkoutSearch.matches as candidate (candidate.relativePath)}
+                  {#each matches as candidate (candidate.relativePath)}
                     <li>
                       <strong class="root-path">{candidate.relativePath}</strong>
                       <p>{candidate.dirty == null ? $i18n.t('ui:restore.unknown') :
@@ -1122,15 +1139,17 @@
                       <button type="button" disabled={busy} onclick={() => plan('repo.bind', {
                         repositoryId: item.id, relativePath: candidate.relativePath,
                         expectedDirectoryIdentity: candidate.directoryIdentity
-                      }, 'restore-project', workspaceId)}>{$i18n.t('ui:restore.reviewBind')}</button>
+                      }, 'restore-project', workspaceId, undefined, evidence)}>{$i18n.t('ui:restore.reviewBind')}</button>
                     </li>
                   {/each}
                 </ul>
-              {:else if item.actualPath && checkoutSearch.complete}
+              {:else if row.problem}
+                <p role="status">{explainProblem(row.problem)}</p>
+              {:else if action.kind === 'attention' && row.actualPath}
                 <p role="status">{$i18n.t('ui:restore.noLocalMatch')}</p>
               {/if}
-              {#if !item.actualPath}
-                <button type="button" disabled={busy} onclick={() => previewFreshClone(item, workspaceId)}>{$i18n.t('ui:restore.newClone')}</button>
+              {#if action.alternativeClone}
+                <button type="button" disabled={busy} onclick={() => previewFreshClone(item, workspaceId, evidence)}>{$i18n.t('ui:restore.newClone')}</button>
               {/if}
             {/if}
           {:else}

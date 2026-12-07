@@ -62,9 +62,13 @@ async function reviewProject(page: Page, launchURL: string, guided = false, unco
   await expect(projectRow(page)).toContainText(state);
   await projectRow(page).getByRole('button', { name: projectPath, exact: true }).click();
   const request = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
-    response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-review');
+    response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-next');
   await page.getByRole('button', { name: 'Review this project' }).click();
-  expect((await request).ok()).toBe(true);
+  const response = await request;
+  expect(response.ok()).toBe(true);
+  const result = (await response.json()).data;
+  expect(validateContract('workspace-restore-next', result)).toEqual([]);
+  return result.actions[0];
 }
 
 for (const scan of ['complete', 'incomplete'] as const) {
@@ -81,8 +85,9 @@ for (const scan of ['complete', 'incomplete'] as const) {
         const body = request.postDataJSON();
         if (body.command === 'repo.clone' && body.mode === 'plan') clonePlans.push(body.arguments.repositoryIds);
       });
-      await reviewProject(page, runtime.launchURL, scan === 'complete',
+      const next = await reviewProject(page, runtime.launchURL, scan === 'complete',
         scan === 'complete' ? runtime.workspaceRoot : undefined);
+      expect(next.kind).toBe(scan === 'complete' ? 'preview-clone' : 'scan-incomplete');
       if (scan === 'incomplete') {
         await expect(page.getByRole('status').filter({ hasText: 'Some locations could not be checked.' })).toBeVisible();
         expect(clonePlans).toEqual([]);
@@ -129,15 +134,21 @@ test('restore a chosen existing checkout with its branch and dirty files intact'
     const chosen = path.join(runtime.workspaceRoot, 'work');
     fixture.git(chosen, 'switch', '-c', 'unfinished');
     writeFileSync(path.join(chosen, 'draft.txt'), 'keep this draft');
-    await reviewProject(page, runtime.launchURL, true);
+    const next = await reviewProject(page, runtime.launchURL, true);
+    expect(next).toMatchObject({ repositoryId: project.id, kind: 'choose-checkout' });
     await expect(projectRow(page)).toContainText('Matching local checkout');
     const work = page.locator('li').filter({ has: page.getByText('unfinished · Local changes', { exact: true }) });
     await expect(page.getByText('main · Clean', { exact: true })).toBeVisible();
     await work.getByRole('button', { name: 'Review this folder' }).click();
     const review = page.getByRole('region', { name: 'Review planned changes' });
     await expect(review.getByText('work', { exact: true })).toBeVisible();
+    const applied = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
+      response.request().method() === 'POST' && response.request().postDataJSON().command === 'plan.apply');
     await review.getByRole('button', { name: 'Connect this folder' }).click();
-    await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible();
+    const response = await applied;
+    expect(response.ok()).toBe(true);
+    expect((await response.json()).ok).toBe(true);
+    await expect(page.getByText('Existing checkout connected.', { exact: false })).toBeVisible({ timeout: 20_000 });
     await expect(projectRow(page)).toContainText('Already connected');
     await expect(page.getByText('Connected at work', { exact: true })).toBeVisible();
     const snapshot = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
@@ -216,20 +227,29 @@ test('saved restore selection previews and applies two clones in an empty worksp
     const clones: string[][] = [];
     let reviews = 0;
     const sharedReview = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
-      response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-review');
+      response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-next');
     page.on('request', request => {
       if (request.method() !== 'POST') return;
       if (!request.url().endsWith('/api/v1/commands')) return;
       const body = request.postDataJSON();
-      if (body.command === 'workspace.restore-review') reviews++;
+      if (body.command === 'workspace.restore-next') reviews++;
       if (body.command === 'repo.clone' && body.mode === 'plan') clones.push(body.arguments.repositoryIds);
     });
     const otherPath = 'company/blog-copy';
     const batch = await reviewSavedProjects(page, runtime.launchURL, [projectPath, otherPath]);
     await expect(batch.getByText('New clone', { exact: true })).toHaveCount(2);
     const response = await sharedReview;
-    const reviewData = (await response.json()).data;
-    expect(validateContract('workspace-restore-review', reviewData)).toEqual([]);
+    const guidance = (await response.json()).data;
+    const reviewData = guidance.review;
+    expect(validateContract('workspace-restore-next', guidance)).toEqual([]);
+    expect(guidance.actions).toEqual([
+      { repositoryId: project.id, kind: 'preview-clone' },
+      { repositoryId: otherProject.id, kind: 'preview-clone' }
+    ]);
+    const cliGuidance = JSON.parse(execFileSync(fixture.executable, [
+      'workspace', 'restore-next', '--workspace', workspaceId, '--selection-revision', reviewData.selectionRevision, '--json'
+    ], { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory } }));
+    expect(cliGuidance.data).toEqual(guidance);
     const cliReview = JSON.parse(execFileSync(fixture.executable, [
       'workspace', 'restore-review', '--workspace', workspaceId, '--selection-revision', reviewData.selectionRevision, '--json'
     ], { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory } }));

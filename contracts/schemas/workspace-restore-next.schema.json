@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-restore-next:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "review": { "$ref": "urn:warigari:schema:workspace-restore-review:1" },
+    "cloneGroups": { "$ref": "urn:warigari:schema:workspace-restore-review:1#/properties/cloneGroups" },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
+          "kind": {
+            "enum": ["connected", "choose-checkout", "preview-clone", "review-placement", "scan-incomplete",
+              "wait-for-restore", "review-recovery", "attention"]
+          },
+          "alternativeClone": { "type": "boolean" },
+          "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" }
+        },
+        "required": ["repositoryId", "kind"]
+      }
+    }
+  },
+  "required": ["review", "actions", "cloneGroups"]
+}

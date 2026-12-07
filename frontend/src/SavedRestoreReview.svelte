@@ -1,20 +1,27 @@
 <script lang="ts">
-  import type { SavedRestoreCheckout, SavedRestoreReviewResult } from './api';
+  import type { RestoreNext, SavedRestoreCheckout } from './api';
   import { i18n } from './i18n';
 
   let { result, disabled, onbind, onclone }: {
-    result: SavedRestoreReviewResult;
+    result: RestoreNext;
     disabled: boolean;
     onbind: (id: string, candidate: SavedRestoreCheckout) => void;
     onclone: (ids: string[]) => void;
   } = $props();
 
   let expanded = $state('');
-  const byID = $derived(new Map(result.projects.map(row => [row.id, row])));
+  const review = $derived(result.review);
+  const byID = $derived(new Map(review.projects.map(row => [row.id, row])));
+  const actionByID = $derived(new Map(result.actions.map(action => [action.repositoryId, action])));
+  const cloneGroups = $derived(result.cloneGroups);
   const labels = {
     connected: 'ui:restore.connectedState',
-    existing: 'ui:restore.existingState',
-    clone: 'ui:restore.cloneState',
+    'choose-checkout': 'ui:restore.existingState',
+    'preview-clone': 'ui:restore.cloneState',
+    'review-placement': 'ui:restore.conflictState',
+    'scan-incomplete': 'ui:restore.reviewState',
+    'wait-for-restore': 'ui:restoreBatch.waitInProgress',
+    'review-recovery': 'ui:restoreBatch.reviewRecovery',
     attention: 'ui:restore.conflictState',
   } as const;
   const reasons = {
@@ -24,19 +31,21 @@
     ambiguous: 'ui:restoreBatch.ambiguous',
     conflict: 'ui:restoreBatch.checkPath',
     unconfirmed: 'ui:restore.unconfirmedState',
+    pending: 'ui:restore.reviewState',
   } as const;
 </script>
 
 <section class="batch-review" aria-label={$i18n.t('ui:restoreBatch.title')}>
   <h4>{$i18n.t('ui:restoreBatch.title')}</h4>
-  {#if result.scanComplete === false}<p role="status">{$i18n.t('ui:restoreBatch.incomplete')}</p>{/if}
+  {#if review.scanComplete === false}<p role="status">{$i18n.t('ui:restoreBatch.incomplete')}</p>{/if}
   <ul class="batch-list">
-    {#each result.projects as row (row.id)}
-      {@const matches = row.checkoutGroup ? (result.checkouts[row.checkoutGroup] ?? []) : []}
+    {#each review.projects as row (row.id)}
+      {@const next = actionByID.get(row.id)}
+      {@const matches = row.checkoutGroup ? (review.checkouts[row.checkoutGroup] ?? []) : []}
       <li>
         <strong class="path">{row.desiredPath ?? row.previousPath}</strong>
-        <span>{$i18n.t(labels[row.action])}</span>
-        {#if row.action === 'connected' && row.actualPath && row.actualPath !== row.desiredPath}
+        <span>{$i18n.t(labels[next?.kind ?? 'attention'])}</span>
+        {#if next?.kind === 'connected' && row.actualPath && row.actualPath !== row.desiredPath}
           <span class="path">{$i18n.t('ui:restore.connectedAt', { path: row.actualPath })}</span>
         {/if}
         {#if row.problem}
@@ -44,7 +53,9 @@
         {:else if row.reason && row.reason !== 'incomplete'}
           <p>{$i18n.t(reasons[row.reason])}</p>
         {/if}
-        {#if matches.length}
+        {#if next?.operationId}
+          <a href={'#/history?' + new URLSearchParams({ operation: next.operationId })}>{$i18n.t('ui:app.history')}</a>
+        {:else if next?.kind === 'choose-checkout'}
           <button type="button" {disabled} aria-expanded={expanded === row.id}
             onclick={() => { expanded = expanded === row.id ? '' : row.id; }}>
             {$i18n.t('ui:restoreBatch.chooseCheckout')}
@@ -66,10 +77,10 @@
       </li>
     {/each}
   </ul>
-  {#each result.cloneGroups as ids, index}
+  {#each cloneGroups as ids, index}
     <div class="clone-group">
-      {#if result.cloneGroups.length > 1}
-        <p>{$i18n.t('ui:restoreBatch.group', { index: index + 1, count: result.cloneGroups.length })}</p>
+      {#if cloneGroups.length > 1}
+        <p>{$i18n.t('ui:restoreBatch.group', { index: index + 1, count: cloneGroups.length })}</p>
         <ul>
           {#each ids as id (id)}<li class="path">{byID.get(id)?.desiredPath}</li>{/each}
         </ul>

@@ -77,7 +77,7 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return failResult(responseID, err)
 	}
 	switch request.Command {
-	case "workspace.restore-review":
+	case "workspace.restore-review", "workspace.restore-next":
 		return s.dispatchRestoreReview(ctx, request)
 	case "update.status":
 		return s.UpdateStatus(ctx, request.RequestID)

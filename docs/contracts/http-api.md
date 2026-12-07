@@ -308,6 +308,12 @@ continues to accept the saved selection revision and returns the same fields.
 `workspace.restore-apply` accepts a saved selection revision and a ready
 `repo.bind` or `repo.clone` plan in the same workspace. Approval is recorded
 before the normal plan executor starts and returns the existing mutation result.
+`workspace.restore-next` accepts the same arguments as `workspace.restore-review`.
+It returns the review, a next action per repository, and clone groups that are
+eligible for a new plan. An operation ID directs the caller to recorded work in
+progress or recovery. The actions are guidance for preparing a regular plan,
+which still uses its existing approval and revision checks.
+
 `workspace.restore-progress` reads the current selection by default or an
 explicit prior revision. Its groups resolve operation IDs and item outcomes
 from existing journals and receipts. Reading progress never starts transport

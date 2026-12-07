@@ -36,9 +36,14 @@ func addRestoreSelectionCommand(group *cobra.Command, dispatch commandDispatcher
 }
 
 func addRestoreReviewCommand(group *cobra.Command, dispatch commandDispatcher) {
+	addRestoreObservation(group, dispatch, "restore-review", "Preview local checkout candidates and clone groups without saving plans")
+	addRestoreObservation(group, dispatch, "restore-next", "Show the next restore action for each reviewed project")
+}
+
+func addRestoreObservation(group *cobra.Command, dispatch commandDispatcher, name, description string) {
 	var revision string
 	var repositories []string
-	cmd := &cobra.Command{Use: "restore-review", Short: "Preview local checkout candidates and clone groups without saving plans", Args: cobra.NoArgs}
+	cmd := &cobra.Command{Use: name, Short: description, Args: cobra.NoArgs}
 	cmd.Flags().StringVar(&revision, "selection-revision", "", "Revision from workspace restore-selection")
 	cmd.Flags().StringArrayVar(&repositories, "repository", nil, "Explicit repository ID; repeat to review multiple projects")
 	cmd.MarkFlagsMutuallyExclusive("selection-revision", "repository")
@@ -50,7 +55,7 @@ func addRestoreReviewCommand(group *cobra.Command, dispatch commandDispatcher) {
 		} else {
 			args["repositoryIds"] = repositories
 		}
-		dispatch.run(cmd, "workspace.restore-review", "execute", args)
+		dispatch.run(cmd, "workspace."+name, "execute", args)
 	}
 	group.AddCommand(cmd)
 }

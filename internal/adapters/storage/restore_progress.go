@@ -40,9 +40,10 @@ type RestoreProgressGroup struct {
 }
 
 type RestoreProgressItem struct {
-	ID    string `json:"repositoryId"`
-	Path  string `json:"path"`
-	State string `json:"state"`
+	ID          string `json:"repositoryId"`
+	Path        string `json:"path"`
+	State       string `json:"state"`
+	recoverable bool
 }
 
 type RestoreProgress struct {
@@ -274,6 +275,8 @@ func (s *Store) observeRestoreAttempt(root *os.Root, snapshot domain.Snapshot, w
 				complete++
 			case "failed", "skipped", "cancelled":
 				group.Items[i].State = "remaining"
+			default:
+				group.Items[i].recoverable = true
 			}
 		}
 		switch {
@@ -302,6 +305,7 @@ func (s *Store) observeRestoreAttempt(root *os.Root, snapshot domain.Snapshot, w
 			return group, domain.Fail("SCHEMA_INVALID", "The restore approval does not match the file journal.")
 		}
 		group.OperationID, group.ObservedAt = op.Operation.ID, historyTime(op.Operation.Started, op.Operation.Finished)
+		group.Items[0].recoverable = active(op)
 		if actual, _ := op.Plan.Arguments["relativePath"].(string); actual != "" {
 			group.Items[0].Path = actual
 		}
