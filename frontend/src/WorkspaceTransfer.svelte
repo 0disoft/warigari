@@ -19,6 +19,7 @@
   let review = $state<WorkspaceImportReview | null>(null);
   let bundleFile = $state<File>();
   let bundleReview = $state<WorkspaceBundleReview | null>(null);
+  let pinTransport = $state<'https' | 'ssh'>('https');
   let pins = $state<string[]>([]);
   let mappings = $state<string[]>([]);
   const bundleRepositories = $derived.by(() => {
@@ -89,7 +90,7 @@
     return perform(async () => {
       const transfer = bundle
         ? await exportWorkspaceBundle({ workspaceId: workspace.id, categoryId: scope || undefined,
-          repositoryIds: pins, gitLabRepositoryIds: mappings }, controller.signal)
+          repositoryIds: pins, gitLabRepositoryIds: mappings, transport: pins.length ? pinTransport : undefined }, controller.signal)
         : await exportWorkspace(workspace.id, scope, controller.signal);
       const url = URL.createObjectURL(new Blob([JSON.stringify(transfer, null, 2) + '\n'], { type: 'application/json' }));
       const link = window.document.createElement('a');
@@ -162,6 +163,15 @@
             {/each}
           </select>
         </label>
+        {#if pins.length}
+          <label class="form-field">
+            <span>{$i18n.t('ui:capture.transport')}</span>
+            <select bind:value={pinTransport} disabled={busy}>
+              <option value="https">HTTPS</option>
+              <option value="ssh">SSH</option>
+            </select>
+          </label>
+        {/if}
         {#if bundleRepositories.some(repo => !repo.github)}
           <label class="form-field">
             <span>{$i18n.t('ui:gitlabTransfer.exportSelection')}</span>

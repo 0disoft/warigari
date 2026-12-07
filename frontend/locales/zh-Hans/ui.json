@@ -1,4 +1,8 @@
 {
+  "capture.transport": "提交验证的传输方式",
+  "capture.verify": "验证选中的提交",
+  "capture.verified": "已验证提交",
+  "capture.unverified": "无法验证提交",
   "bundle.export": "导出恢复包",
   "bundle.pins": "固定到当前提交的仓库",
   "bundle.counts": "{pins} 个固定检出 · {mappings} 个 GitLab 映射",

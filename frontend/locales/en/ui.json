@@ -1,4 +1,8 @@
 {
+  "capture.transport": "Transport for commit verification",
+  "capture.verify": "Verify selected commits",
+  "capture.verified": "Verified commit",
+  "capture.unverified": "Commit could not be verified",
   "bundle.export": "Export restore bundle",
   "bundle.pins": "Repositories to pin to their current commits",
   "bundle.counts": "{pins} pinned checkouts · {mappings} GitLab mappings",

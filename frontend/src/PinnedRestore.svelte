@@ -30,6 +30,10 @@
     entries: Row[];
     actions: (Omit<RestoreNextAction, 'repositoryId'> & { repositoryId?: string })[];
   }
+  interface CaptureReport {
+    manifest: Manifest;
+    projects: { repositoryId: string; path?: string; state: 'verified' | 'unverified'; problem?: { message: string } }[];
+  }
   interface ReposReview {
     review: string;
     applied: boolean;
@@ -56,6 +60,11 @@
     onclear: () => void;
   } = $props();
   let file = $state<File>();
+  let captureTransport = $state<'https' | 'ssh'>('https');
+  let captureReport = $state<CaptureReport | null>(null);
+  let captureFilter = $derived(JSON.stringify([selected, captureTransport]));
+
+  $effect(() => { if (captureFilter) captureReport = null; });
   let review = $state<PinnedReview | null>(null);
   let alternateNames = $state<Record<string, string>>({});
   let waiting = $state(false);
@@ -103,8 +112,11 @@
 
   function capture() {
     return perform(async () => {
-      const manifest = await command<Manifest>('workspace.restore-manifest', { repositoryIds: selected }, workspaceId);
-      download(JSON.stringify(manifest, null, 2) + '\n', 'warigari-restore.json', 'application/json');
+      const filter = captureFilter;
+      const report = await command<CaptureReport>('workspace.restore-capture', {
+        repositoryIds: selected, transport: captureTransport
+      }, workspaceId);
+      if (filter === captureFilter) captureReport = report;
     });
   }
 
@@ -179,9 +191,33 @@
 <details class="restore-pins" bind:open={detailsOpen}>
   <summary>{$i18n.t('ui:pin.title')}</summary>
   <p>{$i18n.t('ui:pin.hint')}</p>
+  <label class="form-field">
+    <span>{$i18n.t('ui:capture.transport')}</span>
+    <select bind:value={captureTransport} disabled={disabled || waiting}>
+      <option value="https">HTTPS</option>
+      <option value="ssh">SSH</option>
+    </select>
+  </label>
   <button disabled={disabled || waiting || selected.length === 0 || selected.length > 128} onclick={capture}>
-    {$i18n.t('ui:pin.capture')}
+    {$i18n.t('ui:capture.verify')}
   </button>
+  {#if captureReport}
+    {@const result = captureReport}
+    <ul class="pin-rows">
+      {#each result.projects as project (project.repositoryId)}
+        <li>
+          <code>{project.path ?? project.repositoryId}</code>
+          <p>{$i18n.t(project.state === 'verified' ? 'ui:capture.verified' : 'ui:capture.unverified')}</p>
+          {#if project.problem}<p class="error">{project.problem.message}</p>{/if}
+        </li>
+      {/each}
+    </ul>
+    {#if result.manifest.entries.length}
+      <button disabled={disabled || waiting} onclick={() => download(
+        JSON.stringify(result.manifest, null, 2) + '\n', 'warigari-restore.json', 'application/json'
+      )}>{$i18n.t('ui:pin.capture')}</button>
+    {/if}
+  {/if}
   <button disabled={disabled || waiting || selected.length === 0 || selected.length > 128} onclick={exportRepos}>
     {$i18n.t('ui:pin.exportRepos')}
   </button>

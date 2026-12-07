@@ -90,6 +90,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "transport": { "enum": ["https", "ssh"] },
           "repositoryIds": {
             "type": "array",
             "items": {
@@ -108,6 +109,44 @@
       "executionConfirmation": "none",
       "resultDataSchemas": {
         "execute": "urn:warigari:schema:restore-manifest:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "workspace.restore-capture",
+      "words": "workspace restore-capture",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "transport": { "enum": ["https", "ssh"] },
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "maxItems": 128,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "repositoryIds"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:workspace-restore-capture:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:workspace-restore-capture:1"
       },
       "requestModes": [
         "execute"

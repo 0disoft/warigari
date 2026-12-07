@@ -183,7 +183,7 @@ export async function importWorkspace(file: File, review?: string, signal?: Abor
 export type WorkspaceBundleReview = WorkspaceImportReview & { pins: number; mappings: number };
 
 export async function exportWorkspaceBundle(options: {
-  workspaceId: string; categoryId?: string; repositoryIds: string[]; gitLabRepositoryIds: string[];
+  workspaceId: string; categoryId?: string; repositoryIds: string[]; gitLabRepositoryIds: string[]; transport?: 'https' | 'ssh';
 }, signal?: AbortSignal): Promise<unknown> {
   return read(await fetch('/api/v1/workspace-bundle?phase=export', {
     method: 'POST', credentials: 'same-origin', signal, body: JSON.stringify(options),

@@ -1,4 +1,8 @@
 {
+  "capture.transport": "कमिट सत्यापन का प्रोटोकॉल",
+  "capture.verify": "चुने गए कमिट सत्यापित करें",
+  "capture.verified": "सत्यापित कमिट",
+  "capture.unverified": "कमिट का सत्यापन नहीं हो सका",
   "bundle.export": "रिस्टोर बंडल निर्यात करें",
   "bundle.pins": "वर्तमान कमिट पर पिन करने वाले रिपॉज़िटरी",
   "bundle.counts": "{pins} पिन किए गए चेकआउट · {mappings} GitLab मैपिंग",

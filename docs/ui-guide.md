@@ -96,7 +96,8 @@ If the reviewed file or the local metadata changes, preview the import again.
 
 In **Transfer a workspace file**, open **Export restore bundle**. Choose the
 workspace or category, select the repositories whose commits to pin, and
-explicitly select any GitLab mappings to include. The bundle contains the
+explicitly select any GitLab mappings to include. Choose HTTPS or SSH when
+capturing pinned commits. The bundle contains the
 portable catalog and optional pins and mappings.
 
 On the receiving device, preview and apply the bundle's workspace structure.
@@ -117,12 +118,11 @@ wrgr workspace bundle-import bundle.json --phase checkouts --json
 
 ### Restore published commits
 
-In **Project to restore**, select verified checkouts and open **Restore exact
-commits** to save their published commit IDs. The file references catalog
-repositories by ID, desired path, and canonical remote. Share it alongside the
-catalog. Capture checks the advertised HTTPS remote and requires evidence that
-each selected commit is reachable. Fetch the registered remote first if local
-tracking refs are out of date.
+In **Project to restore**, select checkouts and open **Restore exact commits**.
+Choose HTTPS or SSH and select **Verify selected commits**. The review reports
+the outcome for each repository and downloads the verified commits. The file
+references catalog repositories by ID, desired path, and canonical remote.
+Fetch the registered remote first if local tracking refs are out of date.
 
 Open the manifest on the destination and review each project. You can reuse an
 exact checkout, connect a matching local folder, or approve a detached clone
@@ -133,11 +133,14 @@ continues to identify the original checkout. Select and configure a tracking
 branch in Git before using push or pull from a detached checkout.
 
 ```text
-wrgr workspace restore-manifest --workspace WORKSPACE_ID --repo REPO_ID --output restore.json --json
+wrgr workspace restore-capture --workspace WORKSPACE_ID --repo REPO_ID --transport ssh --output restore.json --json
 wrgr workspace restore-next --manifest restore.json --workspace WORKSPACE_ID --json
 wrgr repo clone --workspace WORKSPACE_ID --repo REPO_ID --revision COMMIT --expect-remote github.com/OWNER/REPO --plan --json
 wrgr plan apply PLAN_ID --yes --json
 ```
+
+`workspace restore-manifest` still requires every selected commit to verify and
+uses HTTPS by default.
 
 For a matching unbound checkout use `repo bind --path` with
 `--expect-directory-identity` and `--expect-commit` before approving the plan.

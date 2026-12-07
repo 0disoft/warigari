@@ -13,6 +13,7 @@ func addWorkspaceBundleCommands(group *cobra.Command, dispatch commandDispatcher
 	export.Flags().StringVar(&options.CategoryID, "category", "", "Limit the bundle to a category subtree")
 	export.Flags().StringArrayVar(&options.Pins, "repo", nil, "Repository ID to pin; repeat to select multiple commits")
 	export.Flags().StringArrayVar(&options.Mappings, "gitlab", nil, "Repository ID whose GitLab mapping to include")
+	export.Flags().StringVar(&options.Transport, "transport", "", "Verify pins through HTTPS (default) or SSH: https, ssh")
 	export.Flags().StringVar(&output, "output", "", "Write a new bundle file")
 	export.Run = func(cmd *cobra.Command, _ []string) {
 		options.WorkspaceID = *dispatch.workspace

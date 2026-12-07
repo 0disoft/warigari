@@ -44,7 +44,7 @@ func TestWorkspaceBundleRestoresTwoDevicesWithoutReplacingExistingFiles(t *testi
 		clone := false
 		for i, arg := range args {
 			clone = clone || arg == "clone"
-			if arg == canonical {
+			if arg == canonical || arg == "git@github.com:fixture/project.git" {
 				args[i] = remote
 			}
 		}
@@ -55,9 +55,9 @@ func TestWorkspaceBundleRestoresTwoDevicesWithoutReplacingExistingFiles(t *testi
 		return out, err
 	}}
 	source.Git = client
-	bundle, err := source.ExportWorkspaceBundle(ctx, workspace, "", []string{repository}, []string{mapped})
-	if err != nil {
-		t.Fatal(err)
+	bundle, err := source.ExportWorkspaceBundle(ctx, workspace, "", []string{repository}, []string{mapped}, "ssh")
+	if err != nil || bundle.Manifest == nil || bundle.Manifest.Entries[0].Transport != "ssh" {
+		t.Fatalf("SSH bundle export failed: %+v: %v", bundle.Manifest, err)
 	}
 	raw, err := domain.Encode(bundle)
 	if err != nil || bytes.Contains(raw, []byte(sourceRoot)) || bytes.Contains(raw, []byte("localState")) {
@@ -139,7 +139,7 @@ func TestWorkspaceBundleRestoresTwoDevicesWithoutReplacingExistingFiles(t *testi
 				if _, err := os.Stat(destination); !errors.Is(err, os.ErrNotExist) {
 					t.Fatal("preview changed the empty root")
 				}
-				args := map[string]any{"repositoryIds": []string{repository}, "expectedRemote": "github.com/fixture/project", "checkoutRevision": head}
+				args := map[string]any{"repositoryIds": []string{repository}, "expectedRemote": "github.com/fixture/project", "checkoutRevision": head, "transport": guide.Entries[0].Transport}
 				plan, err := target.GitPrepare(ctx, change("repo.clone", workspace, args), true)
 				if err != nil {
 					t.Fatal(err)

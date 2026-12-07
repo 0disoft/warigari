@@ -16,6 +16,7 @@
         "workspace.repos-export",
         "workspace.repos-import",
         "workspace.restore-manifest",
+        "workspace.restore-capture",
         "workspace.restore-pinned",
         "workspace.restore-next",
         "workspace.restore-review",
@@ -196,6 +197,53 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            },
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "maxItems": 128,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "repositoryIds"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.restore-capture"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            },
             "repositoryIds": {
               "type": "array",
               "items": {
@@ -260,7 +308,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "manifest": { "$ref": "urn:warigari:schema:restore-manifest:1" },
+            "manifest": {
+              "$ref": "urn:warigari:schema:restore-manifest:1"
+            },
             "selectionRevision": {
               "type": "string",
               "pattern": "^sha256:[a-f0-9]{64}$"
@@ -1944,13 +1994,29 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" }
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            }
           },
-          "required": ["operationId"]
+          "required": [
+            "operationId"
+          ]
         },
-        "mode": { "enum": ["execute"] }
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
       },
-      "not": { "type": "object", "properties": { "workspaceId": {} }, "required": ["workspaceId"] }
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
     },
     {
       "type": "object",

@@ -1,4 +1,8 @@
 {
+  "capture.transport": "커밋 검증에 사용할 전송 방식",
+  "capture.verify": "선택한 커밋 검증",
+  "capture.verified": "검증된 커밋",
+  "capture.unverified": "커밋을 검증할 수 없음",
   "bundle.export": "복원 번들 내보내기",
   "bundle.pins": "현재 커밋을 고정할 저장소",
   "bundle.counts": "고정 체크아웃 {pins}개 · GitLab 매핑 {mappings}개",

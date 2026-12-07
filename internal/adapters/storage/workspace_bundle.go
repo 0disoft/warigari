@@ -26,7 +26,7 @@ type WorkspaceBundleReview struct {
 	Mappings int `json:"mappings"`
 }
 
-func (s *Store) ExportWorkspaceBundle(ctx context.Context, workspaceID, category string, pins, mappings []string) (WorkspaceBundle, error) {
+func (s *Store) ExportWorkspaceBundle(ctx context.Context, workspaceID, category string, pins, mappings []string, transport string) (WorkspaceBundle, error) {
 	bundle := WorkspaceBundle{Format: workspaceBundleFormat, Version: 1}
 	initial, err := s.bundleRevision(ctx)
 	if err != nil {
@@ -44,7 +44,7 @@ func (s *Store) ExportWorkspaceBundle(ctx context.Context, workspaceID, category
 		bundle.GitLab = &mapping
 	}
 	if len(pins) != 0 {
-		manifest, err := s.CaptureRestoreManifest(ctx, workspaceID, pins)
+		manifest, err := s.CaptureRestoreManifestWithTransport(ctx, workspaceID, pins, transport)
 		if err != nil {
 			return bundle, err
 		}

@@ -1,4 +1,8 @@
 {
+  "capture.transport": "Transporte para verificar commits",
+  "capture.verify": "Verificar los commits seleccionados",
+  "capture.verified": "Commit verificado",
+  "capture.unverified": "No se pudo verificar el commit",
   "bundle.export": "Exportar el paquete de restauración",
   "bundle.pins": "Repositorios cuyos commits actuales se conservarán",
   "bundle.counts": "{pins} copias fijadas · {mappings} asignaciones de GitLab",
