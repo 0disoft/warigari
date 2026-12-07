@@ -276,6 +276,11 @@ application uses reviewed `category.place`/`repo.place` plans and selected phase
 clones. `workspace.reconcile` reports intent versus actual placement, rather
 than executing a hidden bulk move. Orphan actions use owned original metadata
 and native identity; quarantine/restore reuse the existing file executor.
+The browser and `sync placements` share a metadata index keyed by the local
+snapshot digest. Pending items, recorded bindings, and root assignments have
+separate counts. Searching and paging never require a full scan of workspace
+folders. Choosing recorded placements verifies only the folders on that page.
+The existing `sync status` command remains the exhaustive inspection.
 See [phase 7](phase-7.md) for protocol details, resource limits, recovery, and
 local evidence versus live/native checks still pending.
 

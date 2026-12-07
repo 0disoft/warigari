@@ -17,7 +17,7 @@ export async function startRuntime(options = {}) {
   mkdirSync(workspaceRoot, { recursive: true });
   if (options.prepare) {
     try {
-      await options.prepare({ dataDirectory, workspaceRoot });
+      await options.prepare({ directory, dataDirectory, workspaceRoot });
     } catch (error) {
       rmSync(directory, { recursive: true, force: true });
       throw error;

@@ -711,6 +711,12 @@
       "valid": true
     },
     {
+      "name": "sync-placements-empty",
+      "schema": "sync-placements",
+      "file": "sync-placements-empty.json",
+      "valid": true
+    },
+    {
       "name": "sync-status-empty",
       "schema": "sync-status",
       "file": "sync-status-empty.json",

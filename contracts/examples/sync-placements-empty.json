@@ -1,0 +1,16 @@
+{
+  "summary": {
+    "connected": false,
+    "configuration": null,
+    "catalogRevision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "localRevision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "pending": 0,
+    "recorded": 0,
+    "pendingCategories": 0,
+    "workspaces": [],
+    "unconfiguredWorkspaces": [],
+    "orphanBindings": []
+  },
+  "page": { "page": 1, "pageCount": 1, "pageSize": 20, "total": 0, "rows": [] },
+  "requested": []
+}

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
@@ -104,29 +104,43 @@ test('startup downloads the catalog and presents placement for separate review',
   }
 });
 
-test('pending placements page through search results and open the right page from Overview', async ({ page }) => {
-  const runtime = await startRuntime();
-  const createWorkspace = (name: string, root: string) => JSON.parse(execFileSync(binary, [
-    'workspace', 'create', '--name', name, '--root', root, '--yes', '--json'
-  ], { encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory } })).data.receipt.workspaceId;
+test('the server pages pending placements and Overview opens the matching workspace', async ({ page }) => {
+  let second = '';
+  const runtime = await startRuntime({
+    prepare({ directory, dataDirectory, workspaceRoot }) {
+      const run = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json'], {
+        encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: dataDirectory }
+      }));
+      const importWorkspace = (index: number, name: string, root: string, folders: number[]) => {
+        const workspace = `ws_00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+        const file = path.join(directory, `catalog-${index}.json`);
+        writeFileSync(file, JSON.stringify({
+          format: 'warigari.workspace-transfer', schemaVersion: 1,
+          catalog: {
+            format: 'warigari.catalog', schemaVersion: 1, workspaces: [{
+              id: workspace, name, scan: { defaultExclusionsDisabled: [], ignorePatterns: [] }, repositories: [],
+              categories: folders.map(folder => ({
+                id: `cat_00000000-0000-4000-8000-${String(folder).padStart(12, '0')}`,
+                name: `Folder ${String(folder).padStart(2, '0')}`, parentId: null
+              }))
+            }]
+          }
+        }));
+        const token = run('workspace', 'import', file).data.review;
+        run('workspace', 'import', file, '--expect-review', token, '--yes');
+        run('workspace', 'attach', '--workspace', workspace, '--root', root, '--yes');
+        return workspace;
+      };
+      importWorkspace(1, 'First workspace', workspaceRoot, Array.from({ length: 20 }, (_, i) => i + 1));
+      const secondRoot = path.join(directory, 'second');
+      mkdirSync(secondRoot);
+      second = importWorkspace(2, 'Second workspace', secondRoot, [21]);
+      const placements = (...args: string[]) => run('sync', 'placements', ...args).data;
+      expect(placements('--summary')).toMatchObject({ summary: { pending: 21, recorded: 0 } });
+      expect(placements('--page', '2').page.rows).toMatchObject([{ workspaceId: second, desiredPath: 'Folder 21' }]);
+    }
+  });
   try {
-    const first = createWorkspace('First workspace', runtime.workspaceRoot);
-    const secondRoot = path.join(runtime.directory, 'second');
-    mkdirSync(secondRoot);
-    const second = createWorkspace('Second workspace', secondRoot);
-    const pendingPlacements = Array.from({ length: 21 }, (_, index) => ({
-      workspaceId: index < 20 ? first : second,
-      entityId: `folder-${index + 1}`,
-      kind: 'category',
-      desiredPath: `Folder ${index + 1}`
-    }));
-    await page.route('**/api/v1/commands', async route => {
-      const request = route.request().postDataJSON();
-      if (request.command !== 'sync.status') return route.fallback();
-      await route.fulfill({ json: { apiVersion: 1, requestId: request.requestId, ok: true, status: 'succeeded', data: {
-        connected: false, configuration: null, pendingPlacements, unconfiguredWorkspaces: [], orphanBindings: []
-      }, errors: [] } });
-    });
     await page.goto(runtime.launchURL);
     await openView(page, 'Catalog sync');
     const local = page.getByRole('region', { name: 'Local folder placement' });
@@ -134,10 +148,12 @@ test('pending placements page through search results and open the right page fro
     const rows = local.locator('.sync-placements > li');
     await expect(rows).toHaveCount(20);
     await expect(pages.getByRole('status')).toHaveText(['Page 1 of 2', 'Page 1 of 2']);
+    await rows.first().getByRole('checkbox').check();
     await pages.last().getByRole('button', { name: 'Next' }).click();
     await expect(pages.getByRole('status')).toHaveText(['Page 2 of 2', 'Page 2 of 2']);
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('Folder 21');
+    await expect(local.getByRole('button', { name: 'Review selected folders only' })).toBeVisible();
 
     const search = local.getByRole('searchbox', { name: 'Search pending placements' });
     await search.fill('Folder 20');
@@ -148,8 +164,9 @@ test('pending placements page through search results and open the right page fro
     await openView(page, 'Overview');
     await page.locator('#overview li').filter({ hasText: 'Second workspace' })
       .getByRole('link', { name: 'Review placement' }).click();
-    await expect(pages.getByRole('status')).toHaveText(['Page 2 of 2', 'Page 2 of 2']);
     await expect(rows.filter({ hasText: 'Folder 21' })).toBeFocused();
+    await expect(pages).toHaveCount(0);
+    await expect(local.getByRole('combobox', { name: 'Filter by workspace' })).toHaveValue(second);
     await expect(search).toHaveValue('');
   } finally {
     await runtime.stop();

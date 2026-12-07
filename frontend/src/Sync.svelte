@@ -19,7 +19,7 @@
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, reviewRestore, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, reviewRestore, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -104,6 +104,7 @@
     preview: Preview;
     workspaceId?: string;
     clonePlacement?: ClonePlacement;
+    relatedPlacements?: PendingPlacement[];
     restoreRevision?: string;
     createArgs?: { owner: string; name: string; branch: string; transport: string };
   }
@@ -157,7 +158,7 @@
   } = $props();
   let connected = $derived(status?.connected ? status.configuration : null);
   let hasLocalWork = $derived(status && (
-    status.pendingPlacements.length || status.unconfiguredWorkspaces.length || status.orphanBindings.length
+    status.pending || status.recorded || status.unconfiguredWorkspaces.length || status.orphanBindings.length
   ));
   const restoreStages = ['account', 'connection', 'download', 'roots', 'projects'] as const;
   const offlineStages = ['roots', 'projects'] as const;
@@ -226,16 +227,18 @@
   let placementQuery = $state('');
   let placementFilter = $state<PlacementType | ''>('');
   let placementWorkspace = $state('');
-  const placementPageSize = 20;
   let placementPage = $state(1);
+  let placementRecorded = $state(false);
+  let placementData = $state<{ page: PlacementPage; workspace: string } | null>(null);
+  let placementLoading = $state(false);
+  let placementError = $state<Feedback>('');
+  let placementRefresh = $state(0);
   const placementBatchSlot = 'placement-batch';
   const placementBatchLimit = 128;
-  let selectedPlacements = $state<string[]>([]);
-  const pendingPlacements = $derived(status?.pendingPlacements ?? []);
+  let selectedItems = $state<PendingPlacement[]>([]);
+  const selectedPlacements = $derived(selectedItems.map(item => item.entityId));
   const workspaceNames = $derived(new Map((listing?.workspaces ?? []).map(ws => [ws.id, ws.name])));
-  const placementWorkspaces = $derived(
-    [...new Set(pendingPlacements.map(item => item.workspaceId))].map(id => ({ id, name: workspaceNames.get(id) ?? id }))
-  );
+  const placementWorkspaces = $derived(status?.workspaces.filter(ws => ws.pending || ws.recorded) ?? []);
   let checkoutSearch = $state<{ repositoryId: string; complete: boolean; matches: SavedRestoreCheckout[] } | null>(null);
   let boundProject = $state<{ workspace: string; repository: string } | null>(null);
   let restoreOpen = $state(false);
@@ -451,19 +454,14 @@
     }
   }
 
-  const selectedItems = $derived(pendingPlacements.filter(item => batchPlacementType(item) && selectedPlacements.includes(item.entityId)));
   const batchWorkspace = $derived(selectedItems[0]?.workspaceId);
   const selectedCategories = $derived(selectedItems.filter(item => batchPlacementType(item) === 'category.place'));
   const selectedClones = $derived(selectedItems.filter(item => batchPlacementType(item) === 'repo.clone'));
 
-  const matchingPlacements = $derived(pendingPlacements.filter(item =>
-    (!placementWorkspace || item.workspaceId === placementWorkspace) &&
-    (!placementFilter || placementType(item) === placementFilter) &&
-    item.desiredPath.toLocaleLowerCase().includes(placementQuery)
-  ));
-  const placementPageCount = $derived(Math.max(1, Math.ceil(matchingPlacements.length / placementPageSize)));
-  const placementStart = $derived((placementPage - 1) * placementPageSize);
-  const visiblePlacements = $derived(matchingPlacements.slice(placementStart, placementStart + placementPageSize));
+  const placementPageCount = $derived(placementData?.page.pageCount ?? 1);
+  const placementStart = $derived(placementData ? (placementData.page.page - 1) * placementData.page.pageSize : 0);
+  const visiblePlacements = $derived(placementData?.page.rows ?? []);
+  const matchingPlacementCount = $derived(placementData?.page.total ?? 0);
   const selectableVisiblePlacements = $derived.by(() => {
     const targetWs = batchWorkspace ?? visiblePlacements.find(item => batchPlacementType(item))?.workspaceId;
     if (!targetWs) return [];
@@ -472,12 +470,12 @@
 
   function selectVisiblePlacements() {
     if (!selectableVisiblePlacements.length) return;
-    const next = [...selectedPlacements];
+    const next = [...selectedItems];
     for (const item of selectableVisiblePlacements) {
       if (next.length >= placementBatchLimit) break;
-      if (!next.includes(item.entityId)) next.push(item.entityId);
+      if (!next.some(value => value.entityId === item.entityId)) next.push(item);
     }
-    selectedPlacements = next;
+    selectedItems = next;
     clearReview(placementBatchSlot);
   }
 
@@ -500,13 +498,31 @@
   }
 
   $effect(() => {
-    if (placementPage > placementPageCount) placementPage = placementPageCount;
-  });
-
-  $effect(() => {
-    if (status && selectedItems.length < selectedPlacements.length) {
-      selectedPlacements = selectedItems.map(item => item.entityId);
-    }
+    const args = {
+      search: placementQuery, page: placementPage, recorded: placementRecorded,
+      ...(placementWorkspace ? { filterWorkspaceId: placementWorkspace } : {}),
+      ...(placementFilter ? { kind: placementFilter } : {})
+    };
+    const workspace = placementWorkspace;
+    if (!active || !placementRefresh) return;
+    const controller = new AbortController();
+    placementLoading = true;
+    placementError = '';
+    const timer = setTimeout(async () => {
+      try {
+        const result = await command<SyncPlacements>('sync.placements', args, undefined, 'execute', controller.signal);
+        if (controller.signal.aborted || !result.page) return;
+        placementData = { page: result.page, workspace };
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          placementData = null;
+          placementError = feedback('ui:sync.statusError', cause);
+        }
+      } finally {
+        if (!controller.signal.aborted) placementLoading = false;
+      }
+    }, 120);
+    return () => { clearTimeout(timer); controller.abort(); };
   });
 
   function commandTitle(name: string) {
@@ -554,10 +570,23 @@
     }
     let statusRead = false;
     try {
-      const nextStatus = await command<SyncStatus>('sync.status');
+      const requested = new Set(selectedPlacements);
+      const next = await command<SyncPlacements>('sync.placements', {
+        summaryOnly: true, ...(requested.size ? { entityIds: [...requested] } : {})
+      });
       statusRead = true;
       if (request !== refreshRequest) return;
-      status = nextStatus;
+      status = next.summary;
+      if (requested.size) {
+        const current = new Map(next.requested.filter(item => item.state === 'pending' && item.batchable)
+          .map(item => [item.entityId, item]));
+        selectedItems = selectedItems.flatMap(item => {
+          if (!requested.has(item.entityId)) return [item];
+          const pending = current.get(item.entityId);
+          return pending ? [pending] : [];
+        });
+      }
+      placementRefresh++;
       if (includeHistory) {
         const operations = await readSyncTransferHistory<Operation[]>();
         if (request === refreshRequest) history = operations;
@@ -649,7 +678,11 @@
         savedReviewError = feedback('ui:restoreBatch.stale');
         return;
       }
-      review = { slot, preview, workspaceId, clonePlacement,
+      const relatedIds = [...new Set(preview.targets?.flatMap(target => target.error?.entityId ? [target.error.entityId] : []) ?? [])];
+      const relatedPlacements = relatedIds.length && workspaceId
+        ? (await command<SyncPlacements>('sync.placements', { summaryOnly: true, filterWorkspaceId: workspaceId, entityIds: relatedIds })).requested
+        : undefined;
+      review = { slot, preview, workspaceId, clonePlacement, relatedPlacements,
         restoreRevision: slot === restoreBatchSlot ? savedReview?.selectionRevision : undefined };
       void focusReview();
     } catch (cause) {
@@ -674,19 +707,16 @@
   }
 
   function placementType(item: PendingPlacement): PlacementType {
-    if (item.kind === 'category') return 'category.place';
-    if (item.hasBinding) return 'repo.place';
-    return item.clonable ? 'repo.clone' : 'local-binding';
+    return item.action;
   }
 
   function batchPlacementType(item: PendingPlacement) {
-    if (item.kind === 'category') return item.hasBinding ? null : 'category.place';
-    return !item.hasBinding && item.clonable ? 'repo.clone' : null;
+    return item.batchable && item.state === 'pending' ? item.action : null;
   }
 
   function selectPlacement(item: PendingPlacement, checked: boolean) {
-    if (checked) selectedPlacements = [...selectedPlacements, item.entityId];
-    else selectedPlacements = selectedPlacements.filter(id => id !== item.entityId);
+    if (checked) selectedItems = [...selectedItems, item];
+    else selectedItems = selectedItems.filter(value => value.entityId !== item.entityId);
     clearReview(placementBatchSlot);
   }
 
@@ -723,7 +753,7 @@
   }
 
   function cloneBlockingCategory(current: Review, target: CloneTarget) {
-    return pendingPlacements.find(item => item.kind === 'category' && item.workspaceId === current.workspaceId &&
+    return current.relatedPlacements?.find(item => item.kind === 'category' && item.workspaceId === current.workspaceId &&
       item.entityId === target.error?.entityId);
   }
 
@@ -882,17 +912,14 @@
     const key = `${targetTask}:${targetWorkspaceId}`;
     if (busy || !status || focusedTarget === key) return;
 
-    const placement = targetTask === 'placement'
-      ? status.pendingPlacements.find(item => item.workspaceId === targetWorkspaceId)
-      : undefined;
-    if (placement) {
-      let index = matchingPlacements.indexOf(placement);
-      if (index === -1) {
-        clearPlacementFilters();
-        index = pendingPlacements.indexOf(placement);
-      }
-      placementPage = Math.floor(index / placementPageSize) + 1;
+    if (targetTask === 'placement' && placementWorkspace !== targetWorkspaceId) {
+      clearPlacementFilters();
+      placementRecorded = false;
+      placementWorkspace = targetWorkspaceId;
+      return;
     }
+    if (targetTask === 'placement' && (placementLoading || placementData?.workspace !== targetWorkspaceId)) return;
+    const placement = targetTask === 'placement' ? visiblePlacements[0] : undefined;
     const id = targetTask === 'root'
       ? `sync-root-${targetWorkspaceId}`
       : placement && `sync-placement-${placement.workspaceId}-${placement.entityId}`;
@@ -1487,7 +1514,7 @@
           {@render restorePicker()}
           <div class="sync-actions">
             <a class="button-link primary-button" href="#/projects">{$i18n.t('ui:overview.openProjects')}</a>
-            {#if pendingPlacements.length}
+            {#if status?.pending}
               <a href="#/catalog-sync">{$i18n.t('ui:overview.reviewPlacement')}</a>
             {/if}
           </div>
@@ -1603,7 +1630,7 @@
             {@render rootAssignments(status.unconfiguredWorkspaces)}
           {/if}
 
-          {#if pendingPlacements.length}
+          {#if status.pending || status.recorded}
             <form class="placement-controls" role="search" aria-label={$i18n.t('ui:sync.searchPlacements')} onsubmit={searchPlacements}>
               <div class="placement-search">
                 <input type="search" bind:value={placementInput} aria-label={$i18n.t('ui:sync.searchPlacements')}
@@ -1618,6 +1645,12 @@
                 </button>
               </div>
               <div class="placement-filters">
+                {#if status.recorded}
+                  <label>
+                    <input type="checkbox" bind:checked={placementRecorded} onchange={() => placementPage = 1} />
+                    {$i18n.t('ui:sync.recordedPlacements', { count: status.recorded })}
+                  </label>
+                {/if}
                 {#if placementWorkspaces.length > 1}
                   <select bind:value={placementWorkspace} onchange={() => placementPage = 1} aria-label={$i18n.t('ui:sync.filterWorkspace')}>
                     <option value="">{$i18n.t('ui:sync.allWorkspaces')}</option>
@@ -1633,7 +1666,7 @@
                   {/each}
                 </select>
                 {#if selectableVisiblePlacements.length}
-                  <button type="button" onclick={selectVisiblePlacements} disabled={busy || selectedPlacements.length >= placementBatchLimit}>
+                  <button type="button" onclick={selectVisiblePlacements} disabled={busy || placementLoading || selectedPlacements.length >= placementBatchLimit}>
                     {$i18n.t('ui:sync.selectVisiblePlacements')}
                   </button>
                 {/if}
@@ -1643,14 +1676,20 @@
               </div>
             </form>
             <div class="placement-summary">
-              <p class="placement-count" role="status">{placementPageCount > 1
+              {#if placementLoading}
+                <p class="placement-count" role="status">{$i18n.t('ui:app.checking')}</p>
+              {:else if placementError}
+                <p class="error" role="alert">{renderFeedback($i18n, placementError)}</p>
+              {:else if placementData}
+                <p class="placement-count" role="status">{placementPageCount > 1
                 ? $i18n.t('ui:sync.placementRange', {
-                    start: placementStart + 1, end: placementStart + visiblePlacements.length, total: matchingPlacements.length
+                    start: placementStart + 1, end: placementStart + visiblePlacements.length, total: matchingPlacementCount
                   })
-                : $i18n.t('ui:sync.placementCount', { shown: matchingPlacements.length, total: pendingPlacements.length })}
-              </p>
-              <Pagination page={placementPage} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
-                onpage={page => placementPage = page} disabled={busy} />
+                : $i18n.t('ui:sync.placementCount', { shown: matchingPlacementCount, total: placementRecorded ? status.recorded : status.pending })}
+                </p>
+              {/if}
+              <Pagination page={placementData?.page.page ?? 1} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
+                onpage={page => placementPage = page} disabled={busy || placementLoading} />
             </div>
             {#if selectedItems.length}
               <div class="placement-batch">
@@ -1666,7 +1705,7 @@
                       {$i18n.t('ui:sync.previewCloneBatch')}
                     </button>
                   {/if}
-                  <button type="button" onclick={() => { selectedPlacements = []; clearReview(placementBatchSlot); }} disabled={busy}>
+                  <button type="button" onclick={() => { selectedItems = []; clearReview(placementBatchSlot); }} disabled={busy}>
                     {$i18n.t('ui:sync.clearPlacementSelection')}
                   </button>
                 </div>
@@ -1679,14 +1718,14 @@
                   {@const slot = `place:${item.workspaceId}:${item.entityId}`}
                   {@const isRepository = item.kind === 'repository'}
                   {@const type = placementType(item)}
-                  {@const previewLabel = placementTypes[type].preview}
+                  {@const previewLabel = item.state === 'verified' ? null : placementTypes[type].preview}
                   <li class="sync-row" id={`sync-placement-${item.workspaceId}-${item.entityId}`} tabindex="-1">
                     <div class="sync-placement">
                       {#if batchPlacementType(item)}
                         <input type="checkbox" class="placement-checkbox" checked={selectedPlacements.includes(item.entityId)}
                           aria-label={$i18n.t(isRepository ? 'ui:sync.selectPendingRepository' : 'ui:sync.selectPendingFolder', { path: item.desiredPath })}
                           title={batchWorkspace && batchWorkspace !== item.workspaceId ? $i18n.t('ui:sync.batchOneWorkspace') : undefined}
-                          disabled={busy || (!!batchWorkspace && batchWorkspace !== item.workspaceId) ||
+                          disabled={busy || placementLoading || (!!batchWorkspace && batchWorkspace !== item.workspaceId) ||
                             (selectedPlacements.length >= placementBatchLimit && !selectedPlacements.includes(item.entityId))}
                           onchange={event => selectPlacement(item, event.currentTarget.checked)} />
                       {:else}
@@ -1704,9 +1743,11 @@
                       {#if type === 'local-binding'}
                         <p>{$i18n.t('ui:sync.localOnly')}</p>
                       {/if}
+                      {#if item.state === 'verified'}<p>{$i18n.t('ui:sync.placementVerified')}</p>
+                      {:else if item.state === 'needs-verification'}<p>{$i18n.t('ui:sync.placementNeedsVerification')}</p>{/if}
                     </div>
                     {#if previewLabel}
-                      <button onclick={() => planPlacement(item, slot)} disabled={busy}>
+                      <button onclick={() => planPlacement(item, slot)} disabled={busy || placementLoading}>
                         {$i18n.t(previewLabel)}
                       </button>
                     {/if}
@@ -1717,14 +1758,14 @@
             </ul>
             {#if placementPageCount > 1}
               <div class="placement-summary">
-                <Pagination page={placementPage} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
-                  onpage={page => placementPage = page} disabled={busy} />
+                <Pagination page={placementData?.page.page ?? 1} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
+                  onpage={page => placementPage = page} disabled={busy || placementLoading} />
               </div>
             {/if}
-            {:else}
+            {:else if placementData}
               <p class="sync-empty">{$i18n.t('ui:sync.noPlacementMatches')}</p>
             {/if}
-            {#if visiblePlacements.length && pendingPlacements.length > 1 && pendingPlacements.some(item => item.kind === 'category')}
+            {#if !placementRecorded && visiblePlacements.length && status.pending > 1 && status.pendingCategories}
               <p class="sync-copy sync-placement-hint">{$i18n.t('ui:sync.placementHint')}</p>
             {/if}
           {/if}

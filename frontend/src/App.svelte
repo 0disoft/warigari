@@ -48,7 +48,7 @@
   let doctor = $state<Doctor | null>(null);
   let refreshingWorkbench = $state(false);
   const syncBadgeCount = $derived(
-    (syncStatus?.pendingPlacements.length ?? 0) +
+    (syncStatus?.pending ?? 0) +
     (syncStatus?.unconfiguredWorkspaces.length ?? 0) +
     (syncStatus?.orphanBindings.length ?? 0)
   );

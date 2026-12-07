@@ -19,10 +19,7 @@
   const autoSyncProblem = $derived(autoSync?.state === 'conflict' || autoSync?.state === 'failed' ? autoSync.state : null);
   const catalog = $derived(syncStatus?.connected ? syncStatus.configuration?.repository : null);
   const placements = $derived.by(() => {
-    const counts = new Map<string, number>();
-    for (const item of syncStatus?.pendingPlacements ?? []) {
-      counts.set(item.workspaceId, (counts.get(item.workspaceId) ?? 0) + 1);
-    }
+    const counts = new Map(syncStatus?.workspaces.map(item => [item.id, item.pending]));
     return workspaces.flatMap(item => {
       const count = counts.get(item.id);
       return item.root && count ? [{ ...item, count }] : [];

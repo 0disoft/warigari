@@ -389,6 +389,12 @@ Structural invalidity requires an explicit complete-local/remote catalog choice.
 placements and orphan bindings. This command never fetches. `automaticSync`
 indicates whether the serving process is running automatic downloads for the
 connected catalog. A standalone CLI status command returns `false`.
+
+`sync placements --summary` returns catalog and placement counts from local metadata.
+Use `--search`, `--for-workspace`, `--kind`, and `--page` to browse pending
+placements. `--recorded` checks whether the folders on the returned page still match
+the saved bindings. Each page contains at most 20 entries.
+
 `workspace attach --workspace ID --root ABS` assigns an existing root to an
 accepted rootless ID. `workspace reconcile --workspace ID` reports the existing
 strict catalog view; it does not execute file changes. `category place ID`

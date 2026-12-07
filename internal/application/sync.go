@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"warigari/internal/adapters/storage"
 	"warigari/internal/domain"
@@ -100,6 +101,17 @@ func (s *Service) dispatchSync(ctx context.Context, r Request, store *storage.St
 		}
 	}
 	switch r.Command {
+	case "sync.placements":
+		var query storage.SyncPlacementQuery
+		raw, _ := json.Marshal(r.Arguments)
+		if err := json.Unmarshal(raw, &query); err != nil {
+			return Failure(r.RequestID, "INVALID_ARGUMENT", "Invalid placement query."), true
+		}
+		data, err := store.SyncPlacements(ctx, query)
+		if err != nil {
+			return failResult(r.RequestID, err), true
+		}
+		return Success(r.RequestID, data), true
 	case "sync.recovery":
 		transfers, err := store.SyncTransfers(ctx, get("operationId"))
 		if err != nil {

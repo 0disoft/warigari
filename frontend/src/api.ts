@@ -44,8 +44,9 @@ export interface PendingPlacement {
   entityId: string;
   kind: 'category' | 'repository';
   desiredPath: string;
-  clonable?: boolean;
-  hasBinding?: boolean;
+  action: 'category.place' | 'repo.place' | 'repo.clone' | 'local-binding';
+  state: 'pending' | 'recorded' | 'verified' | 'needs-verification';
+  batchable: boolean;
 }
 
 export interface SyncStatus {
@@ -56,13 +57,32 @@ export interface SyncStatus {
     transport: string;
     remoteRevision: string | null;
   } | null;
-  pendingPlacements: PendingPlacement[];
+  catalogRevision: string;
+  localRevision: string;
+  pending: number;
+  recorded: number;
+  pendingCategories: number;
+  workspaces: { id: string; name: string; pending: number; recorded: number }[];
   unconfiguredWorkspaces: { id: string; name: string }[];
   orphanBindings: {
     workspaceId: string;
     root: string;
     binding: { entityId: string; actualRelativePath: string };
   }[];
+}
+
+export interface PlacementPage {
+  page: number;
+  pageCount: number;
+  pageSize: number;
+  total: number;
+  rows: PendingPlacement[];
+}
+
+export interface SyncPlacements {
+  summary: SyncStatus;
+  page?: PlacementPage;
+  requested: PendingPlacement[];
 }
 
 export interface AutoSyncCheck {

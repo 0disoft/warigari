@@ -46,6 +46,7 @@
         "sync.connect",
         "sync.create",
         "sync.status",
+        "sync.placements",
         "sync.recovery",
         "sync.upload",
         "sync.download",
@@ -1613,6 +1614,67 @@
           "additionalProperties": false,
           "properties": {},
           "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "sync.placements"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "search": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "filterWorkspaceId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+            },
+            "kind": {
+              "enum": [
+                "category.place",
+                "repo.place",
+                "repo.clone",
+                "local-binding"
+              ]
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "recorded": {
+              "type": "boolean"
+            },
+            "summaryOnly": {
+              "type": "boolean"
+            },
+            "entityIds": {
+              "type": "array",
+              "maxItems": 128,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+              }
+            }
+          }
         },
         "mode": {
           "enum": [

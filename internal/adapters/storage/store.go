@@ -39,6 +39,7 @@ type Store struct {
 	validatedState    string
 	workbench         workbenchObserver
 	restoreGitConfig  discovery.GitConfigCache
+	syncPlacements    syncPlacementCache
 	historyIndex      historyIndex
 }
 type Pending struct {

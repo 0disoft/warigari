@@ -1679,6 +1679,36 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "sync.placements",
+      "words": "sync placements",
+      "scope": "global",
+      "effect": "read",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "search": { "type": "string", "maxLength": 1024 },
+          "filterWorkspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+          "kind": { "enum": ["category.place", "repo.place", "repo.clone", "local-binding"] },
+          "page": { "type": "integer", "minimum": 1 },
+          "recorded": { "type": "boolean" },
+          "summaryOnly": { "type": "boolean" },
+          "entityIds": {
+            "type": "array",
+            "maxItems": 128,
+            "uniqueItems": true,
+            "items": { "$ref": "urn:warigari:schema:common:1#/$defs/entityId" }
+          }
+        }
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:sync-placements:1",
+      "resultDataSchemas": { "execute": "urn:warigari:schema:sync-placements:1" },
+      "requestModes": ["execute"],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "sync.recovery",
       "words": "sync recovery",
       "scope": "global",

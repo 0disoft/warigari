@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:sync-placements:1",
+  "title": "Warigari sync-placements v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "connected": { "type": "boolean" },
+        "configuration": { "$ref": "urn:warigari:schema:sync-status:1#/properties/configuration" },
+        "catalogRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+        "localRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+        "pending": { "$ref": "#/$defs/count" },
+        "recorded": { "$ref": "#/$defs/count" },
+        "pendingCategories": { "$ref": "#/$defs/count" },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+              "name": { "type": "string" },
+              "pending": { "$ref": "#/$defs/count" },
+              "recorded": { "$ref": "#/$defs/count" }
+            },
+            "required": ["id", "name", "pending", "recorded"]
+          }
+        },
+        "unconfiguredWorkspaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+              "name": { "type": "string" }
+            },
+            "required": ["id", "name"]
+          }
+        },
+        "orphanBindings": { "$ref": "urn:warigari:schema:sync-status:1#/properties/orphanBindings" }
+      },
+      "required": ["connected", "configuration", "catalogRevision", "localRevision", "pending", "recorded", "pendingCategories", "workspaces", "unconfiguredWorkspaces", "orphanBindings"]
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "page": { "type": "integer", "minimum": 1 },
+        "pageCount": { "type": "integer", "minimum": 1 },
+        "pageSize": { "const": 20 },
+        "total": { "$ref": "#/$defs/count" },
+        "rows": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/row" } }
+      },
+      "required": ["page", "pageCount", "pageSize", "total", "rows"]
+    },
+    "requested": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/row" } }
+  },
+  "required": ["summary", "requested"],
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+        "entityId": { "$ref": "urn:warigari:schema:common:1#/$defs/entityId" },
+        "kind": { "enum": ["category", "repository"] },
+        "desiredPath": { "$ref": "urn:warigari:schema:common:1#/$defs/relativePath" },
+        "action": { "enum": ["category.place", "repo.place", "repo.clone", "local-binding"] },
+        "state": { "enum": ["pending", "recorded", "verified", "needs-verification"] },
+        "batchable": { "type": "boolean" }
+      },
+      "required": ["workspaceId", "entityId", "kind", "desiredPath", "action", "state", "batchable"]
+    }
+  }
+}
