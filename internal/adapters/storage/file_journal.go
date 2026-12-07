@@ -890,6 +890,13 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 		inspect = fileops.InspectBinding
 	}
 	if !anyDone {
+		if op.Plan.Command == "repo.bind" {
+			if commit := argString(op.Plan.Arguments, "expectedCommit"); commit != "" {
+				if err := s.verifyCheckoutCommit(ctx, workspace, argString(op.Plan.Arguments, "relativePath"), commit); err != nil {
+					return stop(err)
+				}
+			}
+		}
 		for _, check := range op.Plan.File.Checks {
 			observed, e := inspect(ctx, workspace, check.Path)
 			if e != nil || observed.Identity != check.Identity || observed.Evidence != check.Evidence {

@@ -443,3 +443,36 @@ test('a device GitLab mapping connects the selected matching checkout', async ({
     fixture.stop();
   }
 });
+
+test('a restore manifest previews and restores a detached checkout at the requested commit', async ({ page }) => {
+  const { fixture, runtime, project } = await restoreFixture();
+  try {
+    const commit = fixture.git(fixture.project, 'rev-parse', 'main');
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
+    await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
+    await page.locator('summary').filter({ hasText: 'Restore exact commits' }).click();
+    await page.getByLabel('Restore manifest file').setInputFiles({
+      name: 'restore.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        format: 'warigari.restore-manifest', schemaVersion: 1,
+        entries: [{ repositoryId: project.id, path: projectPath, remote: 'github.com/developer/project', revision: commit }]
+      }))
+    });
+    await page.getByRole('button', { name: 'Review commit restore' }).click();
+    await expect(page.getByText('This path is ready for a clone.')).toBeVisible();
+    await page.getByRole('button', { name: 'Preview revision clone' }).click();
+    const plan = page.getByRole('region', { name: 'Review planned changes' });
+    const destination = path.join(runtime.workspaceRoot, ...projectPath.split('/'));
+    await expect(plan.getByRole('button', { name: 'Clone 1 repository', exact: true })).toBeEnabled();
+    expect(existsSync(destination)).toBe(false);
+    await plan.getByRole('button', { name: 'Clone 1 repository', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Clone complete', exact: true })).toBeVisible({ timeout: 25_000 });
+    expect(fixture.git(destination, 'rev-parse', 'HEAD')).toBe(commit);
+    expect(fixture.git(destination, 'branch', '--show-current')).toBe('');
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});

@@ -34,6 +34,10 @@ func (d commandDispatcher) effectiveRequestID() string {
 }
 
 func (d commandDispatcher) run(cmd *cobra.Command, name, mode string, args map[string]any) {
+	d.write(d.result(cmd, name, mode, args))
+}
+
+func (d commandDispatcher) result(cmd *cobra.Command, name, mode string, args map[string]any) application.Result {
 	if d.lastCommand != nil {
 		*d.lastCommand = name
 	}
@@ -44,21 +48,19 @@ func (d commandDispatcher) run(cmd *cobra.Command, name, mode string, args map[s
 		if err != nil {
 			var fault *domain.Fault
 			if errors.As(err, &fault) {
-				d.write(application.Failure(d.effectiveRequestID(), fault.Code, fault.Message))
-			} else {
-				d.write(application.Failure(d.effectiveRequestID(), "IO_FAILED", "Could not resolve the local workspace."))
+				return application.Failure(d.effectiveRequestID(), fault.Code, fault.Message)
 			}
-			return
+			return application.Failure(d.effectiveRequestID(), "IO_FAILED", "Could not resolve the local workspace.")
 		}
 	}
-	d.write(d.app.Dispatch(cmd.Context(), application.Request{
+	return d.app.Dispatch(cmd.Context(), application.Request{
 		APIVersion:  application.APIVersion,
 		RequestID:   d.effectiveRequestID(),
 		Command:     name,
 		WorkspaceID: wsID,
 		Mode:        mode,
 		Arguments:   args,
-	}))
+	})
 }
 
 func jsonRequested(args []string) bool {

@@ -92,6 +92,33 @@ warigari workspace import development.json --expect-review REVIEW_DIGEST --yes
 Use `--category CATEGORY_ID` to export a subtree. Export writes a new file.
 If the reviewed file or the local metadata changes, preview the import again.
 
+### Restore published commits
+
+In **Project to restore**, select verified checkouts and open **Restore exact
+commits** to save their published commit IDs. The file references catalog
+repositories by ID, desired path, and canonical remote. Share it alongside the
+catalog. Capture checks the advertised HTTPS remote and requires evidence that
+each selected commit is reachable. Fetch the registered remote first if local
+tracking refs are out of date.
+
+Open the manifest on the destination and review each project. You can reuse an
+exact checkout, connect a matching local folder, or approve a detached clone
+that is verified before publication. A different checkout stays in place.
+An alternate name creates a separate, unbound checkout next to the catalog
+destination when its parent has already been placed. The original binding
+continues to identify the original checkout. Select and configure a tracking
+branch in Git before using push or pull from a detached checkout.
+
+```text
+wrgr workspace restore-manifest --workspace WORKSPACE_ID --repo REPO_ID --output restore.json --json
+wrgr workspace restore-pinned restore.json --workspace WORKSPACE_ID --json
+wrgr repo clone --workspace WORKSPACE_ID --repo REPO_ID --revision COMMIT --expect-remote github.com/OWNER/REPO --plan --json
+wrgr plan apply PLAN_ID --yes --json
+```
+
+For a matching unbound checkout use `repo bind --path` with
+`--expect-directory-identity` and `--expect-commit` before approving the plan.
+
 ### Keep a restore selection on this device
 
 The browser's single-project and saved-selection previews use the same local

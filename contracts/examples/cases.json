@@ -3,6 +3,18 @@
   "version": 1,
   "cases": [
     {
+      "name": "workspace-restore-pinned",
+      "file": "workspace-restore-pinned.json",
+      "schema": "workspace-restore-pinned",
+      "valid": true
+    },
+    {
+      "name": "restore-manifest",
+      "file": "restore-manifest.json",
+      "schema": "restore-manifest",
+      "valid": true
+    },
+    {
       "name": "workspace-restore-next",
       "file": "workspace-restore-next.json",
       "schema": "workspace-restore-next",

@@ -27,7 +27,7 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 		var ids []string
 		var all, plan, dry, cached bool
 		var concurrency int
-		var github, name, category, transport string
+		var github, name, category, transport, revision, alternate, remote string
 		c := &cobra.Command{Use: verb, Short: "Inspect or plan explicitly selected bounded Git work", Args: cobra.NoArgs}
 		c.Flags().StringArrayVar(&ids, "repo", nil, "Explicit repository ID; repeat for a batch")
 		c.Flags().BoolVar(&all, "all", false, "Explicitly select every repository in this workspace (maximum 128)")
@@ -47,6 +47,9 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 			c.Flags().StringVar(&name, "name", "", "Portable destination directory name")
 			c.Flags().StringVar(&category, "category", "root", "Verified category ID or root")
 			c.Flags().StringVar(&transport, "transport", "https", "https or ssh")
+			c.Flags().StringVar(&revision, "revision", "", "Reviewed commit, branch, or tag for a detached checkout")
+			c.Flags().StringVar(&alternate, "alternate-name", "", "Use a new sibling folder and keep the original binding")
+			c.Flags().StringVar(&remote, "expect-remote", "", "Canonical remote identity from the restore file")
 		}
 		c.Run = func(cmd *cobra.Command, _ []string) {
 			mode := "execute"
@@ -75,6 +78,15 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 			}
 			if verb == "clone" {
 				args["transport"] = transport
+				if revision != "" {
+					args["checkoutRevision"] = revision
+				}
+				if alternate != "" {
+					args["alternateName"] = alternate
+				}
+				if remote != "" {
+					args["expectedRemote"] = remote
+				}
 				if github != "" {
 					args["github"] = github
 					args["categoryId"] = nil

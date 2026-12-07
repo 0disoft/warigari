@@ -17,6 +17,7 @@ type SavedRestoreCheckout struct {
 	DirectoryIdentity string  `json:"directoryIdentity"`
 	Branch            *string `json:"branch"`
 	Dirty             *bool   `json:"dirty"`
+	head              string
 }
 
 type SavedRestoreReviewRow struct {
@@ -239,7 +240,7 @@ func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candid
 					target.Path, target.Identity, target.Evidence = candidate.Path, identity, candidate.Evidence
 					status, _ := s.gitSafeWithConfigCache(statusCtx, root, target, &s.restoreGitConfig)
 					if status.Head != "" {
-						checkout.Branch, checkout.Dirty = status.Branch, &status.Dirty
+						checkout.Branch, checkout.Dirty, checkout.head = status.Branch, &status.Dirty, status.Head
 					}
 				}
 			}

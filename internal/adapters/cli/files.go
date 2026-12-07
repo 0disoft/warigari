@@ -64,7 +64,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				continue
 			}
 			var name, placement, relative, description string
-			var expectedIdentity string
+			var expectedIdentity, expectedCommit, expectedRemote string
 			var tags []string
 			var plan, dry, keep, quarantine, risk, clearTags, unplacedOnly bool
 			repoEdit := kind == "repo" && verb == "edit"
@@ -107,6 +107,8 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 			}
 			if verb == "bind" {
 				command.Flags().StringVar(&expectedIdentity, "expect-directory-identity", "", "Require the native directory identity from discovery")
+				command.Flags().StringVar(&expectedCommit, "expect-commit", "", "Require this exact commit without changing HEAD")
+				command.Flags().StringVar(&expectedRemote, "expect-remote", "", "Canonical remote identity from the restore file")
 			}
 			if verb == "bind" || (kind == "repo" && verb == "add") {
 				command.Flags().StringVar(&relative, "path", "", "Existing repository path relative to the workspace root")
@@ -168,6 +170,12 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 					args["relativePath"] = relative
 					if expectedIdentity != "" {
 						args["expectedDirectoryIdentity"] = expectedIdentity
+					}
+					if expectedCommit != "" {
+						args["expectedCommit"] = expectedCommit
+					}
+					if expectedRemote != "" {
+						args["expectedRemote"] = expectedRemote
 					}
 				}
 				if verb == "remove" {

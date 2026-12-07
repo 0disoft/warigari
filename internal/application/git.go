@@ -97,6 +97,9 @@ func (s *Service) dispatchGit(ctx context.Context, request Request, store *stora
 		}
 		return Success(request.RequestID, data), true
 	case "repo.clone", "repo.fetch", "repo.pull", "repo.push":
+		if request.Mode == "execute" && str("checkoutRevision") != "" {
+			return Failure(request.RequestID, "USER_SELECTION_REQUIRED", "Review the revision clone plan and apply its plan ID."), true
+		}
 		if request.Mode == "execute" {
 			batches, e := store.GitOperations(ctx, "", "list")
 			if e != nil {

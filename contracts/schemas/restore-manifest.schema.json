@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:restore-manifest:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.restore-manifest"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:restore-manifest:1#/$defs/entry"
+      },
+      "minItems": 1,
+      "maxItems": 128
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "entries"
+  ],
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repositoryId": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+        },
+        "path": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+        },
+        "remote": {
+          "type": "string",
+          "pattern": "^(?:github[.]com|gitlab[.]com)/[a-z0-9_./-]+$",
+          "maxLength": 1040
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9_./-]{0,254})?$"
+        }
+      },
+      "required": [
+        "path",
+        "remote",
+        "revision"
+      ]
+    }
+  }
+}

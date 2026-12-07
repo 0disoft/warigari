@@ -13,6 +13,8 @@
     },
     "command": {
       "enum": [
+        "workspace.restore-manifest",
+        "workspace.restore-pinned",
         "workspace.restore-next",
         "workspace.restore-review",
         "workspace.gitlab-export",
@@ -112,6 +114,70 @@
     "arguments"
   ],
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.restore-manifest"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "maxItems": 128,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "repositoryIds"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.restore-pinned"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "manifest": {
+              "$ref": "urn:warigari:schema:restore-manifest:1"
+            }
+          },
+          "required": [
+            "manifest"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
     {
       "type": "object",
       "properties": {
@@ -1037,12 +1103,26 @@
             },
             "relativePath": {
               "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+            },
+            "expectedCommit": {
+              "type": "string",
+              "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+            },
+            "expectedRemote": {
+              "type": "string",
+              "pattern": "^(?:github[.]com|gitlab[.]com)/[a-z0-9_./-]+$",
+              "maxLength": 1040
             }
           },
           "required": [
             "repositoryId",
             "relativePath"
-          ]
+          ],
+          "dependentRequired": {
+            "expectedRemote": [
+              "expectedCommit"
+            ]
+          }
         },
         "mode": {
           "enum": [
@@ -1183,6 +1263,20 @@
                 "https",
                 "ssh"
               ]
+            },
+            "checkoutRevision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9_./-]{0,254})?$"
+            },
+            "expectedRemote": {
+              "type": "string",
+              "pattern": "^(?:github[.]com|gitlab[.]com)/[a-z0-9_./-]+$",
+              "maxLength": 1040
+            },
+            "alternateName": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
             }
           },
           "required": [],
@@ -1280,6 +1374,37 @@
               "type": "object",
               "properties": {
                 "github": {}
+              }
+            }
+          ],
+          "dependentRequired": {
+            "expectedRemote": [
+              "checkoutRevision"
+            ],
+            "alternateName": [
+              "checkoutRevision"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "checkoutRevision": {}
+                },
+                "required": [
+                  "checkoutRevision"
+                ]
+              },
+              "then": {
+                "required": [
+                  "repositoryIds"
+                ],
+                "properties": {
+                  "repositoryIds": {
+                    "type": "array",
+                    "maxItems": 1
+                  }
+                }
               }
             }
           ]

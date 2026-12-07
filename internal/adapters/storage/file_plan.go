@@ -13,6 +13,7 @@ import (
 	"time"
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
+	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
 )
 
@@ -378,6 +379,9 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			if err != nil {
 				return WorkspacePlan{}, err
 			}
+			if expected := argString(change.Arguments, "expectedRemote"); expected != "" && expected != gitremote.Key(repository.GitHub, gitlab) {
+				return WorkspacePlan{}, domain.Fail("PLAN_STALE", "The registered remote changed after the restore review.")
+			}
 			observed, e := discovery.Observe(ctx, fsRoot, source)
 			if e != nil || !observedRemoteMatches(observed, *repository, gitlab) {
 				conflict = domain.Fail("BINDING_AMBIGUOUS", "The selected folder does not match this repository identity.")
@@ -385,6 +389,11 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			}
 			if expected := argString(change.Arguments, "expectedDirectoryIdentity"); expected != "" && expected != observed.DirectoryIdentity {
 				return WorkspacePlan{}, domain.Fail("PLAN_STALE", "The selected checkout was replaced. Search again.")
+			}
+			if commit := argString(change.Arguments, "expectedCommit"); commit != "" {
+				if err := s.verifyCheckoutCommit(ctx, fsRoot, source, commit); err != nil {
+					return WorkspacePlan{}, err
+				}
 			}
 			for _, existing := range tl.Bindings {
 				if existing.EntityID != selected && domain.Fold(existing.ActualPath) == domain.Fold(source) {

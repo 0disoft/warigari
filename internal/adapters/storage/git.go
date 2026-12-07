@@ -159,7 +159,7 @@ func (s *Store) validateGitPlan(p GitPlan) error {
 		}
 		seen[t.Repository.ID] = true
 		if p.Command == "repo.clone" {
-			if t.Path != desired[t.Repository.ID] || p.Plan.Actions[i]["to"] != t.Path || !validCloneParents(p, local, categories, t) {
+			if t.Path != pinnedClonePath(p.Arguments, desired[t.Repository.ID]) || p.Plan.Actions[i]["to"] != t.Path || !validCloneParents(p, local, categories, t) {
 				return domain.Fail("SCHEMA_INVALID", "Clone placement differs from its planned action or category bindings.")
 			}
 		} else if len(t.CreateParents) != 0 {
@@ -381,6 +381,9 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			ids = append(ids, r.ID)
 		}
 	}
+	if revision := argString(change.Arguments, "checkoutRevision"); revision != "" && (len(ids) != 1 || change.Command != "repo.clone" || !validRestoreRevision(revision)) {
+		return p, domain.Fail("INVALID_ARGUMENT", "Choose exactly one repository for this restore revision.")
+	}
 	if len(ids) == 0 || len(ids) > gitPlanTargetLimit {
 		return p, domain.Fail("INVALID_ARGUMENT", "Explicitly select 1–128 repositories or all within that limit.")
 	}
@@ -408,7 +411,21 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 		}
 		b := binding(local, id)
 		if change.Command == "repo.clone" {
+			if remote := argString(change.Arguments, "expectedRemote"); remote != "" && remote != gitremote.Key(r.GitHub, t.GitLab) {
+				return p, domain.Fail("PLAN_STALE", "The registered remote no longer matches the restore file.")
+			}
+			t.Path = pinnedClonePath(change.Arguments, t.Path)
+			if argString(change.Arguments, "alternateName") != "" {
+				b = nil
+				if e := alternateCloneAvailable(local, desired, t.Path); e != nil {
+					return p, e
+				}
+			}
 			t.ParentIdentity, t.CreateParents, t.Error = inspectCloneTarget(root, local, categories, p.RootIdentity, b, t.Path, r.GitHub != nil || t.GitLab != "")
+			if argString(change.Arguments, "alternateName") != "" && len(t.CreateParents) != 0 {
+				t.CreateParents = nil
+				t.Error = gitProblem(domain.Fail("PLAN_BLOCKED", "Place the parent category before making an alternate checkout."))
+			}
 		} else if b == nil || b.DirectoryIdentity == nil || b.Orphaned {
 			t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "Explicitly verify this repository binding first."))
 		} else {
@@ -1026,8 +1043,19 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	if url == "" {
 		return fail(domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "The Git clone source is unavailable."))
 	}
-	if _, e = s.gitClient().Git(ctx, filepath.Join(root.Name(), filepath.FromSlash(stage)), "clone", "--no-hardlinks", "--no-local", "--no-recurse-submodules", "--template=", "--", url, "."); e != nil {
+	directory := filepath.Join(root.Name(), filepath.FromSlash(stage))
+	revision := argString(b.Plan.Arguments, "checkoutRevision")
+	arguments := []string{"clone", "--no-hardlinks", "--no-local", "--no-recurse-submodules", "--template="}
+	if revision != "" {
+		arguments = append(arguments, "--no-checkout")
+	}
+	if _, e = s.gitClient().Git(ctx, directory, append(arguments, "--", url, ".")...); e != nil {
 		return fail(e)
+	}
+	if revision != "" {
+		if e = s.checkoutRestoreRevision(ctx, directory, revision); e != nil {
+			return fail(e)
+		}
 	}
 	cancelled := domain.Fail("CANCELLED", "The clone was cancelled before placement. The staged files were preserved.")
 	observed, e := discovery.Observe(ctx, root, stage)
@@ -1066,8 +1094,18 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 				return domain.Fail("PLAN_STALE", "Catalog changed during clone.")
 			}
 		}
-		if binding(local, t.Repository.ID) != nil {
+		alternate := argString(b.Plan.Arguments, "alternateName") != ""
+		if !alternate && binding(local, t.Repository.ID) != nil {
 			return domain.Fail("PATH_CONFLICT", "A binding appeared during cloning.")
+		}
+		if revision != "" {
+			if latest := editRepo(w, t.Repository.ID); latest == nil || domain.Hash(latest) != domain.Hash(t.Repository) {
+				return domain.Fail("PLAN_STALE", "The repository changed while restoring this revision.")
+			}
+			remote, err := gitLabForRepository(data, t.Repository)
+			if err != nil || remote != t.GitLab {
+				return domain.Fail("PLAN_STALE", "The registered remote changed while restoring this revision.")
+			}
 		}
 		if editRepo(w, t.Repository.ID) == nil {
 			w.Repositories = append(w.Repositories, t.Repository)
@@ -1076,8 +1114,13 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 			return e
 		}
 		desired := domain.WorkspacePaths(*w)
-		if desired[t.Repository.ID] != t.Path {
+		if pinnedClonePath(b.Plan.Arguments, desired[t.Repository.ID]) != t.Path {
 			return domain.Fail("PLAN_STALE", "The catalog clone destination changed.")
+		}
+		if alternate {
+			if e := alternateCloneAvailable(local, desired, t.Path); e != nil {
+				return e
+			}
 		}
 		if e = s.publishClone(ctx, data, root, current, index, &item, local, cloneCategoryPaths(w, desired), stage); e != nil {
 			return e
@@ -1090,12 +1133,17 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	item.Published = true
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	st, _ := s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(t.Path)), t.Repository.ID, &now)
-	st = s.cacheGitResult(st, identity)
+	if argString(b.Plan.Arguments, "alternateName") == "" {
+		st = s.cacheGitResult(st, identity)
+	}
 	item.Status = &st
 	item.State = "succeeded"
 	return item
 }
 func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, item GitItem) error {
+	if argString(b.Plan.Arguments, "alternateName") != "" {
+		return nil
+	}
 	target := domain.Clone(view.Snapshot)
 	w, local := target.Find(b.Plan.Plan.WorkspaceID)
 	if w == nil || local == nil || local.Root != b.Plan.Root {
@@ -1553,6 +1601,14 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) (bool, error) {
 		if e != nil || !observedRemoteMatches(observed, t.Repository, t.GitLab) {
 			return false, domain.Fail("BINDING_AMBIGUOUS", "The interrupted published clone cannot be verified.")
 		}
+		if revision := argString(b.Plan.Arguments, "checkoutRevision"); revision != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err := s.verifyRestoredRevision(ctx, filepath.Join(root.Name(), filepath.FromSlash(t.Path)), revision)
+			cancel()
+			if err != nil {
+				return false, err
+			}
+		}
 		view, e := s.loadBase(data, true)
 		if e != nil {
 			return false, e
@@ -1597,6 +1653,9 @@ func (s *Store) GitRetry(ctx context.Context, id string, ids []string, request, 
 		}
 	}
 	args := map[string]any{"repositoryIds": ids}
+	if argString(b.Plan.Arguments, "checkoutRevision") != "" {
+		args = domain.Clone(b.Plan.Arguments)
+	}
 	if len(b.Items) == 1 && b.Plan.Arguments["github"] != nil {
 		args = domain.Clone(b.Plan.Arguments)
 	}

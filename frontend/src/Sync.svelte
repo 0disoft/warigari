@@ -10,6 +10,7 @@
   import CatalogCheckHistory from './CatalogCheckHistory.svelte';
   import CloneCompletion from './CloneCompletion.svelte';
   import WorkspaceTransfer from './WorkspaceTransfer.svelte';
+  import PinnedRestore from './PinnedRestore.svelte';
   import RestoreInventory, { type RestoreState } from './RestoreInventory.svelte';
   import SavedRestoreReview from './SavedRestoreReview.svelte';
   import RestoreProgressPanel from './RestoreProgress.svelte';
@@ -55,7 +56,7 @@
   }
   interface Preview {
     command: string;
-    arguments?: { repositoryId?: string };
+    arguments?: { repositoryId?: string; alternateName?: string };
     plan?: { id: string; state: string; catalogRevision?: string; localStateRevision?: string; conflicts: Conflict[]; actions?: { kind: string; path?: string; from?: string; to?: string; target?: string }[] };
     configuration?: Configuration;
     root?: string;
@@ -835,7 +836,7 @@
       finish?.(outcome);
       succeeded = outcome.ok;
       if (restoredId && !outcome.ok) restoreFailures[restoredId] = 'failed';
-      if (action === 'repo.clone' && current.workspaceId && outcome.data) {
+      if (action === 'repo.clone' && current.workspaceId && outcome.data && !current.preview.arguments?.alternateName) {
         cloneCompletion = { workspaceId: current.workspaceId, result: outcome.data };
       }
       if (outcome.ok && action === 'repo.bind' && current.workspaceId && current.preview.arguments?.repositoryId) {
@@ -847,6 +848,9 @@
       } else if (current.slot === 'connection') {
         message = feedback('ui:sync.connectionSaved');
         editing = false;
+      } else if (current.preview.arguments?.alternateName) {
+        const path = current.preview.targets?.[0]?.path ?? current.preview.arguments.alternateName;
+        message = ({ t }) => t('ui:pin.alternateDone', { path });
       } else if (action !== 'sync.upload') {
         message = feedback(current.preview.physicalPlacementIsSeparate
           ? 'ui:sync.appliedMetadata'
@@ -1049,6 +1053,12 @@
       <button type="button" onclick={() => refresh()} disabled={busy}>{$i18n.t('ui:sync.refresh')}</button>
     {:else if restoreInventory?.workspaceId === workspaceId}
       <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: restoreInventory.root })}</p>
+      {#key workspaceId}
+        <PinnedRestore {workspaceId} selected={selectedRestoreIDs} disabled={busy}
+          onplan={(name, args) => plan(name, args, 'pinned-restore', workspaceId)}
+          onclear={() => clearReview('pinned-restore')} />
+        {@render reviewAt('pinned-restore')}
+      {/key}
       {#if restoreSelectionError}
         <p class="error" role="alert">{renderFeedback($i18n, restoreSelectionError)}</p>
         <button type="button" disabled={busy} onclick={reloadSelection}>{$i18n.t('ui:restoreSelection.reload')}</button>
