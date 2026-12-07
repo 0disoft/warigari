@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v0.15.0.**
+**Development version: v0.16.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -38,6 +38,8 @@ GitHub and GitLab.com projects.
 In v0.15.0, selected GitLab mappings can be moved between devices in a
 separate transfer file. Import previews show conflicts and require explicit
 approval. Operation history reuses journal summaries for repeat page queries.
+In v0.16.0, first publication reviews a GitHub description, homepage URL, and
+topics before the first push. The UI and CLI also offer explicit metadata skipping.
 
 In v0.11.0, `wrgr operation history` pages through file, Git, and catalog
 operations together. The workbench rereads affected views after changes from
