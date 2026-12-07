@@ -2,12 +2,16 @@ package storage
 
 import (
 	"context"
+	"os"
+	"slices"
+	"strings"
 
+	"warigari/internal/adapters/discovery"
 	"warigari/internal/domain"
 )
 
 type RestoreNextAction struct {
-	RepositoryID     string `json:"repositoryId"`
+	RepositoryID     string `json:"repositoryId,omitempty"`
 	Kind             string `json:"kind"`
 	AlternativeClone bool   `json:"alternativeClone,omitempty"`
 	OperationID      string `json:"operationId,omitempty"`
@@ -108,4 +112,125 @@ func restoreNextCloneGroups(review SavedRestoreReview, actions []RestoreNextActi
 		}
 	}
 	return groups
+}
+
+type PinnedRestoreNext struct {
+	CatalogRevision string              `json:"catalogRevision"`
+	LocalRevision   string              `json:"localStateRevision"`
+	Entries         []PinnedRestoreRow  `json:"entries"`
+	Actions         []RestoreNextAction `json:"actions"`
+}
+
+// NextPinnedRestoreActions adds the shared next-action vocabulary and durable
+// clone evidence to a pinned review. It never recovers or starts an operation.
+func (s *Store) NextPinnedRestoreActions(ctx context.Context, workspaceID string, manifest RestoreManifest) (PinnedRestoreNext, error) {
+	var result PinnedRestoreNext
+	view, _, err := s.loadRestoreReview(ctx, workspaceID, "")
+	if err != nil {
+		return result, err
+	}
+	result.CatalogRevision, result.LocalRevision = view.Snapshot.CatalogRevision(), view.Snapshot.Local.Revision
+	result.Entries, err = s.ReviewPinnedRestore(ctx, workspaceID, manifest)
+	if err != nil {
+		return result, err
+	}
+	var batches []GitBatch
+	err = s.locked(ctx, false, func(data *os.Root) error {
+		current, err := s.loadBase(data, false)
+		if err != nil {
+			return err
+		}
+		if current.Snapshot.CatalogRevision() != result.CatalogRevision || current.Snapshot.Local.Revision != result.LocalRevision {
+			return domain.Fail("PLAN_STALE", "The catalog or local bindings changed during restore review. Review again.")
+		}
+		batches, err = s.gitBatches(data)
+		return err
+	})
+	if err != nil {
+		return result, err
+	}
+
+	slices.SortFunc(batches, func(a, b GitBatch) int { return strings.Compare(b.Started, a.Started) })
+	_, local := view.Snapshot.Find(workspaceID)
+	result.Actions = make([]RestoreNextAction, 0, len(result.Entries))
+	for _, row := range result.Entries {
+		result.Actions = append(result.Actions, s.pinnedNextAction(ctx, row, workspaceID, local, batches))
+	}
+	return result, nil
+}
+
+func (s *Store) pinnedNextAction(ctx context.Context, row PinnedRestoreRow, workspaceID string, local *domain.LocalWorkspace, batches []GitBatch) RestoreNextAction {
+	action := RestoreNextAction{RepositoryID: row.RepositoryID, Kind: "attention"}
+	switch row.Action {
+	case "reuse":
+		action.Kind = "connected"
+		return action
+	case "missing-entry", "identity-conflict":
+		return action
+	case "bind":
+		action.Kind = "choose-checkout"
+		return action
+	case "clone":
+		action.Kind = "preview-clone"
+	default:
+		action.Kind = "review-placement"
+		action.AlternativeClone = row.Revision != ""
+	}
+	if recorded, ok := s.pinnedCloneAction(ctx, workspaceID, local, row, batches); ok {
+		return recorded
+	}
+	return action
+}
+
+func (s *Store) pinnedCloneAction(ctx context.Context, workspaceID string, local *domain.LocalWorkspace, row PinnedRestoreRow, batches []GitBatch) (RestoreNextAction, bool) {
+	for _, batch := range batches {
+		if batch.Plan.Plan.WorkspaceID != workspaceID || batch.Plan.Command != "repo.clone" ||
+			argString(batch.Plan.Arguments, "expectedRemote") != row.Remote ||
+			argString(batch.Plan.Arguments, "checkoutRevision") != row.Revision {
+			continue
+		}
+		for i, item := range batch.Items {
+			if item.EntityID != row.RepositoryID {
+				continue
+			}
+			action := RestoreNextAction{RepositoryID: row.RepositoryID, OperationID: batch.ID}
+			switch item.State {
+			case "succeeded":
+				if s.pinnedCloneStillPresent(ctx, local, row, batch.Plan.Targets[i], item) {
+					action.Kind = "connected"
+					return action, true
+				}
+			case "running", "pending", "interrupted":
+				action.Kind = "review-recovery"
+				if batch.State == "running" {
+					lease := s.batchLock(batch.ID)
+					available, err := lease.TryLock()
+					_ = lease.Close()
+					if err == nil && !available {
+						action.Kind = "wait-for-restore"
+					}
+				}
+				return action, true
+			}
+			return RestoreNextAction{}, false
+		}
+	}
+	return RestoreNextAction{}, false
+}
+
+func (s *Store) pinnedCloneStillPresent(ctx context.Context, local *domain.LocalWorkspace, row PinnedRestoreRow, target GitTarget, item GitItem) bool {
+	if !item.Published || item.StageIdentity == "" || target.Path == row.Path || !restoreCommit.MatchString(row.Revision) {
+		return false
+	}
+	root, err := restoreRoot(local, s.Directory)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	if !verifiedRestoreDirectory(ctx, root, target.Path, domain.Digest([]byte(item.StageIdentity))) {
+		return false
+	}
+	observed, err := discovery.Observe(ctx, root, target.Path)
+	return err == nil && observedRemoteMatches(observed, target.Repository, target.GitLab) &&
+		s.verifyCheckoutCommit(ctx, root, target.Path, row.Revision) == nil
 }

@@ -260,6 +260,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "manifest": { "$ref": "urn:warigari:schema:restore-manifest:1" },
             "selectionRevision": {
               "type": "string",
               "pattern": "^sha256:[a-f0-9]{64}$"

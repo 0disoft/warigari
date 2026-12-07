@@ -1,28 +1,97 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:warigari:schema:workspace-restore-next:1",
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "review": { "$ref": "urn:warigari:schema:workspace-restore-review:1" },
-    "cloneGroups": { "$ref": "urn:warigari:schema:workspace-restore-review:1#/properties/cloneGroups" },
-    "actions": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "repositoryId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
-          "kind": {
-            "enum": ["connected", "choose-checkout", "preview-clone", "review-placement", "scan-incomplete",
-              "wait-for-restore", "review-recovery", "attention"]
-          },
-          "alternativeClone": { "type": "boolean" },
-          "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" }
+  "$defs": {
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repositoryId": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
         },
-        "required": ["repositoryId", "kind"]
-      }
+        "kind": {
+          "enum": [
+            "connected",
+            "choose-checkout",
+            "preview-clone",
+            "review-placement",
+            "scan-incomplete",
+            "wait-for-restore",
+            "review-recovery",
+            "attention"
+          ]
+        },
+        "alternativeClone": {
+          "type": "boolean"
+        },
+        "operationId": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+        }
+      },
+      "required": [
+        "kind"
+      ]
     }
   },
-  "required": ["review", "actions", "cloneGroups"]
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "review": {
+          "$ref": "urn:warigari:schema:workspace-restore-review:1"
+        },
+        "cloneGroups": {
+          "$ref": "urn:warigari:schema:workspace-restore-review:1#/properties/cloneGroups"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/action",
+            "type": "object",
+            "properties": {
+              "repositoryId": {}
+            },
+            "required": [
+              "repositoryId"
+            ]
+          }
+        }
+      },
+      "required": [
+        "review",
+        "actions",
+        "cloneGroups"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "catalogRevision": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "localStateRevision": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "entries": {
+          "$ref": "urn:warigari:schema:workspace-restore-pinned:1#/properties/entries"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/action"
+          }
+        }
+      },
+      "required": [
+        "catalogRevision",
+        "localStateRevision",
+        "entries",
+        "actions"
+      ]
+    }
+  ]
 }

@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"warigari/internal/application"
+	"warigari/internal/domain"
 )
 
 func addRestoreSelectionCommand(group *cobra.Command, dispatch commandDispatcher, yes *bool) {
@@ -43,15 +44,33 @@ func addRestoreReviewCommand(group *cobra.Command, dispatch commandDispatcher) {
 func addRestoreObservation(group *cobra.Command, dispatch commandDispatcher, name, description string) {
 	var revision string
 	var repositories []string
+	var manifest string
 	cmd := &cobra.Command{Use: name, Short: description, Args: cobra.NoArgs}
 	cmd.Flags().StringVar(&revision, "selection-revision", "", "Revision from workspace restore-selection")
 	cmd.Flags().StringArrayVar(&repositories, "repository", nil, "Explicit repository ID; repeat to review multiple projects")
-	cmd.MarkFlagsMutuallyExclusive("selection-revision", "repository")
-	cmd.MarkFlagsOneRequired("selection-revision", "repository")
+	flags := []string{"selection-revision", "repository"}
+	if name == "restore-next" {
+		cmd.Flags().StringVar(&manifest, "manifest", "", "Review the pins from a restore manifest")
+		flags = append(flags, "manifest")
+	}
+	cmd.MarkFlagsMutuallyExclusive(flags...)
+	cmd.MarkFlagsOneRequired(flags...)
 	cmd.Run = func(cmd *cobra.Command, _ []string) {
 		args := map[string]any{}
 		if cmd.Flags().Changed("selection-revision") {
 			args["selectionRevision"] = revision
+		} else if cmd.Flags().Changed("manifest") {
+			raw, err := readWorkspaceTransferFile(manifest)
+			if err != nil {
+				dispatch.write(application.Failure(dispatch.effectiveRequestID(), "IO_FAILED", "Choose a readable restore manifest file of at most 8 MiB."))
+				return
+			}
+			document, err := domain.Parse(raw)
+			if err != nil {
+				dispatch.write(application.Failure(dispatch.effectiveRequestID(), "SCHEMA_INVALID", "Choose a versioned restore manifest."))
+				return
+			}
+			args["manifest"] = document
 		} else {
 			args["repositoryIds"] = repositories
 		}

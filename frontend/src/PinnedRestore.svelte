@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { command, type SavedRestoreCheckout } from './api';
+  import { command, type RestoreNextAction, type SavedRestoreCheckout } from './api';
   import { i18n } from './i18n';
   import { refreshWorkbench } from './changes';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
@@ -24,6 +24,12 @@
     checkouts?: SavedRestoreCheckout[];
   }
 
+  interface PinnedReview {
+    catalogRevision: string;
+    localStateRevision: string;
+    entries: Row[];
+    actions: (Omit<RestoreNextAction, 'repositoryId'> & { repositoryId?: string })[];
+  }
   interface ReposReview {
     review: string;
     applied: boolean;
@@ -44,11 +50,11 @@
     workspaceId: string;
     selected: string[];
     disabled: boolean;
-    onplan: (command: string, args: Record<string, unknown>) => void;
+    onplan: (command: string, args: Record<string, unknown>, evidence: Pick<PinnedReview, 'catalogRevision' | 'localStateRevision'>) => void;
     onclear: () => void;
   } = $props();
   let file = $state<File>();
-  let rows = $state<Row[] | null>(null);
+  let review = $state<PinnedReview | null>(null);
   let alternateNames = $state<Record<string, string>>({});
   let waiting = $state(false);
   let error = $state<Feedback>('');
@@ -100,13 +106,12 @@
       error = feedback('ui:transfer.tooLarge');
       return;
     }
-    const review = await command<{ entries: Row[] }>('workspace.restore-pinned', body, workspaceId);
-    rows = review.entries;
+    review = await command<PinnedReview>('workspace.restore-next', body, workspaceId);
   }
 
   function inspect(source: File) {
     onclear();
-    rows = null;
+    review = null;
     repos = null;
     alternateNames = {};
     return perform(async () => {
@@ -139,13 +144,14 @@
   }
 
   function clone(row: Row, name?: string) {
+    if (!review) return;
     onplan('repo.clone', {
       repositoryIds: [row.repositoryId],
       expectedRemote: row.remote,
       ...(row.transport ? { transport: row.transport } : {}),
       ...(row.revision ? { checkoutRevision: row.revision } : {}),
       ...(name ? { alternateName: name } : {})
-    });
+    }, review);
   }
 </script>
 
@@ -161,7 +167,7 @@
   <label class="form-field">
     <span>{$i18n.t('ui:pin.file')}</span>
     <input type="file" accept=".json,.repos,application/json" disabled={disabled || waiting}
-      onchange={event => { file = event.currentTarget.files?.[0]; rows = null; repos = null; onclear(); }} />
+      onchange={event => { file = event.currentTarget.files?.[0]; review = null; repos = null; onclear(); }} />
   </label>
   <button disabled={disabled || waiting || !file} onclick={() => file && inspect(file)}>{$i18n.t('ui:pin.preview')}</button>
   {#if error}<p role="alert" class="error">{renderFeedback($i18n, error)}</p>{/if}
@@ -187,28 +193,34 @@
       <button disabled={disabled || waiting} onclick={() => repos && importRepos(repos)}>{$i18n.t('ui:pin.reposApply')}</button>
     {/if}
   {/if}
-  {#if rows}
+  {#if review}
+    {@const evidence = review}
     <ul class="pin-rows">
-      {#each rows as row (row.path)}
-        {@const alternate = row.repositoryId && (row.action === 'revision-conflict' || row.action === 'placement-review' || row.action === 'unverified-revision')}
+      {#each evidence.entries as row, index (row.path)}
+        {@const next = evidence.actions[index]}
         <li>
           <strong>{row.path}</strong>
           <code class="root-path">{row.revision || $i18n.t('ui:pin.defaultRevision')}</code>
-          <p>{$i18n.t(row.action === 'reuse' && !row.revision ? 'ui:pin.reuseDefault' : labels[row.action])}</p>
+          <p>{$i18n.t(next?.kind === 'wait-for-restore' ? 'ui:restoreBatch.waitInProgress'
+            : next?.kind === 'review-recovery' ? 'ui:restoreBatch.reviewRecovery'
+            : next?.kind === 'connected' ? (row.revision ? 'ui:pin.reuse' : 'ui:pin.reuseDefault') : labels[row.action])}</p>
           {#if row.actualPath}<code class="root-path">{row.actualPath} {row.currentHead}</code>{/if}
-          {#if row.action === 'bind'}
+          {#if next?.operationId}
+            <a href={'#/history?' + new URLSearchParams({ operation: next.operationId })}>{$i18n.t('ui:app.history')}</a>
+          {/if}
+          {#if next?.kind === 'choose-checkout'}
             {#each row.checkouts ?? [] as checkout (checkout.relativePath)}
               <button disabled={disabled || waiting} onclick={() => onplan('repo.bind', {
                 repositoryId: row.repositoryId, relativePath: checkout.relativePath,
                 expectedDirectoryIdentity: checkout.directoryIdentity, expectedRemote: row.remote,
                 ...(row.revision ? { expectedCommit: row.revision } : {})
-              })}>{$i18n.t('ui:pin.previewBind', { path: checkout.relativePath })}</button>
+              }, evidence)}>{$i18n.t('ui:pin.previewBind', { path: checkout.relativePath })}</button>
             {/each}
           {/if}
-          {#if row.action === 'clone' || row.canClone}
+          {#if next?.kind === 'preview-clone' || (next?.kind === 'review-placement' && row.canClone)}
             <button disabled={disabled || waiting} onclick={() => clone(row)}>{$i18n.t('ui:pin.previewClone')}</button>
           {/if}
-          {#if alternate && row.revision}
+          {#if next?.alternativeClone}
             <label class="form-field">
               <span>{$i18n.t('ui:pin.alternateName')}</span>
               <input bind:value={alternateNames[row.path]} disabled={disabled || waiting} />

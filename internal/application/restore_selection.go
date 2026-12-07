@@ -3,6 +3,8 @@ package application
 import (
 	"context"
 	"encoding/json"
+
+	"warigari/internal/adapters/storage"
 )
 
 func (s *Service) RestoreProjects(ctx context.Context, id, workspace string, expected *string, ids []string) Result {
@@ -55,8 +57,9 @@ func (s *Service) ReviewSavedRestore(ctx context.Context, workspace, revision st
 
 func (s *Service) dispatchRestoreReview(ctx context.Context, request Request) Result {
 	var args struct {
-		Revision      string   `json:"selectionRevision"`
-		RepositoryIDs []string `json:"repositoryIds"`
+		Revision      string                   `json:"selectionRevision"`
+		RepositoryIDs []string                 `json:"repositoryIds"`
+		Manifest      *storage.RestoreManifest `json:"manifest"`
 	}
 	raw, _ := json.Marshal(request.Arguments)
 	if err := json.Unmarshal(raw, &args); err != nil {
@@ -66,6 +69,13 @@ func (s *Service) dispatchRestoreReview(ctx context.Context, request Request) Re
 		store, err := s.stateStore()
 		if err != nil {
 			return failResult(request.RequestID, err)
+		}
+		if args.Manifest != nil {
+			result, err := store.NextPinnedRestoreActions(ctx, request.WorkspaceID, *args.Manifest)
+			if err != nil {
+				return failResult(request.RequestID, err)
+			}
+			return Success(request.RequestID, result)
 		}
 		result, err := store.NextRestoreActions(ctx, request.WorkspaceID, args.Revision, args.RepositoryIDs)
 		if err != nil {

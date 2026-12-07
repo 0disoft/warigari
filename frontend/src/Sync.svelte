@@ -11,6 +11,7 @@
   import CloneCompletion from './CloneCompletion.svelte';
   import WorkspaceTransfer from './WorkspaceTransfer.svelte';
   import PinnedRestore from './PinnedRestore.svelte';
+  import { createRestoreFlow, offlineStages, restoreStages, restoreStageLabels } from './restore-flow.svelte';
   import RestoreInventory, { type RestoreState } from './RestoreInventory.svelte';
   import SavedRestoreReview from './SavedRestoreReview.svelte';
   import RestoreProgressPanel from './RestoreProgress.svelte';
@@ -161,45 +162,12 @@
   let hasLocalWork = $derived(status && (
     status.pending || status.recorded || status.unconfiguredWorkspaces.length || status.orphanBindings.length
   ));
-  const restoreStages = ['account', 'connection', 'download', 'roots', 'projects'] as const;
-  const offlineStages = ['roots', 'projects'] as const;
-  const restoreStageLabels = {
-    account: 'ui:restore.account',
-    connection: 'ui:restore.connection',
-    download: 'ui:restore.download',
-    roots: 'ui:restore.roots',
-    projects: 'ui:restore.projects'
-  } as const;
-  let restoreAccountReady = $state(false);
-  const restoreStage = $derived(
-    offlineRestore ? !status ? null
-      : status.unconfiguredWorkspaces.some(ws => ws.id === targetWorkspaceId) ? 'roots' : 'done'
-    : !restoreAccountReady ? 'account'
-      : !status ? null
-      : !connected ? 'connection'
-      : !connected.remoteRevision ? 'download'
-      : status.unconfiguredWorkspaces.length ? 'roots'
-      : 'done'
-  );
-  const restoreStageIndex = $derived(restoreStage === 'done' ? restoreStages.indexOf('projects')
-    : restoreStage === null ? 1 : restoreStages.indexOf(restoreStage));
-  let lastRestoreStage: typeof restoreStage = null;
-
-  $effect(() => {
-    if (!restoring) {
-      lastRestoreStage = null;
-      restoreAccountReady = false;
-      return;
-    }
-    if (!restoreStage || restoreStage === lastRestoreStage) return;
-    const previous = lastRestoreStage;
-    lastRestoreStage = restoreStage;
-    if (previous === null) return;
-    const frame = requestAnimationFrame(() => {
-      document.getElementById('restore-step-title')?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
+  const flow = createRestoreFlow({
+    restoring: () => restoring, offlineRestore: () => offlineRestore,
+    status: () => status, connected: () => connected, targetWorkspaceId: () => targetWorkspaceId
   });
+  const restoreStage = $derived(flow.stage);
+  const restoreStageIndex = $derived(flow.index);
 
   let busy = $state(false);
   let cloneCompletion = $state<{ workspaceId: string; result: CloneResult } | null>(null);
@@ -1055,7 +1023,7 @@
       <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: restoreInventory.root })}</p>
       {#key workspaceId}
         <PinnedRestore {workspaceId} selected={selectedRestoreIDs} disabled={busy}
-          onplan={(name, args) => plan(name, args, 'pinned-restore', workspaceId)}
+          onplan={(name, args, evidence) => plan(name, args, 'pinned-restore', workspaceId, undefined, evidence)}
           onclear={() => clearReview('pinned-restore')} />
         {@render reviewAt('pinned-restore')}
       {/key}
@@ -1523,7 +1491,7 @@
         {/if}
         {#if !offlineRestore}
           <div hidden={restoreStage !== 'account'}>
-            <GitHub active={true} accountsOnly onready={value => restoreAccountReady = value} />
+            <GitHub active={true} accountsOnly onready={flow.accountReady} />
           </div>
         {/if}
         {#if restoreStage === 'connection'}

@@ -39,21 +39,28 @@ func TestPinnedRestoreReusesExactHeadAndStagesAlternateAndMissingCheckouts(t *te
 	if err != nil || len(manifest.Entries) != 1 || manifest.Entries[0].Revision != old {
 		t.Fatalf("capture = %+v: %v", manifest, err)
 	}
-	assertAction := func(want string) {
+	assertAction := func(want, next string) {
 		t.Helper()
 		rows, err := s.ReviewPinnedRestore(ctx, workspace, manifest)
 		if err != nil || len(rows) != 1 || rows[0].Action != want {
 			t.Fatalf("restore review = %+v: %v; want %s", rows, err, want)
 		}
+		guide, err := s.NextPinnedRestoreActions(ctx, workspace, manifest)
+		if err != nil || len(guide.Actions) != 1 || guide.Actions[0].Kind != next {
+			t.Fatalf("next actions = %+v: %v; want %s", guide.Actions, err, next)
+		}
+		if err := s.Validator.CheckTyped("workspace-restore-next", guide, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	assertAction("reuse")
+	assertAction("reuse", "connected")
 	gitFixture(t, project, "commit", "--allow-empty", "-m", "new default")
 	gitFixture(t, project, "push", localRemote, "HEAD:main")
 	newHead := gitFixture(t, project, "rev-parse", "HEAD")
 	if err := os.WriteFile(filepath.Join(project, "draft.txt"), []byte("preserve"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	assertAction("revision-conflict")
+	assertAction("revision-conflict", "review-placement")
 	restore := func(revision, alternate string) GitBatch {
 		t.Helper()
 		args := map[string]any{"repositoryIds": []string{repository}, "checkoutRevision": revision, "expectedRemote": "github.com/fixture/project"}
@@ -73,6 +80,7 @@ func TestPinnedRestoreReusesExactHeadAndStagesAlternateAndMissingCheckouts(t *te
 	if batch := restore(old, "project-pinned"); batch.State != "succeeded" {
 		t.Fatalf("alternate restore = %+v", batch.Items)
 	}
+	assertAction("revision-conflict", "connected")
 	if got := gitFixture(t, filepath.Join(root, "project-pinned"), "rev-parse", "HEAD"); got != old {
 		t.Fatalf("alternate checkout = %q, want %s", got, old)
 	}
@@ -96,11 +104,11 @@ func TestPinnedRestoreReusesExactHeadAndStagesAlternateAndMissingCheckouts(t *te
 	if err := setPinnedFixtureCatalog(t, s, workspace, true); err != nil {
 		t.Fatal(err)
 	}
-	assertAction("bind")
+	assertAction("bind", "choose-checkout")
 	if err := os.Rename(filepath.Join(root, "project-pinned"), filepath.Join(t.TempDir(), "pinned")); err != nil {
 		t.Fatal(err)
 	}
-	assertAction("clone")
+	assertAction("clone", "preview-clone")
 	missing := "0000000000000000000000000000000000000001"
 	rejected := restore(missing, "")
 	if rejected.State != "failed" || rejected.Items[0].Error == nil || rejected.Items[0].Error.Code != "RESOURCE_NOT_FOUND" {
@@ -119,7 +127,7 @@ func TestPinnedRestoreReusesExactHeadAndStagesAlternateAndMissingCheckouts(t *te
 	if gitFixture(t, project, "rev-parse", "HEAD") != old || gitFixture(t, project, "branch", "--show-current") != "" {
 		t.Fatal("the blank project is not a detached checkout of the pinned commit")
 	}
-	assertAction("reuse")
+	assertAction("reuse", "connected")
 }
 
 func setPinnedFixtureCatalog(t *testing.T, store *Store, workspace string, clear bool) error {
