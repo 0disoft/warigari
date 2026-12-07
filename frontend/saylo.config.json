@@ -3,7 +3,7 @@
   "localesDir": "locales",
   "baseLocale": "en",
   "initialLocale": "en",
-  "checkLocales": ["ko"],
+  "checkLocales": ["ko", "es", "hi", "zh-Hans", "fr"],
   "requireCompleteTranslations": true,
   "typegen": { "outFile": "src/saylo-schema.d.ts" }
 }

@@ -38,6 +38,14 @@
   scroll-padding-top: 5.75rem;
 }
 
+:root:lang(hi), option:lang(hi) {
+  font-family: 'Geist Variable', 'Noto Sans Devanagari Variable', system-ui, sans-serif;
+}
+
+:root:lang(zh-Hans), option:lang(zh-Hans) {
+  font-family: 'Geist Variable', 'Noto Sans SC Variable', system-ui, sans-serif;
+}
+
 :root:not([data-theme]) { color-scheme: light dark; background: Canvas; }
 
 :root[data-theme='dark'] {

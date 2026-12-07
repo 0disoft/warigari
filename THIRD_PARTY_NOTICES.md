@@ -603,11 +603,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## Geist 5.3.0 and Noto Sans KR 5.3.1 (Fontsource packages)
+## Geist 5.3.1, Noto Sans KR 5.3.2, Noto Sans Devanagari 5.3.2, and Noto Sans SC 5.3.2 (Fontsource packages)
 
 ```text
 Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font) Geist-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
-Google Inc.
+Google Inc. (Noto Sans KR and Noto Sans SC)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/devanagari)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

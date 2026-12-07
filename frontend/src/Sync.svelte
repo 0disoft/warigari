@@ -654,7 +654,7 @@
   } as const;
   function explainProblem(problem: { code?: string; message?: string; field?: string }) {
     const key = diagnosticKeys[problem.code as keyof typeof diagnosticKeys];
-    return ($i18n.locale === 'ko' && key ? $i18n.t(key) : problem.message) || problem.field || problem.code || '';
+    return ($i18n.locale !== 'en' && key ? $i18n.t(key) : problem.message) || problem.field || problem.code || '';
   }
 
   function editConnection() {

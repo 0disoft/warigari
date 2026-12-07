@@ -49,6 +49,7 @@ test('language follows the browser and a manual choice survives a new local UI l
     await page.goto(first.launchURL);
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
     await expect(page.getByRole('link', { name: '목록 동기화', exact: true })).toBeVisible();
+    await expect(page.getByText('로컬 연결됨', { exact: true })).toBeVisible({ timeout: 20_000 });
     await openView(page, '진단 및 업데이트');
     await expect(page.getByText('설치된 도구를 확인합니다. GitHub 인증은 별도로 확인하세요.')).toBeVisible();
     await expect(page.getByRole('region', { name: '앱 디렉터리 경로' }).getByText(first.dataDirectory, { exact: true })).toBeVisible();
@@ -83,6 +84,7 @@ test('language follows the browser and a manual choice survives a new local UI l
   try {
     await page.goto(second.launchURL);
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.getByText('Connected locally', { exact: true })).toBeVisible({ timeout: 20_000 });
     const language = page.getByRole('combobox', { name: 'Language', exact: true });
     await expect(language).toHaveValue('en');
     await language.selectOption('ko');
@@ -94,3 +96,38 @@ test('language follows the browser and a manual choice survives a new local UI l
     await second.stop();
   }
 });
+
+const additionalLanguages = [
+  { browserLocale: 'es-MX', locale: 'es', language: 'Idioma', catalog: 'Sincronización del catálogo' },
+  { browserLocale: 'hi-IN', locale: 'hi', language: 'भाषा', catalog: 'कैटलॉग सिंक' },
+  { browserLocale: 'zh-CN', locale: 'zh-Hans', language: '语言', catalog: '目录同步' },
+  { browserLocale: 'fr-CA', locale: 'fr', language: 'Langue', catalog: 'Synchronisation du catalogue' }
+];
+
+for (const { browserLocale, locale, language, catalog } of additionalLanguages) {
+  test.describe(browserLocale, () => {
+    test.use({ locale: browserLocale });
+
+    test('uses the translated workbench and preserves manual language selection', async ({ page }) => {
+      const runtime = await startRuntime();
+      try {
+        await page.goto(runtime.launchURL);
+        await expect(page.locator('html')).toHaveAttribute('lang', locale);
+        await expect(page.getByRole('link', { name: catalog, exact: true })).toBeVisible();
+        const picker = page.getByRole('combobox', { name: language, exact: true });
+        await expect(picker).toHaveValue(locale);
+
+        await picker.selectOption('en');
+        await expect(page.getByRole('combobox', { name: 'Language', exact: true })).toHaveValue('en');
+        await page.reload();
+        await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+
+        await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption(locale);
+        await expect(picker).toHaveValue(locale);
+        await expect(page.getByRole('link', { name: catalog, exact: true })).toBeVisible();
+      } finally {
+        await runtime.stop();
+      }
+    });
+  });
+}
