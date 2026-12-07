@@ -53,6 +53,12 @@
             "items": {
               "$ref": "urn:warigari:schema:workspace-restore-review:1#/properties/checkouts/additionalProperties/items"
             }
+          },
+          "transport": {
+            "enum": [
+              "https",
+              "ssh"
+            ]
           }
         },
         "required": [

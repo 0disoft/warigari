@@ -1,0 +1,20 @@
+{
+  "review": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "applied": false,
+  "categories": 0,
+  "repositories": 1,
+  "existing": 0,
+  "conflicts": [],
+  "manifest": {
+    "format": "warigari.restore-manifest",
+    "schemaVersion": 1,
+    "entries": [
+      {
+        "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+        "path": "project",
+        "remote": "github.com/example/project",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  }
+}

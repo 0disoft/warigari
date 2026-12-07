@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-repos-import:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "review": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "applied": {
+      "type": "boolean"
+    },
+    "categories": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "repositories": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "existing": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          },
+          "reason": {
+            "enum": [
+              "category-at-path",
+              "different-remote",
+              "repository-at-parent"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "reason"
+        ]
+      }
+    },
+    "manifest": {
+      "anyOf": [
+        {
+          "$ref": "urn:warigari:schema:restore-manifest:1"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "review",
+    "applied",
+    "categories",
+    "repositories",
+    "existing",
+    "conflicts",
+    "manifest"
+  ]
+}

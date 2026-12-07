@@ -119,6 +119,30 @@ wrgr plan apply PLAN_ID --yes --json
 For a matching unbound checkout use `repo bind --path` with
 `--expect-directory-identity` and `--expect-commit` before approving the plan.
 
+### Exchange a Git .repos file
+
+The same restore panel can export selected published commits as a YAML `.repos`
+file or review a Git `.repos` file from another tool. Select the destination
+workspace first. The import preview matches existing catalog paths and canonical
+remotes, keeps their IDs, and shows any conflicting paths. Confirm the import to
+register missing categories and repository entries. Review and approve the
+checkout plans separately.
+
+GitHub.com and GitLab.com are supported using HTTPS or Git SSH URLs. Exact
+commits, named branches and tags, and omitted versions (default branch) can
+be imported. When a branch and tag share a name, disambiguate by specifying
+`refs/heads/NAME` or `refs/tags/NAME`. An existing checkout is never switched.
+Use an exact commit to confirm it matches a versioned entry or review a separate
+checkout. Each `.repos` selection can contain up to 128 repositories and the
+input YAML is limited to 48 KiB. See the [vcs2l format documentation](https://github.com/ros-infrastructure/vcs2l#exporting-and-importing-sets-of-repositories).
+
+```text
+wrgr workspace repos-export --workspace WORKSPACE_ID --repo REPO_ID --output projects.repos --json
+wrgr workspace repos-import projects.repos --workspace WORKSPACE_ID --manifest-output restore.json --json
+wrgr workspace repos-import projects.repos --workspace WORKSPACE_ID --expect-review REVIEW --yes --json
+wrgr workspace restore-pinned restore.json --workspace WORKSPACE_ID --json
+```
+
 ### Keep a restore selection on this device
 
 The browser's single-project and saved-selection previews use the same local

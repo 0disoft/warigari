@@ -95,6 +95,15 @@ journals and receipts determine whether work completed. Reopening progress
 recovers evidence for published work. Running another plan still requires a
 fresh review and explicit approval.
 
+Versioned restore manifests associate a revision with a catalog path and
+canonical remote. Revision clones check out and verify the requested commit in
+the existing staging area before the no-replace publish step. Interrupted
+publication rechecks the clone before accepting it. An alternate clone takes a
+new sibling path and preserves the existing binding. Git-only `.repos` imports
+preview catalog additions, reuse matching paths and identities, and pass their
+versions to the same restore review. New GitLab mappings use deterministic
+repository IDs and become discoverable only after the catalog commit.
+
 The credential vault stores a versioned AES-256-GCM document under its own
 local lock and remote tree entry. Associated data binds the document to the
 configured repository and branch. A separate random recovery code unlocks the

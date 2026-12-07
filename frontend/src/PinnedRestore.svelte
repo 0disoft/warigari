@@ -1,6 +1,7 @@
 <script lang="ts">
   import { command, type SavedRestoreCheckout } from './api';
   import { i18n } from './i18n';
+  import { refreshWorkbench } from './changes';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
 
   interface Entry {
@@ -8,6 +9,7 @@
     path: string;
     remote: string;
     revision: string;
+    transport?: 'https' | 'ssh';
   }
   interface Manifest {
     format: string;
@@ -21,6 +23,22 @@
     canClone?: boolean;
     checkouts?: SavedRestoreCheckout[];
   }
+
+  interface ReposReview {
+    review: string;
+    applied: boolean;
+    repositories: number;
+    categories: number;
+    existing: number;
+    conflicts: { path: string; reason: 'category-at-path' | 'different-remote' | 'repository-at-parent' }[];
+    manifest: Manifest | null;
+  }
+  let repos = $state<{ document: string; review: ReposReview } | null>(null);
+  const conflictLabels = {
+    'category-at-path': 'ui:pin.reposCategoryAtPath',
+    'different-remote': 'ui:pin.reposRemoteConflict',
+    'repository-at-parent': 'ui:pin.reposRepositoryParent'
+  } as const;
 
   let { workspaceId, selected, disabled, onplan, onclear }: {
     workspaceId: string;
@@ -53,37 +71,79 @@
     }
   }
 
+  function download(data: string, filename: string, type: string) {
+    const url = URL.createObjectURL(new Blob([data], { type }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function capture() {
     return perform(async () => {
       const manifest = await command<Manifest>('workspace.restore-manifest', { repositoryIds: selected }, workspaceId);
-      const url = URL.createObjectURL(new Blob([JSON.stringify(manifest, null, 2) + '\n'], { type: 'application/json' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'warigari-restore.json';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      download(JSON.stringify(manifest, null, 2) + '\n', 'warigari-restore.json', 'application/json');
     });
+  }
+
+  function exportRepos() {
+    return perform(async () => {
+      const result = await command<{ document: string }>('workspace.repos-export', { repositoryIds: selected }, workspaceId);
+      download(result.document, 'warigari.repos', 'text/yaml');
+    });
+  }
+
+  async function reviewManifest(manifest: unknown) {
+    const body = { manifest };
+    if (new TextEncoder().encode(JSON.stringify(body)).length > 60 * 1024) {
+      error = feedback('ui:transfer.tooLarge');
+      return;
+    }
+    const review = await command<{ entries: Row[] }>('workspace.restore-pinned', body, workspaceId);
+    rows = review.entries;
   }
 
   function inspect(source: File) {
     onclear();
     rows = null;
+    repos = null;
     alternateNames = {};
     return perform(async () => {
-      if (source.size > 512 * 1024) {
+      if (source.size > 60 * 1024) {
         error = feedback('ui:transfer.tooLarge');
         return;
       }
-      const manifest: unknown = JSON.parse(await source.text());
-      const review = await command<{ entries: Row[] }>('workspace.restore-pinned', { manifest }, workspaceId);
-      rows = review.entries;
+      const document = await source.text();
+      if (source.name.toLowerCase().endsWith('.repos')) {
+        if (source.size > 48 * 1024 || new TextEncoder().encode(JSON.stringify({ document })).length > 60 * 1024) {
+          error = feedback('ui:transfer.tooLarge');
+          return;
+        }
+        const review = await command<ReposReview>('workspace.repos-import', { document }, workspaceId, 'plan');
+        repos = { document, review };
+      } else {
+        await reviewManifest(JSON.parse(document));
+      }
+    });
+  }
+
+  function importRepos(current: NonNullable<typeof repos>) {
+    return perform(async () => {
+      const { document } = current;
+      const review = await command<ReposReview>('workspace.repos-import', { document, review: current.review.review }, workspaceId);
+      repos = { document, review };
+      if (review.applied) refreshWorkbench();
+      if (review.manifest) await reviewManifest(review.manifest);
     });
   }
 
   function clone(row: Row, name?: string) {
     onplan('repo.clone', {
       repositoryIds: [row.repositoryId],
-      ...(row.revision ? { checkoutRevision: row.revision, expectedRemote: row.remote } : {}),
+      expectedRemote: row.remote,
+      ...(row.transport ? { transport: row.transport } : {}),
+      ...(row.revision ? { checkoutRevision: row.revision } : {}),
       ...(name ? { alternateName: name } : {})
     });
   }
@@ -95,27 +155,53 @@
   <button disabled={disabled || waiting || selected.length === 0 || selected.length > 128} onclick={capture}>
     {$i18n.t('ui:pin.capture')}
   </button>
+  <button disabled={disabled || waiting || selected.length === 0 || selected.length > 128} onclick={exportRepos}>
+    {$i18n.t('ui:pin.exportRepos')}
+  </button>
   <label class="form-field">
     <span>{$i18n.t('ui:pin.file')}</span>
-    <input type="file" accept=".json,application/json" disabled={disabled || waiting}
-      onchange={event => { file = event.currentTarget.files?.[0]; rows = null; onclear(); }} />
+    <input type="file" accept=".json,.repos,application/json" disabled={disabled || waiting}
+      onchange={event => { file = event.currentTarget.files?.[0]; rows = null; repos = null; onclear(); }} />
   </label>
   <button disabled={disabled || waiting || !file} onclick={() => file && inspect(file)}>{$i18n.t('ui:pin.preview')}</button>
   {#if error}<p role="alert" class="error">{renderFeedback($i18n, error)}</p>{/if}
+  {#if repos}
+    {@const { repositories, categories, existing, conflicts, applied, manifest } = repos.review}
+    <p role="status">{$i18n.t('ui:pin.reposSummary', { repositories, categories, existing })}</p>
+    {#if conflicts.length}
+      <ul class="pin-rows">
+        {#each conflicts as conflict (conflict.path)}
+          <li><code>{conflict.path}</code> · {$i18n.t(conflictLabels[conflict.reason])}</li>
+        {/each}
+      </ul>
+    {:else if applied}
+      <p role="status">{$i18n.t('ui:pin.reposApplied')}</p>
+    {:else}
+      {#if manifest}
+        <ul class="pin-rows">
+          {#each manifest.entries as entry (entry.path)}
+            <li><code>{entry.path}</code> · {entry.remote} · {entry.revision || $i18n.t('ui:pin.defaultRevision')}</li>
+          {/each}
+        </ul>
+      {/if}
+      <button disabled={disabled || waiting} onclick={() => repos && importRepos(repos)}>{$i18n.t('ui:pin.reposApply')}</button>
+    {/if}
+  {/if}
   {#if rows}
     <ul class="pin-rows">
       {#each rows as row (row.path)}
         {@const alternate = row.repositoryId && (row.action === 'revision-conflict' || row.action === 'placement-review' || row.action === 'unverified-revision')}
         <li>
           <strong>{row.path}</strong>
-          <code class="root-path">{row.revision}</code>
-          <p>{$i18n.t(labels[row.action])}</p>
+          <code class="root-path">{row.revision || $i18n.t('ui:pin.defaultRevision')}</code>
+          <p>{$i18n.t(row.action === 'reuse' && !row.revision ? 'ui:pin.reuseDefault' : labels[row.action])}</p>
           {#if row.actualPath}<code class="root-path">{row.actualPath} {row.currentHead}</code>{/if}
           {#if row.action === 'bind'}
             {#each row.checkouts ?? [] as checkout (checkout.relativePath)}
               <button disabled={disabled || waiting} onclick={() => onplan('repo.bind', {
                 repositoryId: row.repositoryId, relativePath: checkout.relativePath,
-                expectedDirectoryIdentity: checkout.directoryIdentity, expectedCommit: row.revision, expectedRemote: row.remote
+                expectedDirectoryIdentity: checkout.directoryIdentity, expectedRemote: row.remote,
+                ...(row.revision ? { expectedCommit: row.revision } : {})
               })}>{$i18n.t('ui:pin.previewBind', { path: checkout.relativePath })}</button>
             {/each}
           {/if}

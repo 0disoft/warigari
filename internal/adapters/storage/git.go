@@ -381,7 +381,9 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			ids = append(ids, r.ID)
 		}
 	}
-	if revision := argString(change.Arguments, "checkoutRevision"); revision != "" && (len(ids) != 1 || change.Command != "repo.clone" || !validRestoreRevision(revision)) {
+	revision := argString(change.Arguments, "checkoutRevision")
+	if (revision != "" && !validRestoreRevision(revision)) ||
+		((revision != "" || argString(change.Arguments, "expectedRemote") != "") && (len(ids) != 1 || change.Command != "repo.clone")) {
 		return p, domain.Fail("INVALID_ARGUMENT", "Choose exactly one repository for this restore revision.")
 	}
 	if len(ids) == 0 || len(ids) > gitPlanTargetLimit {
@@ -1098,7 +1100,7 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 		if !alternate && binding(local, t.Repository.ID) != nil {
 			return domain.Fail("PATH_CONFLICT", "A binding appeared during cloning.")
 		}
-		if revision != "" {
+		if revision != "" || argString(b.Plan.Arguments, "expectedRemote") != "" {
 			if latest := editRepo(w, t.Repository.ID); latest == nil || domain.Hash(latest) != domain.Hash(t.Repository) {
 				return domain.Fail("PLAN_STALE", "The repository changed while restoring this revision.")
 			}
@@ -1653,7 +1655,7 @@ func (s *Store) GitRetry(ctx context.Context, id string, ids []string, request, 
 		}
 	}
 	args := map[string]any{"repositoryIds": ids}
-	if argString(b.Plan.Arguments, "checkoutRevision") != "" {
+	if argString(b.Plan.Arguments, "checkoutRevision") != "" || argString(b.Plan.Arguments, "expectedRemote") != "" {
 		args = domain.Clone(b.Plan.Arguments)
 	}
 	if len(b.Items) == 1 && b.Plan.Arguments["github"] != nil {

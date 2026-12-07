@@ -1,0 +1,3 @@
+{
+  "document": "repositories:\n  project:\n    type: git\n    url: https://github.com/example/project.git\n    version: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+}

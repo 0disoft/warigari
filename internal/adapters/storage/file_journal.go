@@ -14,6 +14,7 @@ import (
 	"time"
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
+	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
 )
 
@@ -891,6 +892,23 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 	}
 	if !anyDone {
 		if op.Plan.Command == "repo.bind" {
+			if expected := argString(op.Plan.Arguments, "expectedRemote"); expected != "" {
+				w, _ := view.Snapshot.Find(op.Plan.Plan.WorkspaceID)
+				if w == nil {
+					return stop(domain.Fail("PLAN_STALE", "The restore workspace is no longer registered."))
+				}
+				repo := editRepo(w, argString(op.Plan.Arguments, "repositoryId"))
+				if repo == nil {
+					return stop(domain.Fail("PLAN_STALE", "The restore repository is no longer registered."))
+				}
+				gitlab, err := gitLabForRepository(root, *repo)
+				if err != nil {
+					return stop(err)
+				}
+				if expected != gitremote.Key(repo.GitHub, gitlab) {
+					return stop(domain.Fail("PLAN_STALE", "The registered remote changed after the restore review."))
+				}
+			}
 			if commit := argString(op.Plan.Arguments, "expectedCommit"); commit != "" {
 				if err := s.verifyCheckoutCommit(ctx, workspace, argString(op.Plan.Arguments, "relativePath"), commit); err != nil {
 					return stop(err)

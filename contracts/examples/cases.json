@@ -3,6 +3,18 @@
   "version": 1,
   "cases": [
     {
+      "name": "workspace-repos-export",
+      "file": "workspace-repos-export.json",
+      "schema": "workspace-repos-export",
+      "valid": true
+    },
+    {
+      "name": "workspace-repos-import",
+      "file": "workspace-repos-import.json",
+      "schema": "workspace-repos-import",
+      "valid": true
+    },
+    {
       "name": "workspace-restore-pinned",
       "file": "workspace-restore-pinned.json",
       "schema": "workspace-restore-pinned",

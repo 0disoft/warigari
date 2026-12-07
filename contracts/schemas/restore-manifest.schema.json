@@ -44,6 +44,12 @@
           "type": "string",
           "maxLength": 255,
           "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9_./-]{0,254})?$"
+        },
+        "transport": {
+          "enum": [
+            "https",
+            "ssh"
+          ]
         }
       },
       "required": [

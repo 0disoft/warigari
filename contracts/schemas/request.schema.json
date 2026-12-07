@@ -13,6 +13,8 @@
     },
     "command": {
       "enum": [
+        "workspace.repos-export",
+        "workspace.repos-import",
         "workspace.restore-manifest",
         "workspace.restore-pinned",
         "workspace.restore-next",
@@ -114,6 +116,76 @@
     "arguments"
   ],
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.repos-export"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "maxItems": 128,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "repositoryIds"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.repos-import"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "document": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 49152
+            },
+            "review": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "required": [
+            "document"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "plan",
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
     {
       "type": "object",
       "properties": {
@@ -1117,12 +1189,7 @@
           "required": [
             "repositoryId",
             "relativePath"
-          ],
-          "dependentRequired": {
-            "expectedRemote": [
-              "expectedCommit"
-            ]
-          }
+          ]
         },
         "mode": {
           "enum": [
@@ -1378,9 +1445,6 @@
             }
           ],
           "dependentRequired": {
-            "expectedRemote": [
-              "checkoutRevision"
-            ],
             "alternateName": [
               "checkoutRevision"
             ]
@@ -1388,11 +1452,23 @@
           "allOf": [
             {
               "if": {
-                "properties": {
-                  "checkoutRevision": {}
-                },
-                "required": [
-                  "checkoutRevision"
+                "anyOf": [
+                  {
+                    "properties": {
+                      "checkoutRevision": {}
+                    },
+                    "required": [
+                      "checkoutRevision"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "expectedRemote": {}
+                    },
+                    "required": [
+                      "expectedRemote"
+                    ]
+                  }
                 ]
               },
               "then": {

@@ -60,6 +60,7 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	addReadinessCommand(group, dispatch)
 	addRestoreReviewCommand(group, dispatch)
 	addRestoreManifestCommands(group, dispatch)
+	addReposCommands(group, dispatch, yes)
 	addRestoreProgressCommands(group, dispatch, yes)
 	root.AddCommand(group)
 	plans := &cobra.Command{Use: "plan", Short: "Review and apply saved workspace plans"}

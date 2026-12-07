@@ -114,6 +114,8 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return s.workspaceReadiness(ctx, request, store)
 	case "workspace.remote-access":
 		return workspaceRemoteAccess(ctx, request, store)
+	case "workspace.repos-export", "workspace.repos-import":
+		return reposRequest(ctx, request, store)
 	case "workspace.gitlab-export", "workspace.gitlab-import":
 		return dispatchGitLabTransfer(ctx, request, store)
 	case "repo.publish":

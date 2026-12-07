@@ -71,6 +71,14 @@ async function reviewProject(page: Page, launchURL: string, guided = false, unco
   return result.actions[0];
 }
 
+function commandResponse(page: Page, command: string, mode: string) {
+  return page.waitForResponse(response => {
+    if (!response.url().endsWith('/api/v1/commands') || response.request().method() !== 'POST') return false;
+    const body = response.request().postDataJSON();
+    return body.command === command && body.mode === mode;
+  }, { timeout: 60_000 });
+}
+
 for (const scan of ['complete', 'incomplete'] as const) {
   test(`restore one selected project after a ${scan} scan with no matches`, async ({ page }) => {
     const { fixture, runtime, project } = await restoreFixture(scan === 'incomplete');
@@ -139,9 +147,11 @@ test('restore a chosen existing checkout with its branch and dirty files intact'
     await expect(projectRow(page)).toContainText('Matching local checkout');
     const work = page.locator('li').filter({ has: page.getByText('unfinished · Local changes', { exact: true }) });
     await expect(page.getByText('main · Clean', { exact: true })).toBeVisible();
+    const preview = commandResponse(page, 'repo.bind', 'plan');
     await work.getByRole('button', { name: 'Review this folder' }).click();
+    expect((await (await preview).json()).ok).toBe(true);
     const review = page.getByRole('region', { name: 'Review planned changes' });
-    await expect(review.getByText('work', { exact: true })).toBeVisible();
+    await expect(review.getByText('work', { exact: true })).toBeVisible({ timeout: 20_000 });
     const applied = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
       response.request().method() === 'POST' && response.request().postDataJSON().command === 'plan.apply');
     await review.getByRole('button', { name: 'Connect this folder' }).click();
@@ -452,7 +462,7 @@ test('a restore manifest previews and restores a detached checkout at the reques
     await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
     await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
     await page.locator('summary').filter({ hasText: 'Restore exact commits' }).click();
-    await page.getByLabel('Restore manifest file').setInputFiles({
+    await page.getByLabel('Restore manifest or Git .repos file').setInputFiles({
       name: 'restore.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify({
@@ -471,6 +481,62 @@ test('a restore manifest previews and restores a detached checkout at the reques
     await expect(page.getByRole('region', { name: 'Clone complete', exact: true })).toBeVisible({ timeout: 25_000 });
     expect(fixture.git(destination, 'rev-parse', 'HEAD')).toBe(commit);
     expect(fixture.git(destination, 'branch', '--show-current')).toBe('');
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('a Git .repos preview preserves existing IDs and separates metadata import from checkout', async ({ page }) => {
+  const { fixture, runtime, project } = await restoreFixture();
+  try {
+    const commit = fixture.git(fixture.project, 'rev-parse', 'main');
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
+    await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
+    const section = page.locator('details').filter({ has: page.locator('summary').getByText('Restore exact commits', { exact: true }) }).last();
+    await section.locator('summary').click();
+    await section.getByLabel('Restore manifest or Git .repos file').setInputFiles({
+      name: 'projects.repos',
+      mimeType: 'text/yaml',
+      buffer: Buffer.from([
+        'repositories:',
+        '  company/service/frontend:',
+        '    type: git',
+        '    url: https://github.com/developer/project.git',
+        '    version: ' + commit,
+        '  tools/extra:',
+        '    type: git',
+        '    url: https://github.com/developer/project.git',
+        '    version: refs/heads/main',
+        ''
+      ].join('\n'))
+    });
+    const stateFile = path.join(runtime.dataDirectory, 'state.json');
+    const before = readFileSync(stateFile, 'utf8');
+    const destination = path.join(runtime.workspaceRoot, 'tools', 'extra');
+    const preview = commandResponse(page, 'workspace.repos-import', 'plan');
+    await section.getByRole('button', { name: 'Review commit restore' }).click();
+    expect((await (await preview).json()).ok).toBe(true);
+    await expect(section.getByText('1 new repositories, 1 new folders, 1 existing entries')).toBeVisible({ timeout: 20_000 });
+    expect(readFileSync(stateFile, 'utf8')).toBe(before);
+    const metadata = commandResponse(page, 'workspace.repos-import', 'execute');
+    await section.getByRole('button', { name: 'Import catalog entries' }).click();
+    expect((await (await metadata).json()).ok).toBe(true);
+    await expect(section.getByText('Catalog entries imported')).toBeVisible({ timeout: 20_000 });
+    const snapshot = JSON.parse(readFileSync(stateFile, 'utf8'));
+    expect(snapshot.catalog.workspaces[0].repositories.some(entity => entity.id === project.id)).toBe(true);
+    expect(existsSync(destination)).toBe(false);
+    const restored = section.getByRole('listitem').filter({ hasText: 'tools/extra' });
+    const review = commandResponse(page, 'repo.clone', 'plan');
+    await restored.getByRole('button', { name: 'Preview revision clone' }).click();
+    expect((await (await review).json()).ok).toBe(true);
+    const plan = page.getByRole('region', { name: 'Review planned changes' });
+    await plan.getByRole('button', { name: 'Clone 1 repository', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Clone complete', exact: true })).toBeVisible({ timeout: 25_000 });
+    expect(fixture.git(destination, 'rev-parse', 'HEAD')).toBe(commit);
+    expect(fixture.git(destination, 'branch', '--show-current')).toBe('');
+    expect(existsSync(path.join(runtime.workspaceRoot, ...projectPath.split('/')))).toBe(false);
   } finally {
     await runtime.stop();
     fixture.stop();

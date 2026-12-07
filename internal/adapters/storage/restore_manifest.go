@@ -18,6 +18,7 @@ type RestorePin struct {
 	Path         string `json:"path"`
 	Remote       string `json:"remote"`
 	Revision     string `json:"revision"`
+	Transport    string `json:"transport,omitempty"`
 }
 
 type RestoreManifest struct {
@@ -188,6 +189,20 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 	for _, project := range review.Projects {
 		row := &rows[pins[project.ID]]
 		row.ActualPath = project.ActualPath
+		if row.Revision == "" {
+			switch {
+			case project.Action == "connected":
+				row.Action = "reuse"
+			case len(review.Checkouts[project.CheckoutGroup]) != 0:
+				row.Action = "bind"
+				row.Checkouts = review.Checkouts[project.CheckoutGroup]
+			case project.Action == "clone":
+				row.Action = "clone"
+			default:
+				row.Action = "placement-review"
+			}
+			continue
+		}
 		if !restoreCommit.MatchString(row.Revision) {
 			switch {
 			case len(review.Checkouts[project.CheckoutGroup]) != 0 || project.ActualPath != "":
