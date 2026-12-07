@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v0.19.0.**
+**Development version: v0.22.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -46,6 +46,14 @@ In v0.18.0, the workbench guides restore using reviewed local evidence and pages
 pending catalog placements on the server.
 In v0.19.0, restore can use manifests with verified Git commits, and Git .repos
 files can be imported and exported through the restore planner.
+In v0.20.0, the UI loads diagnostics when requested, and Git batches distinguish
+cancellation from interrupted operation history.
+In v0.21.0, saved and pinned restore guidance is shared across CLI and UI.
+Workspace bundles can combine the layout, verified commits, and selected GitLab
+mappings, and commit capture reuses remote checks with bounded concurrency.
+In v0.22.0, folder discovery can register GitLab.com checkouts directly. An
+optional readiness report shows declared project tools and Dev Container files
+from verified checkouts.
 
 In v0.11.0, `wrgr operation history` pages through file, Git, and catalog
 operations together. The workbench rereads affected views after changes from
