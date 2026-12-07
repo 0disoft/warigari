@@ -10,6 +10,12 @@ const localization = loadProjectConfig(fileURLToPath(new URL('./saylo.config.jso
 export default defineConfig({
   plugins: [svelte(), saylo(localization)],
   define: { __WARIGARI_VERSION__: JSON.stringify(manifest.version) },
-  build: { outDir: 'dist', emptyOutDir: true, sourcemap: false },
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    sourcemap: false,
+    // Keep fonts on the local origin so the embedded UI's CSP permits them.
+    assetsInlineLimit: (filePath) => /\.woff2?$/.test(filePath) ? false : undefined
+  },
   server: { host: '127.0.0.1' }
 });

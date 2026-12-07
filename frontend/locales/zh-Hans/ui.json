@@ -81,6 +81,7 @@
   "app.connectionError": "无法连接本地会话。",
   "app.reconnect": "重新连接",
   "app.sessionExpired": "本地会话已过期或结束。",
+  "app.viewLoadError": "无法加载此页面。请刷新 Warigari 后重试。",
   "app.diagnosticsError": "没有诊断。",
   "app.diagnosticsHint": "检查本地工具是否安装。 请分别检查 GitHub 认证。",
   "app.diagnosticsUpdates": "诊断与更新",

@@ -1,12 +1,15 @@
 import type { StoreSnapshot, TypedCall } from '@0disoft/saylo-core';
-import { baseLocale, initialCatalogs } from 'virtual:saylo';
+import { initialCatalogs, initialLocale } from 'virtual:saylo/lazy';
 import type { AppSchema } from './saylo-schema';
 
 type Snapshot = StoreSnapshot<AppSchema>;
 type PlainCall = Extract<TypedCall<AppSchema>, [string]>;
 type PlainKey = PlainCall[0];
 
-const labelMessages = initialCatalogs.find(catalog => catalog.locale === baseLocale && catalog.namespace === 'ui')?.messages;
+const baseMessages = initialCatalogs.find(outcome =>
+  outcome.status === 'present' && outcome.key.locale === initialLocale && outcome.key.namespace === 'ui'
+);
+const labelMessages = baseMessages?.status === 'present' ? baseMessages.catalog.messages : undefined;
 
 function plainText(t: Snapshot['t'], key: PlainKey): string {
   return t(...([key] as PlainCall));

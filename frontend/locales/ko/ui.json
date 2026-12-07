@@ -81,6 +81,7 @@
   "app.connectionError": "로컬 세션에 연결하지 못했습니다.",
   "app.reconnect": "다시 연결",
   "app.sessionExpired": "로컬 세션이 만료되었거나 종료되었습니다.",
+  "app.viewLoadError": "이 화면을 불러오지 못했습니다. 와리가리를 새로 고친 뒤 다시 시도하세요.",
   "app.diagnosticsError": "진단 정보를 불러올 수 없습니다.",
   "app.diagnosticsHint": "설치된 도구를 확인합니다. GitHub 인증은 별도로 확인하세요.",
   "app.diagnosticsUpdates": "진단 및 업데이트",

@@ -81,6 +81,7 @@
   "app.connectionError": "The local session could not be connected.",
   "app.reconnect": "Reconnect",
   "app.sessionExpired": "The local session has expired or ended.",
+  "app.viewLoadError": "This view could not be loaded. Reload Warigari and try again.",
   "app.diagnosticsError": "Diagnostics are unavailable.",
   "app.diagnosticsHint": "Checks whether local tools are installed. Check GitHub authentication separately.",
   "app.diagnosticsUpdates": "Diagnostics & updates",

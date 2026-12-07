@@ -31,7 +31,8 @@ test('private launch file, diagnostics, refresh, reload, and logout work in a re
     await expect(archiveStatus.locator('dd')).toHaveText(
       version.archiveUpdates ? 'Disabled' : 'Unavailable for this installation'
     );
-    await expect(activity.getByRole('button', { name: 'Recheck login startup' })).toBeEnabled();
+    // The Windows login probe itself can take five seconds. Allow time for the response to reach the UI.
+    await expect(activity.getByRole('button', { name: 'Recheck login startup' })).toBeEnabled({ timeout: 10_000 });
     const paths = page.getByRole('region', { name: 'Application directory locations' });
     await expect(paths.getByText(runtime.dataDirectory, { exact: true })).toBeVisible();
     await expect(page).not.toHaveURL(/bootstrap=/);
@@ -52,6 +53,39 @@ test('private launch file, diagnostics, refresh, reload, and logout work in a re
     );
     expect(failures).toEqual([]);
   } finally {
+    await runtime.stop();
+  }
+});
+
+test('workspace opens before diagnostics and stays usable while tool discovery is stalled', async ({ page }) => {
+  const runtime = await startRuntime();
+  const seen = new Set<string>();
+  const discovery = Promise.withResolvers<void>();
+  try {
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().postDataJSON().command === 'doctor') seen.add('doctor');
+      return route.continue();
+    });
+    await page.route('**/api/v1/tool-preferences', async route => {
+      seen.add('tools');
+      await discovery.promise;
+      await route.fulfill({ status: 503, json: { message: 'Tool discovery unavailable' } }).catch(() => {});
+    });
+
+    await page.goto(runtime.launchURL);
+    await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
+    await openView(page, 'Workspaces');
+    const root = page.getByLabel('Workspace root', { exact: true });
+    await root.fill(runtime.workspaceRoot);
+    expect([...seen]).toEqual([]);
+
+    await openView(page, 'Diagnostics & updates');
+    await expect.poll(() => [...seen].sort()).toEqual(['doctor', 'tools']);
+    await expect(page.getByRole('button', { name: 'Checking…', exact: true })).toBeDisabled();
+    await openView(page, 'Workspaces');
+    await expect(root).toHaveValue(runtime.workspaceRoot);
+  } finally {
+    discovery.resolve();
     await runtime.stop();
   }
 });

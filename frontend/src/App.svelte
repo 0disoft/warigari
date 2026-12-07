@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { i18n, languages, selectLanguage, translationStore } from './i18n';
+  import { catalogSource, i18n, languages, selectLanguage, translationStore } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { connectDev } from '@0disoft/saylo-vite/client';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import Activity from '@lucide/svelte/icons/activity';
   import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -21,17 +22,13 @@
   import Wrench from '@lucide/svelte/icons/wrench';
   import Updates from './Updates.svelte';
   import RuntimeStatus from './RuntimeStatus.svelte';
-  import { changedScopes, refreshWorkbench, type WorkbenchRevisions } from './changes';
+  import { changedScopes, latestRead, refreshWorkbench, watchChanges, type WorkbenchRevisions } from './changes';
   import Overview from './Overview.svelte';
   import Workspaces from './Workspaces.svelte';
   import Projects from './Projects.svelte';
-  import Recovery from './Recovery.svelte';
-  import GitHub from './GitHub.svelte';
-  import Sync from './Sync.svelte';
-  import Vault from './Vault.svelte';
   import Toasts from './Toasts.svelte';
   import { provideToasts } from './toasts';
-  import { connect, command, disconnect, readAutoSync, readToolPreferences, renewSession, saveToolPreferences, type AutoSyncActivity, type Version, type Doctor, type SyncStatus, type ToolPreferences, type WorkspaceListing } from './api';
+  import { connect, command, disconnect, readAutoSync, readToolPreferences, renewSession, saveToolPreferences, type AutoSyncActivity, type Version, type Doctor, type SyncPlacements, type SyncStatus, type ToolPreferences, type WorkspaceListing } from './api';
 
   const toasts = provideToasts();
   let appliedDownloads = 0;
@@ -46,6 +43,9 @@
   let version = $state<Version | null>(null);
   let availableVersion = $state<string | null>(null);
   let doctor = $state<Doctor | null>(null);
+  let diagnosticsRequest: AbortController | undefined;
+  let diagnosticsLoading = $state(false);
+  let diagnosticsError = $state<Feedback>('');
   let refreshingWorkbench = $state(false);
   const syncBadgeCount = $derived(
     (syncStatus?.pending ?? 0) +
@@ -88,6 +88,7 @@
   ] as const;
   type View = (typeof navigation)[number]['id'];
   let section = $state<View>('overview');
+  const visited = new SvelteSet<View>();
   let routeParams = $state(new URLSearchParams());
   const requestedWorkspaceId = $derived(section === 'projects' ? routeParams.get('workspace') : null);
   const requestedRepository = $derived(section === 'projects' ? routeParams.get('repository') : null);
@@ -108,6 +109,41 @@
   const build = __WARIGARI_VERSION__;
 
   $effect(() => { document.documentElement.lang = $i18n.locale; });
+  $effect(() => {
+    if (connected) visited.add(section);
+    else visited.clear();
+  });
+
+  // The overview needs counts, but the full sync view and its history can wait.
+  $effect(() => {
+    if (!connected || visited.has('catalog-sync')) return;
+    const controller = new AbortController();
+    const summary = latestRead(
+      () => command<SyncPlacements>('sync.placements', { summaryOnly: true }, undefined, 'execute', controller.signal),
+      result => { syncStatus = result.summary; }
+    );
+    const refresh = () => summary.refresh().catch(() => {
+      if (!controller.signal.aborted) syncStatus = null;
+    });
+    void refresh();
+    const unwatch = watchChanges(refresh, undefined, summary.invalidate, ['state', 'sync', 'profile', 'selection', 'remotes', 'git', 'files']);
+    return () => {
+      summary.invalidate();
+      controller.abort();
+      unwatch();
+    };
+  });
+
+  $effect(() => {
+    if (!connected || section !== 'environment') return;
+    untrack(() => { void refreshDiagnostics(); });
+    return () => {
+      diagnosticsRequest?.abort();
+      diagnosticsRequest = undefined;
+      diagnosticsLoading = false;
+    };
+  });
+
   $effect.pre(() => { document.documentElement.dataset.theme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme; });
   $effect(() => {
     if (!connected || sessionEnding) return;
@@ -245,15 +281,29 @@
   }
 
   async function refreshDiagnostics() {
-    busy = true;
-    error = '';
-    try {
-      const [nextDoctor, nextTools] = await Promise.all([command<Doctor>('doctor'), readToolPreferences().catch(() => null)]);
-      doctor = nextDoctor;
-      if (nextTools) toolPreferences = nextTools;
+    if (diagnosticsRequest) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    diagnosticsRequest = controller;
+    diagnosticsLoading = true;
+    diagnosticsError = '';
+    toolPrefsError = '';
+    await Promise.all([
+      command<Doctor>('doctor', {}, undefined, 'execute', signal).then(result => {
+        if (!signal.aborted) doctor = result;
+      }).catch(cause => {
+        if (!signal.aborted) diagnosticsError = feedback('ui:app.diagnosticsError', cause);
+      }),
+      readToolPreferences(signal).then(result => {
+        if (!signal.aborted) toolPreferences = result;
+      }).catch(cause => {
+        if (!signal.aborted) toolPrefsError = feedback('ui:app.diagnosticsError', cause);
+      })
+    ]);
+    if (!signal.aborted) {
+      diagnosticsRequest = undefined;
+      diagnosticsLoading = false;
     }
-    catch (cause) { error = feedback('ui:app.diagnosticsError', cause); }
-    finally { busy = false; }
   }
 
   async function updateToolPreference(update: { terminal?: string; editor?: string }) {
@@ -295,7 +345,7 @@
 
   onMount(() => {
     const disconnectTranslations = import.meta.hot ? connectDev(translationStore, {
-      hot: import.meta.hot,
+      catalogSource,
       onDiagnostic: ({ message, diagnostics }) => {
         if (message) console.warn('Saylo catalogs:', message, diagnostics);
       }
@@ -310,17 +360,17 @@
       ended = false;
       try {
         const instance = await connect();
-        const [nextVersion, nextDoctor, nextTools] = await Promise.all([
-          command<Version>('version'),
-          command<Doctor>('doctor'),
-          readToolPreferences().catch(() => null)
-        ]);
+        const nextVersion = await command<Version>('version');
         if (disposed || attempt !== generation) return;
         if (nextVersion.version !== build) {
           error = feedback('ui:app.versionMismatch');
           return;
         }
-        version = nextVersion; doctor = nextDoctor; toolPreferences = nextTools; sessionInstance = instance; connected = true;
+        version = nextVersion;
+        doctor = null;
+        toolPreferences = null;
+        sessionInstance = instance;
+        connected = true;
       } catch (cause) { if (!disposed && attempt === generation) error = feedback('ui:app.connectionError', cause); }
       finally { if (!disposed && attempt === generation) busy = false; }
     }
@@ -373,6 +423,14 @@
     };
   });
 </script>
+
+{#snippet loadingView()}
+  <p role="status">{$i18n.t('ui:discovery.working')}</p>
+{/snippet}
+
+{#snippet failedView()}
+  <p class="error" role="alert">{$i18n.t('ui:app.viewLoadError')}</p>
+{/snippet}
 
 <svelte:head><title>{$i18n.t('ui:app.pageTitle')}</title></svelte:head>
 
@@ -430,7 +488,11 @@
             <ChevronDown class="picker-chevron" size={14} aria-hidden="true" />
           </div>
           <div class="toolbar-picker">
-            <select aria-label={$i18n.t('ui:app.language')} value={$i18n.locale} onchange={event => selectLanguage(event.currentTarget.value)}>
+            <select aria-label={$i18n.t('ui:app.language')} value={$i18n.locale} onchange={async event => {
+              const picker = event.currentTarget;
+              await selectLanguage(picker.value);
+              picker.value = translationStore.getSnapshot().locale;
+            }}>
               {#each languages as language (language.locale)}
                 <option value={language.locale} lang={language.locale}>{language.label}</option>
               {/each}
@@ -462,11 +524,49 @@
         <div id="overview" hidden={section !== 'overview'}><Overview {listing} {syncStatus} {autoSync} /></div>
         <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing active={section === 'workspaces'} /></div>
         <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} {requestedRepository} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
-        <div hidden={section !== 'catalog-sync'}><Sync bind:status={syncStatus} {listing} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} {offlineRestore} active={section === 'catalog-sync'} /></div>
-        {#if section === 'vault'}<Vault />{/if}
-        <div id="history" hidden={section !== 'history'}><Recovery active={section === 'history'} requestedOperation={section === 'history' ? routeParams.get('operation') : null}
-          showBackups={section === 'history' && routeParams.has('backups')} /></div>
-        <div id="github" hidden={section !== 'github'}><GitHub active={section === 'github'} /></div>
+        {#if visited.has('catalog-sync')}
+          <div hidden={section !== 'catalog-sync'}>
+            {#await import('./Sync.svelte')}
+              {@render loadingView()}
+            {:then { default: Sync }}
+              <Sync bind:status={syncStatus} {listing} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} {offlineRestore} active={section === 'catalog-sync'} />
+            {:catch}
+              {@render failedView()}
+            {/await}
+          </div>
+        {/if}
+        {#if section === 'vault'}
+          {#await import('./Vault.svelte')}
+            {@render loadingView()}
+          {:then { default: Vault }}
+            <Vault />
+          {:catch}
+            {@render failedView()}
+          {/await}
+        {/if}
+        {#if visited.has('history')}
+          <div id="history" hidden={section !== 'history'}>
+            {#await import('./Recovery.svelte')}
+              {@render loadingView()}
+            {:then { default: Recovery }}
+              <Recovery active={section === 'history'} requestedOperation={section === 'history' ? routeParams.get('operation') : null}
+                showBackups={section === 'history' && routeParams.has('backups')} />
+            {:catch}
+              {@render failedView()}
+            {/await}
+          </div>
+        {/if}
+        {#if visited.has('github')}
+          <div id="github" hidden={section !== 'github'}>
+            {#await import('./GitHub.svelte')}
+              {@render loadingView()}
+            {:then { default: GitHub }}
+              <GitHub active={section === 'github'} />
+            {:catch}
+              {@render failedView()}
+            {/await}
+          </div>
+        {/if}
         <div id="environment" hidden={section !== 'environment'}>
           <Updates installed={version.version} packaged={version.packaged ?? false} archiveUpdates={version.archiveUpdates ?? false}
             implementedCommands={version.implementedCommands} bind:availableVersion />
@@ -481,7 +581,7 @@
               <div class="tool-preference-fields">
                 <label class="form-field">
                   <span>{$i18n.t('ui:app.preferredEditor')}</span>
-                  <select value={toolPreferences.editor} disabled={savingTools}
+                  <select value={toolPreferences.editor} disabled={savingTools || diagnosticsLoading}
                     onchange={event => updateToolPreference({ editor: event.currentTarget.value })}>
                     {#each toolPreferences.editors as option (option.id)}
                       <option value={option.id}>
@@ -496,7 +596,7 @@
                 </label>
                 <label class="form-field">
                   <span>{$i18n.t('ui:app.preferredTerminal')}</span>
-                  <select value={toolPreferences.terminal} disabled={savingTools}
+                  <select value={toolPreferences.terminal} disabled={savingTools || diagnosticsLoading}
                     onchange={event => updateToolPreference({ terminal: event.currentTarget.value })}>
                     {#each toolPreferences.terminals as option (option.id)}
                       <option value={option.id}>
@@ -516,11 +616,12 @@
             <section aria-labelledby="environment-title">
               <div class="section-heading diagnostics-heading">
                 <h2 id="environment-title">{$i18n.t('ui:app.localTools')}</h2>
-                <button onclick={refreshDiagnostics} disabled={busy}>{busy ? $i18n.t('ui:app.checking') : $i18n.t('ui:app.refreshDiagnostics')}</button>
+                <button onclick={refreshDiagnostics} disabled={diagnosticsLoading}>{diagnosticsLoading ? $i18n.t('ui:app.checking') : $i18n.t('ui:app.refreshDiagnostics')}</button>
               </div>
               <p class="runtime-meta">{$i18n.t('ui:app.runtime')} <strong>{version.platform} / {version.architecture}</strong></p>
               <p class="section-copy">{$i18n.t('ui:app.diagnosticsHint')}</p>
-              {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}
+              {#if diagnosticsError}<p class="error" role="alert">{renderFeedback($i18n, diagnosticsError)}</p>{/if}
+              {#if !toolPreferences && toolPrefsError}<p class="error" role="alert">{renderFeedback($i18n, toolPrefsError)}</p>{/if}
               {#if doctor}
                 <ul class="checks">
                   {#each doctor.checks.filter(check => !directoryNames.has(check.name)) as check (check.name)}

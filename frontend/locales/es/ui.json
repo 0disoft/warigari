@@ -81,6 +81,7 @@
   "app.connectionError": "El período de sesiones local no puede estar conectado.",
   "app.reconnect": "Volver a conectar",
   "app.sessionExpired": "El período de sesiones local ha expirado o terminado.",
+  "app.viewLoadError": "No se pudo cargar esta vista. Recarga Warigari y vuelve a intentarlo.",
   "app.diagnosticsError": "Los diagnósticos no están disponibles.",
   "app.diagnosticsHint": "Comprueba si se instalan las herramientas locales. Chequee la autenticación GitHub por separado.",
   "app.diagnosticsUpdates": "Diagnóstico y actualizaciones",
