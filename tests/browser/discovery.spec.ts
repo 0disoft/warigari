@@ -5,6 +5,42 @@ import path from 'node:path';
 import { startRuntime, binary } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
 
+test('the scan registers a fork only after choosing its catalog remote', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    const dir = path.join(runtime.workspaceRoot, 'fork');
+    execFileSync('git', ['init', '--template=', '--initial-branch=main', dir]);
+    execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://github.com/example/fork.git']);
+    execFileSync('git', ['-C', dir, 'remote', 'add', 'upstream', 'https://github.com/parent/project.git']);
+    const config = path.join(dir, '.git', 'config');
+    const reviewedConfig = readFileSync(config, 'utf8');
+    writeFileSync(path.join(dir, 'draft.txt'), 'keep this draft');
+    const created = JSON.parse(execFileSync(binary, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes', '--json'], {
+      encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    }));
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByLabel('Workspace to manage').selectOption(created.data.receipt.workspaceId);
+    await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await page.getByRole('button', { name: 'Start scan', exact: true }).click();
+    const row = page.locator('.scan-candidate').filter({ has: page.getByLabel('Catalog repository for fork') });
+    await expect(row.getByRole('checkbox')).toBeDisabled();
+    await row.getByLabel('Catalog repository for fork').selectOption('origin');
+    await row.getByRole('checkbox').check();
+    await page.getByRole('button', { name: 'Preview registration (1)', exact: true }).click();
+    await page.getByRole('button', { name: 'Apply registration', exact: true }).click();
+    await expect(page.getByText('Selected folders registered. Project files stay in place.')).toBeVisible();
+    const state = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
+    expect(state.catalog.workspaces[0].repositories[0].github).toEqual({
+      host: 'github.com', owner: 'example', name: 'fork'
+    });
+    expect(readFileSync(config, 'utf8')).toBe(reviewedConfig);
+    expect(readFileSync(path.join(dir, 'draft.txt'), 'utf8')).toBe('keep this draft');
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('the browser previews and registers selected discoveries while retaining project content', async ({
   page
 }) => {

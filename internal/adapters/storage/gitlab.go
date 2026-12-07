@@ -143,7 +143,7 @@ func gitLabForRepository(root *os.Root, repo domain.Repository) (string, error) 
 }
 
 func observedRemoteMatches(seen discovery.Candidate, repo domain.Repository, gitlab string) bool {
-	if !seen.Registerable || seen.Kind != "repository" || !domain.SameGitHub(seen.GitHub, repo.GitHub) {
+	if seen.Kind != "repository" || !seen.MatchesGitHub(repo.GitHub) {
 		return false
 	}
 	return gitlab == "" || gitlab == seen.GitLab

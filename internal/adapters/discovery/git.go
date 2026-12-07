@@ -192,6 +192,9 @@ func observe(ctx context.Context, root *os.Root, relative string, cache *GitConf
 		return c, nil
 	}
 	c.Structure, c.GitHub, c.GitLab = config.structure, config.github, config.gitlab
+	if c.Registerable {
+		c.GitHubRemotes = append([]GitHubRemote(nil), config.remotes...)
+	}
 	if c.GitHub != nil {
 		identity := *c.GitHub
 		c.GitHub = &identity

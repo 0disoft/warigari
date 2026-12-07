@@ -5,7 +5,8 @@
   import { useToasts } from './toasts';
   import { onDestroy, tick } from 'svelte';
   interface Diagnostic { path: string; code: string; message: string }
-  interface Candidate { id: string; relativePath: string; kind: string; structure: string; github: { owner: string; name: string } | null; existingEntityId: string | null; registerable: boolean; diagnostics: Diagnostic[] }
+  interface GitHubIdentity { owner: string; name: string }
+  interface Candidate { id: string; relativePath: string; kind: string; structure: string; github: GitHubIdentity | null; githubRemotes?: { name: string; repository: GitHubIdentity }[]; existingEntityId: string | null; registerable: boolean; diagnostics: Diagnostic[] }
   interface Scan { id: string; complete: boolean; visitedEntries: number; omittedDiagnostics: number; candidates: Candidate[]; diagnostics: Diagnostic[] }
   interface Plan { plan: { id: string; state: string }; resultingPaths: string[] }
   let { workspaceId, workspaceName, workspaceRoot, onregistered, onclose, busy = $bindable(false) }: {
@@ -19,6 +20,7 @@
   const toasts = useToasts();
   let report = $state<Scan | null>(null);
   let selected = $state<string[]>([]);
+  let remoteChoices = $state<Record<string, string>>({});
   let error = $state<Feedback>('');
   let message = $state<Feedback>('');
   let exclude = $state('');
@@ -32,15 +34,19 @@
   const selectionLimit = 128;
   let reviewPanel = $state<HTMLElement>();
   let registrationTrigger = $state<HTMLButtonElement>();
-  const canRegister = (candidate: Candidate) => candidate.registerable && !candidate.existingEntityId;
+  const canChooseRemote = (candidate: Candidate) => !candidate.existingEntityId && !!candidate.githubRemotes?.length &&
+    candidate.diagnostics.length === 1 && candidate.diagnostics[0].code === 'BINDING_AMBIGUOUS';
+  const canRegister = (candidate: Candidate) => !candidate.existingEntityId &&
+    (candidate.registerable || (canChooseRemote(candidate) && !!remoteChoices[candidate.id]));
   const visible = $derived.by(() => {
     const search = query.trim().toLocaleLowerCase().replaceAll('\\', '/');
     return (report?.candidates ?? []).filter(candidate =>
       (!kind || candidate.kind === kind) &&
       (!registration || (registration === 'existing' ? candidate.existingEntityId
-        : registration === 'ready' ? canRegister(candidate) : !candidate.existingEntityId && !candidate.registerable)) &&
+        : registration === 'ready' ? canRegister(candidate) : !candidate.existingEntityId && !canRegister(candidate))) &&
       (!search || candidate.relativePath.toLocaleLowerCase().includes(search) ||
-        (candidate.github && (candidate.github.owner + '/' + candidate.github.name).toLocaleLowerCase().includes(search)))
+        (candidate.github && (candidate.github.owner + '/' + candidate.github.name).toLocaleLowerCase().includes(search)) ||
+        candidate.githubRemotes?.some(({ repository }) => `${repository.owner}/${repository.name}`.toLocaleLowerCase().includes(search)))
     );
   });
   const visibleIds = $derived(visible.filter(canRegister).map(candidate => candidate.id));
@@ -58,6 +64,14 @@
     selected = checked ? [...selected, id].slice(0, selectionLimit) : selected.filter(value => value !== id);
   }
   let controller = $state<AbortController | null>(null);
+  function chooseRemote(id: string, remote: string) {
+    preview = null;
+    if (remote) remoteChoices[id] = remote;
+    else {
+      delete remoteChoices[id];
+      selected = selected.filter(item => item !== id);
+    }
+  }
   onDestroy(() => controller?.abort());
   function markRulesDirty() {
     if (report) rulesDirty = true;
@@ -78,7 +92,7 @@
   async function scan() {
     const id = workspaceId;
     busy = true; error = ''; message = ''; preview = null; report = null; selected = []; rulesDirty = false;
-    query = ''; kind = ''; registration = '';
+    query = ''; kind = ''; registration = ''; remoteChoices = {};
     controller = new AbortController();
     const signal = controller.signal;
     const finish = toasts.start('scan');
@@ -102,7 +116,11 @@
     if (!report || !selected.length) return;
     busy = true; error = ''; message = ''; preview = null;
     try {
-      preview = await command<Plan>('scan.register', { scanId: report.id, candidateIds: selected }, workspaceId, 'plan');
+      const choices = Object.fromEntries(selected.filter(id => remoteChoices[id]).map(id => [id, remoteChoices[id]]));
+      preview = await command<Plan>('scan.register', {
+        scanId: report.id, candidateIds: selected,
+        ...(Object.keys(choices).length ? { remoteChoices: choices } : {})
+      }, workspaceId, 'plan');
       await tick();
       reviewPanel?.focus();
     } catch (cause) { error = describe(cause); }
@@ -226,6 +244,17 @@
               </button>
             {/if}
           </div>
+          {#if canChooseRemote(candidate)}
+            <label class="form-field">
+              <span>{$i18n.t('ui:discovery.catalogRemote', { path: candidate.relativePath })}</span>
+              <select value={remoteChoices[candidate.id] ?? ''} disabled={busy} onchange={event => chooseRemote(candidate.id, event.currentTarget.value)}>
+                <option value="">{$i18n.t('ui:discovery.chooseRemote')}</option>
+                {#each candidate.githubRemotes ?? [] as remote (remote.name)}
+                  <option value={remote.name}>{remote.name} · {remote.repository.owner}/{remote.repository.name}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
           {#each candidate.diagnostics as diagnostic}<p class="directory-note">{diagnostic.message}</p>{/each}
         </div>
       {/each}

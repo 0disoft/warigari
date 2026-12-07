@@ -42,6 +42,12 @@ type Checkout struct {
 	Branch *string `json:"branch"`
 	Dirty  *bool   `json:"dirty"`
 }
+
+type GitHubRemote struct {
+	Name       string        `json:"name"`
+	Repository domain.GitHub `json:"repository"`
+}
+
 type Candidate struct {
 	GitLab            string         `json:"-"`
 	Checkout          *Checkout      `json:"checkout,omitempty"`
@@ -51,6 +57,7 @@ type Candidate struct {
 	Kind              string         `json:"kind"`
 	Structure         string         `json:"structure"`
 	GitHub            *domain.GitHub `json:"github"`
+	GitHubRemotes     []GitHubRemote `json:"githubRemotes,omitempty"`
 	EntityID          string         `json:"entityId"`
 	ExistingID        *string        `json:"existingEntityId"`
 	Registerable      bool           `json:"registerable"`
@@ -58,6 +65,40 @@ type Candidate struct {
 	DirectoryIdentity string         `json:"directoryIdentity,omitempty"`
 	Diagnostics       []Diagnostic   `json:"diagnostics"`
 }
+
+// RemoteChoices permits only ambiguity among named GitHub remotes. Other
+// diagnostics, including scanner-level path conflicts, still block a checkout.
+func (c Candidate) RemoteChoices() []GitHubRemote {
+	if c.Kind != "repository" || c.Structure != "ambiguous-remotes" || len(c.Diagnostics) != 1 ||
+		c.Diagnostics[0].Code != "BINDING_AMBIGUOUS" {
+		return nil
+	}
+	return c.GitHubRemotes
+}
+
+func (c Candidate) SelectGitHubRemote(name string) *domain.GitHub {
+	for _, remote := range c.RemoteChoices() {
+		if remote.Name == name {
+			return &remote.Repository
+		}
+	}
+	return nil
+}
+
+func (c Candidate) MatchesGitHub(remote *domain.GitHub) bool {
+	if c.Registerable {
+		return domain.SameGitHub(c.GitHub, remote)
+	}
+	if remote != nil {
+		for _, choice := range c.RemoteChoices() {
+			if domain.SameGitHub(&choice.Repository, remote) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type Report struct {
 	Format          string       `json:"format"`
 	Version         int          `json:"schemaVersion"`
@@ -432,7 +473,7 @@ func (v BindingCompatibility) Check(c Candidate, b domain.Binding) error {
 		return domain.Fail("BINDING_AMBIGUOUS", "The existing folder binding requires explicit reconciliation.")
 	}
 	if remote, exists := v.repositoryRemotes[b.EntityID]; c.Kind == "repository" && exists {
-		if !domain.SameGitHub(remote, c.GitHub) {
+		if !c.MatchesGitHub(remote) {
 			return domain.Fail("BINDING_AMBIGUOUS", "The bound repository remote identity changed.")
 		}
 	}

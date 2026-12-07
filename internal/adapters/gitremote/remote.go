@@ -9,6 +9,9 @@ import (
 
 var ownerName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
 var repositoryName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+var remoteName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$`)
+
+func Named(remote string) bool { return remoteName.MatchString(remote) }
 
 func GitHubIdentity(remote string) *domain.GitHub {
 	remote = strings.TrimSpace(remote)

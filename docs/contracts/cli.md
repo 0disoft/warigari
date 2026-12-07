@@ -142,6 +142,14 @@ never changes discovered folders. `complete: false` indicates errors or resource
 limits while retaining healthy candidates and diagnostics. Selection registration
 requires `--scan` and repeated `--candidate` IDs, at most 128; it includes required
 parents. Direct execution requires `--yes`, or review a stored plan first.
+
+For a checkout with several GitHub remotes, choose the catalog repository
+explicitly with `--remote candidate_<sha256hex>=origin` on `scan register`.
+The scan lists the available remote names and GitHub identities. For Git plans
+on such a checkout, its tracking remote determines where to fetch and pull.
+Set Git's `branch.<name>.pushRemote` or `remote.pushDefault` when the push remote
+differs. A push must resolve to the GitHub repository registered in the catalog.
+Review the reported read and write destinations before applying.
 Repeated `--exclude` patterns stay device-local. `--include-default` disables a
 configurable default exclusion; `--exclude-default` restores it. Mandatory `.git`
 and `.warigari` exclusions cannot be overridden. See [phase 4](../phase-4.md) for

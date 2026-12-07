@@ -4,6 +4,26 @@
   "title": "Warigari git-plan v1",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "checkoutRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "readRemote": { "type": "string", "minLength": 1 },
+        "readRepository": { "type": "string", "minLength": 1 },
+        "pushRemote": { "type": "string", "minLength": 1 },
+        "pushRepository": { "type": "string", "minLength": 1 },
+        "pushRef": { "type": "string", "pattern": "^refs/heads/.+" },
+        "evidence": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" }
+      },
+      "required": ["readRemote", "readRepository", "evidence"],
+      "dependentRequired": {
+        "pushRemote": ["pushRepository", "pushRef"],
+        "pushRepository": ["pushRemote"],
+        "pushRef": ["pushRemote"]
+      }
+    }
+  },
   "properties": {
     "format": {
       "const": "warigari.git-plan"
@@ -101,6 +121,9 @@
           "gitlab": {
             "type": "string",
             "maxLength": 1024
+          },
+          "checkoutRoute": {
+            "$ref": "urn:warigari:schema:git-plan:1#/$defs/checkoutRoute"
           },
           "parentIdentity": {
             "type": "string"

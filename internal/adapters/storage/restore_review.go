@@ -216,27 +216,35 @@ func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candid
 	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for _, candidate := range candidates {
-		if candidate.Kind != "repository" || !candidate.Registerable || candidate.ExistingID != nil ||
+		if candidate.Kind != "repository" || candidate.ExistingID != nil ||
 			candidate.DirectoryIdentity == "" {
 			continue
 		}
-		key := gitremote.Key(candidate.GitHub, candidate.GitLab)
-		target, selected := wanted[key]
-		if !selected {
-			continue
+		keys := map[string]bool{}
+		if candidate.Registerable {
+			keys[gitremote.Key(candidate.GitHub, candidate.GitLab)] = true
 		}
-		checkout := SavedRestoreCheckout{Path: candidate.Path, DirectoryIdentity: candidate.DirectoryIdentity}
-		if statusCtx.Err() == nil {
-			identity, err := fileops.ID(root, candidate.Path)
-			if err == nil && domain.Digest([]byte(identity)) == candidate.DirectoryIdentity {
-				target.Path, target.Identity, target.Evidence = candidate.Path, identity, candidate.Evidence
-				status, _ := s.gitSafeWithConfigCache(statusCtx, root, target, &s.restoreGitConfig)
-				if status.Head != "" {
-					checkout.Branch, checkout.Dirty = status.Branch, &status.Dirty
+		for _, remote := range candidate.RemoteChoices() {
+			keys[gitremote.Key(&remote.Repository, "")] = true
+		}
+		for key := range keys {
+			target, selected := wanted[key]
+			if !selected {
+				continue
+			}
+			checkout := SavedRestoreCheckout{Path: candidate.Path, DirectoryIdentity: candidate.DirectoryIdentity}
+			if statusCtx.Err() == nil {
+				identity, err := fileops.ID(root, candidate.Path)
+				if err == nil && domain.Digest([]byte(identity)) == candidate.DirectoryIdentity {
+					target.Path, target.Identity, target.Evidence = candidate.Path, identity, candidate.Evidence
+					status, _ := s.gitSafeWithConfigCache(statusCtx, root, target, &s.restoreGitConfig)
+					if status.Head != "" {
+						checkout.Branch, checkout.Dirty = status.Branch, &status.Dirty
+					}
 				}
 			}
+			result[key] = append(result[key], checkout)
 		}
-		result[key] = append(result[key], checkout)
 	}
 	return result
 }

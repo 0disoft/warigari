@@ -208,6 +208,12 @@ The scanner stops at Git roots. Review the diagnostics and select discoveries
 before previewing registration. Registering selected items preserves files in
 place and includes required parent categories.
 
+For a fork with both `origin` and `upstream`, choose the GitHub repository to
+record in the catalog beneath the matching scan result. Then select the checkout
+and preview registration. The Git action preview shows the effective read and
+push destinations. Git's tracking branch controls reads. If the branch tracks
+the original, set its Git push remote to your fork to push there from Warigari.
+
 Choose **Add category** to create a folder or use **Change to prepare** to
 register an existing repository or remove the workspace from the catalog.
 Choose **Edit** on a row to see its catalog and actual paths and prepare an

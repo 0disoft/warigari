@@ -179,17 +179,34 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 	if len(ids) == 0 || len(ids) > 128 {
 		return target, "", domain.Fail("INVALID_ARGUMENT", "Select between 1 and 128 candidate IDs.")
 	}
+	raw, _ = json.Marshal(change.Arguments["remoteChoices"])
+	var choices map[string]string
+	if err := json.Unmarshal(raw, &choices); err != nil {
+		return target, "", domain.Fail("INVALID_ARGUMENT", "Use candidate IDs and named GitHub remotes.")
+	}
+	if len(choices) > len(ids) {
+		return target, "", domain.Fail("INVALID_ARGUMENT", "Choose remotes only for selected candidates.")
+	}
+	usedChoices := 0
 	chosen := map[string]discovery.Candidate{}
 	for _, id := range ids {
 		c, exists := byID[id]
 		if !exists {
 			return target, "", domain.Fail("RESOURCE_NOT_FOUND", "A selected candidate is absent from this scan.")
 		}
+		if name, selected := choices[id]; selected {
+			identity := c.SelectGitHubRemote(name)
+			if c.ExistingID != nil || identity == nil {
+				return target, "", domain.Fail("INVALID_ARGUMENT", "Choose one named GitHub remote from the unregistered checkout's scan results.")
+			}
+			c.GitHub = identity
+			usedChoices++
+		}
 		for {
 			if c.Path == "." || path.Clean(c.Path) != c.Path || c.Parent != path.Dir(c.Path) || strings.HasPrefix(c.Path, "/") || strings.HasPrefix(c.Path, "../") {
 				return target, "", domain.Fail("SCHEMA_INVALID", "A scan candidate has invalid ancestry.")
 			}
-			if !c.Registerable {
+			if !c.Registerable && (c.GitHub == nil || c.SelectGitHubRemote(choices[c.ID]) == nil) {
 				return target, "", domain.Fail("USER_SELECTION_REQUIRED", "A selected item or required parent has diagnostics that block registration.")
 			}
 			chosen[c.Path] = c
@@ -202,6 +219,9 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 			}
 			c = parent
 		}
+	}
+	if usedChoices != len(choices) {
+		return target, "", domain.Fail("INVALID_ARGUMENT", "Choose remotes only for selected candidates.")
 	}
 	paths := []string{}
 	for p := range chosen {
@@ -242,7 +262,11 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 		if err != nil {
 			return target, "", domain.Fail("PLAN_STALE", "A selected path is unavailable, changed, or linked.")
 		}
-		if !observed.Registerable || observed.Evidence != c.Evidence || observed.Kind != c.Kind || observed.Structure != c.Structure || domain.Hash(observed.GitHub) != domain.Hash(c.GitHub) {
+		remoteMatches := observed.Registerable && domain.SameGitHub(observed.GitHub, c.GitHub)
+		if name, selected := choices[c.ID]; selected {
+			remoteMatches = c.GitHub != nil && domain.SameGitHub(observed.SelectGitHubRemote(name), c.GitHub)
+		}
+		if !remoteMatches || observed.Evidence != c.Evidence || observed.Kind != c.Kind || observed.Structure != c.Structure {
 			return target, "", domain.Fail("PLAN_STALE", "A selected folder or repository identity changed after discovery.")
 		}
 		evidence = append(evidence, p, c.Evidence, c.EntityID)

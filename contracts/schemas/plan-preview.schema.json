@@ -145,6 +145,9 @@
                 "type": "string",
                 "maxLength": 1024
               },
+              "checkoutRoute": {
+                "$ref": "urn:warigari:schema:git-plan:1#/$defs/checkoutRoute"
+              },
               "parentIdentity": {
                 "type": "string"
               },

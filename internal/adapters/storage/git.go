@@ -23,15 +23,16 @@ import (
 )
 
 type GitTarget struct {
-	GitLab         string             `json:"gitlab,omitempty"`
-	Repository     domain.Repository  `json:"repository"`
-	Path           string             `json:"path"`
-	Identity       string             `json:"identity"`
-	Evidence       string             `json:"evidence"`
-	ParentIdentity string             `json:"parentIdentity"`
-	CreateParents  []string           `json:"createParents,omitempty"`
-	Status         gitclient.Status   `json:"status"`
-	Error          *domain.Diagnostic `json:"error"`
+	GitLab         string                   `json:"gitlab,omitempty"`
+	Repository     domain.Repository        `json:"repository"`
+	Path           string                   `json:"path"`
+	Identity       string                   `json:"identity"`
+	Evidence       string                   `json:"evidence"`
+	ParentIdentity string                   `json:"parentIdentity"`
+	CreateParents  []string                 `json:"createParents,omitempty"`
+	Status         gitclient.Status         `json:"status"`
+	Route          *gitclient.CheckoutRoute `json:"checkoutRoute,omitempty"`
+	Error          *domain.Diagnostic       `json:"error"`
 }
 type GitPlan struct {
 	Format       string          `json:"format"`
@@ -283,6 +284,10 @@ func (s *Store) gitSafe(ctx context.Context, root *os.Root, target GitTarget) (g
 }
 
 func (s *Store) gitSafeWithConfigCache(ctx context.Context, root *os.Root, target GitTarget, cache *discovery.GitConfigCache) (gitclient.Status, error) {
+	return s.inspectGitCheckout(ctx, root, target, cache, nil)
+}
+
+func (s *Store) inspectGitCheckout(ctx context.Context, root *os.Root, target GitTarget, cache *discovery.GitConfigCache, observation *discovery.Candidate) (gitclient.Status, error) {
 	if e := fileops.Relative(target.Path, false); e != nil {
 		return gitclient.Status{}, e
 	}
@@ -291,6 +296,9 @@ func (s *Store) gitSafeWithConfigCache(ctx context.Context, root *os.Root, targe
 		return gitclient.Status{}, domain.Fail("BINDING_AMBIGUOUS", "The repository directory no longer matches its native binding.")
 	}
 	observed, e := cache.Observe(ctx, root, target.Path)
+	if observation != nil {
+		*observation = observed
+	}
 	if e != nil {
 		return gitclient.Status{}, e
 	}
@@ -415,6 +423,14 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 					t.Error = gitProblem(inspectErr)
 				} else {
 					t.Status, e = s.gitSafe(ctx, root, t)
+					if e == nil && len(observed.RemoteChoices()) != 0 {
+						directory := filepath.Join(root.Name(), filepath.FromSlash(t.Path))
+						route, routeErr := s.gitClient().ReviewCheckoutRoute(ctx, directory, strings.TrimPrefix(change.Command, "repo."), t.Status, checkoutRemotes(observed), t.Repository.GitHub)
+						t.Route, e = &route, routeErr
+						if e != nil {
+							t.Route = nil
+						}
+					}
 					t.Error = gitProblem(e)
 				}
 			}
@@ -937,14 +953,25 @@ func (s *Store) runGitItem(ctx context.Context, b GitBatch, i int) GitItem {
 	if b.Plan.Command == "repo.clone" {
 		return s.cloneGitItem(ctx, root, b, i)
 	}
-	before, e := s.gitSafe(ctx, root, t)
+	var observed discovery.Candidate
+	before, e := s.inspectGitCheckout(ctx, root, t, nil, &observed)
 	if e != nil {
 		return fail(e)
 	}
 	if before.Head != t.Status.Head || domain.Hash(before.Branch) != domain.Hash(t.Status.Branch) || domain.Hash(before.Upstream) != domain.Hash(t.Status.Upstream) {
 		return fail(domain.Fail("PLAN_STALE", "HEAD or upstream changed before this selected item ran."))
 	}
-	st, e := s.gitClient().Work(ctx, filepath.Join(root.Name(), filepath.FromSlash(t.Path)), strings.TrimPrefix(b.Plan.Command, "repo."), before)
+	directory := filepath.Join(root.Name(), filepath.FromSlash(t.Path))
+	verb := strings.TrimPrefix(b.Plan.Command, "repo.")
+	var st gitclient.Status
+	if (t.Route != nil) != (len(observed.RemoteChoices()) != 0) {
+		return fail(domain.Fail("PLAN_STALE", "Checkout configuration changed before this selected item ran."))
+	}
+	if t.Route != nil {
+		st, e = s.gitClient().WorkWithCheckoutRoute(ctx, directory, verb, before, *t.Route, checkoutRemotes(observed), t.Repository.GitHub)
+	} else {
+		st, e = s.gitClient().Work(ctx, directory, verb, before)
+	}
 	item.Status = &st
 	if e != nil {
 		return fail(e)
@@ -952,6 +979,14 @@ func (s *Store) runGitItem(ctx context.Context, b GitBatch, i int) GitItem {
 	item.State = "succeeded"
 	st = s.cacheGitResult(st, t.Identity)
 	return item
+}
+
+func checkoutRemotes(candidate discovery.Candidate) map[string]domain.GitHub {
+	remotes := make(map[string]domain.GitHub)
+	for _, remote := range candidate.RemoteChoices() {
+		remotes[remote.Name] = remote.Repository
+	}
+	return remotes
 }
 
 const cloneStages = ".warigari/clones"

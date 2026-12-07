@@ -13,7 +13,10 @@
     command: `repo.${'clone' | 'fetch' | 'pull' | 'push'}`;
     plan: { id: string };
     retry?: true;
-    targets: { repository: { id: string; directoryName: string }; path: string; createParents?: string[]; error: { message: string } | null }[];
+    targets: {
+      repository: { id: string; directoryName: string }; path: string; createParents?: string[]; error: { message: string } | null;
+      checkoutRoute?: { readRepository: string; readRemote: string; pushRepository?: string; pushRemote?: string; pushRef?: string };
+    }[];
   }
   interface Batch extends CloneResult {
     id: string;
@@ -425,6 +428,12 @@
             <span class="root-path">{target.path}</span>
             {#if target.error}
               <p class="error">{$i18n.t('ui:git.itemBlocked', { error_message: target.error.message })}</p>
+            {:else if target.checkoutRoute}
+              {@const route = target.checkoutRoute}
+              <p>{$i18n.t('ui:git.checkoutReadRemote', { repository: route.readRepository, remote: route.readRemote })}</p>
+              {#if route.pushRepository && route.pushRemote && route.pushRef}
+                <p>{$i18n.t('ui:git.checkoutPushRemote', { repository: route.pushRepository, remote: route.pushRemote, ref: route.pushRef })}</p>
+              {/if}
             {:else if target.createParents?.length}
               <p>{$i18n.t('ui:git.createParents')}</p>
               <ul>

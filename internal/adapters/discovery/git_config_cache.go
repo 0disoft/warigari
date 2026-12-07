@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 
@@ -22,6 +23,7 @@ type gitConfiguration struct {
 	structure     string
 	github        *domain.GitHub
 	gitlab        string
+	remotes       []GitHubRemote
 	code, message string
 	blocked       bool
 }
@@ -74,13 +76,18 @@ func classifyGitConfig(ctx context.Context, executable string, data []byte) (git
 	gitLabProjects := map[string]bool{}
 	unsupported := false
 	remoteCount := 0
+	remotes := []GitHubRemote{}
 	for key, urls := range values {
 		if strings.HasPrefix(key, "remote.") && strings.HasSuffix(key, ".url") {
+			name := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".url")
 			for _, remote := range urls {
 				remoteCount++
 				identity := GitHubIdentity(remote)
 				if identity != nil {
 					identities[gitremote.Key(identity, "")] = identity
+					if len(urls) == 1 && gitremote.Named(name) {
+						remotes = append(remotes, GitHubRemote{Name: name, Repository: *identity})
+					}
 				} else if project := gitremote.GitLabIdentity(remote); project != "" {
 					gitLabProjects[project] = true
 				} else {
@@ -99,6 +106,10 @@ func classifyGitConfig(ctx context.Context, executable string, data []byte) (git
 	if len(identities) > 1 || (len(identities) > 0 && (unsupported || len(gitLabProjects) > 0)) {
 		config.structure = "ambiguous-remotes"
 		config.code, config.message, config.blocked = "BINDING_AMBIGUOUS", "Multiple remote identities require an explicit remote choice.", true
+		if remoteCount == len(remotes) && len(remotes) <= 32 {
+			sort.Slice(remotes, func(i, j int) bool { return remotes[i].Name < remotes[j].Name })
+			config.remotes = remotes
+		}
 	}
 	if len(identities) == 0 && len(gitLabProjects) == 1 && !unsupported {
 		for project := range gitLabProjects {

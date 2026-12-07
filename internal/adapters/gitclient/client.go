@@ -214,6 +214,23 @@ func (st Status) WithFetchTime(fetchedAt *string) Status {
 	return st
 }
 func (c *Client) Work(ctx context.Context, directory, verb string, before Status) (Status, error) {
+	return c.work(ctx, directory, verb, before, nil)
+}
+
+func (c *Client) WorkWithCheckoutRoute(ctx context.Context, directory, verb string, before Status, expected CheckoutRoute, remotes map[string]domain.GitHub, repository *domain.GitHub) (Status, error) {
+	return c.work(ctx, directory, verb, before, func(ctx context.Context, status Status) (*CheckoutRoute, error) {
+		route, err := c.ReviewCheckoutRoute(ctx, directory, verb, status, remotes, repository)
+		if err != nil {
+			return nil, err
+		}
+		if route != expected {
+			return nil, domain.Fail("PLAN_STALE", "The effective checkout route changed. Review a new plan.")
+		}
+		return &route, nil
+	})
+}
+
+func (c *Client) work(ctx context.Context, directory, verb string, before Status, verify func(context.Context, Status) (*CheckoutRoute, error)) (Status, error) {
 	if before.Branch == nil {
 		return before, domain.Fail("GIT_DETACHED_HEAD", "A branch is required for this operation.")
 	}
@@ -222,6 +239,11 @@ func (c *Client) Work(ctx context.Context, directory, verb string, before Status
 	}
 	if verb == "pull" && before.Dirty {
 		return before, domain.Fail("GIT_DIRTY", "Pull requires a clean worktree, including untracked files.")
+	}
+	if verify != nil {
+		if _, err := verify(ctx, before); err != nil {
+			return before, err
+		}
 	}
 	if _, err := c.Git(ctx, directory, "fetch", "--no-recurse-submodules", "--no-tags", "--", before.Remote); err != nil {
 		return before, err
@@ -237,7 +259,19 @@ func (c *Client) Work(ctx context.Context, directory, verb string, before Status
 	if verb == "fetch" {
 		return current, nil
 	}
-	if current.Incoming != nil && current.Outgoing != nil && *current.Incoming > 0 && *current.Outgoing > 0 {
+	pushRemote, pushRef := current.Remote, current.MergeRef
+	sameUpstream := true
+	if verify != nil {
+		route, err := verify(ctx, current)
+		if err != nil {
+			return current, err
+		}
+		if verb == "push" {
+			pushRemote, pushRef = route.PushRemote, route.PushRef
+			sameUpstream = route.PushRemote == route.ReadRemote && route.PushRepository == route.ReadRepository
+		}
+	}
+	if sameUpstream && current.Incoming != nil && current.Outgoing != nil && *current.Incoming > 0 && *current.Outgoing > 0 {
 		return current, domain.Fail("GIT_DIVERGED", "The branch has diverged from its upstream.")
 	}
 	if verb == "pull" {
@@ -246,7 +280,7 @@ func (c *Client) Work(ctx context.Context, directory, verb string, before Status
 		}
 		_, err = c.Git(ctx, directory, "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules", "--", current.Remote, current.MergeRef)
 	} else if verb == "push" {
-		_, err = c.Git(ctx, directory, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", current.Remote, current.Head+":"+current.MergeRef)
+		_, err = c.Git(ctx, directory, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", pushRemote, current.Head+":"+pushRef)
 	} else {
 		err = domain.Fail("INVALID_ARGUMENT", "Unsupported Git operation.")
 	}
