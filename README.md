@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v0.16.0.**
+**Development version: v0.19.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -40,6 +40,12 @@ separate transfer file. Import previews show conflicts and require explicit
 approval. Operation history reuses journal summaries for repeat page queries.
 In v0.16.0, first publication reviews a GitHub description, homepage URL, and
 topics before the first push. The UI and CLI also offer explicit metadata skipping.
+In v0.17.0, catalog transfer recovery explains what happened from saved records.
+Warigari can register GitHub forks and verify the route to an existing checkout.
+In v0.18.0, the workbench guides restore using reviewed local evidence and pages
+pending catalog placements on the server.
+In v0.19.0, restore can use manifests with verified Git commits, and Git .repos
+files can be imported and exported through the restore planner.
 
 In v0.11.0, `wrgr operation history` pages through file, Git, and catalog
 operations together. The workbench rereads affected views after changes from
@@ -100,7 +106,7 @@ binary replacement.
 
 ## Build and run
 
-Development prerequisites: Go 1.27.4, Node.js 24 or later, and Bun 1.4.4.
+Development prerequisites: Go 1.27.4, Node.js 24 or later, and Bun 1.4.5.
 Installed packages use a prebuilt Go executable and need no Go compiler or Vite.
 Git and `gh` are detected by diagnostics but are not needed for version/help/UI.
 
