@@ -6,7 +6,7 @@
   import { onDestroy, tick } from 'svelte';
   interface Diagnostic { path: string; code: string; message: string }
   interface GitHubIdentity { owner: string; name: string }
-  interface Candidate { id: string; relativePath: string; kind: string; structure: string; github: GitHubIdentity | null; githubRemotes?: { name: string; repository: GitHubIdentity }[]; existingEntityId: string | null; registerable: boolean; diagnostics: Diagnostic[] }
+  interface Candidate { id: string; relativePath: string; kind: string; structure: string; github: GitHubIdentity | null; githubRemotes?: { name: string; repository: GitHubIdentity }[]; gitLabProject?: string; gitLabRemotes?: { name: string; project: string }[]; existingEntityId: string | null; registerable: boolean; diagnostics: Diagnostic[] }
   interface Scan { id: string; complete: boolean; visitedEntries: number; omittedDiagnostics: number; candidates: Candidate[]; diagnostics: Diagnostic[] }
   interface Plan { plan: { id: string; state: string }; resultingPaths: string[] }
   let { workspaceId, workspaceName, workspaceRoot, onregistered, onclose, busy = $bindable(false) }: {
@@ -34,7 +34,7 @@
   const selectionLimit = 128;
   let reviewPanel = $state<HTMLElement>();
   let registrationTrigger = $state<HTMLButtonElement>();
-  const canChooseRemote = (candidate: Candidate) => !candidate.existingEntityId && !!candidate.githubRemotes?.length &&
+  const canChooseRemote = (candidate: Candidate) => !candidate.existingEntityId && !!(candidate.githubRemotes?.length || candidate.gitLabRemotes?.length) &&
     candidate.diagnostics.length === 1 && candidate.diagnostics[0].code === 'BINDING_AMBIGUOUS';
   const canRegister = (candidate: Candidate) => !candidate.existingEntityId &&
     (candidate.registerable || (canChooseRemote(candidate) && !!remoteChoices[candidate.id]));
@@ -46,7 +46,9 @@
         : registration === 'ready' ? canRegister(candidate) : !candidate.existingEntityId && !canRegister(candidate))) &&
       (!search || candidate.relativePath.toLocaleLowerCase().includes(search) ||
         (candidate.github && (candidate.github.owner + '/' + candidate.github.name).toLocaleLowerCase().includes(search)) ||
-        candidate.githubRemotes?.some(({ repository }) => `${repository.owner}/${repository.name}`.toLocaleLowerCase().includes(search)))
+        candidate.githubRemotes?.some(({ repository }) => `${repository.owner}/${repository.name}`.toLocaleLowerCase().includes(search)) ||
+        candidate.gitLabProject?.includes(search) ||
+        candidate.gitLabRemotes?.some(({ project }) => project.includes(search)))
     );
   });
   const visibleIds = $derived(visible.filter(canRegister).map(candidate => candidate.id));
@@ -234,7 +236,7 @@
                 disabled={busy || !canRegister(candidate) || (!selected.includes(candidate.id) && selected.length >= selectionLimit)} />
               <span>
                 <strong class="root-path">{candidate.relativePath}</strong>
-                <small>{label($i18n.t, candidate.kind)} · {label($i18n.t, candidate.structure)}{candidate.github ? ` · ${candidate.github.owner}/${candidate.github.name}` : ''}</small>
+                <small>{label($i18n.t, candidate.kind)} · {candidate.gitLabProject ? `GitLab · ${candidate.gitLabProject}` : label($i18n.t, candidate.structure)}{candidate.github ? ` · ${candidate.github.owner}/${candidate.github.name}` : ''}</small>
                 {#if candidate.existingEntityId}<small class="scan-existing">{$i18n.t('ui:discovery.alreadyRegistered')}</small>{/if}
               </span>
             </label>
@@ -250,7 +252,10 @@
               <select value={remoteChoices[candidate.id] ?? ''} disabled={busy} onchange={event => chooseRemote(candidate.id, event.currentTarget.value)}>
                 <option value="">{$i18n.t('ui:discovery.chooseRemote')}</option>
                 {#each candidate.githubRemotes ?? [] as remote (remote.name)}
-                  <option value={remote.name}>{remote.name} · {remote.repository.owner}/{remote.repository.name}</option>
+                  <option value={remote.name}>{remote.name} · GitHub · {remote.repository.owner}/{remote.repository.name}</option>
+                {/each}
+                {#each candidate.gitLabRemotes ?? [] as remote (remote.name)}
+                  <option value={remote.name}>{remote.name} · GitLab · {remote.project}</option>
                 {/each}
               </select>
             </label>

@@ -228,6 +228,9 @@ func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candid
 		for _, remote := range candidate.RemoteChoices() {
 			keys[gitremote.Key(&remote.Repository, "")] = true
 		}
+		for _, remote := range candidate.GitLabChoices() {
+			keys[gitremote.Key(nil, remote.Project)] = true
+		}
 		for key := range keys {
 			target, selected := wanted[key]
 			if !selected {

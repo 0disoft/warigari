@@ -48,11 +48,11 @@ type Change struct {
 	Arguments                                      map[string]any
 }
 
-func (s *Store) derive(ctx context.Context, data *os.Root, base domain.Snapshot, change Change, id string) (domain.Snapshot, string, error) {
+func (s *Store) derive(ctx context.Context, data *os.Root, base domain.Snapshot, change Change, id string, mappings *[]GitLabMapping) (domain.Snapshot, string, error) {
 	target := domain.Clone(base)
 	switch change.Command {
 	case "scan.register":
-		return s.deriveRegistration(ctx, data, base, change)
+		return s.deriveRegistration(ctx, data, base, change, mappings)
 	case "workspace.create":
 		name, _ := change.Arguments["name"].(string)
 		root, _ := change.Arguments["root"].(string)
@@ -285,7 +285,7 @@ func (s *Store) prepare(ctx context.Context, root *os.Root, view View, plans []W
 	if change.Command == "workspace.create" {
 		id = domain.ID("ws")
 	}
-	target, evidence, err := s.derive(ctx, root, base, change, id)
+	target, evidence, err := s.derive(ctx, root, base, change, id, nil)
 	if err != nil {
 		return WorkspacePlan{}, err
 	}
@@ -363,7 +363,8 @@ func (s *Store) apply(ctx context.Context, root *os.Root, view View, plan Worksp
 		return domain.Receipt{}, domain.Fail("PLAN_STALE", "The workspace state changed. Create a fresh plan.")
 	}
 	change := Change{Command: plan.Command, WorkspaceID: plan.Plan.WorkspaceID, Arguments: plan.Arguments}
-	target, evidence, err := s.derive(ctx, root, base, change, plan.Plan.WorkspaceID)
+	var mappings []GitLabMapping
+	target, evidence, err := s.derive(ctx, root, base, change, plan.Plan.WorkspaceID, &mappings)
 	if err != nil {
 		return domain.Receipt{}, err
 	}
@@ -374,6 +375,13 @@ func (s *Store) apply(ctx context.Context, root *os.Root, view View, plan Worksp
 		return domain.Receipt{}, domain.Fail("PLAN_BLOCKED", "The saved actions differ from the validated metadata change.")
 	}
 	receipt := domain.Receipt{PlanID: plan.Plan.ID, RequestID: requestID, RequestDigest: digest, Command: plan.Command, WorkspaceID: plan.Plan.WorkspaceID, CatalogRevision: target.CatalogRevision(), LocalRevision: target.Local.Revision}
+	// Mapping IDs are new and invisible until this catalog commit. Write them
+	// first so recovery can never publish a GitLab registration without its mapping.
+	for _, mapping := range mappings {
+		if err := writeGitLabMapping(root, mapping); err != nil {
+			return domain.Receipt{}, err
+		}
+	}
 	if err := s.addReceipt(root, &target, receipt); err != nil {
 		return domain.Receipt{}, err
 	}

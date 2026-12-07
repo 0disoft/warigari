@@ -131,3 +131,41 @@ test('the browser previews and registers selected discoveries while retaining pr
     await runtime.stop();
   }
 });
+
+test('the browser registers a GitLab.com project selected from mixed remotes', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    const dir = path.join(runtime.workspaceRoot, 'mixed');
+    execFileSync('git', ['init', '--template=', '--initial-branch=main', dir]);
+    execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', 'git@gitlab.com:team/subgroup/project.git']);
+    execFileSync('git', ['-C', dir, 'remote', 'add', 'upstream', 'https://github.com/example/project.git']);
+    const env = { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory };
+    const created = JSON.parse(execFileSync(binary, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes', '--json'], {
+      encoding: 'utf8', env
+    }));
+    const workspaceId = created.data.receipt.workspaceId;
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByLabel('Workspace to manage').selectOption(workspaceId);
+    await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await page.getByRole('button', { name: 'Start scan', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'Search scan results' }).fill('team/subgroup/project');
+    const choice = page.getByLabel('Catalog repository for mixed');
+    const row = page.locator('.scan-candidate').filter({ has: choice });
+    await expect(row.getByRole('checkbox')).toBeDisabled();
+    await choice.selectOption({ label: 'origin · GitLab · team/subgroup/project' });
+    await row.getByRole('checkbox').check();
+    await page.getByRole('button', { name: 'Preview registration (1)', exact: true }).click();
+    await page.getByRole('button', { name: 'Apply registration', exact: true }).click();
+    await expect(page.getByText('Selected folders registered. Project files stay in place.')).toBeVisible();
+    const state = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
+    const repository = state.catalog.workspaces[0].repositories[0];
+    expect(repository.github).toBeNull();
+    const mapping = JSON.parse(execFileSync(binary, ['repo', 'gitlab', repository.id, '--workspace', workspaceId, '--json'], {
+      encoding: 'utf8', env
+    }));
+    expect(mapping.data.project).toBe('team/subgroup/project');
+  } finally {
+    await runtime.stop();
+  }
+});

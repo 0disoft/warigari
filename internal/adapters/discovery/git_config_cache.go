@@ -24,6 +24,7 @@ type gitConfiguration struct {
 	github        *domain.GitHub
 	gitlab        string
 	remotes       []GitHubRemote
+	gitLabRemotes []GitLabRemote
 	code, message string
 	blocked       bool
 }
@@ -77,6 +78,7 @@ func classifyGitConfig(ctx context.Context, executable string, data []byte) (git
 	unsupported := false
 	remoteCount := 0
 	remotes := []GitHubRemote{}
+	gitLabRemotes := []GitLabRemote{}
 	for key, urls := range values {
 		if strings.HasPrefix(key, "remote.") && strings.HasSuffix(key, ".url") {
 			name := strings.TrimSuffix(strings.TrimPrefix(key, "remote."), ".url")
@@ -90,6 +92,9 @@ func classifyGitConfig(ctx context.Context, executable string, data []byte) (git
 					}
 				} else if project := gitremote.GitLabIdentity(remote); project != "" {
 					gitLabProjects[project] = true
+					if len(urls) == 1 && gitremote.Named(name) {
+						gitLabRemotes = append(gitLabRemotes, GitLabRemote{Name: name, Project: project})
+					}
 				} else {
 					unsupported = true
 				}
@@ -103,22 +108,26 @@ func classifyGitConfig(ctx context.Context, executable string, data []byte) (git
 		}
 		config.structure = "github"
 	}
-	if len(identities) > 1 || (len(identities) > 0 && (unsupported || len(gitLabProjects) > 0)) {
+	canChoose := remoteCount == len(remotes)+len(gitLabRemotes) && remoteCount <= 32
+	if len(identities)+len(gitLabProjects) > 1 && (len(identities) > 0 || canChoose) ||
+		len(identities) > 0 && unsupported {
 		config.structure = "ambiguous-remotes"
 		config.code, config.message, config.blocked = "BINDING_AMBIGUOUS", "Multiple remote identities require an explicit remote choice.", true
-		if remoteCount == len(remotes) && len(remotes) <= 32 {
+		if canChoose {
 			sort.Slice(remotes, func(i, j int) bool { return remotes[i].Name < remotes[j].Name })
-			config.remotes = remotes
+			sort.Slice(gitLabRemotes, func(i, j int) bool { return gitLabRemotes[i].Name < gitLabRemotes[j].Name })
+			config.remotes, config.gitLabRemotes = remotes, gitLabRemotes
 		}
+		return config, nil
 	}
 	if len(identities) == 0 && len(gitLabProjects) == 1 && !unsupported {
 		for project := range gitLabProjects {
 			config.gitlab = project
 		}
-	}
-	if remoteCount > 0 && len(identities) == 0 {
+		config.structure = "gitlab"
+	} else if remoteCount > 0 && len(identities) == 0 {
 		config.structure = "unsupported-remote"
-		config.code, config.message = "GIT_STRUCTURE_UNSUPPORTED", "No supported GitHub identity was found. Registration keeps this repository local-only."
+		config.code, config.message = "GIT_STRUCTURE_UNSUPPORTED", "No supported remote identity was found. Registration keeps this repository local-only."
 	}
 	return config, nil
 }

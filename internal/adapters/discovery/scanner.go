@@ -48,8 +48,14 @@ type GitHubRemote struct {
 	Repository domain.GitHub `json:"repository"`
 }
 
+type GitLabRemote struct {
+	Name    string `json:"name"`
+	Project string `json:"project"`
+}
+
 type Candidate struct {
-	GitLab            string         `json:"-"`
+	GitLab            string         `json:"gitLabProject,omitempty"`
+	GitLabRemotes     []GitLabRemote `json:"gitLabRemotes,omitempty"`
 	Checkout          *Checkout      `json:"checkout,omitempty"`
 	ID                string         `json:"id"`
 	Path              string         `json:"relativePath"`
@@ -66,14 +72,48 @@ type Candidate struct {
 	Diagnostics       []Diagnostic   `json:"diagnostics"`
 }
 
-// RemoteChoices permits only ambiguity among named GitHub remotes. Other
-// diagnostics, including scanner-level path conflicts, still block a checkout.
+// Remote choices are valid only when ambiguity is the sole blocking diagnostic.
+func (c Candidate) hasRemoteChoices() bool {
+	return c.Kind == "repository" && c.Structure == "ambiguous-remotes" && len(c.Diagnostics) == 1 &&
+		c.Diagnostics[0].Code == "BINDING_AMBIGUOUS"
+}
+
 func (c Candidate) RemoteChoices() []GitHubRemote {
-	if c.Kind != "repository" || c.Structure != "ambiguous-remotes" || len(c.Diagnostics) != 1 ||
-		c.Diagnostics[0].Code != "BINDING_AMBIGUOUS" {
+	if !c.hasRemoteChoices() {
 		return nil
 	}
 	return c.GitHubRemotes
+}
+
+func (c Candidate) GitLabChoices() []GitLabRemote {
+	if !c.hasRemoteChoices() {
+		return nil
+	}
+	return c.GitLabRemotes
+}
+
+func (c Candidate) SelectGitLabRemote(name string) string {
+	for _, remote := range c.GitLabChoices() {
+		if remote.Name == name {
+			return remote.Project
+		}
+	}
+	return ""
+}
+
+func (c Candidate) MatchesGitLab(project string) bool {
+	if project == "" {
+		return false
+	}
+	if c.Registerable {
+		return project == c.GitLab
+	}
+	for _, choice := range c.GitLabChoices() {
+		if choice.Project == project {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Candidate) SelectGitHubRemote(name string) *domain.GitHub {
@@ -89,11 +129,14 @@ func (c Candidate) MatchesGitHub(remote *domain.GitHub) bool {
 	if c.Registerable {
 		return domain.SameGitHub(c.GitHub, remote)
 	}
-	if remote != nil {
-		for _, choice := range c.RemoteChoices() {
-			if domain.SameGitHub(&choice.Repository, remote) {
-				return true
-			}
+	if remote == nil {
+		// GitLab-only checkouts could be registered as local-only before
+		// discovery exposed the choice between distinct GitLab identities.
+		return len(c.GitLabChoices()) > 0 && len(c.GitHubRemotes) == 0
+	}
+	for _, choice := range c.RemoteChoices() {
+		if domain.SameGitHub(&choice.Repository, remote) {
+			return true
 		}
 	}
 	return false

@@ -298,6 +298,14 @@ and preview registration. The Git action preview shows the effective read and
 push destinations. Git's tracking branch controls reads. If the branch tracks
 the original, set its Git push remote to your fork to push there from Warigari.
 
+A checkout with one recognized GitLab.com project shows its project path and
+registers it as a device-local mapping. When GitHub and GitLab.com remotes or
+distinct supported projects share a checkout, select the named remote before
+previewing. In the CLI, pass `--remote CANDIDATE_ID=REMOTE_NAME` to `scan register`
+for a multi-remote checkout. Workspace bundles can carry the reviewed GitLab
+mapping to another device. Git fetch, pull and push from Warigari require a
+single recognized project identity for a GitLab checkout.
+
 Choose **Add category** to create a folder or use **Change to prepare** to
 register an existing repository or remove the workspace from the catalog.
 Choose **Edit** on a row to see its catalog and actual paths and prepare an

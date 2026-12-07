@@ -191,7 +191,10 @@ func inspect(ctx context.Context, root *os.Root, start string, binding bool) (Ob
 		}
 		inRepo := current.inRepo
 		if observed.Kind == "repository" {
-			if !observed.Registerable || !(observed.Structure == "github" || observed.Structure == "local-only" || observed.Structure == "unsupported-remote") {
+			ordinary := observed.Registerable && (observed.Structure == "github" || observed.Structure == "gitlab" ||
+				observed.Structure == "local-only" || observed.Structure == "unsupported-remote")
+			legacyGitLab := len(observed.GitLabChoices()) > 0 && observed.MatchesGitHub(nil)
+			if !ordinary && !legacyGitLab {
 				return Observation{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Special or unrecognized Git structures require manual inspection.")
 			}
 			inRepo = true

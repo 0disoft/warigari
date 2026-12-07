@@ -146,3 +146,35 @@ test('CLI discovery and HTTP selected registration preserve source files and sta
     await runtime.stop();
   }
 });
+
+test('CLI picks a named GitLab.com remote without exposing raw Git URLs', async () => {
+  const runtime = await startRuntime();
+  try {
+    const dir = path.join(runtime.workspaceRoot, 'mixed');
+    const init = spawnSync('git', ['init', '--template=', '--initial-branch=main', dir], { encoding: 'utf8' });
+    assert.equal(init.status, 0, init.stderr);
+    writeFileSync(path.join(dir, '.git', 'config'), [
+      '[core]', ' repositoryformatversion = 0', ' bare = false',
+      '[remote "origin"]', ' url = git@gitlab.com:team/subgroup/project.git',
+      '[remote "upstream"]', ' url = https://fixture:redact-me@github.com/team/project.git', ''
+    ].join('\n'));
+    const created = cli(runtime, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes']);
+    assert.equal(created.ok, true, JSON.stringify(created));
+    const scope = ['--workspace', created.data.receipt.workspaceId];
+    const scanned = cli(runtime, ['scan', ...scope]);
+    assert.equal(scanned.ok, true, JSON.stringify(scanned));
+    assert.deepEqual(validateContract('scan', scanned.data), []);
+    const candidate = scanned.data.candidates.find(row => row.relativePath === 'mixed');
+    assert.deepEqual(candidate.gitLabRemotes, [{ name: 'origin', project: 'team/subgroup/project' }]);
+    assert.equal(JSON.stringify(scanned).includes('redact-me'), false);
+    const command = ['scan', 'register', ...scope, '--scan', scanned.data.id, '--candidate', candidate.id];
+    assert.equal(cli(runtime, [...command, '--plan']).errors[0].code, 'USER_SELECTION_REQUIRED');
+    const preview = cli(runtime, [...command, '--remote', candidate.id + '=origin', '--plan']);
+    assert.equal(preview.ok, true, JSON.stringify(preview));
+    const applied = cli(runtime, ['plan', 'apply', preview.data.plan.id, ...scope]);
+    assert.equal(applied.ok, true, JSON.stringify(applied));
+    assert.equal(cli(runtime, ['repo', 'gitlab', candidate.entityId, ...scope]).data.project, 'team/subgroup/project');
+  } finally {
+    await runtime.stop();
+  }
+});

@@ -123,7 +123,7 @@ func (s *Store) scanReport(root *os.Root, id string) (discovery.Report, error) {
 	}
 	return report, nil
 }
-func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base domain.Snapshot, change Change) (domain.Snapshot, string, error) {
+func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base domain.Snapshot, change Change, mappings *[]GitLabMapping) (domain.Snapshot, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	target := domain.Clone(base)
@@ -182,7 +182,7 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 	raw, _ = json.Marshal(change.Arguments["remoteChoices"])
 	var choices map[string]string
 	if err := json.Unmarshal(raw, &choices); err != nil {
-		return target, "", domain.Fail("INVALID_ARGUMENT", "Use candidate IDs and named GitHub remotes.")
+		return target, "", domain.Fail("INVALID_ARGUMENT", "Use candidate IDs and named remotes.")
 	}
 	if len(choices) > len(ids) {
 		return target, "", domain.Fail("INVALID_ARGUMENT", "Choose remotes only for selected candidates.")
@@ -195,18 +195,18 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 			return target, "", domain.Fail("RESOURCE_NOT_FOUND", "A selected candidate is absent from this scan.")
 		}
 		if name, selected := choices[id]; selected {
-			identity := c.SelectGitHubRemote(name)
-			if c.ExistingID != nil || identity == nil {
-				return target, "", domain.Fail("INVALID_ARGUMENT", "Choose one named GitHub remote from the unregistered checkout's scan results.")
+			github, gitlab := c.SelectGitHubRemote(name), c.SelectGitLabRemote(name)
+			if c.ExistingID != nil || (github == nil) == (gitlab == "") {
+				return target, "", domain.Fail("INVALID_ARGUMENT", "Choose one named remote from the unregistered checkout's scan results.")
 			}
-			c.GitHub = identity
+			c.GitHub, c.GitLab = github, gitlab
 			usedChoices++
 		}
 		for {
 			if c.Path == "." || path.Clean(c.Path) != c.Path || c.Parent != path.Dir(c.Path) || strings.HasPrefix(c.Path, "/") || strings.HasPrefix(c.Path, "../") {
 				return target, "", domain.Fail("SCHEMA_INVALID", "A scan candidate has invalid ancestry.")
 			}
-			if !c.Registerable && (c.GitHub == nil || c.SelectGitHubRemote(choices[c.ID]) == nil) {
+			if !c.Registerable && choices[c.ID] == "" {
 				return target, "", domain.Fail("USER_SELECTION_REQUIRED", "A selected item or required parent has diagnostics that block registration.")
 			}
 			chosen[c.Path] = c
@@ -262,11 +262,22 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 		if err != nil {
 			return target, "", domain.Fail("PLAN_STALE", "A selected path is unavailable, changed, or linked.")
 		}
-		remoteMatches := observed.Registerable && domain.SameGitHub(observed.GitHub, c.GitHub)
+		remoteMatches := observed.Registerable && domain.SameGitHub(observed.GitHub, c.GitHub) && observed.GitLab == c.GitLab
+		sameStructure := observed.Structure == c.Structure
 		if name, selected := choices[c.ID]; selected {
-			remoteMatches = c.GitHub != nil && domain.SameGitHub(observed.SelectGitHubRemote(name), c.GitHub)
+			if c.GitLab != "" {
+				remoteMatches = observed.SelectGitLabRemote(name) == c.GitLab
+			} else {
+				remoteMatches = c.GitHub != nil && domain.SameGitHub(observed.SelectGitHubRemote(name), c.GitHub)
+			}
 		}
-		if !remoteMatches || observed.Evidence != c.Evidence || observed.Kind != c.Kind || observed.Structure != c.Structure {
+		// Older saved scans did not carry a GitLab identity. Keep their
+		// reviewed local-only behavior for unchanged configurations.
+		if c.Structure == "unsupported-remote" && c.GitLab == "" &&
+			(observed.Structure == "gitlab" || (len(observed.GitLabChoices()) > 0 && observed.MatchesGitHub(nil))) {
+			remoteMatches, sameStructure = true, true
+		}
+		if !remoteMatches || observed.Evidence != c.Evidence || observed.Kind != c.Kind || !sameStructure {
 			return target, "", domain.Fail("PLAN_STALE", "A selected folder or repository identity changed after discovery.")
 		}
 		evidence = append(evidence, p, c.Evidence, c.EntityID)
@@ -303,6 +314,12 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 			w.Categories = append(w.Categories, domain.Category{ID: c.EntityID, ParentID: parentID, Name: path.Base(p)})
 		} else {
 			w.Repositories = append(w.Repositories, domain.Repository{ID: c.EntityID, CategoryID: parentID, DirectoryName: path.Base(p), GitHub: c.GitHub})
+			if c.GitLab != "" {
+				evidence = append(evidence, c.GitLab)
+				if mappings != nil {
+					*mappings = append(*mappings, GitLabMapping{Version: 1, RepositoryID: c.EntityID, Project: c.GitLab})
+				}
+			}
 		}
 		local.Bindings = append(local.Bindings, domain.Binding{EntityID: c.EntityID, Kind: c.Kind, ActualPath: p, DirectoryIdentity: &observed.DirectoryIdentity})
 		entityIDs[c.EntityID] = true
