@@ -1,4 +1,8 @@
 {
+  "bundle.export": "रिस्टोर बंडल निर्यात करें",
+  "bundle.pins": "वर्तमान कमिट पर पिन करने वाले रिपॉज़िटरी",
+  "bundle.counts": "{pins} पिन किए गए चेकआउट · {mappings} GitLab मैपिंग",
+  "bundle.steps": "कार्यक्षेत्र की संरचना और GitLab मैपिंग की समीक्षा करें, फिर स्थानीय रूट जोड़कर चेकआउट की समीक्षा करें।",
   "pin.exportRepos": "चुने गए कमिट .repos में निर्यात करें",
   "pin.reposSummary": "{repositories} नए रिपॉज़िटरी, {categories} नए फ़ोल्डर्स, {existing} मौजूदा प्रविष्टियों",
   "pin.reposApply": "आयात सूची प्रविष्टियों",

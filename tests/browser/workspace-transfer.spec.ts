@@ -72,3 +72,46 @@ test('an offline workspace can be imported, attached, and reopened with its save
     await runtime.stop();
   }
 });
+
+test('a restore bundle carries its pinned checkout into the offline root flow', async ({ page }) => {
+  const runtime = await startRuntime();
+  const workspace = 'ws_00000000-0000-4000-8000-000000000001';
+  const repository = 'repo_00000000-0000-4000-8000-000000000001';
+  const bundle = {
+    format: 'warigari.workspace-bundle', schemaVersion: 1,
+    workspace: {
+      format: 'warigari.workspace-transfer', schemaVersion: 1,
+      catalog: { format: 'warigari.catalog', schemaVersion: 1, workspaces: [{
+        id: workspace, name: 'Portable restore',
+        scan: { defaultExclusionsDisabled: [], ignorePatterns: [] }, categories: [],
+        repositories: [{ id: repository, directoryName: 'project', categoryId: null,
+          github: { host: 'github.com', owner: 'example', name: 'project' } }],
+      }] },
+    },
+    manifest: { format: 'warigari.restore-manifest', schemaVersion: 1, entries: [{
+      repositoryId: repository, path: 'project', remote: 'github.com/example/project',
+      revision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    }] },
+  };
+  try {
+    await page.goto(runtime.launchURL);
+    await expect(page.getByText('Connected locally', { exact: true })).toBeVisible();
+    await openView(page, 'Catalog sync');
+    await page.getByText('Transfer a workspace file', { exact: true }).click();
+    await page.getByLabel('Workspace JSON file').setInputFiles({
+      name: 'bundle.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bundle)),
+    });
+    await page.getByRole('button', { name: 'Preview workspace import' }).click();
+    const review = page.getByRole('region', { name: 'Preview workspace import' });
+    await expect(review).toContainText('1 pinned checkouts');
+    await review.getByRole('button', { name: 'Apply workspace import' }).click();
+    await review.getByRole('link', { name: 'Review imported projects' }).click();
+    await page.locator('#sync-root-' + workspace).fill(runtime.workspaceRoot);
+    await page.getByRole('button', { name: 'Preview local root assignment' }).click();
+    await page.getByRole('button', { name: 'Connect this local folder' }).click();
+    await expect(page.getByText('This path is ready for a clone.')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Preview revision clone' })).toBeVisible();
+  } finally {
+    await runtime.stop();
+  }
+});

@@ -1,0 +1,47 @@
+{
+  "format": "warigari.workspace-bundle",
+  "schemaVersion": 1,
+  "workspace": {
+    "format": "warigari.workspace-transfer",
+    "schemaVersion": 1,
+    "catalog": {
+      "format": "warigari.catalog",
+      "schemaVersion": 1,
+      "workspaces": [
+        {
+          "id": "ws_00000000-0000-4000-8000-000000000001",
+          "name": "Example",
+          "scan": {
+            "defaultExclusionsDisabled": [],
+            "ignorePatterns": []
+          },
+          "categories": [],
+          "repositories": [
+            {
+              "id": "repo_00000000-0000-4000-8000-000000000001",
+              "categoryId": null,
+              "directoryName": "project",
+              "github": {
+                "host": "github.com",
+                "owner": "example",
+                "name": "project"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "manifest": {
+    "format": "warigari.restore-manifest",
+    "schemaVersion": 1,
+    "entries": [
+      {
+        "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+        "path": "project",
+        "remote": "github.com/example/project",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  }
+}

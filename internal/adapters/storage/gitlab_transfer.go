@@ -74,6 +74,10 @@ func (s *Store) ExportGitLabTransfer(ctx context.Context, workspaceID string, id
 }
 
 func (s *Store) ImportGitLabTransfer(ctx context.Context, workspaceID string, raw []byte, expected string, approved []string) (GitLabTransferReview, error) {
+	return s.importGitLabTransfer(ctx, workspaceID, raw, domain.Digest(raw), expected, approved)
+}
+
+func (s *Store) importGitLabTransfer(ctx context.Context, workspaceID string, raw []byte, digest, expected string, approved []string) (GitLabTransferReview, error) {
 	review := GitLabTransferReview{WorkspaceID: workspaceID, Entries: []GitLabTransferRow{}, Applied: []string{}}
 	if err := s.checkDocument("gitlab-transfer", raw); err != nil {
 		return review, err
@@ -127,7 +131,7 @@ func (s *Store) ImportGitLabTransfer(ctx context.Context, workspaceID string, ra
 			}
 			review.Entries = append(review.Entries, row)
 		}
-		review.Review = domain.Hash([]any{workspaceID, domain.Digest(raw), view.Snapshot.CatalogRevision(), view.Snapshot.Local.Revision, review.Entries})
+		review.Review = domain.Hash([]any{workspaceID, digest, view.Snapshot.CatalogRevision(), view.Snapshot.Local.Revision, review.Entries})
 		if expected == "" {
 			return nil
 		}

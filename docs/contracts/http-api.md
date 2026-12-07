@@ -308,7 +308,9 @@ continues to accept the saved selection revision and returns the same fields.
 `workspace.restore-apply` accepts a saved selection revision and a ready
 `repo.bind` or `repo.clone` plan in the same workspace. Approval is recorded
 before the normal plan executor starts and returns the existing mutation result.
-`workspace.restore-next` accepts the same arguments as `workspace.restore-review`.
+`workspace.restore-next` accepts a saved selection revision, repository IDs,
+or a `manifest`. A manifest request returns entries, the corresponding
+next actions, and the observed catalog and local revisions.
 It returns the review, a next action per repository, and clone groups that are
 eligible for a new plan. An operation ID directs the caller to recorded work in
 progress or recovery. The actions are guidance for preparing a regular plan,

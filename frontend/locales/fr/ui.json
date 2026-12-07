@@ -1,4 +1,8 @@
 {
+  "bundle.export": "Exporter le fichier de restauration",
+  "bundle.pins": "Dépôts dont le commit actuel sera conservé",
+  "bundle.counts": "{pins} copies épinglées · {mappings} associations GitLab",
+  "bundle.steps": "Vérifiez la structure et les associations GitLab, puis associez un dossier racine et vérifiez les copies.",
   "pin.exportRepos": "Exporter les commits sélectionnés au format .repos",
   "pin.reposSummary": "{repositories} nouveaux dépôts, {categories} nouveaux dossiers, {existing} entrées existantes",
   "pin.reposApply": "Importer les entrées de catalogue",

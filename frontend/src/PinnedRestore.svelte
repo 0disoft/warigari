@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { command, type RestoreNextAction, type SavedRestoreCheckout } from './api';
+  import { command, importWorkspaceBundle, type RestoreNextAction, type SavedRestoreCheckout } from './api';
   import { i18n } from './i18n';
   import { refreshWorkbench } from './changes';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
@@ -46,10 +46,12 @@
     'repository-at-parent': 'ui:pin.reposRepositoryParent'
   } as const;
 
-  let { workspaceId, selected, disabled, onplan, onclear }: {
+  let { workspaceId, selected, disabled, bundle, generation, onplan, onclear }: {
     workspaceId: string;
     selected: string[];
     disabled: boolean;
+    bundle?: File;
+    generation: number;
     onplan: (command: string, args: Record<string, unknown>, evidence: Pick<PinnedReview, 'catalogRevision' | 'localStateRevision'>) => void;
     onclear: () => void;
   } = $props();
@@ -57,6 +59,9 @@
   let review = $state<PinnedReview | null>(null);
   let alternateNames = $state<Record<string, string>>({});
   let waiting = $state(false);
+  let detailsOpen = $state(false);
+  let previousBundle: File | undefined;
+  let previousGeneration = -1;
   let error = $state<Feedback>('');
   const labels = {
     reuse: 'ui:pin.reuse', bind: 'ui:pin.bind', clone: 'ui:pin.clone',
@@ -64,6 +69,16 @@
     'missing-entry': 'ui:pin.missing', 'placement-review': 'ui:pin.pathConflict',
     'unverified-revision': 'ui:pin.unverified'
   } as const;
+
+  $effect(() => {
+    const source = bundle;
+    const current = generation;
+    if (!source || (source === previousBundle && current === previousGeneration)) return;
+    previousBundle = source;
+    previousGeneration = current;
+    detailsOpen = true;
+    void inspectBundle(source);
+  });
 
   async function perform(work: () => Promise<void>) {
     waiting = true;
@@ -107,6 +122,12 @@
       return;
     }
     review = await command<PinnedReview>('workspace.restore-next', body, workspaceId);
+  }
+
+  function inspectBundle(source: File) {
+    return perform(async () => {
+      review = await importWorkspaceBundle<PinnedReview>(source, 'checkouts');
+    });
   }
 
   function inspect(source: File) {
@@ -155,7 +176,7 @@
   }
 </script>
 
-<details class="restore-pins">
+<details class="restore-pins" bind:open={detailsOpen}>
   <summary>{$i18n.t('ui:pin.title')}</summary>
   <p>{$i18n.t('ui:pin.hint')}</p>
   <button disabled={disabled || waiting || selected.length === 0 || selected.length > 128} onclick={capture}>
@@ -169,7 +190,7 @@
     <input type="file" accept=".json,.repos,application/json" disabled={disabled || waiting}
       onchange={event => { file = event.currentTarget.files?.[0]; review = null; repos = null; onclear(); }} />
   </label>
-  <button disabled={disabled || waiting || !file} onclick={() => file && inspect(file)}>{$i18n.t('ui:pin.preview')}</button>
+  <button disabled={disabled || waiting || !(file ?? bundle)} onclick={() => file ? inspect(file) : bundle && inspectBundle(bundle)}>{$i18n.t('ui:pin.preview')}</button>
   {#if error}<p role="alert" class="error">{renderFeedback($i18n, error)}</p>{/if}
   {#if repos}
     {@const { repositories, categories, existing, conflicts, applied, manifest } = repos.review}

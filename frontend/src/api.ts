@@ -152,7 +152,7 @@ export interface WorkspaceTransferDocument {
   catalog: { workspaces: {
     id: string; name: string;
     categories: { id: string; name: string; parentId: string | null }[];
-    repositories: { id: string; directoryName: string; github: object | null }[];
+    repositories: { id: string; directoryName: string; categoryId: string | null; github: object | null }[];
   }[] };
 }
 
@@ -177,6 +177,27 @@ export async function importWorkspace(file: File, review?: string, signal?: Abor
   return read(await fetch('/api/v1/workspace-transfer', {
     method: 'POST', credentials: 'same-origin', signal, body: file,
     headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf, ...(review ? { 'X-Warigari-Import-Review': review } : {}) },
+  }));
+}
+
+export type WorkspaceBundleReview = WorkspaceImportReview & { pins: number; mappings: number };
+
+export async function exportWorkspaceBundle(options: {
+  workspaceId: string; categoryId?: string; repositoryIds: string[]; gitLabRepositoryIds: string[];
+}, signal?: AbortSignal): Promise<unknown> {
+  return read(await fetch('/api/v1/workspace-bundle?phase=export', {
+    method: 'POST', credentials: 'same-origin', signal, body: JSON.stringify(options),
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf }
+  }));
+}
+
+export async function importWorkspaceBundle<T>(file: File, phase: 'structure' | 'mappings' | 'checkouts',
+  review?: string, approved: string[] = [], signal?: AbortSignal): Promise<T> {
+  const query = new URLSearchParams({ phase });
+  for (const id of approved) query.append('approve', id);
+  return read(await fetch('/api/v1/workspace-bundle?' + query, {
+    method: 'POST', credentials: 'same-origin', signal, body: file,
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf, ...(review ? { 'X-Warigari-Import-Review': review } : {}) }
   }));
 }
 

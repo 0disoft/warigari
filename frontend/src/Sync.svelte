@@ -162,6 +162,11 @@
   let hasLocalWork = $derived(status && (
     status.pending || status.recorded || status.unconfiguredWorkspaces.length || status.orphanBindings.length
   ));
+  let pinnedReviewGeneration = $state(0);
+  let bundleRestore = $state<{ workspaceId: string; source: File }>();
+  function openBundleRestore(workspaceId: string, source: File) {
+    bundleRestore = { workspaceId, source };
+  }
   const flow = createRestoreFlow({
     restoring: () => restoring, offlineRestore: () => offlineRestore,
     status: () => status, connected: () => connected, targetWorkspaceId: () => targetWorkspaceId
@@ -834,6 +839,7 @@
       if (current.slot === restoreBatchSlot) savedReview = null;
       await refresh(true);
       busy = false;
+      if (current.slot === 'pinned-restore') pinnedReviewGeneration++;
     }
     if (succeeded && current.clonePlacement) {
       if (current.clonePlacement.kind === 'alternate' && current.slot !== placementBatchSlot) {
@@ -1023,6 +1029,8 @@
       <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: restoreInventory.root })}</p>
       {#key workspaceId}
         <PinnedRestore {workspaceId} selected={selectedRestoreIDs} disabled={busy}
+          bundle={offlineRestore && bundleRestore?.workspaceId === workspaceId ? bundleRestore?.source : undefined}
+          generation={pinnedReviewGeneration}
           onplan={(name, args, evidence) => plan(name, args, 'pinned-restore', workspaceId, undefined, evidence)}
           onclear={() => clearReview('pinned-restore')} />
         {@render reviewAt('pinned-restore')}
@@ -1474,7 +1482,9 @@
         <h2 id="restore-title">{$i18n.t('ui:workspaces.restoreLayout')}</h2>
         <a href="#/catalog-sync">{$i18n.t('ui:restore.exit')}</a>
       </div>
-      {#if !offlineRestore}<WorkspaceTransfer workspaces={listing?.workspaces ?? []} />{/if}
+      {#if !offlineRestore}
+        <WorkspaceTransfer workspaces={listing?.workspaces ?? []} onrestoreBundle={openBundleRestore} />
+      {/if}
       <ol class="restore-steps">
         {#each (offlineRestore ? offlineStages : restoreStages) as step (step)}
           {@const index = restoreStages.indexOf(step)}
@@ -1529,7 +1539,7 @@
       </div>
     </section>
   {:else}
-    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} />
+    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} onrestoreBundle={openBundleRestore} />
     <div class="sync-columns">
       <section aria-labelledby="sync-title">
         <h2 id="sync-title" tabindex="-1">{$i18n.t('ui:sync.repository')}</h2>

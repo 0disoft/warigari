@@ -1,4 +1,8 @@
 {
+  "bundle.export": "导出恢复包",
+  "bundle.pins": "固定到当前提交的仓库",
+  "bundle.counts": "{pins} 个固定检出 · {mappings} 个 GitLab 映射",
+  "bundle.steps": "检查工作区结构和 GitLab 映射，然后关联本地根目录并检查检出。",
   "pin.exportRepos": "将选定提交导出为 .repos 文件",
   "pin.reposSummary": "{repositories} 新仓库 {categories}新文件夹 {existing}现有条目",
   "pin.reposApply": "导入目录条目",

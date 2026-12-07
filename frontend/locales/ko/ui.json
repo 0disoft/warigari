@@ -1,4 +1,8 @@
 {
+  "bundle.export": "복원 번들 내보내기",
+  "bundle.pins": "현재 커밋을 고정할 저장소",
+  "bundle.counts": "고정 체크아웃 {pins}개 · GitLab 매핑 {mappings}개",
+  "bundle.steps": "작업공간 구조와 GitLab 매핑을 검토한 뒤 로컬 루트를 연결하고 체크아웃을 검토하세요.",
   "pin.exportRepos": "선택한 커밋을 .repos로 내보내기",
   "pin.reposSummary": "새 저장소 {repositories}개, 새 폴더 {categories}개, 기존 항목 {existing}개",
   "pin.reposApply": "카탈로그 항목 가져오기",

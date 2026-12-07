@@ -306,6 +306,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.reviewSavedRestore(w, r)
 	case "/api/v1/workspace-transfer":
 		s.workspaceTransfer(w, r)
+	case "/api/v1/workspace-bundle":
+		s.workspaceBundle(w, r)
 	case "/api/v1/workspace-folder":
 		s.workspaceFolder(w, r)
 	case "/api/v1/repository-folder":

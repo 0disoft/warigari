@@ -92,6 +92,29 @@ warigari workspace import development.json --expect-review REVIEW_DIGEST --yes
 Use `--category CATEGORY_ID` to export a subtree. Export writes a new file.
 If the reviewed file or the local metadata changes, preview the import again.
 
+### Move a workspace with a restore bundle
+
+In **Transfer a workspace file**, open **Export restore bundle**. Choose the
+workspace or category, select the repositories whose commits to pin, and
+explicitly select any GitLab mappings to include. The bundle contains the
+portable catalog and optional pins and mappings.
+
+On the receiving device, preview and apply the bundle's workspace structure.
+Review any included GitLab mappings and approve the ones to apply. **Review
+imported projects** opens root assignment and the checkout review from the
+same file. To resume on another session, open the same bundle again. Verified
+checkouts and recorded clone outcomes are read from that device.
+
+```sh
+wrgr workspace bundle-export --workspace WORKSPACE_ID --repo REPO_ID --gitlab GITLAB_REPO_ID --output bundle.json --json
+wrgr workspace bundle-import bundle.json --json
+wrgr workspace bundle-import bundle.json --expect-review REVIEW_DIGEST --yes
+wrgr workspace bundle-import bundle.json --phase mappings --json
+wrgr workspace bundle-import bundle.json --phase mappings --approve GITLAB_REPO_ID --expect-review MAPPING_REVIEW --yes
+wrgr workspace attach --workspace WORKSPACE_ID --root LOCAL_FOLDER --yes
+wrgr workspace bundle-import bundle.json --phase checkouts --json
+```
+
 ### Restore published commits
 
 In **Project to restore**, select verified checkouts and open **Restore exact
@@ -111,7 +134,7 @@ branch in Git before using push or pull from a detached checkout.
 
 ```text
 wrgr workspace restore-manifest --workspace WORKSPACE_ID --repo REPO_ID --output restore.json --json
-wrgr workspace restore-pinned restore.json --workspace WORKSPACE_ID --json
+wrgr workspace restore-next --manifest restore.json --workspace WORKSPACE_ID --json
 wrgr repo clone --workspace WORKSPACE_ID --repo REPO_ID --revision COMMIT --expect-remote github.com/OWNER/REPO --plan --json
 wrgr plan apply PLAN_ID --yes --json
 ```

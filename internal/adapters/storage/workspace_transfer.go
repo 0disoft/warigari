@@ -29,8 +29,12 @@ func (s *Store) ImportWorkspace(ctx context.Context, raw []byte, expected string
 	if err != nil {
 		return domain.WorkspaceImportReview{}, err
 	}
+	return s.importWorkspace(ctx, workspace, domain.Digest(raw), expected)
+}
+
+func (s *Store) importWorkspace(ctx context.Context, workspace domain.Workspace, digest, expected string) (domain.WorkspaceImportReview, error) {
 	var review domain.WorkspaceImportReview
-	err = s.locked(ctx, expected != "", func(root *os.Root) error {
+	err := s.locked(ctx, expected != "", func(root *os.Root) error {
 		view, err := s.loadBase(root, expected != "")
 		if err != nil {
 			return err
@@ -43,7 +47,7 @@ func (s *Store) ImportWorkspace(ctx context.Context, raw []byte, expected string
 			catalog = domain.EmptyCatalog()
 		}
 		next, proposed := domain.ReviewWorkspaceImport(catalog, workspace)
-		proposed.Review = domain.Hash([]string{base, domain.Digest(raw)})
+		proposed.Review = domain.Hash([]string{base, digest})
 		review = proposed
 		if len(review.Conflicts) == 0 {
 			if err := s.Validator.CheckTyped("catalog", next, nil); err != nil {

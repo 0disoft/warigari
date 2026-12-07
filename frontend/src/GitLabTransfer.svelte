@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { command } from './api';
+  import { command, importWorkspaceBundle } from './api';
   import { refreshWorkbench } from './changes';
   import { i18n } from './i18n';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
@@ -14,8 +14,9 @@
   }
   interface Review { review: string; entries: Row[]; applied: string[] }
 
-  let { workspaceId, repositories }: {
+  let { workspaceId, repositories, source }: {
     workspaceId: string;
+    source?: File;
     repositories: { id: string; directoryName: string; github: object | null }[];
   } = $props();
   const choices = $derived(repositories.filter(repo => !repo.github));
@@ -51,16 +52,21 @@
   }
 
   function inspect(apply: boolean) {
-    const source = file;
-    if (!source || (apply && (!review || !approved.length))) return;
+    const selected = source ?? file;
+    if (!selected || (apply && (!review || !approved.length))) return;
     return perform(async () => {
-      if (source.size > 56 * 1024) {
+      if (!source && selected.size > 56 * 1024) {
         error = feedback('ui:gitlabTransfer.tooLarge');
         return;
       }
-      const document = await source.text();
-      const args = apply ? { document, review: review?.review, repositoryIds: approved } : { document };
-      review = await command<Review>('workspace.gitlab-import', args, workspaceId, apply ? 'execute' : 'plan', controller.signal);
+      if (source) {
+        review = await importWorkspaceBundle<Review>(selected, 'mappings', apply ? review?.review : undefined,
+          apply ? approved : [], controller.signal);
+      } else {
+        const document = await selected.text();
+        const args = apply ? { document, review: review?.review, repositoryIds: approved } : { document };
+        review = await command<Review>('workspace.gitlab-import', args, workspaceId, apply ? 'execute' : 'plan', controller.signal);
+      }
       approved = [];
       if (review.applied.length) refreshWorkbench();
     });
@@ -80,13 +86,15 @@
     </label>
     <button type="button" onclick={download} disabled={busy || !exports.length || exports.length > 48}>{$i18n.t('ui:gitlabTransfer.export')}</button>
   {/if}
+  {#if !source}
   <label class="form-field">
     <span>{$i18n.t('ui:gitlabTransfer.file')}</span>
     <input type="file" accept=".json,application/json" disabled={busy} onchange={event => {
       file = event.currentTarget.files?.[0]; review = null; approved = []; error = '';
     }} />
   </label>
-  <button type="button" onclick={() => inspect(false)} disabled={busy || !file}>{$i18n.t('ui:gitlabTransfer.preview')}</button>
+  {/if}
+  <button type="button" onclick={() => inspect(false)} disabled={busy || !(source ?? file)}>{$i18n.t('ui:gitlabTransfer.preview')}</button>
   {#if error}<p role="alert" class="error">{renderFeedback($i18n, error)}</p>{/if}
   {#if review}
     {#if review.applied.length}

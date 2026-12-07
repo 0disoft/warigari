@@ -1,12 +1,15 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { exportWorkspace, importWorkspace, type Workspace, type WorkspaceImportReview, type WorkspaceTransferDocument } from './api';
+  import { exportWorkspace, exportWorkspaceBundle, importWorkspace, importWorkspaceBundle, type WorkspaceBundleReview, type Workspace, type WorkspaceImportReview, type WorkspaceTransferDocument } from './api';
   import { refreshWorkbench } from './changes';
   import { i18n } from './i18n';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
   import GitLabTransfer from './GitLabTransfer.svelte';
 
-  let { workspaces }: { workspaces: Workspace[] } = $props();
+  let { workspaces, onrestoreBundle }: {
+    workspaces: Workspace[];
+    onrestoreBundle: (workspaceId: string, source: File) => void;
+  } = $props();
   let visible = $state(false);
   let chosen = $state('');
   let selected = $derived(workspaces.find(item => item.id === chosen) ?? workspaces[0]);
@@ -14,6 +17,20 @@
   let document = $state<WorkspaceTransferDocument | null>(null);
   let file = $state<File | undefined>();
   let review = $state<WorkspaceImportReview | null>(null);
+  let bundleFile = $state<File>();
+  let bundleReview = $state<WorkspaceBundleReview | null>(null);
+  let pins = $state<string[]>([]);
+  let mappings = $state<string[]>([]);
+  const bundleRepositories = $derived.by(() => {
+    const repositoryList = document?.catalog.workspaces[0]?.repositories ?? [];
+    if (!scope || !document) return repositoryList;
+    const paths = new Map(categoryOptions(document).map(category => [category.id, category.path]));
+    const category = paths.get(scope);
+    return repositoryList.filter(repo => {
+      const path = repo.categoryId ? paths.get(repo.categoryId) : undefined;
+      return !!path && !!category && (path === category || path.startsWith(category + '/'));
+    });
+  });
   let busy = $state(false);
   let error = $state<Feedback>('');
   const controller = new AbortController();
@@ -28,6 +45,8 @@
     const request = new AbortController();
     if (untrack(() => document?.catalog.workspaces[0]?.id) !== workspace) {
       scope = '';
+      pins = [];
+      mappings = [];
       document = null;
     }
     void exportWorkspace(workspace, '', request.signal).then(value => {
@@ -64,15 +83,18 @@
     } finally { busy = false; }
   }
 
-  function download() {
+  function download(bundle = false) {
     if (!selected || !document) return;
     const workspace = selected;
     return perform(async () => {
-      const transfer = await exportWorkspace(workspace.id, scope, controller.signal);
+      const transfer = bundle
+        ? await exportWorkspaceBundle({ workspaceId: workspace.id, categoryId: scope || undefined,
+          repositoryIds: pins, gitLabRepositoryIds: mappings }, controller.signal)
+        : await exportWorkspace(workspace.id, scope, controller.signal);
       const url = URL.createObjectURL(new Blob([JSON.stringify(transfer, null, 2) + '\n'], { type: 'application/json' }));
       const link = window.document.createElement('a');
       link.href = url;
-      link.download = 'warigari-' + workspace.id + '.json';
+      link.download = (bundle ? 'warigari-bundle-' : 'warigari-') + workspace.id + '.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
@@ -87,8 +109,20 @@
         error = feedback('ui:transfer.tooLarge');
         return;
       }
-      const next = await importWorkspace(source, expected, controller.signal);
-      review = next;
+      // Select the adapter by the document's versioned format. Both adapters
+      // validate the whole file again before they can apply it.
+      if (!apply) {
+        const value = JSON.parse(await source.text());
+        bundleFile = value?.format === 'warigari.workspace-bundle' ? source : undefined;
+      }
+      if (bundleFile === source) {
+        bundleReview = await importWorkspaceBundle<WorkspaceBundleReview>(source, 'structure', expected, [], controller.signal);
+        review = bundleReview;
+      } else {
+        bundleReview = null;
+        review = await importWorkspace(source, expected, controller.signal);
+      }
+      const next = review;
       if (next.applied) refreshWorkbench();
     });
   }
@@ -106,20 +140,48 @@
       </label>
       <label class="form-field">
         <span>{$i18n.t('ui:transfer.scope')}</span>
-        <select bind:value={scope} disabled={busy || !document}>
+        <select bind:value={scope} onchange={() => { pins = []; mappings = []; }} disabled={busy || !document}>
           <option value="">{$i18n.t('ui:transfer.all')}</option>
           {#if document}
             {#each categoryOptions(document) as item (item.id)}<option value={item.id}>{item.path}</option>{/each}
           {/if}
         </select>
       </label>
-      <button type="button" onclick={download} disabled={busy || !document}>{$i18n.t('ui:transfer.export')}</button>
+      <button type="button" onclick={() => download()} disabled={busy || !document}>{$i18n.t('ui:transfer.export')}</button>
     {/if}
   </div>
+  {#if selected && document}
+    <details>
+      <summary>{$i18n.t('ui:bundle.export')}</summary>
+      <div class="transfer-controls">
+        <label class="form-field">
+          <span>{$i18n.t('ui:bundle.pins')}</span>
+          <select multiple bind:value={pins} disabled={busy} size={Math.min(5, bundleRepositories.length + 1)}>
+            {#each bundleRepositories as repo (repo.id)}
+              <option value={repo.id}>{repo.directoryName}</option>
+            {/each}
+          </select>
+        </label>
+        {#if bundleRepositories.some(repo => !repo.github)}
+          <label class="form-field">
+            <span>{$i18n.t('ui:gitlabTransfer.exportSelection')}</span>
+            <select multiple bind:value={mappings} disabled={busy} size={Math.min(5, bundleRepositories.length + 1)}>
+              {#each bundleRepositories.filter(repo => !repo.github) as repo (repo.id)}
+                <option value={repo.id}>{repo.directoryName}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        <button type="button" onclick={() => download(true)} disabled={busy || pins.length > 128 || mappings.length > 128}>
+          {$i18n.t('ui:bundle.export')}
+        </button>
+      </div>
+    </details>
+  {/if}
   <div class="transfer-controls">
     <label class="form-field">
       <span>{$i18n.t('ui:transfer.file')}</span>
-      <input type="file" accept=".json,application/json" disabled={busy} onchange={event => { file = event.currentTarget.files?.[0]; review = null; error = ''; }} />
+      <input type="file" accept=".json,application/json" disabled={busy} onchange={event => { file = event.currentTarget.files?.[0]; review = null; bundleFile = undefined; bundleReview = null; error = ''; }} />
     </label>
     <button type="button" onclick={() => inspect()} disabled={busy || !file}>{$i18n.t('ui:transfer.preview')}</button>
   </div>
@@ -127,9 +189,19 @@
   {#if review}
     <section class="transfer-review" aria-label={$i18n.t('ui:transfer.preview')}>
       <strong>{review.workspaceName}</strong>
+      {#if bundleReview}
+        <p>{$i18n.t('ui:bundle.counts', { pins: bundleReview.pins, mappings: bundleReview.mappings })}</p>
+        <p>{$i18n.t('ui:bundle.steps')}</p>
+      {/if}
       {#if review.applied}
         <p role="status">{$i18n.t('ui:transfer.imported')}</p>
-        <a href={'#/catalog-sync?' + new URLSearchParams({ restore: '', offline: '', workspace: review.workspaceId })}>{$i18n.t('ui:transfer.reviewProjects')}</a>
+        {#if bundleFile && bundleReview?.mappings}
+          {#key bundleFile}
+            <GitLabTransfer workspaceId={review.workspaceId} repositories={[]} source={bundleFile} />
+          {/key}
+        {/if}
+        <a href={'#/catalog-sync?' + new URLSearchParams({ restore: '', offline: '', workspace: review.workspaceId })}
+          onclick={() => { if (bundleFile && bundleReview?.pins && review) onrestoreBundle(review.workspaceId, bundleFile); }}>{$i18n.t('ui:transfer.reviewProjects')}</a>
       {:else}
         <p>{$i18n.t('ui:transfer.counts', { categories: review.categories, repositories: review.repositories })}</p>
         {#if review.conflicts.length}

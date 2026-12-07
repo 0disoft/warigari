@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-bundle:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "warigari.workspace-bundle" },
+    "schemaVersion": { "const": 1 },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": { "const": "warigari.workspace-transfer" },
+        "schemaVersion": { "const": 1 },
+        "catalog": { "$ref": "urn:warigari:schema:catalog:1" }
+      },
+      "required": ["format", "schemaVersion", "catalog"]
+    },
+    "manifest": { "$ref": "urn:warigari:schema:restore-manifest:1" },
+    "gitlab": { "$ref": "urn:warigari:schema:gitlab-transfer:1" }
+  },
+  "required": ["format", "schemaVersion", "workspace"]
+}

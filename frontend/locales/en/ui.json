@@ -1,4 +1,8 @@
 {
+  "bundle.export": "Export restore bundle",
+  "bundle.pins": "Repositories to pin to their current commits",
+  "bundle.counts": "{pins} pinned checkouts · {mappings} GitLab mappings",
+  "bundle.steps": "Review the workspace structure, approve any GitLab mappings, then connect a local root and review the checkouts.",
   "pin.exportRepos": "Export selected commits as .repos",
   "pin.reposSummary": "{repositories} new repositories, {categories} new folders, {existing} existing entries",
   "pin.reposApply": "Import catalog entries",

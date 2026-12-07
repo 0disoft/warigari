@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "workspace-bundle",
+      "file": "workspace-bundle.json",
+      "schema": "workspace-bundle",
+      "valid": true
+    },
+    {
       "name": "workspace-repos-export",
       "file": "workspace-repos-export.json",
       "schema": "workspace-repos-export",
