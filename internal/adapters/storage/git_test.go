@@ -491,7 +491,7 @@ func TestGitPreviewReleasesStoreLockAndRechecksRevisions(t *testing.T) {
 
 func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 	s, _, ws, id := gitWorkspace(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	p, e := s.GitPrepare(ctx, change("repo.fetch", ws, map[string]any{"repositoryIds": []string{id}}), true)
 	if e != nil {
 		t.Fatal(e)
@@ -514,17 +514,19 @@ func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 		}
 		return gitclient.Execute(ctx, tool, dir, args...)
 	}}
-	done := make(chan GitBatch)
+	type outcome struct {
+		batch GitBatch
+		err   error
+	}
+	done := make(chan outcome, 1)
 	go func() {
 		b, e := s.GitApply(ctx, p, domain.ID("req"), domain.Hash("run"))
-		if e != nil {
-			t.Error(e)
-		}
-		done <- b
+		done <- outcome{b, e}
 	}()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	// Admission runs multiple Git probes before the blocked transport starts.
+	case <-time.After(20 * time.Second):
 		t.Fatal("fetch did not start")
 	}
 	// Inspection obtains the metadata lock while the network process is waiting.
@@ -553,9 +555,9 @@ func TestGitLeaseCancellationAndNoGlobalNetworkLock(t *testing.T) {
 		t.Fatal(e)
 	}
 	select {
-	case b := <-done:
-		if b.State != "cancelled" {
-			t.Fatal(b.State)
+	case result := <-done:
+		if result.err != nil || result.batch.State != "cancelled" {
+			t.Fatalf("expected cancellation, got %s: %v", result.batch.State, result.err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("cancellation did not stop Git")

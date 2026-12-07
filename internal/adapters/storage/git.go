@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
@@ -774,31 +775,45 @@ func (s *Store) readGitBatch(root *os.Root, id string) (GitBatch, error) {
 }
 
 func (s *Store) gitCancellationRequested(ctx context.Context, id string) (bool, error) {
-	var stop bool
+	name := id + ".json"
+	if !operationFile.MatchString(name) {
+		return false, domain.Fail("SCHEMA_INVALID", "Invalid Git operation identity.")
+	}
+	var raw []byte
 	err := s.locked(ctx, false, func(root *os.Root) error {
 		if root == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "The Git operation was not found.")
 		}
-		dir, err := root.Lstat("git-operations")
+		info, err := root.Lstat("git-operations")
 		if err != nil {
 			return err
 		}
-		if !dir.IsDir() {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return domain.Fail("IO_FAILED", "A private metadata directory cannot be a link.")
 		}
-		name := id + ".json"
-		if !operationFile.MatchString(name) {
-			return domain.Fail("SCHEMA_INVALID", "Invalid Git operation identity.")
-		}
-		raw, err := read(root, "git-operations/"+name)
-		if err != nil {
-			return err
-		}
-		current, err := s.decodeGitBatch(raw, id)
-		stop = current.Cancel
+		raw, err = read(root, "git-operations/"+name)
 		return err
 	})
-	return stop, err
+	if err != nil {
+		return false, gitJournalError(id, "read the cancellation flag", err)
+	}
+	current, err := s.decodeGitBatch(raw, id)
+	if err != nil {
+		return false, gitJournalError(id, "validate the cancellation record", err)
+	}
+	return current.Cancel, nil
+}
+
+func gitJournalError(id, action string, err error) error {
+	problem := gitProblem(err)
+	var errno syscall.Errno
+	if errors.Is(err, os.ErrNotExist) {
+		problem.Code = "RESOURCE_NOT_FOUND"
+		problem.Message = "The Git operation record or its directory was not found."
+	} else if errors.As(err, &errno) {
+		problem.Message = errno.Error()
+	}
+	return domain.Fail(problem.Code, fmt.Sprintf("Could not %s for Git operation %s. %s", action, id, problem.Message))
 }
 
 func (s *Store) updateGit(ctx context.Context, id string, f func(*GitBatch) error) (GitBatch, error) {
@@ -851,13 +866,17 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 	}
 	defer lock.Close()
 	// Cancellation can win between publishing the batch and acquiring its lease.
+	id := b.ID
 	e = s.locked(context.Background(), false, func(root *os.Root) error {
 		var e error
 		b, e = s.readGitBatch(root, b.ID)
 		return e
 	})
-	if e != nil || b.State != "running" {
-		return b, e
+	if e != nil {
+		return b, gitJournalError(id, "read the operation record before execution", e)
+	}
+	if b.State != "running" {
+		return b, nil
 	}
 	// Running evidence after a lost process is never automatically replayed.
 	for _, item := range b.Items {
@@ -865,31 +884,20 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 			return b, domain.Fail("INTERRUPTED", "Inspect this interrupted Git operation; retry selected items explicitly.")
 		}
 	}
-	workCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	finished := make(chan struct{})
-	defer close(finished)
+	return s.executeGitBatch(ctx, b, func(ctx context.Context) (bool, error) {
+		return s.gitCancellationRequested(ctx, b.ID)
+	})
+}
+
+func (s *Store) executeGitBatch(ctx context.Context, b GitBatch, checkCancellation func(context.Context) (bool, error)) (GitBatch, error) {
+	workCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	watchCtx, stopWatching := context.WithCancel(workCtx)
+	watchDone := make(chan struct{})
+	explicitStop := domain.Fail("CANCELLED", "This Git operation was explicitly stopped.")
 	go func() {
-		timer := time.NewTicker(100 * time.Millisecond)
-		defer timer.Stop()
-		for {
-			select {
-			case <-finished:
-				return
-			case <-workCtx.Done():
-				return
-			case <-timer.C:
-				stop, e := s.gitCancellationRequested(workCtx, b.ID)
-				var fault *domain.Fault
-				if errors.As(e, &fault) && fault.Code == "STATE_LOCKED" {
-					continue
-				}
-				if e != nil || stop {
-					cancel()
-					return
-				}
-			}
-		}
+		defer close(watchDone)
+		watchOperationCancellation(watchCtx, cancel, checkCancellation, explicitStop)
 	}()
 	concurrency := 4
 	if v, ok := b.Plan.Arguments["concurrency"].(float64); ok {
@@ -902,32 +910,38 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 		concurrency = 4
 	}
 	jobs := make(chan int)
+	// If an item result could not be recorded, retain it for the final write.
+	// Every worker owns a distinct index and finalization waits for all workers.
+	unrecorded := make([]*GitItem, len(b.Items))
 	var workers sync.WaitGroup
 	for worker := 0; worker < concurrency; worker++ {
 		workers.Go(func() {
 			for i := range jobs {
-				admitted, e := s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
-					item := &v.Items[i]
-					if v.Cancel || workCtx.Err() != nil {
-						item.State = "cancelled"
-						item.Error = gitProblem(domain.Fail("CANCELLED", "This selected item did not run."))
-						return nil
+				if workCtx.Err() != nil {
+					continue
+				}
+				admitted, err := s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
+					if v.Cancel {
+						cancel(explicitStop)
 					}
-					item.State = "running"
+					if workCtx.Err() != nil {
+						return context.Cause(workCtx)
+					}
+					v.Items[i].State = "running"
 					return nil
 				})
-				if e != nil {
-					cancel()
+				if err != nil {
+					cancel(gitJournalError(b.ID, "record the start of a selected item", err))
 					continue
 				}
-				if admitted.Items[i].State == "cancelled" {
-					cancel()
-					continue
-				}
-				item := s.runGitItem(workCtx, b, i)
-				_, e = s.updateGit(context.Background(), b.ID, func(v *GitBatch) error { v.Items[i] = item; return nil })
-				if e != nil {
-					cancel()
+				item := s.runGitItem(workCtx, admitted, i)
+				_, err = s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
+					v.Items[i] = gitItemResult(item, v.Cancel, context.Cause(workCtx))
+					return nil
+				})
+				if err != nil {
+					unrecorded[i] = &item
+					cancel(gitJournalError(b.ID, "record the result of a selected item", err))
 				}
 			}
 		})
@@ -939,13 +953,71 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 	}
 	close(jobs)
 	workers.Wait()
-	return s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
+	stopWatching()
+	<-watchDone
+
+	cause := context.Cause(workCtx)
+	result, err := s.updateGit(context.Background(), b.ID, func(v *GitBatch) error {
+		for i, item := range v.Items {
+			switch {
+			case item.State == "running" && unrecorded[i] != nil:
+				v.Items[i] = gitItemResult(*unrecorded[i], v.Cancel, cause)
+			case item.State == "running":
+				// A start record may be visible even if saving it returned an error.
+				item.State = "interrupted"
+				item.Error = gitBatchStopProblem(cause)
+				v.Items[i] = item
+			case item.State == "pending":
+				item.State = "failed"
+				item.Error = gitBatchStopProblem(cause)
+				if v.Cancel || item.Error.Code == "CANCELLED" {
+					item.State = "cancelled"
+					item.Error = gitProblem(explicitStop)
+				}
+				v.Items[i] = item
+			}
+		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		v.Finished = &now
 		v.State = gitBatchOutcome(v.Items)
 		return nil
 	})
+	if err != nil {
+		journalErr := gitJournalError(b.ID, "finalize the operation record", err)
+		if cause != nil {
+			problem := gitProblem(journalErr)
+			return b, domain.Fail(problem.Code, gitBatchStopProblem(cause).Message+" "+problem.Message)
+		}
+		return b, journalErr
+	}
+	return result, nil
 }
+
+func gitBatchStopProblem(cause error) *domain.Diagnostic {
+	if cause == nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+		return gitProblem(domain.Fail("INTERRUPTED", "The Git execution ended before the batch completed. Inspect the recorded item outcomes."))
+	}
+	return gitProblem(cause)
+}
+
+func gitItemResult(item GitItem, requested bool, cause error) GitItem {
+	if item.State != "cancelled" {
+		return item
+	}
+	problem := gitBatchStopProblem(cause)
+	if requested || problem.Code == "CANCELLED" {
+		return item
+	}
+	item.State = "interrupted"
+	if cause == nil {
+		// A subprocess deadline can elapse while the batch context is still live.
+		item.Error.Code = "INTERRUPTED"
+	} else {
+		item.Error = problem
+	}
+	return item
+}
+
 func (s *Store) runGitItem(ctx context.Context, b GitBatch, i int) GitItem {
 	t := b.Plan.Targets[i]
 	item := GitItem{EntityID: t.Repository.ID, State: "failed"}

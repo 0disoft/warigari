@@ -129,6 +129,10 @@ func syncCancellationCheckError(stage string, err error) error {
 }
 
 func watchSyncCancellation(ctx context.Context, cancel context.CancelCauseFunc, check func(context.Context) (bool, error)) {
+	watchOperationCancellation(ctx, cancel, check, domain.Fail("CANCELLED", "The catalog transfer was explicitly stopped."))
+}
+
+func watchOperationCancellation(ctx context.Context, cancel context.CancelCauseFunc, check func(context.Context) (bool, error), stopped error) {
 	const maxFailedChecks = 3
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -156,7 +160,7 @@ func watchSyncCancellation(ctx context.Context, cancel context.CancelCauseFunc, 
 			}
 			failedChecks = 0
 			if stop {
-				cancel(domain.Fail("CANCELLED", "The catalog transfer was explicitly stopped."))
+				cancel(stopped)
 				return
 			}
 		}
