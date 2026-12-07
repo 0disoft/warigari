@@ -46,6 +46,7 @@
         "sync.connect",
         "sync.create",
         "sync.status",
+        "sync.recovery",
         "sync.upload",
         "sync.download",
         "plan.list",
@@ -1617,6 +1618,24 @@
           "workspaceId"
         ]
       }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "sync.recovery"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" }
+          },
+          "required": ["operationId"]
+        },
+        "mode": { "enum": ["execute"] }
+      },
+      "not": { "type": "object", "properties": { "workspaceId": {} }, "required": ["workspaceId"] }
     },
     {
       "type": "object",

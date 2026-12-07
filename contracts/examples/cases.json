@@ -663,6 +663,12 @@
       "valid": true
     },
     {
+      "name": "sync-recovery-confirmed",
+      "schema": "sync-recovery",
+      "file": "sync-recovery-confirmed.json",
+      "valid": true
+    },
+    {
       "name": "sync-operation-interrupted",
       "schema": "sync-operation",
       "file": "sync-operation-interrupted.json",

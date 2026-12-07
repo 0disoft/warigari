@@ -833,6 +833,7 @@ func TestSyncAcceptanceWALRecoveryDoesNotRepeatPush(t *testing.T) {
 		point, action    string
 		alreadyCancelled bool
 	}{
+		{point: "before-sync-accept", action: "resume"},
 		{point: "after-intent", action: "resume"},
 		{point: "after-publish", action: "resume"},
 		{point: "after-intent", action: "cancel"},
@@ -876,12 +877,28 @@ func TestSyncAcceptanceWALRecoveryDoesNotRepeatPush(t *testing.T) {
 				calls++
 				return run(ctx, tool, dir, args...)
 			}
+			pendingPath := filepath.Join(s.Directory, "pending.json")
+			pending, pendingErr := os.ReadFile(pendingPath)
+			rows, inspectErr := s.SyncTransfers(ctx, op.ID)
+			wantPhase := "remote-confirmed"
+			if tc.point == "after-publish" {
+				wantPhase = "local-accepted"
+			}
+			if inspectErr != nil || len(rows) != 1 || rows[0].Recovery.Phase != wantPhase || calls != 0 {
+				t.Fatalf("local recovery phase=%+v, transport calls=%d, err=%v", rows, calls, inspectErr)
+			}
+			if pendingErr == nil {
+				if current, err := os.ReadFile(pendingPath); err != nil || string(current) != string(pending) {
+					t.Fatal("the recovery inspection altered the pending write", err)
+				}
+			}
 			result, e := s.SyncOperations(ctx, op.ID, tc.action)
 			if e != nil || len(result) != 1 {
 				t.Fatalf("recovery after %s returned %d operations: %v", tc.action, len(result), e)
 			}
 			got := result[0]
-			if got.State != "succeeded" || !got.Accepted || got.Cancel || got.Error != nil || calls != 0 || pushes != f.Pushes {
+			transportAsExpected := (calls == 0) == (tc.point != "before-sync-accept")
+			if got.State != "succeeded" || !got.Accepted || got.Cancel || got.Error != nil || !transportAsExpected || pushes != f.Pushes {
 				t.Fatalf("recovered state=%s accepted=%t cancelled=%t error=%v transport calls=%d extra pushes=%d",
 					got.State, got.Accepted, got.Cancel, got.Error, calls, f.Pushes-pushes)
 			}

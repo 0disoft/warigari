@@ -93,6 +93,11 @@
     trigger: 'automatic' | 'manual';
     repository: { owner: string; name: string };
     error: Problem | null;
+    recovery: {
+      phase: 'before-remote' | 'awaiting-local-acceptance' | 'remote-unconfirmed' | 'remote-confirmed' | 'local-accepted';
+      nextAction: 'none' | 'wait-or-stop' | 'fresh-review' | 'verify-and-resume';
+      inspectionError?: Problem;
+    };
   }
   interface Review {
     slot: string;
@@ -1773,24 +1778,29 @@
       {#if history?.length}
         <ul class="sync-list">
           {#each history as item (item.id)}
-            {@const canInspect = item.state === 'running' || item.state === 'interrupted'}
+            {@const canResume = item.recovery.nextAction === 'verify-and-resume'}
+            {@const canStop = item.recovery.phase !== 'local-accepted' && (item.state === 'running' || item.state === 'interrupted')}
             {@const observedAt = item.finishedAt ?? item.startedAt}
             <li>
               <div class="sync-history-row">
                 <strong>{commandTitle(item.command)}</strong>
-                <span>{item.metadataAccepted ? $i18n.t('ui:sync.metadataAccepted') : label($i18n.t, item.state)}</span>
+                <span>{$i18n.t(item.recovery.phase === 'local-accepted' ? 'ui:sync.metadataAccepted' : `ui:sync.recovery.${item.recovery.phase}`)}</span>
+                {#if item.recovery.phase !== 'local-accepted'}<span>{label($i18n.t, item.state)}</span>{/if}
                 <span>{$i18n.t(item.trigger === 'automatic' ? 'ui:sync.automaticTransfer' : 'ui:sync.manualTransfer')}</span>
                 {#if observedAt}<time datetime={observedAt}>{transferTime.format(new Date(observedAt))}</time>{/if}
                 {#if item.commit}<CommitReference revision={item.commit} repository={item.repository} />{/if}
               </div>
-              {#if item.error || canInspect}
+              {#if item.error || canResume || canStop}
                 <p class="root-path">{item.id}</p>
               {/if}
-              {#if item.error}<p class="error">{item.error.message}</p>{/if}
-              {#if canInspect}
+              {#if item.error}<p class="error">{item.error.code ? `[${item.error.code}] ` : ''}{item.error.message}</p>{/if}
+              {#if item.recovery.inspectionError}<p class="error">{item.recovery.inspectionError.message}</p>{/if}
+              {#if item.recovery.nextAction === 'fresh-review'}<p class="muted">{$i18n.t('ui:sync.recovery.fresh-review')}</p>{/if}
+              {#if item.recovery.nextAction === 'wait-or-stop'}<p class="muted">{$i18n.t('ui:sync.recovery.wait-or-stop')}</p>{/if}
+              {#if canResume || canStop}
                 <div class="sync-actions">
-                  <button onclick={() => operate(item.id, 'resume')} disabled={busy}>{$i18n.t('ui:sync.verifyTransfer')}</button>
-                  <button onclick={() => operate(item.id, 'cancel')} disabled={busy}>{$i18n.t('ui:sync.stopTransfer')}</button>
+                  {#if canResume}<button onclick={() => operate(item.id, 'resume')} disabled={busy}>{$i18n.t('ui:sync.verifyTransfer')}</button>{/if}
+                  {#if canStop}<button onclick={() => operate(item.id, 'cancel')} disabled={busy}>{$i18n.t('ui:sync.stopTransfer')}</button>{/if}
                 </div>
               {/if}
             </li>

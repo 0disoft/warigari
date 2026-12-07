@@ -358,6 +358,9 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 			if r.Reverted {
 				return domain.Fail("PLAN_BLOCKED", "Metadata recovery superseded this transfer.")
 			}
+			if view.Snapshot.Local.DeviceID != op.Plan.DeviceID || !syncReceiptMatches(r, op) {
+				return domain.Fail("SCHEMA_INVALID", "Local acceptance evidence belongs to a different transfer.")
+			}
 			accepted = true
 		}
 		return nil
@@ -416,6 +419,12 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 		uncertain, err := s.pushSyncCommit(work, cache, op)
 		if err != nil {
 			return finish(err, uncertain)
+		}
+	}
+	if op.Plan.Command == "sync.upload" {
+		if err := s.recordSyncConfirmation(context.Background(), op); err != nil {
+			problem := gitProblem(err)
+			log.Printf("Could not record remote confirmation for catalog transfer %s [%s]. %s", operationID, problem.Code, problem.Message)
 		}
 	}
 	if s.Fault != nil {
@@ -551,9 +560,7 @@ func (s *Store) SyncOperations(ctx context.Context, id, action string) ([]SyncOp
 				if err != nil {
 					return err
 				}
-				if receipt != nil && !receipt.Reverted && view.Snapshot.Local.DeviceID == op.Plan.DeviceID &&
-					receipt.OperationID == op.ID && receipt.RequestID == op.RequestID &&
-					receipt.RequestDigest == op.Digest && receipt.Command == op.Plan.Command {
+				if view.Snapshot.Local.DeviceID == op.Plan.DeviceID && syncReceiptMatches(receipt, op) {
 					op.markAccepted()
 					if err = s.saveSyncOperation(root, op); err != nil {
 						return err

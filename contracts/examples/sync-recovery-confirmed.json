@@ -1,0 +1,7 @@
+{
+  "operationId": "op_00000000-0000-4000-8000-000000000001",
+  "state": "interrupted",
+  "commitIntent": "a0123456789abcdef0123456789abcdef0123456",
+  "error": { "code": "IO_FAILED", "message": "Local acceptance could not be recorded." },
+  "recovery": { "phase": "remote-confirmed", "nextAction": "verify-and-resume" }
+}

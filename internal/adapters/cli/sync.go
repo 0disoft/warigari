@@ -22,6 +22,9 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 		return c
 	}
 	sync := group("sync")
+	sync.AddCommand(&cobra.Command{Use: "recovery OPERATION_ID", Short: "Inspect catalog transfer evidence without accessing the remote", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
+		dispatch.run(cmd, "sync.recovery", "execute", map[string]any{"operationId": args[0]})
+	}})
 	sync.AddCommand(&cobra.Command{Use: "status", Short: "Inspect manual catalog connection, pending placements, and retained orphans", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "sync.status", "execute", map[string]any{}) }})
 	for _, verb := range []string{"connect", "create", "upload", "download"} {
 		var plan, dry bool

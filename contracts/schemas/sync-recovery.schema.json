@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:sync-recovery:1",
+  "title": "Warigari sync-recovery v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" },
+    "state": { "enum": ["running", "succeeded", "failed", "cancelled", "interrupted"] },
+    "commitIntent": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})?$" },
+    "error": {
+      "anyOf": [{ "$ref": "urn:warigari:schema:common:1#/$defs/error" }, { "type": "null" }]
+    },
+    "recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "phase": {
+          "enum": ["before-remote", "awaiting-local-acceptance", "remote-unconfirmed", "remote-confirmed", "local-accepted"]
+        },
+        "nextAction": { "enum": ["none", "fresh-review", "verify-and-resume", "wait-or-stop"] },
+        "inspectionError": { "$ref": "urn:warigari:schema:common:1#/$defs/error" }
+      },
+      "required": ["phase", "nextAction"]
+    }
+  },
+  "required": ["operationId", "state", "commitIntent", "error", "recovery"]
+}

@@ -244,6 +244,7 @@ wrgr plan apply plan_<uuid> --json --non-interactive
 wrgr operation list --json
 wrgr operation show op_<uuid> --json
 wrgr operation resume op_<uuid> --json
+wrgr sync recovery op_<uuid> --json
 wrgr operation cancel op_<uuid> --json
 wrgr trash list --workspace ws_<uuid> --json
 wrgr trash restore op_<uuid> cat_<uuid> --workspace ws_<uuid> --destination Personal/Recovered --plan --json
@@ -406,6 +407,9 @@ Transfer execution returns a typed `warigari.sync-operation` in the normal
 result envelope. Inspect `status`, `ok`, errors, and `metadataAccepted`; accepted
 metadata does not prove physical placement. `operation list` adds a separate
 `syncOperations` array. `operation show` returns the typed transfer. Explicit
+`sync recovery <operation-id>` reads local evidence without contacting the
+remote or advancing the operation. It distinguishes an unconfirmed commit
+intent, a previously verified remote commit, and published local acceptance.
 `operation resume` reconciles a recorded commit/metadata receipt, never repeats
 push. `operation cancel` stops future work and preserves existing remote effects.
 A stopped transfer needs fresh comparison. Repeating an execution ID returns its

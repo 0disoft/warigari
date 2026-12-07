@@ -16,6 +16,36 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		return false, nil
 	}
 	switch command {
+	case "sync.recovery":
+		var status struct {
+			OperationID  string `json:"operationId"`
+			CommitIntent string `json:"commitIntent"`
+			Error        *struct{ Code, Message string }
+			Recovery     struct {
+				Phase           string
+				NextAction      string
+				InspectionError *struct{ Code, Message string }
+			}
+		}
+		if json.Unmarshal(raw, &status) != nil {
+			return false, nil
+		}
+		if _, err = fmt.Fprintf(w, "Catalog transfer %s · %s\nNext action: %s\n", status.OperationID, status.Recovery.Phase, status.Recovery.NextAction); err != nil {
+			return true, err
+		}
+		if status.CommitIntent != "" {
+			if _, err = fmt.Fprintf(w, "Commit intent: %s\n", status.CommitIntent); err != nil {
+				return true, err
+			}
+		}
+		for _, detail := range []*struct{ Code, Message string }{status.Error, status.Recovery.InspectionError} {
+			if detail != nil {
+				if _, err = fmt.Fprintf(w, "[%s] %s\n", detail.Code, detail.Message); err != nil {
+					return true, err
+				}
+			}
+		}
+		return true, nil
 	case "version":
 		var v struct {
 			Version  string `json:"version"`

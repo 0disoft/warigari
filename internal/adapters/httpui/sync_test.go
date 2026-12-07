@@ -114,6 +114,14 @@ func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 		t.Fatalf("unexpected transfer history: %s, %v", history.Body.String(), err)
 	}
 	uploadedData := uploaded.Data.(map[string]any)
+	recovery := call(domain.ID("req"), "sync.recovery", "execute", map[string]any{"operationId": uploadedData["id"]})
+	if err := validator.CheckTyped("sync-recovery", recovery.Data, nil); err != nil {
+		t.Fatal(err)
+	}
+	recoveryData := recovery.Data.(map[string]any)["recovery"].(map[string]any)
+	if recoveryData["phase"] != "local-accepted" || recoveryData["nextAction"] != "none" {
+		t.Fatalf("unexpected recovery state: %+v", recoveryData)
+	}
 	match := false
 	for _, row := range transfers.Data {
 		if _, hasPlan := row["plan"]; hasPlan {

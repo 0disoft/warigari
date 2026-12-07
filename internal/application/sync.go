@@ -41,16 +41,17 @@ func (s *Service) AutoDownloadCatalog(ctx context.Context) (storage.AutomaticCat
 }
 
 type syncTransferRow struct {
-	ID         string             `json:"id"`
-	Command    string             `json:"command"`
-	State      string             `json:"state"`
-	Accepted   bool               `json:"metadataAccepted"`
-	Commit     string             `json:"commit"`
-	Started    string             `json:"startedAt"`
-	Finished   *string            `json:"finishedAt"`
-	Trigger    string             `json:"trigger"`
-	Repository domain.GitHub      `json:"repository"`
-	Error      *domain.Diagnostic `json:"error"`
+	ID         string               `json:"id"`
+	Command    string               `json:"command"`
+	State      string               `json:"state"`
+	Accepted   bool                 `json:"metadataAccepted"`
+	Commit     string               `json:"commit"`
+	Started    string               `json:"startedAt"`
+	Finished   *string              `json:"finishedAt"`
+	Trigger    string               `json:"trigger"`
+	Repository domain.GitHub        `json:"repository"`
+	Error      *domain.Diagnostic   `json:"error"`
+	Recovery   storage.SyncRecovery `json:"recovery"`
 }
 
 func (s *Service) SyncTransferHistory(ctx context.Context) Result {
@@ -59,12 +60,13 @@ func (s *Service) SyncTransferHistory(ctx context.Context) Result {
 	if err != nil {
 		return failResult(id, err)
 	}
-	operations, err := store.SyncOperations(ctx, "", "list")
+	operations, err := store.SyncTransfers(ctx, "")
 	if err != nil {
 		return failResult(id, err)
 	}
 	rows := make([]syncTransferRow, 0, len(operations))
-	for _, op := range operations {
+	for _, transfer := range operations {
+		op := transfer.Operation
 		commit := op.Commit
 		if commit == "" && op.Accepted {
 			commit = op.Plan.RemoteHead
@@ -72,7 +74,7 @@ func (s *Service) SyncTransferHistory(ctx context.Context) Result {
 		rows = append(rows, syncTransferRow{
 			ID: op.ID, Command: op.Plan.Command, State: op.State, Accepted: op.Accepted, Commit: commit,
 			Started: op.Started, Finished: op.Finished, Trigger: op.Trigger(),
-			Repository: op.Plan.Configuration.Repository, Error: op.Error,
+			Repository: op.Plan.Configuration.Repository, Error: op.Error, Recovery: transfer.Recovery,
 		})
 	}
 	return Success(id, rows)
@@ -98,6 +100,17 @@ func (s *Service) dispatchSync(ctx context.Context, r Request, store *storage.St
 		}
 	}
 	switch r.Command {
+	case "sync.recovery":
+		transfers, err := store.SyncTransfers(ctx, get("operationId"))
+		if err != nil {
+			return failResult(r.RequestID, err), true
+		}
+		if len(transfers) != 1 {
+			return Failure(r.RequestID, "RESOURCE_NOT_FOUND", "The catalog operation was not found."), true
+		}
+		transfer := transfers[0]
+		return Success(r.RequestID, map[string]any{"operationId": transfer.Operation.ID, "state": transfer.Operation.State,
+			"commitIntent": transfer.Operation.Commit, "error": transfer.Operation.Error, "recovery": transfer.Recovery}), true
 	case "sync.status":
 		data, e := store.SyncStatus(ctx)
 		if e != nil {

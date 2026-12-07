@@ -1668,6 +1668,26 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "sync.recovery",
+      "words": "sync recovery",
+      "scope": "global",
+      "effect": "read",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" }
+        },
+        "required": ["operationId"]
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:sync-recovery:1",
+      "resultDataSchemas": { "execute": "urn:warigari:schema:sync-recovery:1" },
+      "requestModes": ["execute"],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "sync.upload",
       "words": "sync upload",
       "scope": "global",
