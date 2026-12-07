@@ -122,7 +122,7 @@ func TestScanRegistrationReviewsMixedGitLabRemotes(t *testing.T) {
 	if err != nil || mapping.Project != "team/project" {
 		t.Fatalf("wrong mapping: %+v, %v", mapping, err)
 	}
-	reviewed, err := s.WorkspaceReadiness(ctx, workspaceID, []string{c.EntityID}, nil, map[string]string{"git": "available"})
+	reviewed, err := s.WorkspaceReadiness(ctx, workspaceID, []string{c.EntityID}, nil, map[string]string{"git": "available"}, nil)
 	if err != nil || len(reviewed.Projects) != 1 || reviewed.Projects[0].State != "ready" {
 		t.Fatalf("registered checkout was not recognized: %+v, %v", reviewed, err)
 	}

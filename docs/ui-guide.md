@@ -424,6 +424,15 @@ vault entries. To inspect it from a terminal, use
 `--repository` to check an explicit selection and `--credential` to specify
 entry names. The report contains no credential values.
 
+Enable **Check project tool requirements** or pass `--project-tools` after
+restoring projects. For verified checkouts, Warigari lists recognizable versions
+from `.tool-versions` and the `[tools]` section of root `mise.toml`. It also flags
+`.devcontainer.json` and `.devcontainer/devcontainer.json` if present. A PATH
+match confirms only the command name, including possible version-manager shims.
+Review actual versions and any flagged declarations or container settings before
+using them. This report does not evaluate templates, start containers, install
+dependencies, or run project commands.
+
 Use the next step beside each result to connect a root, open tool diagnostics,
 or review matching checkouts and new clone options.
 

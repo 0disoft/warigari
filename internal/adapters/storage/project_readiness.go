@@ -1,0 +1,207 @@
+package storage
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"warigari/internal/adapters/discovery"
+	"warigari/internal/domain"
+)
+
+const (
+	projectConfigLimit  = 64 * 1024
+	projectToolLimit    = 64
+	projectVersionLimit = 16
+)
+
+type ProjectEnvironment struct {
+	State   string              `json:"state"`
+	Sources []ProjectToolSource `json:"sources"`
+}
+
+type ProjectToolSource struct {
+	Path  string        `json:"path"`
+	State string        `json:"state"`
+	Tools []ProjectTool `json:"tools"`
+}
+
+type ProjectTool struct {
+	Name     string   `json:"name"`
+	Versions []string `json:"versions"`
+	Command  string   `json:"command"`
+}
+
+type projectToolCheck struct {
+	lookup func(string) (string, error)
+	found  map[string]string
+}
+
+// Only built-in names are checked against PATH. A command may be a shim
+// and finding it cannot confirm that the requested version is installed.
+var projectCommands = map[string]string{
+	"bun": "bun", "cargo": "cargo", "deno": "deno", "dotnet": "dotnet",
+	"go": "go", "golang": "go", "java": "java", "node": "node", "nodejs": "node",
+	"npm": "npm", "pnpm": "pnpm", "python": "python", "ruby": "ruby",
+	"rust": "rustc", "terraform": "terraform", "uv": "uv", "yarn": "yarn", "zig": "zig",
+}
+
+func (check projectToolCheck) command(name string) string {
+	binary := projectCommands[name]
+	if binary == "" {
+		return "unverified"
+	}
+	if state, ok := check.found[binary]; ok {
+		return state
+	}
+	state := "missing"
+	if _, err := check.lookup(binary); err == nil {
+		state = "found"
+	}
+	check.found[binary] = state
+	return state
+}
+
+func (check projectToolCheck) inspect(root *os.Root, binding *domain.Binding) *ProjectEnvironment {
+	result := &ProjectEnvironment{State: "unavailable", Sources: []ProjectToolSource{}}
+	if err := discovery.NoLinks(root, binding.ActualPath, true); err != nil {
+		return result
+	}
+	relativePath := filepath.FromSlash(binding.ActualPath)
+	checkout, err := root.OpenRoot(relativePath)
+	if err != nil {
+		return result
+	}
+	defer checkout.Close()
+	opened, err := checkout.Stat(".")
+	current, statErr := root.Lstat(relativePath)
+	if err != nil || statErr != nil || !os.SameFile(opened, current) || !placementIdentityVerified(root, binding) {
+		return result
+	}
+	result.State = "inspected"
+	for _, name := range []string{".tool-versions", "mise.toml"} {
+		data, err := discovery.ReadFile(checkout, name, projectConfigLimit)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		source := ProjectToolSource{Path: name, State: "unavailable", Tools: []ProjectTool{}}
+		if err == nil {
+			check.readDeclarations(&source, data)
+			if source.State == "declared" && len(source.Tools) == 0 {
+				source.State = "empty"
+			}
+		}
+		result.Sources = append(result.Sources, source)
+	}
+	for _, name := range []string{".devcontainer.json", ".devcontainer/devcontainer.json"} {
+		err := discovery.NoLinks(checkout, name, false)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		source := ProjectToolSource{Path: name, State: "unavailable", Tools: []ProjectTool{}}
+		if err == nil {
+			info, statErr := checkout.Lstat(filepath.FromSlash(name))
+			if statErr == nil && info.Mode().IsRegular() {
+				source.State = "present"
+			}
+		}
+		result.Sources = append(result.Sources, source)
+	}
+	return result
+}
+
+var staticToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+var staticToolVersion = regexp.MustCompile(`^(?:(?:prefix:)?v?[0-9][A-Za-z0-9._+-]{0,62}|latest|lts(?:/[A-Za-z][A-Za-z0-9-]{0,47})?|system)$`)
+
+func (check projectToolCheck) readDeclarations(source *ProjectToolSource, data []byte) {
+	source.State = "declared"
+	if source.Path == ".tool-versions" {
+		for line := range strings.SplitSeq(string(data), "\n") {
+			value, _, _ := strings.Cut(line, "#")
+			fields := strings.Fields(value)
+			if len(fields) > 0 && !check.addDeclaration(source, fields[0], fields[1:]) {
+				source.State = "review"
+			}
+		}
+		return
+	}
+
+	var document map[string]any
+	if err := toml.Unmarshal(data, &document); err != nil {
+		source.State = "review"
+		return
+	}
+	value, exists := document["tools"]
+	if !exists {
+		return
+	}
+	tools, ok := value.(map[string]any)
+	if !ok {
+		source.State = "review"
+		return
+	}
+	keys := make([]string, 0, len(tools))
+	for name := range tools {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		if versions, complete := miseVersions(tools[name]); !check.addDeclaration(source, name, versions) || !complete {
+			source.State = "review"
+		}
+	}
+}
+
+func miseVersions(value any) ([]string, bool) {
+	switch v := value.(type) {
+	case string:
+		return []string{v}, true
+	case []any:
+		if len(v) > projectVersionLimit {
+			return nil, false
+		}
+		versions := make([]string, 0, len(v))
+		complete := true
+		for _, item := range v {
+			switch entry := item.(type) {
+			case string:
+				versions = append(versions, entry)
+			case map[string]any:
+				version, ok := entry["version"].(string)
+				if ok {
+					versions = append(versions, version)
+				}
+				complete = complete && ok && len(entry) == 1
+			default:
+				complete = false
+			}
+		}
+		return versions, complete
+	case map[string]any:
+		if version, ok := v["version"].(string); ok {
+			return []string{version}, len(v) == 1
+		}
+	}
+	return nil, false
+}
+
+func (check projectToolCheck) addDeclaration(source *ProjectToolSource, name string, versions []string) bool {
+	if len(source.Tools) == projectToolLimit || !staticToolName.MatchString(name) || len(versions) == 0 || len(versions) > projectVersionLimit {
+		return false
+	}
+	safe := make([]string, 0, len(versions))
+	for _, version := range versions {
+		if staticToolVersion.MatchString(version) {
+			safe = append(safe, version)
+		}
+	}
+	if len(safe) > 0 {
+		source.Tools = append(source.Tools, ProjectTool{Name: name, Versions: safe, Command: check.command(name)})
+	}
+	return len(safe) == len(versions)
+}

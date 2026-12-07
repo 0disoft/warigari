@@ -75,6 +75,12 @@
       "valid": true
     },
     {
+      "name": "workspace-readiness-project-tools",
+      "file": "workspace-readiness-project-tools.json",
+      "schema": "workspace-readiness",
+      "valid": true
+    },
+    {
       "name": "workspace-remote-access",
       "file": "workspace-remote-access.json",
       "schema": "workspace-remote-access",

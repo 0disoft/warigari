@@ -3,10 +3,15 @@
   import { feedback, renderFeedback, type Feedback } from './ui-text';
   import { i18n } from './i18n';
 
+  type ProjectEnvironment = {
+    state: 'inspected' | 'unavailable';
+    sources: {path: string; state: 'declared' | 'empty' | 'review' | 'present' | 'unavailable';
+      tools: {name: string; versions: string[]; command: 'found' | 'missing' | 'unverified'}[]}[];
+  };
   type Report = {
     root: 'available' | 'unlinked' | 'unavailable';
     tools: Record<'git' | 'gh' | 'ssh', 'available' | 'missing'>;
-    projects: {id: string; path: string; state: 'ready' | 'catalog-missing' | 'root-unavailable' | 'tool-missing' | 'checkout-review'}[];
+    projects: {id: string; path: string; state: 'ready' | 'catalog-missing' | 'root-unavailable' | 'tool-missing' | 'checkout-review'; environment?: ProjectEnvironment}[];
     credentials: {name: string; state: 'available' | 'missing' | 'unavailable' | 'locked'}[];
   };
   type RemoteResult = {
@@ -20,6 +25,7 @@
     onreview?: () => void;
   } = $props();
   let names = $state('');
+  let projectTools = $state(false);
   let busy = $state(false);
   let report = $state<Report | null>(null);
   let error = $state<Feedback | null>(null);
@@ -37,7 +43,10 @@
     remoteError = null;
     busy = true;
     try {
-      report = await command<Report>('workspace.readiness', credentialNames.length ? {credentialNames} : {}, workspaceId);
+      report = await command<Report>('workspace.readiness', {
+        ...(credentialNames.length ? { credentialNames } : {}),
+        ...(projectTools ? { projectTools } : {})
+      }, workspaceId);
     } catch (cause) {
       error = feedback('ui:readiness.error', cause);
     } finally {
@@ -69,6 +78,10 @@
       <input bind:value={names} maxlength="2080" autocomplete="off" spellcheck="false" disabled={busy} />
     </label>
     <p>{$i18n.t('ui:readiness.namesOnly')}</p>
+    <label>
+      <input type="checkbox" bind:checked={projectTools} disabled={busy} />
+      {$i18n.t('ui:readiness.projectTools.check')}
+    </label>
     <button type="submit" disabled={disabled || busy || !!checking}>{$i18n.t('ui:readiness.check')}</button>
   </form>
   {#if error}<p role="alert" class="error">{renderFeedback($i18n, error)}</p>{/if}
@@ -108,6 +121,27 @@
                 <button type="button" disabled={disabled || busy || !!checking} onclick={() => checkRemote(project.id)}>
                   {$i18n.t(checking === project.id ? 'ui:readiness.remoteChecking' : 'ui:readiness.remoteCheck')}
                 </button>
+              {/if}
+              {#if project.environment}
+                {#if project.environment.state === 'unavailable'}
+                  <p>{$i18n.t('ui:readiness.projectTools.unavailable')}</p>
+                {:else if !project.environment.sources.length}
+                  <p>{$i18n.t('ui:readiness.projectTools.empty')}</p>
+                {:else}
+                  <ul>
+                    {#each project.environment.sources as source (source.path)}
+                      <li><code>{source.path}</code> · {$i18n.t(`ui:readiness.projectTools.source.${source.state}`)}
+                        {#if source.tools.length}
+                          <ul>
+                            {#each source.tools as tool}
+                              <li><code>{tool.name} {tool.versions.join(', ')}</code> · {$i18n.t(`ui:readiness.projectTools.command.${tool.command}`)}</li>
+                            {/each}
+                          </ul>
+                        {/if}
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
               {/if}
               {#if access}
                 <p>{$i18n.t(`ui:readiness.remote.${access.state}`)}

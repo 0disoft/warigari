@@ -222,6 +222,8 @@ test('readiness reads only the selected projects and credential names through CL
     const folder = path.join(runtime.workspaceRoot, 'chosen');
     mkdirSync(folder);
     execFileSync('git', ['init', '--quiet', folder]);
+    writeFileSync(path.join(folder, '.tool-versions'), 'nodejs 24\n');
+    writeFileSync(path.join(folder, 'mise.toml'), '[tools]\nruby = "3.4"\n[env]\nTOKEN = "private-config-value"\n');
     const listed = await api.command('repo.add', { relativePath: 'chosen', categoryId: null }, workspaceId, 'plan');
     assert.equal(listed.ok, true, JSON.stringify(listed));
     assert.equal((await api.command('plan.apply', { planId: listed.data.plan.id })).ok, true);
@@ -235,6 +237,22 @@ test('readiness reads only the selected projects and credential names through CL
     assert.deepEqual(http.data, result.data);
     assert.deepEqual(result.data.projects, [{ id: project, path: 'chosen', state: 'ready', remoteAccess: 'unverified' }]);
     assert.deepEqual(result.data.credentials, [{ name: 'PROJECT_TOKEN', state: 'unavailable' }]);
+    const detail = await cli(runtime, ['workspace', 'readiness', ...flags, '--project-tools']);
+    assert.equal(detail.ok, true, JSON.stringify(detail));
+    assert.deepEqual(validateContract('workspace-readiness', detail.data), []);
+    const detailHTTP = await api.command('workspace.readiness', {
+      repositoryIds: [project], credentialNames: ['PROJECT_TOKEN'], projectTools: true
+    }, workspaceId);
+    assert.deepEqual(detailHTTP.data, detail.data);
+    const environment = detail.data.projects[0].environment;
+    assert.equal(environment.state, 'inspected');
+    assert.deepEqual(environment.sources.map(source => ({
+      path: source.path, state: source.state, tools: source.tools.map(({ name, versions }) => ({ name, versions }))
+    })), [
+      { path: '.tool-versions', state: 'declared', tools: [{ name: 'nodejs', versions: ['24'] }] },
+      { path: 'mise.toml', state: 'declared', tools: [{ name: 'ruby', versions: ['3.4'] }] }
+    ]);
+    assert.equal(JSON.stringify(detail).includes('private-config-value'), false);
     const empty = await api.command('workspace.readiness', {}, workspaceId);
     assert.deepEqual(empty.data.projects, []);
     assert.deepEqual(empty.data.credentials, []);

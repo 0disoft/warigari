@@ -11,6 +11,7 @@ func (s *Service) workspaceReadiness(ctx context.Context, r Request, store *stor
 	var selected struct {
 		Repositories []string `json:"repositoryIds"`
 		Credentials  []string `json:"credentialNames"`
+		ProjectTools bool     `json:"projectTools"`
 	}
 	raw, _ := json.Marshal(r.Arguments)
 	if err := json.Unmarshal(raw, &selected); err != nil {
@@ -23,7 +24,11 @@ func (s *Service) workspaceReadiness(ctx context.Context, r Request, store *stor
 			tools[tool] = "missing"
 		}
 	}
-	report, err := store.WorkspaceReadiness(ctx, r.WorkspaceID, selected.Repositories, selected.Credentials, tools)
+	var projectToolLookup func(string) (string, error)
+	if selected.ProjectTools {
+		projectToolLookup = s.Lookup
+	}
+	report, err := store.WorkspaceReadiness(ctx, r.WorkspaceID, selected.Repositories, selected.Credentials, tools, projectToolLookup)
 	if err != nil {
 		return failResult(r.RequestID, err)
 	}

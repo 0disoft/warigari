@@ -1,0 +1,23 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "root": "available",
+  "tools": { "git": "available", "gh": "missing", "ssh": "available" },
+  "projects": [{
+    "id": "repo_00000000-0000-4000-8000-000000000001",
+    "path": "sample",
+    "state": "ready",
+    "remoteAccess": "unverified",
+    "environment": {
+      "state": "inspected",
+      "sources": [
+        {
+          "path": ".tool-versions",
+          "state": "declared",
+          "tools": [{ "name": "nodejs", "versions": ["24"], "command": "found" }]
+        },
+        { "path": ".devcontainer/devcontainer.json", "state": "present", "tools": [] }
+      ]
+    }
+  }],
+  "credentials": []
+}

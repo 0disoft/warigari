@@ -4,9 +4,11 @@ import "github.com/spf13/cobra"
 
 func addReadinessCommand(group *cobra.Command, dispatch commandDispatcher) {
 	var ids, names []string
+	var projectTools bool
 	cmd := &cobra.Command{Use: "readiness", Short: "Check local readiness for selected projects without contacting remotes", Args: cobra.NoArgs}
 	cmd.Flags().StringArrayVar(&ids, "repository", nil, "Project ID to check; defaults to the saved restore selection")
 	cmd.Flags().StringArrayVar(&names, "credential", nil, "Exact vault entry name to check; never enter a value")
+	cmd.Flags().BoolVar(&projectTools, "project-tools", false, "Inspect static tool declarations and Dev Container files in verified local checkouts")
 	cmd.Run = func(cmd *cobra.Command, _ []string) {
 		args := map[string]any{}
 		if len(ids) > 0 {
@@ -14,6 +16,9 @@ func addReadinessCommand(group *cobra.Command, dispatch commandDispatcher) {
 		}
 		if len(names) > 0 {
 			args["credentialNames"] = names
+		}
+		if projectTools {
+			args["projectTools"] = true
 		}
 		dispatch.run(cmd, "workspace.readiness", "execute", args)
 	}

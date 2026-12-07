@@ -9,10 +9,11 @@ import (
 )
 
 type ProjectReadiness struct {
-	ID           string `json:"id"`
-	Path         string `json:"path"`
-	State        string `json:"state"`
-	RemoteAccess string `json:"remoteAccess"`
+	ID           string              `json:"id"`
+	Path         string              `json:"path"`
+	State        string              `json:"state"`
+	RemoteAccess string              `json:"remoteAccess"`
+	Environment  *ProjectEnvironment `json:"environment,omitempty"`
 }
 
 type CredentialReadiness struct {
@@ -30,7 +31,7 @@ type Readiness struct {
 
 // WorkspaceReadiness uses the saved selection when no explicit projects are supplied.
 // Path checks run outside the metadata lock and only for the requested projects.
-func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids, names []string, tools map[string]string) (Readiness, error) {
+func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids, names []string, tools map[string]string, projectToolLookup func(string) (string, error)) (Readiness, error) {
 	report := Readiness{WorkspaceID: workspaceID, Root: "unlinked", Tools: tools,
 		Projects: []ProjectReadiness{}, Credentials: []CredentialReadiness{}}
 	for _, name := range names {
@@ -84,6 +85,7 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 
 	workspace, local := snapshot.Find(workspaceID)
 	paths, bindings := domain.WorkspacePaths(*workspace), bindingsByID(local)
+	projectTools := projectToolCheck{lookup: projectToolLookup, found: map[string]string{}}
 	var root *os.Root
 	if local != nil && filepath.IsAbs(local.Root) {
 		report.Root = "unavailable"
@@ -111,6 +113,9 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 			if err == nil && observedRemoteMatches(observed, repos[item.ID], remotes[item.ID]) &&
 				matchesDirectoryDigest(b, observed.DirectoryIdentity) {
 				row.Path, row.State = b.ActualPath, "ready"
+				if projectToolLookup != nil {
+					row.Environment = projectTools.inspect(root, b)
+				}
 			}
 		}
 		report.Projects = append(report.Projects, row)

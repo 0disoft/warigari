@@ -502,6 +502,9 @@
               "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
             }
           },
+          "projectTools": {
+            "type": "boolean"
+          },
           "credentialNames": {
             "type": "array",
             "minItems": 1,

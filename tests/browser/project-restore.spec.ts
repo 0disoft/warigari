@@ -142,6 +142,7 @@ test('restore a chosen existing checkout with its branch and dirty files intact'
     const chosen = path.join(runtime.workspaceRoot, 'work');
     fixture.git(chosen, 'switch', '-c', 'unfinished');
     writeFileSync(path.join(chosen, 'draft.txt'), 'keep this draft');
+    writeFileSync(path.join(chosen, '.tool-versions'), 'go 1.27\n');
     const next = await reviewProject(page, runtime.launchURL, true);
     expect(next).toMatchObject({ repositoryId: project.id, kind: 'choose-checkout' });
     await expect(projectRow(page)).toContainText('Matching local checkout');
@@ -166,6 +167,12 @@ test('restore a chosen existing checkout with its branch and dirty files intact'
     expect(bindings.map(b => [b.entityId, b.actualRelativePath])).toEqual([[project.id, 'work']]);
     expect(fixture.git(chosen, 'branch', '--show-current')).toBe('unfinished');
     expect(readFileSync(path.join(chosen, 'draft.txt'), 'utf8')).toBe('keep this draft');
+    await page.getByRole('checkbox', { name: `Select ${projectPath} for this device`, exact: true }).check();
+    await page.getByRole('button', { name: 'Save projects on this device' }).click();
+    await page.getByText('Workspace readiness', { exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Check project tool requirements' }).check();
+    await page.getByRole('button', { name: 'Check saved project readiness' }).click();
+    await expect(page.getByText('go 1.27', { exact: true })).toBeVisible();
     expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
   } finally {
     await runtime.stop();
@@ -295,6 +302,15 @@ test('saved restore selection previews and applies two clones in an empty worksp
     for (const relative of [projectPath, otherPath]) {
       expect(readFileSync(path.join(runtime.workspaceRoot, relative, 'committed.txt'), 'utf8')).toBe('shared Git content');
     }
+    const newCheckout = path.join(runtime.workspaceRoot, projectPath);
+    writeFileSync(path.join(newCheckout, 'mise.toml'), '[tools]\nnode = "24"\n');
+    const readiness = page.locator('details').filter({ has: page.getByText('Workspace readiness', { exact: true }) }).last();
+    if ((await readiness.getAttribute('open')) === null) {
+      await readiness.getByText('Workspace readiness', { exact: true }).click();
+    }
+    await readiness.getByRole('checkbox', { name: 'Check project tool requirements' }).check();
+    await readiness.getByRole('button', { name: 'Check saved project readiness' }).click();
+    await expect(readiness.getByText('node 24', { exact: true })).toBeVisible();
     const progress = JSON.parse(execFileSync(fixture.executable, [
       'workspace', 'restore-progress', '--workspace', workspaceId, '--json'
     ], { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory } }));
