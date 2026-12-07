@@ -569,6 +569,96 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "workspace.bundle-export",
+      "words": "workspace bundle-export",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "output": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "maxItems": 128,
+            "uniqueItems": true
+          },
+          "gitlab": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "maxItems": 128,
+            "uniqueItems": true
+          },
+          "transport": {
+            "enum": [
+              "https",
+              "ssh"
+            ]
+          }
+        },
+        "required": []
+      },
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "workspace.bundle-import",
+      "words": "workspace bundle-import",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "expectReview": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "phase": {
+            "enum": [
+              "structure",
+              "mappings",
+              "checkouts"
+            ]
+          },
+          "approve": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "maxItems": 128,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
       "id": "workspace.export",
       "words": "workspace export",
       "scope": "workspace",
