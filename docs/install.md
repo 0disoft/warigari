@@ -126,7 +126,7 @@ archive installation, review the release and request the exact version:
 
 ```sh
 warigari upgrade --check --json
-warigari upgrade --target 1.2.0 --yes --json
+warigari upgrade --target 1.2.1 --yes --json
 warigari version --json
 ```
 
