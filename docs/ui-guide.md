@@ -145,6 +145,24 @@ uses HTTPS by default.
 For a matching unbound checkout use `repo bind --path` with
 `--expect-directory-identity` and `--expect-commit` before approving the plan.
 
+### Restore several workspaces from a shared profile
+
+In **Catalog sync**, open **Shared restore profiles**. Choose a profile or
+create one from a placement JSON file, a pinned workspace bundle, a restore
+manifest, or the current device's saved selection. Preview the change before
+saving. Use **Append to existing placements** to add another workspace's pins
+to a profile. Share the saved profile through the normal catalog upload flow.
+
+Assign local workspace roots on the receiving device. **Review profile
+restore** shows which folders can be reused, bound, or cloned at the requested
+commit, and which need attention. Approve the reviewed placements to start an
+execution. **Recorded restore progress** reopens the latest run for the selected profile. After an
+interruption, review the profile again before approving the remaining work.
+
+Earlier settings are available under **Previous revision**. Review and save
+the rollback to create a new profile revision. Files are affected only by a
+separate approved restore.
+
 ### Exchange a Git .repos file
 
 The same restore panel can export selected published commits as a YAML `.repos`

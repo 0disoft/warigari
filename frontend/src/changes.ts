@@ -70,6 +70,7 @@ export function invalidatesWorkbench(name: string, mode: string) {
       'github.create',
       'repo.publish',
       'repo.set-gitlab',
+      'profile.save',
       'operation.resume',
       'operation.cancel'
     ].includes(name) ||

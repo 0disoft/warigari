@@ -565,7 +565,8 @@ interface ApprovedJob<T> {
 }
 
 async function approvedCommand<T>(
-  id: string, command: string, args: Record<string, unknown>, workspaceId?: string, signal?: AbortSignal
+  id: string, command: string, args: Record<string, unknown>, workspaceId?: string, signal?: AbortSignal,
+  onAccepted?: (jobId: string) => void
 ): Promise<Envelope<T>> {
   async function job(action: 'submit' | 'run' | 'show') {
     const response = await fetch('/api/v2/jobs', {
@@ -596,6 +597,7 @@ async function approvedCommand<T>(
       throw new Error(error.errors?.[0]?.message ?? 'The approved job session is unavailable.');
     }
     let state = await job('submit');
+    onAccepted?.(state.id);
     if (state.state === 'queued') state = await job('run');
     while (state.state === 'queued' || state.state === 'running') {
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -607,6 +609,16 @@ async function approvedCommand<T>(
   } catch (cause) {
     if (signal?.aborted) throw cause;
     throw new Error(`${cause instanceof Error ? cause.message : String(cause)} (job ${id})`);
+  }
+}
+
+export async function applyRestoreProfile<T>(
+  profileId: string, review: string, onAccepted: (jobId: string) => void, signal?: AbortSignal
+): Promise<Envelope<T>> {
+  try {
+    return await approvedCommand<T>(`req_${crypto.randomUUID()}`, 'profile.apply', { profileId, review }, undefined, signal, onAccepted);
+  } finally {
+    refreshWorkbench();
   }
 }
 

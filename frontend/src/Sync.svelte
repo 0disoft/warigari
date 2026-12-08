@@ -10,6 +10,7 @@
   import CatalogCheckHistory from './CatalogCheckHistory.svelte';
   import CloneCompletion from './CloneCompletion.svelte';
   import WorkspaceTransfer from './WorkspaceTransfer.svelte';
+  import RestoreProfiles from './RestoreProfiles.svelte';
   import PinnedRestore from './PinnedRestore.svelte';
   import { createRestoreFlow, offlineStages, restoreStages, restoreStageLabels } from './restore-flow.svelte';
   import RestoreInventory, { type RestoreState } from './RestoreInventory.svelte';
@@ -1634,6 +1635,7 @@
     </section>
   {:else}
     <WorkspaceTransfer workspaces={listing?.workspaces ?? []} onrestoreBundle={openBundleRestore} catalogMappings={!!connected?.remoteRevision} />
+    <RestoreProfiles workspaces={listing?.workspaces ?? []} />
     <div class="sync-columns">
       <section aria-labelledby="sync-title">
         <h2 id="sync-title" tabindex="-1">{$i18n.t('ui:sync.repository')}</h2>
