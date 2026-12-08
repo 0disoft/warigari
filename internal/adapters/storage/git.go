@@ -437,24 +437,21 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			if e != nil || !matchesNativeDirectoryIdentity(b, t.Identity) {
 				t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "This directory no longer matches the recorded native identity."))
 			} else {
-				observed, inspectErr := discovery.Observe(ctx, root, t.Path)
+				var observed discovery.Candidate
+				t.Status, e = s.inspectGitCheckout(ctx, root, t, nil, &observed)
 				t.Evidence = observed.Evidence
-				if inspectErr != nil {
-					t.Error = gitProblem(inspectErr)
-				} else {
-					t.Status, e = s.gitSafe(ctx, root, t)
-					if e == nil && t.GitLab != "" && len(observed.GitLabChoices()) != 0 {
-						e = domain.Fail("BINDING_AMBIGUOUS", "Git operations on this checkout require a single GitLab project identity.")
-					} else if e == nil && len(observed.RemoteChoices()) != 0 {
+				if e == nil {
+					if remotes := checkoutRemotes(observed); len(remotes) != 0 {
 						directory := filepath.Join(root.Name(), filepath.FromSlash(t.Path))
-						route, routeErr := s.gitClient().ReviewCheckoutRoute(ctx, directory, strings.TrimPrefix(change.Command, "repo."), t.Status, checkoutRemotes(observed), t.Repository.GitHub)
-						t.Route, e = &route, routeErr
-						if e != nil {
-							t.Route = nil
+						route, routeErr := s.gitClient().ReviewCheckoutRoute(ctx, directory, strings.TrimPrefix(change.Command, "repo."), t.Status,
+							remotes, gitremote.Key(t.Repository.GitHub, t.GitLab))
+						e = routeErr
+						if e == nil {
+							t.Route = &route
 						}
 					}
-					t.Error = gitProblem(e)
 				}
+				t.Error = gitProblem(e)
 			}
 		}
 		kind := "git-" + strings.TrimPrefix(change.Command, "repo.")
@@ -1057,11 +1054,12 @@ func (s *Store) runGitItem(ctx context.Context, b GitBatch, i int) GitItem {
 	directory := filepath.Join(root.Name(), filepath.FromSlash(t.Path))
 	verb := strings.TrimPrefix(b.Plan.Command, "repo.")
 	var st gitclient.Status
-	if (t.GitLab != "" && len(observed.GitLabChoices()) != 0) || (t.Route != nil) != (len(observed.RemoteChoices()) != 0) {
+	remotes := checkoutRemotes(observed)
+	if (t.Route != nil) != (len(remotes) != 0) {
 		return fail(domain.Fail("PLAN_STALE", "Checkout configuration changed before this selected item ran."))
 	}
 	if t.Route != nil {
-		st, e = s.gitClient().WorkWithCheckoutRoute(ctx, directory, verb, before, *t.Route, checkoutRemotes(observed), t.Repository.GitHub)
+		st, e = s.gitClient().WorkWithCheckoutRoute(ctx, directory, verb, before, *t.Route, remotes, gitremote.Key(t.Repository.GitHub, t.GitLab))
 	} else {
 		st, e = s.gitClient().Work(ctx, directory, verb, before)
 	}
@@ -1074,10 +1072,14 @@ func (s *Store) runGitItem(ctx context.Context, b GitBatch, i int) GitItem {
 	return item
 }
 
-func checkoutRemotes(candidate discovery.Candidate) map[string]domain.GitHub {
-	remotes := make(map[string]domain.GitHub)
-	for _, remote := range candidate.RemoteChoices() {
-		remotes[remote.Name] = remote.Repository
+func checkoutRemotes(candidate discovery.Candidate) map[string]string {
+	github, gitlab := candidate.RemoteChoices(), candidate.GitLabChoices()
+	remotes := make(map[string]string, len(github)+len(gitlab))
+	for _, remote := range github {
+		remotes[remote.Name] = gitremote.Key(&remote.Repository, "")
+	}
+	for _, remote := range gitlab {
+		remotes[remote.Name] = gitremote.Key(nil, remote.Project)
 	}
 	return remotes
 }

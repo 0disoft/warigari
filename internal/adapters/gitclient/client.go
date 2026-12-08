@@ -217,7 +217,7 @@ func (c *Client) Work(ctx context.Context, directory, verb string, before Status
 	return c.work(ctx, directory, verb, before, nil)
 }
 
-func (c *Client) WorkWithCheckoutRoute(ctx context.Context, directory, verb string, before Status, expected CheckoutRoute, remotes map[string]domain.GitHub, repository *domain.GitHub) (Status, error) {
+func (c *Client) WorkWithCheckoutRoute(ctx context.Context, directory, verb string, before Status, expected CheckoutRoute, remotes map[string]string, repository string) (Status, error) {
 	return c.work(ctx, directory, verb, before, func(ctx context.Context, status Status) (*CheckoutRoute, error) {
 		route, err := c.ReviewCheckoutRoute(ctx, directory, verb, status, remotes, repository)
 		if err != nil {

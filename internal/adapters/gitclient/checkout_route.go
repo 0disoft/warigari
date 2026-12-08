@@ -7,7 +7,7 @@ import (
 	"warigari/internal/domain"
 )
 
-// CheckoutRoute records the GitHub destinations reviewed for a checkout with
+// CheckoutRoute records the destinations reviewed for a checkout with
 // several remotes. Only repository identities and a URL digest are persisted.
 type CheckoutRoute struct {
 	ReadRemote     string `json:"readRemote"`
@@ -18,20 +18,20 @@ type CheckoutRoute struct {
 	Evidence       string `json:"evidence"`
 }
 
-func (c *Client) ReviewCheckoutRoute(ctx context.Context, directory, verb string, status Status, remotes map[string]domain.GitHub, repository *domain.GitHub) (CheckoutRoute, error) {
+func (c *Client) ReviewCheckoutRoute(ctx context.Context, directory, verb string, status Status, remotes map[string]string, repository string) (CheckoutRoute, error) {
 	var route CheckoutRoute
 	if status.Branch == nil || status.Upstream == nil || !strings.HasPrefix(status.MergeRef, "refs/heads/") {
-		return route, domain.Fail("GIT_UPSTREAM_MISSING", "Select a branch that tracks a named GitHub remote.")
+		return route, domain.Fail("GIT_UPSTREAM_MISSING", "Select a branch that tracks a named remote.")
 	}
 	read, ok := remotes[status.Remote]
 	if !ok {
-		return route, domain.Fail("BINDING_AMBIGUOUS", "The tracking remote is not one of the checkout's named GitHub remotes.")
+		return route, domain.Fail("BINDING_AMBIGUOUS", "The tracking remote must be a reviewed GitHub or GitLab remote.")
 	}
-	readDigest, err := c.detectRemoteURL(ctx, directory, status.Remote, false, &read)
+	readDigest, err := c.detectRemoteURL(ctx, directory, status.Remote, false, read)
 	if err != nil {
 		return route, err
 	}
-	route.ReadRemote, route.ReadRepository = status.Remote, gitremote.Key(&read, "")
+	route.ReadRemote, route.ReadRepository = status.Remote, read
 	route.Evidence = readDigest
 	if verb != "push" {
 		return route, nil
@@ -48,13 +48,13 @@ func (c *Client) ReviewCheckoutRoute(ctx context.Context, directory, verb string
 		}
 	}
 	if _, exists := remotes[pushRemote]; !exists {
-		return route, domain.Fail("BINDING_AMBIGUOUS", "Select a named GitHub push remote in Git configuration.")
+		return route, domain.Fail("BINDING_AMBIGUOUS", "Select a named GitHub or GitLab push remote in Git configuration.")
 	}
 	pushDigest, err := c.detectRemoteURL(ctx, directory, pushRemote, true, repository)
 	if err != nil {
 		return route, err
 	}
-	route.PushRemote, route.PushRepository, route.PushRef = pushRemote, gitremote.Key(repository, ""), status.MergeRef
+	route.PushRemote, route.PushRepository, route.PushRef = pushRemote, repository, status.MergeRef
 	if route.PushRemote != route.ReadRemote || route.PushRepository != route.ReadRepository {
 		route.PushRef = "refs/heads/" + *status.Branch
 	}
@@ -62,9 +62,9 @@ func (c *Client) ReviewCheckoutRoute(ctx context.Context, directory, verb string
 	return route, nil
 }
 
-func (c *Client) detectRemoteURL(ctx context.Context, directory, name string, push bool, expected *domain.GitHub) (string, error) {
-	if expected == nil || !gitremote.Named(name) {
-		return "", domain.Fail("BINDING_AMBIGUOUS", "Select a named GitHub remote matching the approved repository.")
+func (c *Client) detectRemoteURL(ctx context.Context, directory, name string, push bool, expected string) (string, error) {
+	if expected == "" || !gitremote.Named(name) {
+		return "", domain.Fail("BINDING_AMBIGUOUS", "Select a named remote matching the approved repository.")
 	}
 	args := []string{"remote", "get-url", "--all"}
 	if push {
@@ -74,11 +74,13 @@ func (c *Client) detectRemoteURL(ctx context.Context, directory, name string, pu
 	if err != nil {
 		return "", err
 	}
-	if strings.ContainsAny(string(raw), "\r\n") || !domain.SameGitHub(gitremote.GitHubIdentity(string(raw)), expected) {
+	address := string(raw)
+	if strings.ContainsAny(address, "\r\n") ||
+		gitremote.Key(gitremote.GitHubIdentity(address), gitremote.GitLabIdentity(address)) != expected {
 		if push {
-			return "", domain.Fail("BINDING_AMBIGUOUS", "The effective push URL must select exactly the GitHub repository registered in the catalog. Check the branch push remote and Git URL rewrites.")
+			return "", domain.Fail("BINDING_AMBIGUOUS", "The effective push URL must select exactly the registered repository. Check the branch push remote and Git URL rewrites.")
 		}
-		return "", domain.Fail("BINDING_AMBIGUOUS", "The effective fetch URL must select exactly the configured GitHub repository.")
+		return "", domain.Fail("BINDING_AMBIGUOUS", "The effective fetch URL must select exactly the reviewed repository.")
 	}
 	return domain.Digest(raw), nil
 }

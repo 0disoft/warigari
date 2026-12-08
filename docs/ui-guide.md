@@ -312,8 +312,10 @@ registers it as a device-local mapping. When GitHub and GitLab.com remotes or
 distinct supported projects share a checkout, select the named remote before
 previewing. In the CLI, pass `--remote CANDIDATE_ID=REMOTE_NAME` to `scan register`
 for a multi-remote checkout. Workspace bundles can carry the reviewed GitLab
-mapping to another device. Git fetch, pull and push from Warigari require a
-single recognized project identity for a GitLab checkout.
+mapping to another device. For GitLab forks and mixed GitHub/GitLab checkouts,
+fetch and pull use the named tracking remote. A push must target the registered
+project, and the preview lists the read remote, push remote, and destination branch.
+Warigari rechecks the effective URLs and branch before applying the plan.
 
 Choose **Add category** to create a folder or use **Change to prepare** to
 register an existing repository or remove the workspace from the catalog.
