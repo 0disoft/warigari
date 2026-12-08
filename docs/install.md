@@ -117,3 +117,25 @@ For a backup, copy the full Warigari data directory, including
 `receipt-index/` once it exists. Opening migrated data requires Warigari
 0.2.0 or a later build that supports the receipt index. Keep a pre-upgrade
 copy of the data directory if you may need to return to an earlier build.
+
+### Upgrade from v0.x to v1.2
+
+Keep the original data directory and the executable's location. Finish running
+operations and save a copy of the app data before upgrading. For an official
+archive installation, review the release and request the exact version:
+
+```sh
+warigari upgrade --check --json
+warigari upgrade --target 1.2.0 --yes --json
+warigari version --json
+```
+
+Restart the background UI to use the new executable. If the managed update is
+unavailable, use the verified ZIP installation steps above.
+
+The new binary can open a version 1 catalog. Shared restore profiles require a
+version 2 catalog, and catalog migration requires a separate reviewed action.
+Upgrade the other devices that share a catalog before publishing a migrated
+layout. See [catalog migration and source identity](contracts/cli.md#catalog-version-2).
+To return to a v0.x binary after migrating data, restore the pre-upgrade data
+copy as well.
