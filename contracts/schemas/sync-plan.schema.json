@@ -118,16 +118,10 @@
       "type": "boolean"
     },
     "remote": {
-      "oneOf": [
-        { "$ref": "urn:warigari:schema:catalog:1" },
-        { "$ref": "urn:warigari:schema:catalog-v2:1" }
-      ]
+      "$ref": "urn:warigari:schema:snapshot:1#/$defs/catalogDocument"
     },
     "target": {
-      "oneOf": [
-        { "$ref": "urn:warigari:schema:catalog:1" },
-        { "$ref": "urn:warigari:schema:catalog-v2:1" }
-      ]
+      "$ref": "urn:warigari:schema:snapshot:1#/$defs/catalogDocument"
     },
     "decisions": {
       "type": "object",

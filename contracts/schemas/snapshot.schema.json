@@ -12,10 +12,7 @@
       "const": 1
     },
     "catalog": {
-      "oneOf": [
-        { "$ref": "urn:warigari:schema:catalog:1" },
-        { "$ref": "urn:warigari:schema:catalog-v2:1" }
-      ]
+      "$ref": "#/$defs/catalogDocument"
     },
     "localState": {
       "$ref": "urn:warigari:schema:local-state:1"
@@ -123,10 +120,7 @@
       }
     },
     "syncBase": {
-      "oneOf": [
-        { "$ref": "urn:warigari:schema:catalog:1" },
-        { "$ref": "urn:warigari:schema:catalog-v2:1" }
-      ]
+      "$ref": "#/$defs/catalogDocument"
     },
     "receiptIndex": {
       "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
@@ -145,5 +139,16 @@
   },
   "then": {
     "properties": { "receipts": { "type": "array", "maxItems": 0 } }
+  },
+  "$defs": {
+    "catalogDocument": {
+      "if": {
+        "type": "object",
+        "properties": { "schemaVersion": { "const": 2 } },
+        "required": ["schemaVersion"]
+      },
+      "then": { "$ref": "urn:warigari:schema:catalog-v2:1" },
+      "else": { "$ref": "urn:warigari:schema:catalog:1" }
+    }
   }
 }

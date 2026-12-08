@@ -2,11 +2,61 @@ package domain
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestEmbeddedCatalogReportsErrorsFromItsDeclaredVersion(t *testing.T) {
+	validator, err := DefaultValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := func(name string) map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "examples", name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return object(value)
+	}
+	for _, test := range []struct {
+		schema, document, field string
+	}{
+		{"snapshot", "snapshot-local", "catalog"},
+		{"snapshot", "snapshot-local", "syncBase"},
+		{"sync-plan", "sync-plan-connect", "remote"},
+		{"sync-plan", "sync-plan-connect", "target"},
+	} {
+		for _, catalogFile := range []string{"catalog-two-workspaces", "catalog-v2"} {
+			t.Run(test.schema+"/"+test.field+"/"+catalogFile, func(t *testing.T) {
+				document, catalog := fixture(test.document), fixture(catalogFile)
+				document[test.field] = catalog
+				if err := validator.Check(test.schema, document, nil); err != nil {
+					t.Fatalf("valid embedded catalog rejected: %v", err)
+				}
+				workspace := object(array(catalog["workspaces"])[0])
+				id := workspace["id"]
+				workspace["id"] = "invalid"
+				var fault *Fault
+				if err := validator.Check(test.schema, document, nil); !errors.As(err, &fault) || fault.Code != "SCHEMA_INVALID" {
+					t.Fatalf("invalid ID should report SCHEMA_INVALID, got %+v (%v)", fault, err)
+				}
+				workspace["id"] = id
+				workspace["unknownField"] = true
+				if err := validator.Check(test.schema, document, nil); !errors.As(err, &fault) || fault.Code != "UNKNOWN_FIELD" {
+					t.Fatalf("unknown field should report UNKNOWN_FIELD, got %+v (%v)", fault, err)
+				}
+			})
+		}
+	}
+}
 
 func TestSharedContractCorpus(t *testing.T) {
 	v, err := DefaultValidator()
