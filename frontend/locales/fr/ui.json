@@ -1,4 +1,9 @@
 {
+  "gitlabTransfer.catalogIncluded": "Transfère le catalogue et les associations GitLab sélectionnées.",
+  "gitlabTransfer.catalogPreview": "Prévisualiser les associations GitLab sélectionnées",
+  "gitlabTransfer.catalogUpload": "Partager les associations GitLab sélectionnées",
+  "gitlabTransfer.catalogSelection": "Sélectionnez les dépôts associés localement à GitLab (48 maximum)",
+  "gitlabTransfer.catalogImport": "Importer les associations GitLab depuis le catalogue privé",
   "readiness.projectTools.compare": "Comparer les versions installées de Node.js, Go et Python",
   "readiness.projectTools.version.match": "Correspond",
   "readiness.projectTools.version.mismatch": "Version différente",

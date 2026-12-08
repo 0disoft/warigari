@@ -463,6 +463,9 @@
               "minLength": 1,
               "maxLength": 57344
             },
+            "catalog": {
+              "const": true
+            },
             "review": {
               "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
             },
@@ -476,8 +479,23 @@
               "uniqueItems": true
             }
           },
-          "required": [
-            "document"
+          "oneOf": [
+            {
+              "properties": {
+                "document": {}
+              },
+              "required": [
+                "document"
+              ]
+            },
+            {
+              "properties": {
+                "catalog": {}
+              },
+              "required": [
+                "catalog"
+              ]
+            }
           ]
         },
         "mode": {
@@ -2122,7 +2140,17 @@
         "arguments": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {},
+          "properties": {
+            "gitLabRepositoryIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 48,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              }
+            }
+          },
           "required": []
         },
         "mode": {

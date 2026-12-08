@@ -14,25 +14,26 @@ import (
 )
 
 type SyncPlan struct {
-	Format        string                 `json:"format"`
-	Version       int                    `json:"schemaVersion"`
-	ID            string                 `json:"id"`
-	DeviceID      string                 `json:"deviceId"`
-	Command       string                 `json:"command"`
-	State         string                 `json:"state"`
-	Created       string                 `json:"createdAt"`
-	RequestID     string                 `json:"requestId"`
-	Digest        string                 `json:"requestDigest"`
-	Arguments     map[string]any         `json:"arguments"`
-	Initialized   bool                   `json:"baseInitialized"`
-	Before        domain.Snapshot        `json:"before"`
-	Configuration domain.Sync            `json:"configuration"`
-	RemoteHead    string                 `json:"remoteHead"`
-	RemotePresent bool                   `json:"remoteCatalogPresent"`
-	Remote        domain.Catalog         `json:"remote"`
-	Target        domain.Catalog         `json:"target"`
-	Decisions     map[string]string      `json:"decisions"`
-	Conflicts     []domain.MergeConflict `json:"conflicts"`
+	Format         string                 `json:"format"`
+	Version        int                    `json:"schemaVersion"`
+	ID             string                 `json:"id"`
+	DeviceID       string                 `json:"deviceId"`
+	Command        string                 `json:"command"`
+	State          string                 `json:"state"`
+	Created        string                 `json:"createdAt"`
+	RequestID      string                 `json:"requestId"`
+	Digest         string                 `json:"requestDigest"`
+	Arguments      map[string]any         `json:"arguments"`
+	Initialized    bool                   `json:"baseInitialized"`
+	Before         domain.Snapshot        `json:"before"`
+	Configuration  domain.Sync            `json:"configuration"`
+	RemoteHead     string                 `json:"remoteHead"`
+	RemotePresent  bool                   `json:"remoteCatalogPresent"`
+	Remote         domain.Catalog         `json:"remote"`
+	Target         domain.Catalog         `json:"target"`
+	Decisions      map[string]string      `json:"decisions"`
+	Conflicts      []domain.MergeConflict `json:"conflicts"`
+	GitLabMappings []CatalogGitLabEntry   `json:"gitLabMappings,omitempty"`
 }
 type SyncOperation struct {
 	Format    string             `json:"format"`
@@ -241,6 +242,9 @@ func (s *Store) validateSyncPlan(p SyncPlan) error {
 		return e
 	}
 	if e := s.Validator.CheckTyped("request", map[string]any{"apiVersion": 1, "requestId": p.RequestID, "command": p.Command, "mode": "plan", "arguments": p.Arguments}, nil); e != nil {
+		return e
+	}
+	if e := validateCatalogGitLabPlan(p); e != nil {
 		return e
 	}
 	if p.Command == "sync.connect" {
@@ -455,6 +459,11 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 	if c.Command == "sync.download" && !present {
 		return p, domain.Fail("RESOURCE_NOT_FOUND", "This branch has no catalog.json. Upload a reviewed initial catalog first.")
 	}
+	if c.Arguments["gitLabRepositoryIds"] != nil {
+		if _, e := s.readCatalogGitLab(ctx, cache, head); e != nil {
+			return p, e
+		}
+	}
 	p = SyncPlan{Format: "warigari.sync-plan", Version: 1, ID: domain.ID("plan"), DeviceID: view.Snapshot.Local.DeviceID, Command: c.Command, State: "ready", Created: time.Now().UTC().Format(time.RFC3339Nano), RequestID: c.RequestID, Digest: c.RequestDigest, Arguments: c.Arguments, Initialized: view.Initialized, Before: snapshotForPlan(view.Snapshot), Configuration: configuration, RemoteHead: head, RemotePresent: present, Remote: remote, Target: view.Snapshot.Catalog.Canonical(), Decisions: map[string]string{}, Conflicts: []domain.MergeConflict{}}
 	if c.Command != "sync.connect" {
 		p.Target, p.Conflicts, e = p.compareCatalog(s.Validator)
@@ -472,6 +481,10 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 		}
 		if current.Initialized != view.Initialized || current.Snapshot.CatalogRevision() != view.Snapshot.CatalogRevision() || current.Snapshot.Local.Revision != view.Snapshot.Local.Revision {
 			return domain.Fail("PLAN_STALE", "Local state changed during the remote preview.")
+		}
+		p.GitLabMappings, e = selectedCatalogGitLab(root, p)
+		if e != nil {
+			return e
 		}
 		if e = s.validateSyncPlan(p); e != nil {
 			return e
@@ -556,6 +569,9 @@ func (s *Store) SyncResolve(ctx context.Context, id, request, digest string, res
 			if len(p.Conflicts) > 0 {
 				p.State = "blocked"
 			}
+			if e := validateCatalogGitLabPlan(p); e != nil {
+				return e
+			}
 			result = p
 			if persist {
 				return s.saveSyncPlan(root, p)
@@ -584,20 +600,17 @@ func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op Syn
 			return "", e
 		}
 	}
-	temporary := filepath.Join(s.Directory, "sync-cache", "catalog-"+op.ID+".json")
-	e := s.locked(ctx, true, func(root *os.Root) error { return atomic(root, "sync-cache/catalog-"+op.ID+".json", raw) })
-	if e != nil {
-		return "", e
+	if err := s.indexSyncFile(ctx, cache, op.ID, "catalog.json", raw); err != nil {
+		return "", err
 	}
-	blob, e := s.gitClient().CatalogGit(ctx, cache, "hash-object", "-w", "--no-filters", "--", temporary)
-	if e != nil {
-		return "", e
-	}
-	if !objectID.Match(blob) {
-		return "", domain.Fail("GIT_FAILED", "Git returned an invalid catalog object identity.")
-	}
-	if _, e := s.gitClient().CatalogGit(ctx, cache, "update-index", "--add", "--cacheinfo", "100644,"+string(blob)+",catalog.json"); e != nil {
-		return "", e
+	if len(op.Plan.GitLabMappings) > 0 {
+		mappings, err := s.mergeCatalogGitLab(ctx, cache, head, op.Plan.GitLabMappings)
+		if err != nil {
+			return "", err
+		}
+		if err := s.indexSyncFile(ctx, cache, op.ID, catalogGitLabFile, mappings); err != nil {
+			return "", err
+		}
 	}
 	tree, e := s.gitClient().CatalogGit(ctx, cache, "write-tree")
 	if e != nil || !objectID.Match(tree) {
@@ -618,6 +631,22 @@ func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op Syn
 		return "", e
 	}
 	return string(commit), nil
+}
+
+func (s *Store) indexSyncFile(ctx context.Context, cache, operationID, name string, data []byte) error {
+	temporary := "sync-cache/" + operationID + "-" + name
+	if err := s.locked(ctx, true, func(root *os.Root) error { return atomic(root, temporary, data) }); err != nil {
+		return err
+	}
+	blob, err := s.gitClient().CatalogGit(ctx, cache, "hash-object", "-w", "--no-filters", "--", filepath.Join(s.Directory, temporary))
+	if err != nil {
+		return err
+	}
+	if !objectID.Match(blob) {
+		return domain.Fail("GIT_FAILED", "Git returned an invalid catalog object identity.")
+	}
+	_, err = s.gitClient().CatalogGit(ctx, cache, "update-index", "--add", "--cacheinfo", "100644,"+string(blob)+","+name)
+	return err
 }
 
 // pushSyncCommit reports whether a failure may have left a remote commit.

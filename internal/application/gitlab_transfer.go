@@ -10,6 +10,7 @@ func dispatchGitLabTransfer(ctx context.Context, request Request, store *storage
 	var args struct {
 		Repositories []string `json:"repositoryIds"`
 		Document     string   `json:"document"`
+		Catalog      bool     `json:"catalog"`
 		Review       string   `json:"review"`
 	}
 	raw, _ := json.Marshal(request.Arguments)
@@ -26,15 +27,21 @@ func dispatchGitLabTransfer(ctx context.Context, request Request, store *storage
 	preview := request.Mode == "plan"
 	if (preview && (args.Review != "" || len(args.Repositories) != 0)) ||
 		(!preview && (args.Review == "" || len(args.Repositories) == 0)) {
-		return Failure(request.RequestID, "USER_SELECTION_REQUIRED", "Preview the file, then approve explicit repository IDs with the review digest.")
+		return Failure(request.RequestID, "USER_SELECTION_REQUIRED", "Preview the mappings, then approve explicit repository IDs with the review digest.")
 	}
-	review, err := store.ImportGitLabTransfer(ctx, request.WorkspaceID, []byte(args.Document), args.Review, args.Repositories)
+	var review storage.GitLabTransferReview
+	var err error
+	if args.Catalog {
+		review, err = store.ImportCatalogGitLab(ctx, request.WorkspaceID, args.Review, args.Repositories)
+	} else {
+		review, err = store.ImportGitLabTransfer(ctx, request.WorkspaceID, []byte(args.Document), args.Review, args.Repositories)
+	}
 	if err != nil {
 		result := failResult(request.RequestID, err)
 		if len(review.Applied) > 0 {
 			result.Status = "partially-succeeded"
 			result.Data = review
-			result.Errors = append([]Problem{{Code: "PARTIAL_FAILURE", Message: "Some mappings were recorded. Preview the file again before retrying."}}, result.Errors...)
+			result.Errors = append([]Problem{{Code: "PARTIAL_FAILURE", Message: "Some mappings were recorded. Preview the mappings again before retrying."}}, result.Errors...)
 		}
 		return result
 	}

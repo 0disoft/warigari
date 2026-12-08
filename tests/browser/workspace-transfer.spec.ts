@@ -43,7 +43,7 @@ test('an offline workspace can be imported, attached, and reopened with its save
     await page.getByRole('checkbox', { name: /Tools\/example.*example\/tools\/application/ }).check();
     await applyMappings.click();
     await expect(page.getByText('1 mappings confirmed.')).toBeVisible();
-    await page.getByLabel('Repositories to export (up to 48)').selectOption(repository);
+    await page.getByRole('listbox', { name: 'Repositories to export (up to 48)', exact: true }).selectOption(repository);
     const gitLabDownload = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download selected GitLab mappings' }).click();
     expect((await gitLabDownload).suggestedFilename()).toBe('warigari-gitlab-' + workspace + '.json');

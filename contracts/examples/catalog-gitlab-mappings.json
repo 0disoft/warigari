@@ -1,0 +1,11 @@
+{
+  "format": "warigari.catalog-gitlab-mappings",
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "project": "example/tools/application"
+    }
+  ]
+}

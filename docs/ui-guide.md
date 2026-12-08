@@ -485,6 +485,26 @@ wrgr workspace gitlab-import mappings.json --workspace WORKSPACE_ID --json
 wrgr workspace gitlab-import mappings.json --workspace WORKSPACE_ID --expect-review REVIEW --repository REPO_ID --yes --json
 ```
 
+To share mappings through a connected private catalog, open the upload preview,
+select repositories under **Share selected GitLab mappings**, and preview again
+before applying. The selected mappings and `catalog.json` go into the same
+commit. Ordinary uploads preserve the existing mappings, including entries
+shared by another device. The file contains repository IDs and GitLab project
+paths.
+
+On the receiving device, download the catalog. Under **Transfer a workspace
+file**, choose the workspace, then open **Import GitLab mappings from the
+private catalog**. Review the existing mappings and approve the entries to
+apply. An unrelated checkout at the intended path blocks the mapping.
+Catalog download alone leaves the local GitLab mappings untouched.
+
+```sh
+wrgr sync upload --gitlab-repository REPO_ID --plan --json
+wrgr plan apply PLAN_ID --yes --json
+wrgr workspace gitlab-import --catalog --workspace WORKSPACE_ID --json
+wrgr workspace gitlab-import --catalog --workspace WORKSPACE_ID --expect-review REVIEW --repository REPO_ID --yes --json
+```
+
 Review the project to find a matching local checkout or preview a clone to its
 catalog path. Confirm the existing folder or the clone plan to apply it.
 Warigari uses Git credentials for HTTPS or an existing SSH agent for SSH.

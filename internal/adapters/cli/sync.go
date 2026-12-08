@@ -53,11 +53,15 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 	sync.AddCommand(&cobra.Command{Use: "status", Short: "Inspect manual catalog connection, pending placements, and retained orphans", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "sync.status", "execute", map[string]any{}) }})
 	for _, verb := range []string{"connect", "create", "upload", "download"} {
 		var plan, dry bool
+		var gitLabRepositories []string
 		var repository, branch, transport, owner, name string
 		c := &cobra.Command{Use: verb, Short: "Review manual private catalog synchronization without moving project folders", Args: cobra.NoArgs}
 		c.Flags().BoolVar(&plan, "plan", false, "Preview this catalog change")
 		c.Flags().BoolVar(&dry, "dry-run", false, "Inspect without saving a plan")
 		c.MarkFlagsMutuallyExclusive("plan", "dry-run")
+		if verb == "upload" {
+			c.Flags().StringArrayVar(&gitLabRepositories, "gitlab-repository", nil, "Include this repository's GitLab mapping; repeat to select more")
+		}
 		if verb == "connect" {
 			c.Flags().StringVar(&repository, "repository", "", "Canonical GitHub owner/repository")
 			_ = c.MarkFlagRequired("repository")
@@ -85,6 +89,9 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				return
 			}
 			args := map[string]any{}
+			if len(gitLabRepositories) > 0 {
+				args["gitLabRepositoryIds"] = gitLabRepositories
+			}
 			if verb == "connect" {
 				parts := strings.Split(repository, "/")
 				if len(parts) != 2 {

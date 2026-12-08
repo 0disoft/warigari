@@ -93,17 +93,25 @@ func (s *Store) importGitLabTransfer(ctx context.Context, workspaceID string, ra
 		}
 		seen[entry.RepositoryID] = true
 	}
+	return s.reviewGitLabTransfer(ctx, workspaceID, document.Entries, digest, expected, approved, "")
+}
+
+func (s *Store) reviewGitLabTransfer(ctx context.Context, workspaceID string, entries []GitLabTransferEntry, digest, expected string, approved []string, catalogScope string) (GitLabTransferReview, error) {
+	review := GitLabTransferReview{WorkspaceID: workspaceID, Entries: []GitLabTransferRow{}, Applied: []string{}}
 	err := s.locked(ctx, expected != "", func(root *os.Root) error {
 		view, err := s.loadBase(root, false)
 		if err != nil {
 			return err
+		}
+		if catalogScope != "" && catalogScope != domain.Hash(view.Snapshot.Local.Sync) {
+			return domain.Fail("PLAN_STALE", "The accepted catalog changed during the GitLab mapping review.")
 		}
 		workspace, local := view.Snapshot.Find(workspaceID)
 		if workspace == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "Import the workspace catalog before importing its GitLab mappings.")
 		}
 		paths := domain.WorkspacePaths(*workspace)
-		for _, entry := range document.Entries {
+		for _, entry := range entries {
 			if ctx.Err() != nil {
 				return domain.Fail("CANCELLED", "The GitLab import review was cancelled.")
 			}
@@ -118,9 +126,11 @@ func (s *Store) importGitLabTransfer(ctx context.Context, workspaceID string, ra
 					}
 					row.Current = mapping.Project
 					switch {
+					case catalogScope != "" && !matchesCatalogGitLabCheckout(ctx, local, *repo, row.Path, row.Project):
+						row.State = "checkout-mismatch"
 					case row.Current == row.Project:
 						row.State = "unchanged"
-					case !matchesGitLabCheckout(ctx, local, *repo, row.Project):
+					case catalogScope == "" && !matchesGitLabCheckout(ctx, local, *repo, row.Project):
 						row.State = "checkout-mismatch"
 					case row.Current != "":
 						row.State = "different"
@@ -131,7 +141,11 @@ func (s *Store) importGitLabTransfer(ctx context.Context, workspaceID string, ra
 			}
 			review.Entries = append(review.Entries, row)
 		}
-		review.Review = domain.Hash([]any{workspaceID, digest, view.Snapshot.CatalogRevision(), view.Snapshot.Local.Revision, review.Entries})
+		identity := []any{workspaceID, digest, view.Snapshot.CatalogRevision(), view.Snapshot.Local.Revision, review.Entries}
+		if catalogScope != "" {
+			identity = append(identity, catalogScope)
+		}
+		review.Review = domain.Hash(identity)
 		if expected == "" {
 			return nil
 		}

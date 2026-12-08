@@ -50,7 +50,6 @@
           "state"
         ]
       },
-      "maxItems": 48,
       "minItems": 1
     },
     "applied": {

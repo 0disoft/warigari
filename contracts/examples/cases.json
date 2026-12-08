@@ -69,6 +69,12 @@
       "valid": true
     },
     {
+      "name": "catalog-gitlab-mappings",
+      "file": "catalog-gitlab-mappings.json",
+      "schema": "catalog-gitlab-mappings",
+      "valid": true
+    },
+    {
       "name": "gitlab-transfer-review",
       "file": "gitlab-transfer-review.json",
       "schema": "gitlab-transfer-review",

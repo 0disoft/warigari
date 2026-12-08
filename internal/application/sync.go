@@ -13,6 +13,9 @@ func syncPlanData(p storage.SyncPlan, persisted bool) map[string]any {
 	if p.Command == "sync.download" {
 		result["catalogChanges"] = domain.CatalogChanges(p.Before.Catalog, p.Target)
 	}
+	if len(p.GitLabMappings) > 0 {
+		result["gitLabMappings"] = p.GitLabMappings
+	}
 	return result
 }
 func syncResult(id string, op storage.SyncOperation) Result {

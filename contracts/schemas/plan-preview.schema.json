@@ -369,6 +369,9 @@
           },
           "required": ["added", "changed", "removed"]
         },
+        "gitLabMappings": {
+          "$ref": "urn:warigari:schema:catalog-gitlab-mappings:1#/$defs/selection"
+        },
         "workspaces": {
           "type": "array",
           "items": {

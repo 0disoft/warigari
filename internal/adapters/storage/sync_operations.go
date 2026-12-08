@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -271,6 +272,15 @@ func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest strin
 		}
 		if view.Initialized != p.Initialized || view.Snapshot.CatalogRevision() != p.Before.CatalogRevision() || view.Snapshot.Local.Revision != p.Before.Local.Revision {
 			return domain.Fail("PLAN_STALE", "The catalog or local settings changed after this preview.")
+		}
+		if len(p.GitLabMappings) > 0 {
+			mappings, err := selectedCatalogGitLab(root, p)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(mappings, p.GitLabMappings) {
+				return domain.Fail("PLAN_STALE", "The selected GitLab mappings changed after this preview.")
+			}
 		}
 		lease, cache, e = s.syncCacheLocked(root)
 		if e != nil {

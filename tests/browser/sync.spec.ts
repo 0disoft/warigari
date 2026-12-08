@@ -172,3 +172,84 @@ test('the server pages pending placements and Overview opens the matching worksp
     await runtime.stop();
   }
 });
+
+test('selected GitLab mappings travel with a catalog upload and need separate approval on the receiving device', async ({ page }) => {
+  const fixture = syncFixture();
+  const workspace = 'ws_00000000-0000-4000-8000-000000000025';
+  const repository = 'repo_00000000-0000-4000-8000-000000000025';
+  const project = 'fixture/tools/example';
+  const run = (dataDirectory: string, ...args: string[]) => JSON.parse(execFileSync(
+    fixture.executable, [...args, '--non-interactive', '--json'],
+    { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: dataDirectory } }
+  )).data;
+  const connect = (dataDirectory: string) => {
+    run(dataDirectory, 'auth', 'select', '--account', 'developer', '--yes');
+    run(dataDirectory, 'sync', 'connect', '--repository', 'developer/catalog', '--yes');
+  };
+  let source: Awaited<ReturnType<typeof startRuntime>> | undefined;
+  let receiver: Awaited<ReturnType<typeof startRuntime>> | undefined;
+  try {
+    source = await startRuntime({
+      ...fixture, uiArgs: ['--no-auto-sync'],
+      prepare({ directory, dataDirectory }) {
+        const file = path.join(directory, 'workspace.json');
+        writeFileSync(file, JSON.stringify({
+          format: 'warigari.workspace-transfer', schemaVersion: 1,
+          catalog: { format: 'warigari.catalog', schemaVersion: 1, workspaces: [{
+            id: workspace, name: 'GitLab workspace', scan: { defaultExclusionsDisabled: [], ignorePatterns: [] },
+            categories: [], repositories: [{ id: repository, directoryName: 'example', categoryId: null, github: null }]
+          }] }
+        }));
+        const { review } = run(dataDirectory, 'workspace', 'import', file);
+        run(dataDirectory, 'workspace', 'import', file, '--expect-review', review, '--yes');
+        run(dataDirectory, 'repo', 'set-gitlab', repository, '--workspace', workspace,
+          '--project', project, '--expect-project=', '--yes');
+        connect(dataDirectory);
+        const preview = run(dataDirectory, 'sync', 'upload', '--gitlab-repository', repository, '--dry-run');
+        expect(preview.gitLabMappings).toEqual([{ workspaceId: workspace, repositoryId: repository, project }]);
+      }
+    });
+    await page.goto(source.launchURL);
+    page.setDefaultTimeout(15000);
+    await openView(page, 'Catalog sync');
+    await page.getByRole('button', { name: 'Preview upload', exact: true }).click();
+    const share = page.getByRole('region', { name: 'Share selected GitLab mappings' });
+    const select = share.getByLabel('Select repositories with a local GitLab mapping (up to 48)');
+    await select.selectOption(repository);
+    const apply = page.getByRole('button', { name: 'Upload project catalog', exact: true });
+    await expect(apply).toBeDisabled();
+    await share.getByRole('button', { name: 'Preview selected GitLab mappings' }).click();
+    await expect(page.getByText(project, { exact: true })).toBeVisible();
+    await apply.click();
+    await expect.poll(() => {
+      try { return JSON.parse(fixture.git(fixture.catalog, 'show', 'main:gitlab-mappings.json')).entries; }
+      catch { return []; }
+    }).toEqual([{ workspaceId: workspace, repositoryId: repository, project }]);
+
+    receiver = await startRuntime({
+      ...fixture, uiArgs: ['--no-auto-sync'],
+      prepare({ dataDirectory }) {
+        connect(dataDirectory);
+        run(dataDirectory, 'sync', 'download', '--yes');
+        expect(run(dataDirectory, 'repo', 'gitlab', repository, '--workspace', workspace).project).toBe('');
+        expect(run(dataDirectory, 'workspace', 'gitlab-import', '--catalog', '--workspace', workspace).entries)
+          .toMatchObject([{ repositoryId: repository, project, state: 'ready' }]);
+      }
+    });
+    await page.goto(receiver.launchURL);
+    await openView(page, 'Catalog sync');
+    await page.getByText('Transfer a workspace file', { exact: true }).click();
+    await page.getByText('Import GitLab mappings from the private catalog', { exact: true }).click();
+    const mappings = page.getByText('Import GitLab mappings from the private catalog', { exact: true }).locator('..');
+    await mappings.getByRole('button', { name: 'Preview GitLab mapping import' }).click();
+    await expect(mappings.getByRole('button', { name: 'Apply selected GitLab mappings' })).toBeDisabled();
+    await mappings.getByRole('checkbox', { name: /example.*fixture\/tools\/example/ }).check();
+    await mappings.getByRole('button', { name: 'Apply selected GitLab mappings' }).click();
+    await expect(mappings.getByText('1 mappings confirmed.')).toBeVisible();
+    expect(run(receiver.dataDirectory, 'repo', 'gitlab', repository, '--workspace', workspace).project).toBe(project);
+  } finally {
+    await receiver?.stop();
+    await source?.stop();
+    fixture.stop();
+  }
+});

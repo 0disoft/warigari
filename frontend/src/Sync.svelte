@@ -64,6 +64,7 @@
     root?: string;
     targets?: CloneTarget[];
     workspaces?: CatalogWorkspace[];
+    gitLabMappings?: { workspaceId: string; repositoryId: string; project: string }[];
     catalogChanges?: { added: number; changed: number; removed: number };
     physicalPlacementIsSeparate?: boolean;
   }
@@ -690,6 +691,9 @@
     const activeElement = document.activeElement;
     if (activeElement instanceof HTMLElement && !activeElement.closest('.sync-preview')) reviewOrigin = activeElement;
     busy = true;
+    if (name === 'sync.upload') {
+      selectedGitLab = Array.isArray(args.gitLabRepositoryIds) ? args.gitLabRepositoryIds : [];
+    }
     error = '';
     message = '';
     review = null;
@@ -725,6 +729,8 @@
       busy = false;
     }
   }
+
+  let selectedGitLab = $state<string[]>([]);
 
   async function connect(guided: boolean) {
     const args = { owner, name: repository, branch, transport };
@@ -1412,12 +1418,38 @@
         {#if !current.clonePlacement && preview.command !== 'repo.bind'}
           <p>{slot === 'connection'
             ? $i18n.t(current.createArgs ? 'ui:sync.confirmCreate' : 'ui:sync.confirmConnection')
-            : $i18n.t(preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
+            : $i18n.t(preview.gitLabMappings?.length ? 'ui:gitlabTransfer.catalogIncluded' :
+              preview.physicalPlacementIsSeparate ? 'ui:sync.catalogOnly' : 'ui:sync.changesPlacement')}</p>
+        {/if}
+        {#if slot === 'sync.upload' && preview.workspaces?.some(ws => ws.repositories.some(repo => !repo.github))}
+          <section aria-label={$i18n.t('ui:gitlabTransfer.catalogUpload')}>
+            <label class="form-field">
+              <span>{$i18n.t('ui:gitlabTransfer.catalogSelection')}</span>
+              <select multiple bind:value={selectedGitLab} disabled={busy} size="5">
+                {#each preview.workspaces as ws (ws.id)}
+                  {#each ws.repositories.filter(repo => !repo.github) as repo (repo.id)}
+                    <option value={repo.id}>{ws.name} / {repo.directoryName}</option>
+                  {/each}
+                {/each}
+              </select>
+            </label>
+            <button type="button" onclick={() => plan('sync.upload', selectedGitLab.length ? { gitLabRepositoryIds: [...selectedGitLab] } : {})}
+              disabled={busy || selectedGitLab.length > 48}>{$i18n.t('ui:gitlabTransfer.catalogPreview')}</button>
+            {#if preview.gitLabMappings?.length}
+              <ul>
+                {#each preview.gitLabMappings as mapping (mapping.repositoryId)}
+                  <li><code>{mapping.project}</code></li>
+                {/each}
+              </ul>
+            {/if}
+          </section>
         {/if}
         <div class="workspace-actions">
           {#if slot !== 'restore-project' || preview.command !== 'repo.clone' || cloneCanApply(preview)}
             <button class="primary-button" onclick={() => apply(current)}
-              disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)}>
+              disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs) ||
+                (slot === 'sync.upload' && (selectedGitLab.length !== (preview.gitLabMappings?.length ?? 0) ||
+                  selectedGitLab.some(id => !preview.gitLabMappings?.some(mapping => mapping.repositoryId === id))))}>
               {preview.command === 'repo.clone'
                 ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
                 : current.clonePlacement?.kind === 'verify'
@@ -1601,7 +1633,7 @@
       </div>
     </section>
   {:else}
-    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} onrestoreBundle={openBundleRestore} />
+    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} onrestoreBundle={openBundleRestore} catalogMappings={!!connected?.remoteRevision} />
     <div class="sync-columns">
       <section aria-labelledby="sync-title">
         <h2 id="sync-title" tabindex="-1">{$i18n.t('ui:sync.repository')}</h2>

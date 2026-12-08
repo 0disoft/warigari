@@ -1,4 +1,9 @@
 {
+  "gitlabTransfer.catalogIncluded": "कैटलॉग और चुनी गई GitLab मैपिंग भेजता है।",
+  "gitlabTransfer.catalogPreview": "चुनी गई GitLab मैपिंग का पूर्वावलोकन करें",
+  "gitlabTransfer.catalogUpload": "चुनी गई GitLab मैपिंग साझा करें",
+  "gitlabTransfer.catalogSelection": "स्थानीय GitLab मैपिंग वाली रिपॉज़िटरी चुनें (अधिकतम 48)",
+  "gitlabTransfer.catalogImport": "निजी कैटलॉग से GitLab मैपिंग आयात करें",
   "readiness.projectTools.compare": "इंस्टॉल किए गए Node.js, Go और Python संस्करणों की तुलना करें",
   "readiness.projectTools.version.match": "मेल खाता है",
   "readiness.projectTools.version.mismatch": "संस्करण अलग है",

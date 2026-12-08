@@ -1,4 +1,9 @@
 {
+  "gitlabTransfer.catalogIncluded": "Transfers the catalog and the selected GitLab mappings.",
+  "gitlabTransfer.catalogPreview": "Preview selected GitLab mappings",
+  "gitlabTransfer.catalogUpload": "Share selected GitLab mappings",
+  "gitlabTransfer.catalogSelection": "Select repositories with a local GitLab mapping (up to 48)",
+  "gitlabTransfer.catalogImport": "Import GitLab mappings from the private catalog",
   "readiness.projectTools.compare": "Compare installed Node.js, Go, and Python versions",
   "readiness.projectTools.version.match": "Matches",
   "readiness.projectTools.version.mismatch": "Version differs",

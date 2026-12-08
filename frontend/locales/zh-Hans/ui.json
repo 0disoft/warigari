@@ -1,4 +1,9 @@
 {
+  "gitlabTransfer.catalogIncluded": "传输目录和选定的 GitLab 映射。",
+  "gitlabTransfer.catalogPreview": "预览选定的 GitLab 映射",
+  "gitlabTransfer.catalogUpload": "共享所选 GitLab 映射",
+  "gitlabTransfer.catalogSelection": "选择具有本地 GitLab 映射的仓库（最多 48 个）",
+  "gitlabTransfer.catalogImport": "从私有目录导入 GitLab 映射",
   "readiness.projectTools.compare": "比较已安装的 Node.js、Go 和 Python 版本",
   "readiness.projectTools.version.match": "匹配",
   "readiness.projectTools.version.mismatch": "版本不符",

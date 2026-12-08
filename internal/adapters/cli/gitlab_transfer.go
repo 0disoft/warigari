@@ -11,6 +11,7 @@ import (
 func addGitLabTransferCommands(group *cobra.Command, dispatch commandDispatcher, yes *bool) {
 	var exportIDs, approved []string
 	var output, review string
+	var catalog bool
 	export := &cobra.Command{Use: "gitlab-export", Short: "Export explicitly selected GitLab mappings", Args: cobra.NoArgs}
 	export.Flags().StringArrayVar(&exportIDs, "repository", nil, "Repository with a GitLab mapping; repeat to select more")
 	_ = export.MarkFlagRequired("repository")
@@ -40,7 +41,8 @@ func addGitLabTransferCommands(group *cobra.Command, dispatch commandDispatcher,
 		}
 		writer.run(cmd, "workspace.gitlab-export", "execute", map[string]any{"repositoryIds": exportIDs})
 	}
-	load := &cobra.Command{Use: "gitlab-import FILE", Short: "Preview a GitLab mapping file or apply explicitly approved entries", Args: cobra.ExactArgs(1)}
+	load := &cobra.Command{Use: "gitlab-import [FILE]", Short: "Review GitLab mappings from a file or the accepted private catalog", Args: cobra.MaximumNArgs(1)}
+	load.Flags().BoolVar(&catalog, "catalog", false, "Review mappings from the accepted private catalog instead of a file")
 	load.Flags().StringVar(&review, "expect-review", "", "Review digest from the import preview")
 	load.Flags().StringArrayVar(&approved, "repository", nil, "Approve this repository's mapping; repeat to approve more")
 	load.Run = func(cmd *cobra.Command, args []string) {
@@ -49,12 +51,21 @@ func addGitLabTransferCommands(group *cobra.Command, dispatch commandDispatcher,
 			dispatch.write(application.Failure(id, "USER_SELECTION_REQUIRED", "To apply, pass --yes, --expect-review, and explicit --repository IDs."))
 			return
 		}
-		raw, err := readWorkspaceTransferFile(args[0])
-		if err != nil || len(raw) > 56<<10 {
-			dispatch.write(application.Failure(id, "IO_FAILED", "Provide a readable GitLab transfer file of at most 56 KiB."))
+		if catalog == (len(args) == 1) {
+			dispatch.write(application.Failure(id, "INVALID_ARGUMENT", "Choose a GitLab transfer file or --catalog."))
 			return
 		}
-		input := map[string]any{"document": string(raw)}
+		input := map[string]any{}
+		if catalog {
+			input["catalog"] = true
+		} else {
+			raw, err := readWorkspaceTransferFile(args[0])
+			if err != nil || len(raw) > 56<<10 {
+				dispatch.write(application.Failure(id, "IO_FAILED", "Provide a readable GitLab transfer file of at most 56 KiB."))
+				return
+			}
+			input["document"] = string(raw)
+		}
 		mode := "plan"
 		if *yes {
 			mode = "execute"

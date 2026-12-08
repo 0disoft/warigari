@@ -14,9 +14,10 @@
   }
   interface Review { review: string; entries: Row[]; applied: string[] }
 
-  let { workspaceId, repositories, source }: {
+  let { workspaceId, repositories, source, catalog = false }: {
     workspaceId: string;
     source?: File;
+    catalog?: boolean;
     repositories: { id: string; directoryName: string; github: object | null }[];
   } = $props();
   const choices = $derived(repositories.filter(repo => !repo.github));
@@ -53,18 +54,18 @@
 
   function inspect(apply: boolean) {
     const selected = source ?? file;
-    if (!selected || (apply && (!review || !approved.length))) return;
+    if ((!selected && !catalog) || (apply && (!review || !approved.length))) return;
     return perform(async () => {
-      if (!source && selected.size > 56 * 1024) {
+      if (!source && selected && selected.size > 56 * 1024) {
         error = feedback('ui:gitlabTransfer.tooLarge');
         return;
       }
       if (source) {
-        review = await importWorkspaceBundle<Review>(selected, 'mappings', apply ? review?.review : undefined,
+        review = await importWorkspaceBundle<Review>(source, 'mappings', apply ? review?.review : undefined,
           apply ? approved : [], controller.signal);
       } else {
-        const document = await selected.text();
-        const args = apply ? { document, review: review?.review, repositoryIds: approved } : { document };
+        const input = catalog ? { catalog: true } : { document: await selected?.text() };
+        const args = apply ? { ...input, review: review?.review, repositoryIds: approved } : input;
         review = await command<Review>('workspace.gitlab-import', args, workspaceId, apply ? 'execute' : 'plan', controller.signal);
       }
       approved = [];
@@ -74,8 +75,8 @@
 </script>
 
 <details>
-  <summary>{$i18n.t('ui:gitlabTransfer.title')}</summary>
-  {#if choices.length}
+  <summary>{$i18n.t(catalog ? 'ui:gitlabTransfer.catalogImport' : 'ui:gitlabTransfer.title')}</summary>
+  {#if !catalog && choices.length}
     <label class="form-field">
       <span>{$i18n.t('ui:gitlabTransfer.exportSelection')}</span>
       <select multiple bind:value={exports} disabled={busy} size={Math.min(5, choices.length + 1)}>
@@ -86,7 +87,7 @@
     </label>
     <button type="button" onclick={download} disabled={busy || !exports.length || exports.length > 48}>{$i18n.t('ui:gitlabTransfer.export')}</button>
   {/if}
-  {#if !source}
+  {#if !source && !catalog}
   <label class="form-field">
     <span>{$i18n.t('ui:gitlabTransfer.file')}</span>
     <input type="file" accept=".json,application/json" disabled={busy} onchange={event => {
@@ -94,7 +95,7 @@
     }} />
   </label>
   {/if}
-  <button type="button" onclick={() => inspect(false)} disabled={busy || !(source ?? file)}>{$i18n.t('ui:gitlabTransfer.preview')}</button>
+  <button type="button" onclick={() => inspect(false)} disabled={busy || (!catalog && !(source ?? file))}>{$i18n.t('ui:gitlabTransfer.preview')}</button>
   {#if error}<p role="alert" class="error">{renderFeedback($i18n, error)}</p>{/if}
   {#if review}
     {#if review.applied.length}
@@ -105,7 +106,7 @@
           <li>
             <label>
               {#if row.state === 'ready' || row.state === 'different'}
-                <input type="checkbox" value={row.repositoryId} bind:group={approved} disabled={busy} />
+                <input type="checkbox" value={row.repositoryId} bind:group={approved} disabled={busy || (approved.length >= 48 && !approved.includes(row.repositoryId))} />
               {/if}
               <strong>{row.path || row.repositoryId}</strong> · <code>{row.project}</code>
             </label>

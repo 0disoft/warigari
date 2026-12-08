@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:catalog-gitlab-mappings:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "warigari.catalog-gitlab-mappings" },
+    "schemaVersion": { "const": 1 },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "required": ["format", "schemaVersion", "entries"],
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+        "repositoryId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
+        "project": { "type": "string", "minLength": 3, "maxLength": 1024 }
+      },
+      "required": ["workspaceId", "repositoryId", "project"]
+    },
+    "selection": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 48,
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  }
+}

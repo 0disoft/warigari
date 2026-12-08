@@ -1,4 +1,9 @@
 {
+  "gitlabTransfer.catalogIncluded": "카탈로그와 선택한 GitLab 매핑을 전송합니다.",
+  "gitlabTransfer.catalogPreview": "선택한 GitLab 매핑 미리 보기",
+  "gitlabTransfer.catalogUpload": "선택한 GitLab 매핑 공유",
+  "gitlabTransfer.catalogSelection": "로컬 GitLab 매핑이 있는 저장소 선택 (최대 48개)",
+  "gitlabTransfer.catalogImport": "비공개 카탈로그에서 GitLab 매핑 가져오기",
   "readiness.projectTools.compare": "설치된 Node.js·Go·Python 버전 비교",
   "readiness.projectTools.version.match": "일치",
   "readiness.projectTools.version.mismatch": "불일치",

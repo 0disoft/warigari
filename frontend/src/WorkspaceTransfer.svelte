@@ -6,9 +6,10 @@
   import { feedback, renderFeedback, type Feedback } from './ui-text';
   import GitLabTransfer from './GitLabTransfer.svelte';
 
-  let { workspaces, onrestoreBundle }: {
+  let { workspaces, onrestoreBundle, catalogMappings = false }: {
     workspaces: Workspace[];
     onrestoreBundle: (workspaceId: string, source: File) => void;
+    catalogMappings?: boolean;
   } = $props();
   let visible = $state(false);
   let chosen = $state('');
@@ -226,6 +227,11 @@
         {/if}
       {/if}
     </section>
+  {/if}
+  {#if selected && catalogMappings}
+    {#key selected.id}
+      <GitLabTransfer workspaceId={selected.id} repositories={[]} catalog />
+    {/key}
   {/if}
   {#if selected && document?.catalog.workspaces[0]?.id === selected.id}
     {#key selected.id}

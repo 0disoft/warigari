@@ -107,6 +107,9 @@
       "type": "string",
       "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})?$"
     },
+    "gitLabMappings": {
+      "$ref": "urn:warigari:schema:catalog-gitlab-mappings:1#/$defs/selection"
+    },
     "remoteCatalogPresent": {
       "type": "boolean"
     },
