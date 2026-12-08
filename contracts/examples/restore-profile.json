@@ -1,0 +1,17 @@
+{
+  "id": "prf_00000000-0000-4000-8000-000000000001",
+  "revisions": [
+    {
+      "revision": "sha256:74a46f3bea93e67b4e2a1f1a1cd954ea3dff89275622009a46969464f1472989",
+      "name": "Development",
+      "entries": [
+        {
+          "placementId": "repo_00000000-0000-4000-8000-000000000001",
+          "sourceId": "src_00000000-0000-4000-8000-000000000001",
+          "role": "origin",
+          "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  ]
+}

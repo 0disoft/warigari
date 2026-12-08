@@ -45,6 +45,12 @@ func stringArray(values []string) any {
 
 func flatten(c Catalog) map[string]map[string]any {
 	out := map[string]map[string]any{}
+	for _, profile := range c.Profiles {
+		raw, _ := json.Marshal(profile.Revisions)
+		var revisions []any
+		_ = json.Unmarshal(raw, &revisions)
+		out[profile.ID] = map[string]any{"kind": "restore-profile", "revisions": revisions}
+	}
 	for _, w := range c.Workspaces {
 		out[w.ID] = map[string]any{"kind": "workspace", "name": w.Name, "scan": map[string]any{
 			"defaultExclusionsDisabled": stringArray(w.Scan.Disabled), "ignorePatterns": stringArray(w.Scan.Patterns),
@@ -93,6 +99,14 @@ func unflatten(entries map[string]map[string]any, version int) (Catalog, bool) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		v := entries[id]
+		if v["kind"] == "restore-profile" {
+			profile := RestoreProfile{ID: id}
+			raw, _ := json.Marshal(v["revisions"])
+			if err := json.Unmarshal(raw, &profile.Revisions); err != nil {
+				incomplete = true
+			}
+			c.Profiles = append(c.Profiles, profile)
+		}
 		if v["kind"] == "repository-source" {
 			raw, _ := json.Marshal(v)
 			var source RepositorySource
@@ -109,7 +123,7 @@ func unflatten(entries map[string]map[string]any, version int) (Catalog, bool) {
 	}
 	for _, id := range ids {
 		v := entries[id]
-		if v["kind"] == "workspace" || v["kind"] == "repository-source" {
+		if v["kind"] == "workspace" || v["kind"] == "repository-source" || v["kind"] == "restore-profile" {
 			continue
 		}
 		for i := range c.Workspaces {
@@ -264,7 +278,7 @@ func MergeCatalog(base, local, remote Catalog, decisions map[string]string, v *V
 	// Retain invalid ownership edges as an explicit structural conflict, not a dropped entity.
 	orphan := false
 	for _, e := range out {
-		if e["kind"] != "workspace" && e["kind"] != "repository-source" {
+		if e["kind"] != "workspace" && e["kind"] != "repository-source" && e["kind"] != "restore-profile" {
 			id, _ := e["workspaceId"].(string)
 			if out[id] == nil || out[id]["kind"] != "workspace" {
 				orphan = true

@@ -11,6 +11,10 @@
     "schemaVersion": {
       "const": 2
     },
+    "restoreProfiles": {
+      "type": "array",
+      "items": { "$ref": "urn:warigari:schema:restore-profile:1" }
+    },
     "workspaces": {
       "type": "array",
       "items": {

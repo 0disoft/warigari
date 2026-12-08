@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:restore-profile:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": { "$ref": "#/$defs/id" },
+    "revisions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/revision" } }
+  },
+  "required": ["id", "revisions"],
+  "$defs": {
+    "id": { "type": "string", "pattern": "^prf_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "entries": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "$ref": "#/$defs/entry" } },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "placementId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
+        "sourceId": { "$ref": "urn:warigari:schema:catalog-v2:1#/properties/sources/items/properties/id" },
+        "role": { "enum": ["origin", "upstream"] },
+        "commit": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" }
+      },
+      "required": ["placementId", "sourceId", "role", "commit"]
+    },
+    "list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "profiles": { "type": "array", "items": { "$ref": "#" } }
+      },
+      "required": ["enabled", "profiles"]
+    },
+    "edit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+        "profile": { "$ref": "#" },
+        "applied": { "type": "boolean" }
+      },
+      "required": ["review", "profile", "applied"]
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+        "name": { "$ref": "#/$defs/name" },
+        "entries": { "$ref": "#/$defs/entries" }
+      },
+      "required": ["revision", "name", "entries"]
+    }
+  }
+}

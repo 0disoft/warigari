@@ -71,9 +71,10 @@ type Workspace struct {
 	Repositories []Repository `json:"repositories"`
 }
 type Catalog struct {
-	Format     string      `json:"format"`
-	Version    int         `json:"schemaVersion"`
-	Workspaces []Workspace `json:"workspaces"`
+	Format     string           `json:"format"`
+	Version    int              `json:"schemaVersion"`
+	Workspaces []Workspace      `json:"workspaces"`
+	Profiles   []RestoreProfile `json:"-"`
 }
 type Diagnostic struct {
 	Code      string `json:"code"`
@@ -136,7 +137,7 @@ type Snapshot struct {
 }
 
 func Empty(deviceID string) Snapshot {
-	s := Snapshot{Format: "warigari.snapshot", Version: 1, Catalog: Catalog{"warigari.catalog", 1, []Workspace{}}, Local: LocalState{Format: "warigari.local-state", Version: 1, DeviceID: deviceID, Workspaces: []LocalWorkspace{}}, Receipts: []Receipt{}}
+	s := Snapshot{Format: "warigari.snapshot", Version: 1, Catalog: EmptyCatalog(), Local: LocalState{Format: "warigari.local-state", Version: 1, DeviceID: deviceID, Workspaces: []LocalWorkspace{}}, Receipts: []Receipt{}}
 	s.Refresh()
 	return s
 }
@@ -180,6 +181,8 @@ func clonePtr[T any](value *T) *T {
 }
 
 func (c Catalog) Canonical() Catalog {
+	c.Profiles = slices.Clone(c.Profiles)
+	slices.SortFunc(c.Profiles, func(a, b RestoreProfile) int { return strings.Compare(a.ID, b.ID) })
 	c.Workspaces = slices.Clone(c.Workspaces)
 	sort.Slice(c.Workspaces, func(i, j int) bool { return c.Workspaces[i].ID < c.Workspaces[j].ID })
 	for i := range c.Workspaces {

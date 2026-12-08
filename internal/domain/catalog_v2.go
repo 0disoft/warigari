@@ -27,6 +27,7 @@ type catalogV2 struct {
 	Version    int                `json:"schemaVersion"`
 	Sources    []RepositorySource `json:"sources"`
 	Workspaces []workspaceV2      `json:"workspaces"`
+	Profiles   []RestoreProfile   `json:"restoreProfiles,omitempty"`
 }
 
 type workspaceV2 struct {
@@ -117,6 +118,9 @@ func validateCatalogV2(value any) (any, error) {
 	if err := json.Unmarshal(raw, &catalog); err != nil {
 		return nil, err
 	}
+	if err := validateRestoreProfiles(catalog.Profiles); err != nil {
+		return nil, err
+	}
 	for _, w := range catalog.Workspaces {
 		for _, repo := range w.Repositories {
 			source := repo.Source
@@ -140,7 +144,7 @@ func (c Catalog) MarshalJSON() ([]byte, error) {
 	encoder.SetEscapeHTML(false)
 	var document any = legacyCatalog(c)
 	if c.Version == 2 {
-		wire := catalogV2{Format: c.Format, Version: 2, Sources: []RepositorySource{}, Workspaces: []workspaceV2{}}
+		wire := catalogV2{Format: c.Format, Version: 2, Sources: []RepositorySource{}, Workspaces: []workspaceV2{}, Profiles: c.Profiles}
 		sources := map[string]RepositorySource{}
 		for _, w := range c.Workspaces {
 			ws := workspaceV2{ID: w.ID, Name: w.Name, Scan: w.Scan, Categories: w.Categories, Placements: []placementV2{}}
@@ -175,7 +179,12 @@ func (c *Catalog) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if version.Version != 2 {
-		return json.Unmarshal(data, (*legacyCatalog)(c))
+		var legacy legacyCatalog
+		if err := json.Unmarshal(data, &legacy); err != nil {
+			return err
+		}
+		*c = Catalog(legacy)
+		return nil
 	}
 	var wire catalogV2
 	if err := json.Unmarshal(data, &wire); err != nil {
@@ -189,7 +198,7 @@ func (c *Catalog) UnmarshalJSON(data []byte) error {
 		sources[source.ID] = source
 	}
 	used := map[string]bool{}
-	out := Catalog{Format: wire.Format, Version: 2, Workspaces: []Workspace{}}
+	out := Catalog{Format: wire.Format, Version: 2, Workspaces: []Workspace{}, Profiles: wire.Profiles}
 	for _, w := range wire.Workspaces {
 		ws := Workspace{ID: w.ID, Name: w.Name, Scan: w.Scan, Categories: w.Categories, Repositories: []Repository{}}
 		for _, placement := range w.Placements {
