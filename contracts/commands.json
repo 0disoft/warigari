@@ -1580,6 +1580,14 @@
             "maxLength": 255,
             "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9_./-]{0,254})?$"
           },
+          "expectedSourceId": {
+            "$ref": "urn:warigari:schema:catalog-v2:1#/properties/sources/items/properties/id"
+          },
+          "expectedUpstream": {
+            "type": "string",
+            "pattern": "^(?:github[.]com|gitlab[.]com)/[a-z0-9_./-]+$",
+            "maxLength": 1040
+          },
           "expectedRemote": {
             "type": "string",
             "pattern": "^(?:github[.]com|gitlab[.]com)/[a-z0-9_./-]+$",
@@ -1688,6 +1696,8 @@
           }
         ],
         "dependentRequired": {
+          "expectedSourceId": ["checkoutRevision", "expectedRemote"],
+          "expectedUpstream": ["expectedSourceId"],
           "alternateName": [
             "checkoutRevision"
           ]
@@ -2282,6 +2292,110 @@
       "executionConfirmation": "required",
       "requestModes": ["plan", "execute"],
       "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "profile.list",
+      "words": "profile list",
+      "scope": "global",
+      "effect": "read",
+      "transports": ["cli", "http"],
+      "argumentsSchema": { "type": "object", "additionalProperties": false, "properties": {} },
+      "resultDataSchema": "urn:warigari:schema:restore-profile:1#/$defs/list",
+      "executionConfirmation": "none",
+      "requestModes": ["execute"],
+      "replayPolicy": "read-only"
+    },
+    {
+      "id": "profile.save",
+      "words": "profile save",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" },
+          "name": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/name" },
+          "entries": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/entries" },
+          "manifest": { "$ref": "urn:warigari:schema:restore-manifest:1" },
+          "bundle": { "$ref": "urn:warigari:schema:workspace-bundle:1" },
+          "savedSelection": { "const": true },
+          "workspace": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+          "append": { "type": "boolean" },
+          "rollback": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+          "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" }
+        },
+        "dependentRequired": {
+          "manifest": ["workspace"],
+          "savedSelection": ["workspace"],
+          "rollback": ["profileId"]
+        }
+      },
+      "resultDataSchema": "urn:warigari:schema:restore-profile:1#/$defs/edit",
+      "executionConfirmation": "required",
+      "requestModes": ["plan", "execute"],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "profile.review",
+      "words": "profile review",
+      "scope": "global",
+      "effect": "read",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" } },
+        "required": ["profileId"]
+      },
+      "resultDataSchema": "urn:warigari:schema:restore-profile-run:1#/$defs/review",
+      "executionConfirmation": "none",
+      "requestModes": ["execute"],
+      "replayPolicy": "read-only"
+    },
+    {
+      "id": "profile.apply",
+      "words": "profile apply",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" },
+          "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" }
+        },
+        "required": ["profileId", "review"]
+      },
+      "resultDataSchema": "urn:warigari:schema:restore-profile-run:1",
+      "executionConfirmation": "required",
+      "requestModes": ["execute"],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "profile.progress",
+      "words": "profile progress",
+      "scope": "global",
+      "effect": "read",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "jobId": { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" },
+          "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" }
+        },
+        "oneOf": [
+          { "required": ["jobId"], "properties": { "jobId": true, "profileId": false } },
+          { "required": ["profileId"], "properties": { "jobId": false, "profileId": true } }
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:restore-profile-run:1",
+      "executionConfirmation": "none",
+      "requestModes": ["execute"],
+      "replayPolicy": "read-only"
     },
     {
       "id": "plan.list",

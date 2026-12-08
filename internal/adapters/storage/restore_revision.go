@@ -13,6 +13,16 @@ import (
 	"warigari/internal/domain"
 )
 
+func restoreCloneSourceMatches(repo *domain.Repository, args map[string]any) bool {
+	id := argString(args, "expectedSourceId")
+	upstream := argString(args, "expectedUpstream")
+	if id == "" {
+		return upstream == ""
+	}
+	return repo != nil && repo.Source != nil && repo.Source.ID == id &&
+		(upstream == "" || projectRemoteKey(repo.Source.Upstream) == upstream)
+}
+
 var restoreCommit = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 var restoreRef = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}$`)
 

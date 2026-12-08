@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:restore-profile-run:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "jobId": { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" },
+    "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" },
+    "revision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "$ref": "#/$defs/row",
+        "properties": {
+          "state": { "enum": ["pending", "running", "reused", "succeeded", "blocked", "failed", "interrupted"] },
+          "planId": { "$ref": "urn:warigari:schema:common:1#/$defs/planId" }
+        },
+        "required": ["state"],
+        "unevaluatedProperties": false
+      }
+    }
+  },
+  "required": ["schemaVersion", "jobId", "profileId", "revision", "items"],
+  "$defs": {
+    "row": {
+      "type": "object",
+      "properties": {
+        "placementId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
+        "sourceId": { "$ref": "urn:warigari:schema:catalog-v2:1#/properties/sources/items/properties/id" },
+        "role": { "enum": ["origin", "upstream"] },
+        "commit": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+        "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+        "path": { "$ref": "urn:warigari:schema:common:1#/$defs/relativePath" },
+        "origin": { "type": "string" },
+        "remote": { "type": "string" },
+        "rootIdentity": { "type": "string", "minLength": 1 },
+        "directoryIdentity": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+        "action": { "enum": ["reuse", "bind", "clone", "conflict"] },
+        "problem": { "$ref": "urn:warigari:schema:workspace-restore-review:1#/properties/projects/items/properties/problem" }
+      },
+      "required": ["placementId", "sourceId", "role", "commit", "action"]
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" },
+        "revision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+        "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+        "rows": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "$ref": "#/$defs/row", "unevaluatedProperties": false } }
+      },
+      "required": ["profileId", "revision", "review", "rows"]
+    }
+  }
+}

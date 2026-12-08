@@ -189,6 +189,50 @@ and revision. Both IDs must match before a pinned checkout can be reused or
 cloned. Existing version 1 restore manifests and `.repos` files can still be
 reviewed by the new executable.
 
+## Shared restore profiles
+
+Version 2 catalogs can share named profiles across workspaces. Each entry
+pins a checkout placement, a repository source, a remote role (`origin` or
+`upstream`), and a full commit hash. Device roots and restore progress are
+stored locally. The shared repository stores the profiles in
+`restore-profiles.json` beside `catalog.json`. A v1.0 client on a separate
+device can still synchronize layout data and preserves that profile file
+when publishing. Use v1.1 to review or restore profiles. A local snapshot
+containing profiles requires v1.1 or newer.
+
+```sh
+wrgr profile save --name Development --file pins.json --json
+wrgr profile save --name Development --file pins.json --expect-review REVIEW --yes --json
+wrgr profile list --json
+wrgr profile review PROFILE_ID --json
+wrgr profile apply PROFILE_ID --review REVIEW --yes --wait --json
+wrgr profile progress PROFILE_ID --json
+```
+
+`pins.json` can be an array of objects with `placementId`, `sourceId`, `role`,
+and `commit`. To import an existing restore manifest, provide its file and
+`--workspace WS_ID`. A workspace bundle with pinned checkouts already supplies
+its workspace ID. Use `--saved-selection --workspace WS_ID` to capture the
+verified commits of an existing device selection. Import requires those
+placements to exist in the catalog. To add pins from another workspace,
+include `--profile PROFILE_ID --append` in the reviewed save.
+
+Assign each workspace's local root first. Review shows pinned checkouts that
+can be reused, existing folders at the desired path that can be bound, missing
+checkouts that can be cloned, and conflicts. A pinned upstream clone fetches
+the selected commit from the registered upstream and retains the fork as
+`origin`. The job records per-placement results and the underlying plan IDs.
+`--wait` starts the job and returns the outcome. Without it, start the accepted
+job with `wrgr job run JOB_ID`. Pass the profile ID to `profile progress` to see
+its latest run on this device, or pass a job ID to inspect a specific run. Use a
+fresh `profile review` before approving the remaining work. Existing verified checkouts are reused.
+
+To restore an older profile revision, preview
+`wrgr profile save --profile PROFILE_ID --rollback REVISION --json`, then add
+`--expect-review REVIEW --yes` to save the reviewed change. This appends the
+older settings as a new revision. Review the resulting restore plan separately
+before applying filesystem changes.
+
 ## Implemented discovery flow
 
 ```sh

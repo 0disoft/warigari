@@ -19,7 +19,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "command": { "enum": ["plan.apply", "workspace.restore-apply", "repo.publish"] },
+        "command": { "enum": ["plan.apply", "workspace.restore-apply", "repo.publish", "profile.apply"] },
         "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
         "arguments": { "type": "object" }
       },

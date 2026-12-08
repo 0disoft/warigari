@@ -194,6 +194,21 @@ func (s *Store) observeCatalog(ctx context.Context, cache string, c domain.Sync,
 	if json.Unmarshal(raw, &catalog) != nil {
 		return "", empty, false, domain.Fail("SCHEMA_INVALID", "The shared catalog cannot be decoded.")
 	}
+	if catalog.Version == 2 {
+		profiles, err := s.readCatalogProfiles(ctx, cache, head)
+		if err != nil {
+			return "", empty, false, err
+		}
+		if profiles != nil {
+			if len(catalog.Profiles) != 0 {
+				return "", empty, false, domain.Fail("SCHEMA_INVALID", "The remote contains both inline and separate restore profiles.")
+			}
+			catalog.Profiles = profiles
+			if err := s.Validator.CheckTyped("catalog", catalog, nil); err != nil {
+				return "", empty, false, err
+			}
+		}
+	}
 	return head, catalog.Canonical(), true, nil
 }
 func (s *Store) syncView(root *os.Root, persist bool) (View, error) {
@@ -635,7 +650,9 @@ func (s *Store) SyncResolve(ctx context.Context, id, request, digest string, res
 
 // createSyncCommit writes the catalog object locally. The caller records its ID before pushing.
 func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op SyncOperation) (string, error) {
-	raw, err := domain.Encode(op.Plan.Target.Canonical())
+	catalog := op.Plan.Target.Canonical()
+	catalog.Profiles = nil
+	raw, err := domain.Encode(catalog)
 	if err != nil {
 		return "", err
 	}
@@ -651,6 +668,9 @@ func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op Syn
 		}
 	}
 	if err := s.indexSyncFile(ctx, cache, op.ID, "catalog.json", raw); err != nil {
+		return "", err
+	}
+	if err := s.indexCatalogProfiles(ctx, cache, head, op); err != nil {
 		return "", err
 	}
 	if len(op.Plan.GitLabMappings) > 0 {

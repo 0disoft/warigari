@@ -44,7 +44,7 @@ func (i JobIntent) execution(jobID string) Request {
 
 func validJobIntent(v *domain.Validator, intent JobIntent, id string) error {
 	switch intent.Command {
-	case "plan.apply", "workspace.restore-apply":
+	case "plan.apply", "workspace.restore-apply", "profile.apply":
 	case "repo.publish":
 		review, _ := intent.Arguments["review"].(string)
 		if review == "" || intent.Arguments["files"] == nil {

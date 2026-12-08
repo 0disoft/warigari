@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:restore-profiles:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "warigari.restore-profiles" },
+    "schemaVersion": { "const": 1 },
+    "profiles": { "type": "array", "items": { "$ref": "urn:warigari:schema:restore-profile:1" } }
+  },
+  "required": ["format", "schemaVersion", "profiles"]
+}

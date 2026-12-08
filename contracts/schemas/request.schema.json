@@ -60,6 +60,11 @@
         "sync.download",
         "catalog.migrate",
         "catalog.source",
+        "profile.list",
+        "profile.save",
+        "profile.review",
+        "profile.apply",
+        "profile.progress",
         "plan.list",
         "plan.show",
         "plan.resolve",
@@ -1503,6 +1508,14 @@
               "maxLength": 255,
               "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9_./-]{0,254})?$"
             },
+            "expectedSourceId": {
+              "$ref": "urn:warigari:schema:catalog-v2:1#/properties/sources/items/properties/id"
+            },
+            "expectedUpstream": {
+              "type": "string",
+              "pattern": "^(?:github[.]com|gitlab[.]com)/[a-z0-9_./-]+$",
+              "maxLength": 1040
+            },
             "expectedRemote": {
               "type": "string",
               "pattern": "^(?:github[.]com|gitlab[.]com)/[a-z0-9_./-]+$",
@@ -1611,6 +1624,13 @@
             }
           ],
           "dependentRequired": {
+            "expectedSourceId": [
+              "checkoutRevision",
+              "expectedRemote"
+            ],
+            "expectedUpstream": [
+              "expectedSourceId"
+            ],
             "alternateName": [
               "checkoutRevision"
             ]
@@ -2304,6 +2324,229 @@
       "required": [
         "workspaceId"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "profile.list"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "profile.save"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profileId": {
+              "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+            },
+            "name": {
+              "$ref": "urn:warigari:schema:restore-profile:1#/$defs/name"
+            },
+            "entries": {
+              "$ref": "urn:warigari:schema:restore-profile:1#/$defs/entries"
+            },
+            "manifest": {
+              "$ref": "urn:warigari:schema:restore-manifest:1"
+            },
+            "bundle": {
+              "$ref": "urn:warigari:schema:workspace-bundle:1"
+            },
+            "savedSelection": {
+              "const": true
+            },
+            "workspace": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+            },
+            "append": {
+              "type": "boolean"
+            },
+            "rollback": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            },
+            "review": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "dependentRequired": {
+            "manifest": [
+              "workspace"
+            ],
+            "savedSelection": [
+              "workspace"
+            ],
+            "rollback": [
+              "profileId"
+            ]
+          }
+        },
+        "mode": {
+          "enum": [
+            "plan",
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "profile.review"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profileId": {
+              "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+            }
+          },
+          "required": [
+            "profileId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "profile.apply"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profileId": {
+              "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+            },
+            "review": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "required": [
+            "profileId",
+            "review"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "profile.progress"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "jobId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/requestId"
+            },
+            "profileId": {
+              "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "jobId"
+              ],
+              "properties": {
+                "jobId": true,
+                "profileId": false
+              }
+            },
+            {
+              "required": [
+                "profileId"
+              ],
+              "properties": {
+                "jobId": false,
+                "profileId": true
+              }
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
     },
     {
       "type": "object",

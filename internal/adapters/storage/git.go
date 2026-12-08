@@ -414,6 +414,10 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 		}
 		b := binding(local, id)
 		if change.Command == "repo.clone" {
+			if !restoreCloneSourceMatches(r, change.Arguments) ||
+				(argString(change.Arguments, "expectedSourceId") != "" && !restoreCommit.MatchString(revision)) {
+				return p, domain.Fail("PLAN_STALE", "The reviewed repository source or pinned revision is unavailable.")
+			}
 			if remote := argString(change.Arguments, "expectedRemote"); remote != "" && remote != gitremote.Key(r.GitHub, t.GitLab) {
 				return p, domain.Fail("PLAN_STALE", "The registered remote no longer matches the restore file.")
 			}
@@ -1133,6 +1137,16 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	if _, e = s.gitClient().Git(ctx, directory, append(arguments, "--", url, ".")...); e != nil {
 		return fail(e)
 	}
+	if upstream := argString(b.Plan.Arguments, "expectedUpstream"); upstream != "" {
+		github, gitlab := restoreRemoteParts(upstream)
+		upstreamURL := gitremote.CloneURL(github, gitlab, argString(b.Plan.Arguments, "transport"))
+		if !restoreCommit.MatchString(revision) || upstreamURL == "" {
+			return fail(domain.Fail("PLAN_STALE", "The reviewed upstream or commit cannot be fetched."))
+		}
+		if _, e = s.gitClient().Git(ctx, directory, "fetch", "--no-tags", "--no-recurse-submodules", "--", upstreamURL, revision); e != nil {
+			return fail(e)
+		}
+	}
 	if revision != "" {
 		if e = s.checkoutRestoreRevision(ctx, directory, revision); e != nil {
 			return fail(e)
@@ -1180,7 +1194,8 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 			return domain.Fail("PATH_CONFLICT", "A binding appeared during cloning.")
 		}
 		if revision != "" || argString(b.Plan.Arguments, "expectedRemote") != "" {
-			if latest := editRepo(w, t.Repository.ID); latest == nil || domain.Hash(latest) != domain.Hash(t.Repository) {
+			if latest := editRepo(w, t.Repository.ID); latest == nil || domain.Hash(latest) != domain.Hash(t.Repository) ||
+				!restoreCloneSourceMatches(latest, b.Plan.Arguments) {
 				return domain.Fail("PLAN_STALE", "The repository changed while restoring this revision.")
 			}
 			remote, err := gitLabForRepository(data, t.Repository)
