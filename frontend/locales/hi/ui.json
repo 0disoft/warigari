@@ -1,4 +1,9 @@
 {
+  "readiness.projectTools.compare": "इंस्टॉल किए गए Node.js, Go और Python संस्करणों की तुलना करें",
+  "readiness.projectTools.version.match": "मेल खाता है",
+  "readiness.projectTools.version.mismatch": "संस्करण अलग है",
+  "readiness.projectTools.version.missing": "इंस्टॉल नहीं है",
+  "readiness.projectTools.version.review": "मैन्युअल जाँच आवश्यक",
   "restoreBatch.checkExpected": "सहेजे गए प्रोजेक्ट के अपेक्षित फ़ोल्डर जाँचें",
   "restoreBatch.expectedOnly": "केवल अपेक्षित फ़ोल्डर जाँचे गए। पूरे कार्यक्षेत्र में खोजने के लिए सहेजे गए प्रोजेक्ट की समीक्षा करें।",
   "restore.checkExpected": "अपेक्षित फ़ोल्डर जाँचें",

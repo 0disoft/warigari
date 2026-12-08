@@ -32,6 +32,11 @@ type Readiness struct {
 // WorkspaceReadiness uses the saved selection when no explicit projects are supplied.
 // Path checks run outside the metadata lock and only for the requested projects.
 func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids, names []string, tools map[string]string, projectToolLookup func(string) (string, error)) (Readiness, error) {
+	return s.WorkspaceReadinessWithVersions(ctx, workspaceID, ids, names, tools, projectToolLookup, nil)
+}
+
+func (s *Store) WorkspaceReadinessWithVersions(ctx context.Context, workspaceID string, ids, names []string, tools map[string]string,
+	projectToolLookup func(string) (string, error), probe ToolVersionProbe) (Readiness, error) {
 	report := Readiness{WorkspaceID: workspaceID, Root: "unlinked", Tools: tools,
 		Projects: []ProjectReadiness{}, Credentials: []CredentialReadiness{}}
 	for _, name := range names {
@@ -85,7 +90,7 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 
 	workspace, local := snapshot.Find(workspaceID)
 	paths, bindings := domain.WorkspacePaths(*workspace), bindingsByID(local)
-	projectTools := projectToolCheck{lookup: projectToolLookup, found: map[string]string{}}
+	projectTools := projectToolCheck{lookup: projectToolLookup, found: map[string]string{}, probe: probe, versions: map[string]ToolVersionReadiness{}}
 	var root *os.Root
 	if local != nil && filepath.IsAbs(local.Root) {
 		report.Root = "unavailable"
@@ -114,7 +119,7 @@ func (s *Store) WorkspaceReadiness(ctx context.Context, workspaceID string, ids,
 				matchesDirectoryDigest(b, observed.DirectoryIdentity) {
 				row.Path, row.State = b.ActualPath, "ready"
 				if projectToolLookup != nil {
-					row.Environment = projectTools.inspect(root, b)
+					row.Environment = projectTools.inspect(ctx, root, b)
 				}
 			}
 		}

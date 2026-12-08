@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,7 +11,56 @@ import (
 	"testing"
 
 	"warigari/internal/adapters/discovery"
+	"warigari/internal/domain"
 )
+
+func assertProjectToolVersions(t *testing.T, s *Store, dir, workspace, repository string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, ".tool-versions"), []byte("nodejs 24\nnode 22.1.0\npython 3.13\ngo latest\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	probe := func(_ context.Context, _, command string) ToolVersionReadiness {
+		calls = append(calls, command)
+		if command == "node" {
+			return ToolVersionReadiness{State: "installed", Installed: "24.1.0"}
+		}
+		return ToolVersionReadiness{State: "missing"}
+	}
+	result, err := s.WorkspaceReadinessWithVersions(t.Context(), workspace, []string{repository}, nil,
+		map[string]string{"git": "available"}, func(string) (string, error) { return "", os.ErrNotExist }, probe)
+	if err != nil || len(result.Projects) != 1 || result.Projects[0].Environment == nil {
+		t.Fatalf("readiness: %+v, %v", result, err)
+	}
+	got := result.Projects[0].Environment.Sources[0].Tools
+	want := []ToolVersionReadiness{{State: "match", Installed: "24.1.0"}, {State: "mismatch", Installed: "24.1.0"}, {State: "missing"}, {State: "review"}}
+	if len(got) != len(want) || !slices.Equal(calls, []string{"node", "python"}) {
+		t.Fatalf("comparisons: %+v, calls: %v", got, calls)
+	}
+	for i, tool := range got {
+		if tool.VersionCheck == nil || *tool.VersionCheck != want[i] {
+			t.Fatalf("%s: got %+v, want %+v", tool.Name, tool.VersionCheck, want[i])
+		}
+	}
+}
+
+func TestProjectReadinessComparesVersionsAfterClone(t *testing.T) {
+	s, root, workspace, repositories := cloneParentFixture(t, syncRemotes(t))
+	ids := repositories[:1]
+	plan, err := s.GitPrepare(t.Context(), change("repo.clone", workspace, map[string]any{"repositoryIds": ids}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, filepath.FromSlash(plan.Targets[0].Path))
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("clone path must start empty: %v", err)
+	}
+	result, err := s.GitApply(t.Context(), plan, domain.ID("req"), domain.Hash("tool check clone"))
+	if err != nil || len(result.Items) != 1 || result.Items[0].State != "succeeded" {
+		t.Fatalf("clone: %+v, %v", result, err)
+	}
+	assertProjectToolVersions(t, s, dir, workspace, ids[0])
+}
 
 func TestProjectReadinessReadsStaticDeclarationsOnlyForVerifiedCheckout(t *testing.T) {
 	ctx := t.Context()
@@ -90,6 +140,8 @@ run = "never-run-this"
 	if !slices.Equal(lookedUp, []string{"node", "go", "python"}) {
 		t.Fatalf("unexpected PATH lookups: %v", lookedUp)
 	}
+	write("mise.toml", "[tools]\n")
+	assertProjectToolVersions(t, s, dir, workspaceID, candidate.EntityID)
 
 	// Re-create a Git checkout in the same path while retaining the old
 	// directory, so the filesystem cannot reuse its native identity.

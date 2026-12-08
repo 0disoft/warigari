@@ -1,4 +1,9 @@
 {
+  "readiness.projectTools.compare": "Compare installed Node.js, Go, and Python versions",
+  "readiness.projectTools.version.match": "Matches",
+  "readiness.projectTools.version.mismatch": "Version differs",
+  "readiness.projectTools.version.missing": "Missing",
+  "readiness.projectTools.version.review": "Needs manual verification",
   "restoreBatch.checkExpected": "Check saved projects’ expected folders",
   "restoreBatch.expectedOnly": "Only expected folders were checked. Review saved projects to search the entire workspace.",
   "restore.checkExpected": "Check expected folders",

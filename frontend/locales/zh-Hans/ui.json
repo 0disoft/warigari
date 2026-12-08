@@ -1,4 +1,9 @@
 {
+  "readiness.projectTools.compare": "比较已安装的 Node.js、Go 和 Python 版本",
+  "readiness.projectTools.version.match": "匹配",
+  "readiness.projectTools.version.mismatch": "版本不符",
+  "readiness.projectTools.version.missing": "未安装",
+  "readiness.projectTools.version.review": "需要手动确认",
   "restoreBatch.checkExpected": "检查已保存项目的预期目录",
   "restoreBatch.expectedOnly": "仅检查了预期目录。查看已保存的项目可搜索整个工作区。",
   "restore.checkExpected": "检查预期目录",

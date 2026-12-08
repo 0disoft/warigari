@@ -145,7 +145,16 @@
                       "maxItems": 16,
                       "items": { "type": "string", "maxLength": 71 }
                     },
-                    "command": { "enum": ["found", "missing", "unverified"] }
+                    "command": { "enum": ["found", "missing", "unverified"] },
+                    "versionCheck": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["state"],
+                      "properties": {
+                        "state": { "enum": ["match", "mismatch", "missing", "review"] },
+                        "installed": { "type": "string", "pattern": "^[0-9]{1,8}(\\.[0-9]{1,8}){0,2}$" }
+                      }
+                    }
                   }
                 }
               }

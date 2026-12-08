@@ -9,9 +9,10 @@ import (
 
 func (s *Service) workspaceReadiness(ctx context.Context, r Request, store *storage.Store) Result {
 	var selected struct {
-		Repositories []string `json:"repositoryIds"`
-		Credentials  []string `json:"credentialNames"`
-		ProjectTools bool     `json:"projectTools"`
+		Repositories        []string `json:"repositoryIds"`
+		Credentials         []string `json:"credentialNames"`
+		ProjectTools        bool     `json:"projectTools"`
+		ProjectToolVersions bool     `json:"projectToolVersions"`
 	}
 	raw, _ := json.Marshal(r.Arguments)
 	if err := json.Unmarshal(raw, &selected); err != nil {
@@ -25,10 +26,14 @@ func (s *Service) workspaceReadiness(ctx context.Context, r Request, store *stor
 		}
 	}
 	var projectToolLookup func(string) (string, error)
-	if selected.ProjectTools {
+	var probe storage.ToolVersionProbe
+	if selected.ProjectTools || selected.ProjectToolVersions {
 		projectToolLookup = s.Lookup
 	}
-	report, err := store.WorkspaceReadiness(ctx, r.WorkspaceID, selected.Repositories, selected.Credentials, tools, projectToolLookup)
+	if selected.ProjectToolVersions {
+		probe = s.projectToolVersion
+	}
+	report, err := store.WorkspaceReadinessWithVersions(ctx, r.WorkspaceID, selected.Repositories, selected.Credentials, tools, projectToolLookup, probe)
 	if err != nil {
 		return failResult(r.RequestID, err)
 	}

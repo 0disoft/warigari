@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -32,14 +33,24 @@ type ProjectToolSource struct {
 }
 
 type ProjectTool struct {
-	Name     string   `json:"name"`
-	Versions []string `json:"versions"`
-	Command  string   `json:"command"`
+	Name         string                `json:"name"`
+	Versions     []string              `json:"versions"`
+	Command      string                `json:"command"`
+	VersionCheck *ToolVersionReadiness `json:"versionCheck,omitempty"`
 }
 
+type ToolVersionReadiness struct {
+	State     string `json:"state"`
+	Installed string `json:"installed,omitempty"`
+}
+
+type ToolVersionProbe func(ctx context.Context, workspaceRoot, command string) ToolVersionReadiness
+
 type projectToolCheck struct {
-	lookup func(string) (string, error)
-	found  map[string]string
+	lookup   func(string) (string, error)
+	found    map[string]string
+	probe    ToolVersionProbe
+	versions map[string]ToolVersionReadiness
 }
 
 // Only built-in names are checked against PATH. A command may be a shim
@@ -67,7 +78,7 @@ func (check projectToolCheck) command(name string) string {
 	return state
 }
 
-func (check projectToolCheck) inspect(root *os.Root, binding *domain.Binding) *ProjectEnvironment {
+func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, binding *domain.Binding) *ProjectEnvironment {
 	result := &ProjectEnvironment{State: "unavailable", Sources: []ProjectToolSource{}}
 	if err := discovery.NoLinks(root, binding.ActualPath, true); err != nil {
 		return result
@@ -92,6 +103,13 @@ func (check projectToolCheck) inspect(root *os.Root, binding *domain.Binding) *P
 		source := ProjectToolSource{Path: name, State: "unavailable", Tools: []ProjectTool{}}
 		if err == nil {
 			check.readDeclarations(&source, data)
+			if check.probe != nil {
+				for i := range source.Tools {
+					tool := &source.Tools[i]
+					status := check.version(ctx, root.Name(), *tool, source.State == "declared")
+					tool.VersionCheck = &status
+				}
+			}
 			if source.State == "declared" && len(source.Tools) == 0 {
 				source.State = "empty"
 			}
@@ -113,6 +131,41 @@ func (check projectToolCheck) inspect(root *os.Root, binding *domain.Binding) *P
 		result.Sources = append(result.Sources, source)
 	}
 	return result
+}
+
+var numericToolVersion = regexp.MustCompile(`^[0-9]{1,8}(\.[0-9]{1,8}){0,2}$`)
+
+func (check projectToolCheck) version(ctx context.Context, root string, tool ProjectTool, complete bool) ToolVersionReadiness {
+	unknown := ToolVersionReadiness{State: "review"}
+	command := projectCommands[tool.Name]
+	if !complete || (command != "node" && command != "go" && command != "python") {
+		return unknown
+	}
+	constraints := make([]string, 0, len(tool.Versions))
+	for _, version := range tool.Versions {
+		version = strings.TrimPrefix(strings.TrimPrefix(version, "prefix:"), "v")
+		if !numericToolVersion.MatchString(version) {
+			return unknown
+		}
+		constraints = append(constraints, version)
+	}
+	observation, ok := check.versions[command]
+	if !ok {
+		observation = check.probe(ctx, root, command)
+		check.versions[command] = observation
+	}
+	if observation.State == "missing" {
+		return observation
+	}
+	if observation.State != "installed" || !numericToolVersion.MatchString(observation.Installed) {
+		return unknown
+	}
+	for _, version := range constraints {
+		if observation.Installed == version || strings.HasPrefix(observation.Installed, version+".") {
+			return ToolVersionReadiness{State: "match", Installed: observation.Installed}
+		}
+	}
+	return ToolVersionReadiness{State: "mismatch", Installed: observation.Installed}
 }
 
 var staticToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)

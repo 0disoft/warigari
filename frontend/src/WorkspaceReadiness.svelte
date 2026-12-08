@@ -6,7 +6,8 @@
   type ProjectEnvironment = {
     state: 'inspected' | 'unavailable';
     sources: {path: string; state: 'declared' | 'empty' | 'review' | 'present' | 'unavailable';
-      tools: {name: string; versions: string[]; command: 'found' | 'missing' | 'unverified'}[]}[];
+      tools: {name: string; versions: string[]; command: 'found' | 'missing' | 'unverified';
+        versionCheck?: {state: 'match' | 'mismatch' | 'missing' | 'review'; installed?: string}}[]}[];
   };
   type Report = {
     root: 'available' | 'unlinked' | 'unavailable';
@@ -26,6 +27,7 @@
   } = $props();
   let names = $state('');
   let projectTools = $state(false);
+  let projectToolVersions = $state(false);
   let busy = $state(false);
   let report = $state<Report | null>(null);
   let error = $state<Feedback | null>(null);
@@ -45,7 +47,8 @@
     try {
       report = await command<Report>('workspace.readiness', {
         ...(credentialNames.length ? { credentialNames } : {}),
-        ...(projectTools ? { projectTools } : {})
+        ...(projectTools ? { projectTools } : {}),
+        ...(projectToolVersions ? { projectToolVersions } : {})
       }, workspaceId);
     } catch (cause) {
       error = feedback('ui:readiness.error', cause);
@@ -81,6 +84,10 @@
     <label>
       <input type="checkbox" bind:checked={projectTools} disabled={busy} />
       {$i18n.t('ui:readiness.projectTools.check')}
+    </label>
+    <label>
+      <input type="checkbox" bind:checked={projectToolVersions} disabled={busy} />
+      {$i18n.t('ui:readiness.projectTools.compare')}
     </label>
     <button type="submit" disabled={disabled || busy || !!checking}>{$i18n.t('ui:readiness.check')}</button>
   </form>
@@ -134,7 +141,15 @@
                         {#if source.tools.length}
                           <ul>
                             {#each source.tools as tool}
-                              <li><code>{tool.name} {tool.versions.join(', ')}</code> · {$i18n.t(`ui:readiness.projectTools.command.${tool.command}`)}</li>
+                              <li>
+                                <code>{tool.name} {tool.versions.join(', ')}</code> ·
+                                {#if tool.versionCheck}
+                                  {$i18n.t(`ui:readiness.projectTools.version.${tool.versionCheck.state}`)}
+                                  {#if tool.versionCheck.installed}<code>{tool.versionCheck.installed}</code>{/if}
+                                {:else}
+                                  {$i18n.t(`ui:readiness.projectTools.command.${tool.command}`)}
+                                {/if}
+                              </li>
                             {/each}
                           </ul>
                         {/if}

@@ -444,6 +444,14 @@ Review actual versions and any flagged declarations or container settings before
 using them. This report does not evaluate templates, start containers, install
 dependencies, or run project commands.
 
+Enable **Compare installed tool versions** or pass `--project-tool-versions`
+to compare declared Node.js, Go, and Python versions. Static versions may
+specify a major, major.minor, or full version. Checks report a match, mismatch,
+missing executable, or manual review. Dynamic declarations, version-manager
+shims and unrecognized launchers require manual review. Warigari queries
+recognized local executables from outside the checkout and does not run
+project scripts or install tools.
+
 Use the next step beside each result to connect a root, open tool diagnostics,
 or review matching checkouts and new clone options.
 

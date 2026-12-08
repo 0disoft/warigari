@@ -698,6 +698,9 @@
             "projectTools": {
               "type": "boolean"
             },
+            "projectToolVersions": {
+              "type": "boolean"
+            },
             "credentialNames": {
               "type": "array",
               "minItems": 1,
