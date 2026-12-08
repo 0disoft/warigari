@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.2.1.**
+**Development version: v1.3.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -61,6 +61,10 @@ and reuse Git transfers for eligible placements of the same source. See the
 In v1.2.1, schema validation no longer treats regex timeouts as invalid data
 during archive upgrades or automatic catalog checks. Embedded catalogs use
 their declared schema version for validation and error reporting.
+In v1.3.0, Windows archives provide opt-in sign-in setup. The Diagnostics and
+Updates view shows the latest launcher stages, process creation time, and
+the results of the startup and first periodic catalog checks. See the
+[Windows sign-in guide](docs/install.md#start-at-sign-in-on-windows).
 
 In v0.11.0, `wrgr operation history` pages through file, Git, and catalog
 operations together. The workbench rereads affected views after changes from

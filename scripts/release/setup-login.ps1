@@ -20,6 +20,7 @@ $digest = Get-WarigariLauncherDigest $source
 $folder = $executable.DirectoryName
 $destination = Join-Path $folder 'LaunchAtSignIn.vbs'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$existing = $null
 $matchingTasks = @(Find-WarigariLogonTasks $executable.FullName $digest $identity)
 if ($matchingTasks.Count -gt 1) { throw 'Several logon tasks match this installation. Review them in Task Scheduler first.' }
 if ($matchingTasks.Count -eq 1) {

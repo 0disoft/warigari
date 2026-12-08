@@ -43,6 +43,8 @@ From a verified Windows ZIP extracted at its permanent location, run
 `./Setup-Login.ps1` in PowerShell. For an existing installation, extract the
 ZIP to a staging folder and pass `-ExecutablePath 'C:\Path\To\warigari.exe'`.
 Run this as the Windows user who should start Warigari at sign-in.
+After an in-app update from an older version, run this setup from the new
+verified ZIP to enable a complete sign-in timeline.
 
 Setup reuses a matching task, preserves its settings and registration, and
 backs up a recognized older script before replacing it. A task that runs the
@@ -55,9 +57,9 @@ instances while the previous launch is still running.
 kept beside the executable, with one previous generation of each. Review the
 last observed stages and the first two catalog checks under Diagnostics and
 Updates. Open the timeline after sign-in or refresh the runtime status to see
-more recent observations. To undo a launcher
-upgrade, restore its saved script at `LaunchAtSignIn.vbs`. To disable a new
-registration, disable the Warigari task in Windows Task Scheduler.
+more recent observations. To undo a launcher upgrade, restore its saved script
+at `LaunchAtSignIn.vbs`. To disable a new registration, disable the Warigari
+task in Windows Task Scheduler.
 
 ## Update
 

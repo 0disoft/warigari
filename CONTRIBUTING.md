@@ -43,3 +43,18 @@ schemas and exit codes, uses only explicit temporary roots/local bare remotes,
 and builds the test-only transport fixture for CLI-only catalog scenarios.
 Output evidence is `dist/automation-smoke.json`. Keep the checked-in example
 client tested and free of duplicated domain policy or automatic mutation retries.
+
+For the ZIP upgrade acceptance test, keep the previous v1.2.1 archive and its
+`SHA256SUMS` under `dist/release/1.2.1`. Build the new archives with
+`bun run release:local`, then point `WARIGARI_RELEASE_FIXTURES` to the absolute
+`dist/release` directory and run:
+
+```sh
+go test ./internal/application -run '^TestArchiveUpgradeWithReleaseZIPs$' -count=1 -v
+```
+
+The test selects the native ZIPs, verifies their manifests, serves release
+metadata and the candidate archive on loopback, and exercises the installer
+against a temporary installation. It checks a rejected digest before replacing
+the executable and then verifies both an existing checkout and an empty root
+through a reviewed restore profile. It requires no GitHub account or hosted CI.
