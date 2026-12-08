@@ -2,16 +2,23 @@ package httpui
 
 import (
 	"context"
+	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf16"
 )
+
+//go:embed windows_login_launcher.vbs
+var windowsLoginLauncher string
 
 func readLoginStartup(ctx context.Context) loginStartupStatus {
 	const source = "windows-tasks"
@@ -33,7 +40,10 @@ func readLoginStartup(ctx context.Context) loginStartupStatus {
 		payload = binary.LittleEndian.AppendUint16(payload, unit)
 	}
 	cmd := exec.CommandContext(ctx, program, "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(payload))
-	cmd.Env = append(os.Environ(), "WARIGARI_STARTUP_PROBE_TARGET="+target)
+	launcher := strings.TrimSpace(strings.ReplaceAll(windowsLoginLauncher, "\r\n", "\n"))
+	digest := sha256.Sum256([]byte(launcher))
+	cmd.Env = append(os.Environ(), "WARIGARI_STARTUP_PROBE_TARGET="+target,
+		"WARIGARI_STARTUP_PROBE_LAUNCHER_SHA256="+hex.EncodeToString(digest[:]))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	raw, err := cmd.Output()
 	var entries []loginStartupEntry
@@ -52,6 +62,7 @@ $users = @($identity.User.Value, $identity.Name, ($identity.Name -split '\\')[-1
 $target = $env:WARIGARI_STARTUP_PROBE_TARGET
 $folder = Split-Path -LiteralPath $target
 $launcher = Join-Path $folder 'LaunchAtSignIn.vbs'
+$launcherDigest = $env:WARIGARI_STARTUP_PROBE_LAUNCHER_SHA256
 $wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
 $taskMatches = foreach ($task in Get-ScheduledTask) {
     if ($task.Principal.LogonType -ne 'Interactive' -or $task.Principal.UserId -notin $users) { continue }
@@ -71,7 +82,7 @@ $taskMatches = foreach ($task in Get-ScheduledTask) {
         if ($exe -eq $wscript -and $arguments -eq $expected -and
             (Test-Path -LiteralPath $launcher -PathType Leaf)) {
             $file = Get-Item -LiteralPath $launcher
-            if ($file.Length -le 1024 -and !$file.LinkType -and (Split-Path -Leaf $target) -eq 'warigari.exe') {
+            if ($file.Length -le 8192 -and !$file.LinkType -and (Split-Path -Leaf $target) -eq 'warigari.exe') {
                 $lines = @((Get-Content -LiteralPath $launcher) | ForEach-Object { $_.Trim() } | Where-Object { $_ })
                 $signature = @(
                     'Option Explicit',
@@ -83,7 +94,18 @@ $taskMatches = foreach ($task in Get-ScheduledTask) {
                     'result = shell.Run("""" & exe & """ ui --no-open", 0, True)',
                     'WScript.Quit result'
                 )
-                $wrapped = ($lines -join [char]10) -ceq ($signature -join [char]10)
+                $wrapped = $file.Length -le 1024 -and ($lines -join [char]10) -ceq ($signature -join [char]10)
+                if (!$wrapped -and $launcherDigest) {
+                    $body = (Get-Content -Raw -LiteralPath $launcher).Replace(([string][char]13 + [char]10), [string][char]10).Trim()
+                    $hash = [Security.Cryptography.SHA256]::Create()
+                    try {
+                        $encoded = [Text.Encoding]::UTF8.GetBytes($body)
+                        $value = [BitConverter]::ToString($hash.ComputeHash($encoded)).Replace('-', '').ToLowerInvariant()
+                        $wrapped = $value -ceq $launcherDigest
+                    } finally {
+                        $hash.Dispose()
+                    }
+                }
             }
         }
         if ($direct -or $wrapped) {
