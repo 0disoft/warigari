@@ -39,6 +39,17 @@ func addRestoreSelectionCommand(group *cobra.Command, dispatch commandDispatcher
 func addRestoreReviewCommand(group *cobra.Command, dispatch commandDispatcher) {
 	addRestoreObservation(group, dispatch, "restore-review", "Preview local checkout candidates and clone groups without saving plans")
 	addRestoreObservation(group, dispatch, "restore-next", "Show the next restore action for each reviewed project")
+	var plan string
+	outcome := &cobra.Command{Use: "restore-outcome", Short: "Verify the latest or specified clone against local workspace bindings", Args: cobra.NoArgs}
+	outcome.Flags().StringVar(&plan, "plan", "", "Reviewed clone plan ID (defaults to the latest clone in this workspace)")
+	outcome.Run = func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{}
+		if plan != "" {
+			args["planId"] = plan
+		}
+		dispatch.run(cmd, "workspace.restore-outcome", "execute", args)
+	}
+	group.AddCommand(outcome)
 }
 
 func addRestoreObservation(group *cobra.Command, dispatch commandDispatcher, name, description string) {

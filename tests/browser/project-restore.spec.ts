@@ -81,7 +81,7 @@ function commandResponse(page: Page, command: string, mode: string) {
 
 for (const scan of ['complete', 'incomplete'] as const) {
   test(`restore one selected project after a ${scan} scan with no matches`, async ({ page }) => {
-    const { fixture, runtime, project } = await restoreFixture(scan === 'incomplete');
+    const { fixture, runtime, project, workspaceId } = await restoreFixture(scan === 'incomplete');
     try {
       if (scan === 'incomplete') {
         // An unfinished checkout is observable on every OS, including when running as an administrator.
@@ -107,10 +107,34 @@ for (const scan of ['complete', 'incomplete'] as const) {
       expect(clonePlans).toEqual([[project.id]]);
       const target = path.join(runtime.workspaceRoot, 'company', 'service', 'frontend');
       expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+      if (scan === 'complete') {
+        // The server commits the clone, but the browser loses the apply response.
+        await page.route('**/api/v1/commands', async route => {
+          const body = route.request().postDataJSON();
+          if (body.command !== 'plan.apply') return route.continue();
+          await route.fetch({ timeout: 60_000 });
+          await route.abort();
+        });
+      }
+      const observation = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
+        response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-outcome' &&
+        !!response.request().postDataJSON().arguments.planId);
       await page.getByRole('button', { name: 'Clone 1 repository', exact: true }).click();
+      const observed = await (await observation).json();
+      expect(observed.data?.clone?.items ?? observed.errors).toEqual([
+        expect.objectContaining({ repositoryId: project.id, state: 'connected', path: projectPath })
+      ]);
       const completion = page.getByRole('region', { name: 'Clone complete', exact: true });
-      await expect(completion.getByText('company/service/frontend', { exact: true })).toBeVisible();
+      await expect(completion.getByText('company/service/frontend', { exact: true })).toBeVisible({ timeout: 20_000 });
       await expect(projectRow(page)).toContainText('Already connected');
+      const savedOutcome = JSON.parse(execFileSync(fixture.executable, [
+        'workspace', 'restore-outcome', '--workspace', workspaceId, '--json'
+      ], { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory } }));
+      expect(validateContract('workspace-restore-outcome', savedOutcome.data)).toEqual([]);
+      expect(savedOutcome.data.clone.items).toEqual([
+        expect.objectContaining({ repositoryId: project.id, state: 'connected', path: projectPath })
+      ]);
+      expect(clonePlans).toEqual([[project.id]]);
       expect(readFileSync(path.join(target, 'committed.txt'), 'utf8')).toBe('shared Git content');
       const snapshot = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
       expect(snapshot.localState.workspaces).toHaveLength(1);

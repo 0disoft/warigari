@@ -22,6 +22,7 @@
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
   import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreNext, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import type { RestoreOutcome } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -175,7 +176,9 @@
   const restoreStageIndex = $derived(flow.index);
 
   let busy = $state(false);
-  let cloneCompletion = $state<{ workspaceId: string; result: CloneResult } | null>(null);
+  let cloneAttempt = $state<{ workspaceId: string; planId: string } | null>(null);
+  let restoreOutcome = $state<RestoreOutcome | null>(null);
+  let restoreOutcomeError = $state<Feedback>('');
   let error = $state<Feedback>('');
   let errorPanel = $state<HTMLElement>();
   let message = $state<Feedback>('');
@@ -247,7 +250,6 @@
   const canSaveSelection = $derived(selectionChanged || savedSelection?.entries.some(
     item => item.desiredPath !== undefined && item.desiredPath !== item.previousPath
   ));
-  let restoreFailures = $state<Partial<Record<string, 'failed' | 'unconfirmed'>>>({});
   const restoreWorkspaces = $derived((listing?.workspaces ?? []).filter(ws => ws.root && (!offlineRestore || ws.id === targetWorkspaceId)));
   const restoreWorkspace = $derived(restoreWorkspaces.find(ws => ws.id === restoreWorkspaceChoice) ??
     restoreWorkspaces.find(ws => ws.id === listing?.activeWorkspaceId) ?? restoreWorkspaces[0]);
@@ -256,6 +258,45 @@
   const restoreProject = $derived(restoreProjects.find(item => item.id === restoreProjectId));
   const restoreVisible = $derived(active && !!status &&
     (restoring ? restoreStage === 'roots' || restoreStage === 'done' : restoreOpen));
+
+  const observedClone = $derived(restoreOutcome?.workspaceId === restoreWorkspace?.id &&
+    (!cloneAttempt || restoreOutcome?.clone?.planId === cloneAttempt.planId) ? restoreOutcome?.clone : null);
+  const cloneCompletion = $derived.by(() => {
+    const attempt = cloneAttempt;
+    const outcome = restoreOutcome;
+    if (!attempt || !outcome || outcome.workspaceId !== attempt.workspaceId || outcome.clone?.planId !== attempt.planId) return null;
+    const visible = restoreVisible && restoreWorkspace?.id === attempt.workspaceId ? restoreProjects : [];
+    const items = outcome.clone.items.filter(item => {
+      if (item.state !== 'connected') return false;
+      const row = visible.find(row => row.id === item.repositoryId);
+      return !row || (row.identityVerified && row.actualPath === item.path);
+    }).map(item => ({ id: item.repositoryId, path: item.path }));
+    return { workspaceId: outcome.workspaceId, root: outcome.root, items };
+  });
+
+  $effect(() => {
+    if (!active) return;
+    const attempt = cloneAttempt;
+    const workspaceId = attempt?.workspaceId ?? (restoreVisible ? restoreWorkspace?.id : undefined);
+    if (!workspaceId) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let polls = 0;
+    restoreOutcomeError = '';
+    const read = async () => {
+      try {
+        const next = await command<RestoreOutcome>('workspace.restore-outcome', attempt ? { planId: attempt.planId } : {},
+          workspaceId, 'execute', controller.signal);
+        if (controller.signal.aborted) return;
+        restoreOutcome = next;
+        if (attempt && next.clone?.state === 'running' && ++polls < 10) timer = setTimeout(read, 1000);
+      } catch (cause) {
+        if (!controller.signal.aborted) restoreOutcomeError = feedback('ui:sync.statusError', cause);
+      }
+    };
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
+  });
 
   $effect(() => {
     const workspaceId = restoreWorkspace?.id;
@@ -389,14 +430,15 @@
 
   function restoreState(item: RestoreProject): RestoreState {
     if (item.identityVerified) return 'connected';
-    const failure = restoreFailures[item.id];
-    if (failure) return failure;
+    const outcome = observedClone?.items.find(row => row.repositoryId === item.id);
     if (item.state === 'conflict' || item.state === 'unconfirmed' || item.state === 'local-only') return item.state;
     if (review?.slot === 'restore-project' && restoreProjectId === item.id) {
       if (review.preview.plan?.state === 'blocked' || review.preview.targets?.some(target => target.error)) return 'conflict';
       if (review.preview.command === 'repo.clone') return 'clone';
     }
     if (checkoutSearch?.action.repositoryId === item.id && checkoutSearch.action.kind === 'choose-checkout') return 'existing';
+    if (outcome?.state === 'failed' || outcome?.state === 'cancelled') return 'failed';
+    if (outcome?.state === 'unconfirmed') return 'unconfirmed';
     return 'review';
   }
 
@@ -409,7 +451,6 @@
     error = '';
     boundProject = null;
     checkoutSearch = null;
-    delete restoreFailures[item.id];
     clearReview('restore-project');
     const controller = new AbortController();
     abort = controller;
@@ -646,7 +687,6 @@
     if (activeElement instanceof HTMLElement && !activeElement.closest('.sync-preview')) reviewOrigin = activeElement;
     busy = true;
     error = '';
-    if (slot === 'restore-project') delete restoreFailures[restoreProjectId];
     message = '';
     review = null;
     alternate = null;
@@ -787,13 +827,22 @@
     return preview.command !== 'repo.clone' || !!preview.targets?.some(target => !target.error);
   }
 
+  async function confirmClone(clone: { workspaceId: string; planId: string }, signal: AbortSignal) {
+    const observed = await command<RestoreOutcome>('workspace.restore-outcome', { planId: clone.planId },
+      clone.workspaceId, 'execute', signal).catch(() => null);
+    if (!observed?.clone?.items.length) return false;
+    restoreOutcome = observed;
+    return observed.clone.items.every(item => item.state === 'connected');
+  }
+
   async function apply(current: Review) {
     if (busy || current !== review || !cloneCanApply(current.preview)) return;
     busy = true;
     error = '';
     message = '';
     const action = current.preview.command;
-    const restoredId = current.slot === 'restore-project' ? restoreProjectId : '';
+    const clone = action === 'repo.clone' && current.workspaceId && current.preview.plan?.id &&
+      !current.preview.arguments?.alternateName ? { workspaceId: current.workspaceId, planId: current.preview.plan.id } : null;
     const finish = action === 'sync.upload' || action === 'sync.download' || action === 'repo.clone' ||
       action === 'category.place' || action === 'repo.place' ? toasts.start(action) : undefined;
     const controller = new AbortController();
@@ -806,12 +855,9 @@
           planId: current.preview.plan?.id,
           ...(current.restoreRevision ? { selectionRevision: current.restoreRevision } : {})
         }, current.workspaceId, 'execute', controller.signal);
-      finish?.(outcome);
+      if (clone && outcome.ok) finish?.(await confirmClone(clone, controller.signal) ? 'completed' : 'unconfirmed');
+      else finish?.(outcome);
       succeeded = outcome.ok;
-      if (restoredId && !outcome.ok) restoreFailures[restoredId] = 'failed';
-      if (action === 'repo.clone' && current.workspaceId && outcome.data && !current.preview.arguments?.alternateName) {
-        cloneCompletion = { workspaceId: current.workspaceId, result: outcome.data };
-      }
       if (outcome.ok && action === 'repo.bind' && current.workspaceId && current.preview.arguments?.repositoryId) {
         boundProject = { workspace: current.workspaceId, repository: current.preview.arguments.repositoryId };
         checkoutSearch = null;
@@ -830,7 +876,10 @@
           : 'ui:sync.appliedPlacement');
       }
     } catch (cause) {
-      if (restoredId) restoreFailures[restoredId] = 'unconfirmed';
+      if (clone && !controller.signal.aborted && await confirmClone(clone, controller.signal)) {
+        finish?.('completed');
+        return;
+      }
       error = feedback('ui:sync.applyError', cause);
       finish?.('unconfirmed');
     } finally {
@@ -838,6 +887,7 @@
       clearReview(current.slot);
       if (current.slot === restoreBatchSlot) savedReview = null;
       await refresh(true);
+      if (clone) cloneAttempt = clone;
       busy = false;
       if (current.slot === 'pinned-restore') pinnedReviewGeneration++;
     }
@@ -1533,8 +1583,8 @@
           {/if}
         {/if}
         {#if cloneCompletion && (restoreStage === 'roots' || restoreStage === 'done')}
-          <CloneCompletion result={cloneCompletion.result} workspaceId={cloneCompletion.workspaceId}
-            dismiss={() => cloneCompletion = null} />
+          <CloneCompletion verified={cloneCompletion} workspaceId={cloneCompletion.workspaceId}
+            dismiss={() => cloneAttempt = null} />
         {/if}
       </div>
     </section>
@@ -1626,10 +1676,11 @@
             {#if restoreOpen}{@render restorePicker()}{/if}
           </details>
         {/if}
+        {#if restoreOutcomeError}<p class="error" role="alert">{renderFeedback($i18n, restoreOutcomeError)}</p>{/if}
         {#if cloneCompletion}
           {#key cloneCompletion}
-            <CloneCompletion result={cloneCompletion.result} workspaceId={cloneCompletion.workspaceId}
-              dismiss={() => cloneCompletion = null} />
+            <CloneCompletion verified={cloneCompletion} workspaceId={cloneCompletion.workspaceId}
+              dismiss={() => cloneAttempt = null} />
           {/key}
         {/if}
         {#if status}

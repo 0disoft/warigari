@@ -381,6 +381,35 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "workspace.restore-outcome",
+      "words": "workspace restore-outcome",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          }
+        },
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:workspace-restore-outcome:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:workspace-restore-outcome:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "workspace.restore-apply",
       "words": "workspace restore-apply",
       "scope": "workspace",

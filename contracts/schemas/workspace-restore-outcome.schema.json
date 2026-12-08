@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-restore-outcome:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "workspaceId",
+    "root",
+    "catalogRevision",
+    "localRevision",
+    "clone"
+  ],
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "catalogRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "localRevision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "clone": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "planId",
+            "operationId",
+            "state",
+            "items"
+          ],
+          "properties": {
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            },
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            },
+            "state": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "repositoryId",
+                  "path",
+                  "state",
+                  "journalState"
+                ],
+                "properties": {
+                  "repositoryId": {
+                    "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "state": {
+                    "enum": [
+                      "connected",
+                      "unconfirmed",
+                      "failed",
+                      "cancelled"
+                    ]
+                  },
+                  "journalState": {
+                    "type": "string"
+                  },
+                "error": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["code", "message"],
+                  "properties": {
+                    "code": { "type": "string" },
+                    "message": { "type": "string" },
+                    "entityId": { "type": "string" },
+                    "retryable": { "type": "boolean" }
+                  }
+                }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

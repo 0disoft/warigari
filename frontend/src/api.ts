@@ -252,6 +252,24 @@ export interface RestoreInventoryPage {
   repositories: RestoreProject[];
 }
 
+export interface RestoreOutcome {
+  workspaceId: string;
+  root: string;
+  catalogRevision: string;
+  localRevision: string;
+  clone: {
+    planId: string;
+    operationId: string;
+    state: string;
+    items: {
+      repositoryId: string;
+      path: string;
+      state: 'connected' | 'failed' | 'cancelled' | 'unconfirmed';
+      journalState: string;
+    }[];
+  } | null;
+}
+
 export async function readRestoreInventory(workspace: string, search: string, page: number,
   onlySelected: boolean, repositoryIds: string[], signal: AbortSignal): Promise<RestoreInventoryPage> {
   return read(await fetch('/api/v1/restore-inventory', {

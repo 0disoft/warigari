@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "workspace-restore-outcome",
+      "file": "workspace-restore-outcome.json",
+      "schema": "workspace-restore-outcome",
+      "valid": true
+    },
+    {
       "name": "workspace-restore-capture",
       "file": "workspace-restore-capture.json",
       "schema": "workspace-restore-capture",

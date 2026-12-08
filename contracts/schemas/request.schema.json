@@ -23,6 +23,7 @@
         "workspace.gitlab-export",
         "workspace.gitlab-import",
         "workspace.restore-progress",
+        "workspace.restore-outcome",
         "workspace.restore-apply",
         "repo.gitlab",
         "repo.set-gitlab",
@@ -470,6 +471,33 @@
           "properties": {
             "selectionRevision": {
               "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.restore-outcome"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
             }
           },
           "required": []

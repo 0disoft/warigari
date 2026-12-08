@@ -198,6 +198,10 @@ wrgr workspace restore-apply PLAN_ID --workspace WORKSPACE_ID --selection-revisi
 wrgr workspace restore-progress --workspace WORKSPACE_ID --json
 ```
 
+Use `wrgr workspace restore-outcome --workspace WORKSPACE_ID --json` to verify the latest
+clone in that workspace, or add `--plan PLAN_ID` for a specific attempt. The report shows both
+the recorded operation result and whether each checkout is still connected at the planned path.
+
 The report includes matching checkout evidence and eligible clone groups. It
 creates no saved plan and changes no files. To restore, choose a checkout or
 clone group and preview the corresponding bind or clone plan before applying it.

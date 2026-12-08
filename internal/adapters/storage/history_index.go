@@ -18,13 +18,16 @@ var historySources = []struct{ directory, kind string }{
 }
 
 type historyIndexEntry struct {
-	Stamp     string           `json:"stamp"`
-	Summary   OperationSummary `json:"summary"`
-	Paths     []string         `json:"paths,omitempty"`
-	Attention bool             `json:"attention,omitempty"`
-	Inspect   bool             `json:"inspect,omitempty"`
-	Next      string           `json:"next,omitempty"`
-	Restores  string           `json:"restores,omitempty"`
+	Stamp            string           `json:"stamp"`
+	Summary          OperationSummary `json:"summary"`
+	Paths            []string         `json:"paths,omitempty"`
+	Attention        bool             `json:"attention,omitempty"`
+	Inspect          bool             `json:"inspect,omitempty"`
+	Next             string           `json:"next,omitempty"`
+	Restores         string           `json:"restores,omitempty"`
+	RestoreWorkspace string           `json:"restoreWorkspace,omitempty"`
+	RestorePlan      string           `json:"restorePlan,omitempty"`
+	RestoreStarted   string           `json:"restoreStarted,omitempty"`
 }
 
 func (entry historyIndexEntry) row() HistoryRow {
@@ -57,7 +60,7 @@ func (index *historyIndex) load(root *os.Root) {
 		return
 	}
 	var document historyIndexDocument
-	if json.Unmarshal(raw, &document) == nil && document.Version == 1 &&
+	if json.Unmarshal(raw, &document) == nil && document.Version == 2 &&
 		document.Entries != nil && domain.Hash(document.Entries) == document.Digest {
 		index.entries = document.Entries
 		index.diskStamp = historyIndexDiskStamp(root)
@@ -120,7 +123,7 @@ func (s *Store) refreshHistoryIndex(ctx context.Context, root *os.Root) (map[str
 	changed := reads > 0 || len(next) != len(index.entries)
 	index.entries = next
 	if changed || index.diskStamp != historyIndexDiskStamp(root) {
-		if raw, err := domain.Encode(historyIndexDocument{Version: 1, Digest: domain.Hash(next), Entries: next}); err == nil {
+		if raw, err := domain.Encode(historyIndexDocument{Version: 2, Digest: domain.Hash(next), Entries: next}); err == nil {
 			if err := atomic(root, historyIndexFile, raw); err == nil {
 				index.diskStamp = historyIndexDiskStamp(root)
 			}
@@ -176,6 +179,11 @@ func indexGitHistory(batch GitBatch) historyIndexEntry {
 		ID: batch.ID, Kind: "git", Command: batch.Plan.Command, State: batch.State,
 		Time: historyTime(batch.Started, batch.Finished), Actions: gitHistoryActions(batch)},
 		Attention: batch.State != "succeeded", Inspect: batch.State == "running"}
+	if isRestoreClone(batch) {
+		entry.RestoreWorkspace = batch.Plan.Plan.WorkspaceID
+		entry.RestorePlan = batch.Plan.Plan.ID
+		entry.RestoreStarted = batch.Started
+	}
 	if outcome := gitBatchOutcome(batch.Items); outcome != "interrupted" && (outcome != batch.State || batch.Finished == nil) {
 		entry.Inspect = true
 	}

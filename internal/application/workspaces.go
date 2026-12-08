@@ -99,6 +99,13 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 			return failResult(request.RequestID, err)
 		}
 		return Success(request.RequestID, progress)
+	case "workspace.restore-outcome":
+		planID, _ := request.Arguments["planId"].(string)
+		outcome, err := store.RestoreOutcome(ctx, request.WorkspaceID, planID)
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		return Success(request.RequestID, outcome)
 	case "workspace.restore-apply":
 		planID, _ := request.Arguments["planId"].(string)
 		revision, _ := request.Arguments["selectionRevision"].(string)
