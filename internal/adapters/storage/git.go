@@ -1130,21 +1130,35 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	}
 	directory := filepath.Join(root.Name(), filepath.FromSlash(stage))
 	revision := argString(b.Plan.Arguments, "checkoutRevision")
+	upstream := argString(b.Plan.Arguments, "expectedUpstream")
+	var upstreamURL string
+	if upstream != "" {
+		github, gitlab := restoreRemoteParts(upstream)
+		upstreamURL = gitremote.CloneURL(github, gitlab, argString(b.Plan.Arguments, "transport"))
+		if !restoreCommit.MatchString(revision) || upstreamURL == "" {
+			return fail(domain.Fail("PLAN_STALE", "The reviewed upstream or commit cannot be fetched."))
+		}
+	}
+	shared, e := s.stageSharedProfileObjects(ctx, root, stage, identity, b, t, url, upstreamURL, revision)
+	if e != nil {
+		return fail(e)
+	}
+	cancelled := domain.Fail("CANCELLED", "The clone was cancelled before placement. The staged files were preserved.")
+	if ctx.Err() != nil {
+		return fail(cancelled)
+	}
 	arguments := []string{"clone", "--no-hardlinks", "--no-local", "--no-recurse-submodules", "--template="}
 	if revision != "" {
 		arguments = append(arguments, "--no-checkout")
 	}
-	if _, e = s.gitClient().Git(ctx, directory, append(arguments, "--", url, ".")...); e != nil {
-		return fail(e)
-	}
-	if upstream := argString(b.Plan.Arguments, "expectedUpstream"); upstream != "" {
-		github, gitlab := restoreRemoteParts(upstream)
-		upstreamURL := gitremote.CloneURL(github, gitlab, argString(b.Plan.Arguments, "transport"))
-		if !restoreCommit.MatchString(revision) || upstreamURL == "" {
-			return fail(domain.Fail("PLAN_STALE", "The reviewed upstream or commit cannot be fetched."))
-		}
-		if _, e = s.gitClient().Git(ctx, directory, "fetch", "--no-tags", "--no-recurse-submodules", "--", upstreamURL, revision); e != nil {
+	if !shared {
+		if _, e = s.gitClient().Git(ctx, directory, append(arguments, "--", url, ".")...); e != nil {
 			return fail(e)
+		}
+		if upstreamURL != "" {
+			if _, e = s.gitClient().Git(ctx, directory, "fetch", "--no-tags", "--no-recurse-submodules", "--", upstreamURL, revision); e != nil {
+				return fail(e)
+			}
 		}
 	}
 	if revision != "" {
@@ -1152,7 +1166,6 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 			return fail(e)
 		}
 	}
-	cancelled := domain.Fail("CANCELLED", "The clone was cancelled before placement. The staged files were preserved.")
 	observed, e := discovery.Observe(ctx, root, stage)
 	if ctx.Err() != nil {
 		return fail(cancelled)

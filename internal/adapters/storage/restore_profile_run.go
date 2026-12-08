@@ -292,6 +292,10 @@ func (s *Store) RunRestoreProfile(ctx context.Context, id, approved string) (Res
 	}); err != nil {
 		return run, err
 	}
+	if objects := newProfileObjectPool(review.Rows); objects != nil && os.Getenv("WARIGARI_RESTORE_SHARE_OBJECTS") != "0" {
+		defer objects.close()
+		ctx = context.WithValue(ctx, profileObjectPoolKey{}, objects)
+	}
 	for i := range run.Items {
 		item := &run.Items[i]
 		if item.State == "blocked" {
