@@ -256,6 +256,32 @@ identities to restore a lost metadata checkpoint.
 Git work is never replayed automatically after process loss. See
 [phase 6](phase-6.md) for evidence, resource bounds, and external-process limits.
 
+### Shared restore profile transfers
+
+An approved profile run can reuse temporary Git objects across missing
+placements with the same source ID, origin, upstream route, and eligible
+HTTPS authentication configuration. It clones the origin into a disposable
+bare repository and fetches unique upstream pins together when needed. Each
+placement uses its own no-hardlink local clone with the catalog origin restored.
+The executor verifies the exact pin and uses the existing no-replace
+publication and Git and profile journals. Completed checkouts have no object
+alternates and can operate after scratch cleanup.
+
+Scratch repositories belong to one worker and are removed on normal completion
+or cancellation. A fresh approved run never reads a previous worker's
+scratch directories. A process killed without cleanup can leave temporary
+files for the operating system's temporary-directory cleanup. This
+optimization covers Git objects. External checkout filters such as Git LFS
+still run for each checkout as configured.
+
+Local acceptance with Git 2.53 on Ubuntu (WSL) compared three placements
+using the same 4 MiB fixture and two pinned commits. The ordinary path
+made three remote clone requests, received 12,587,550 pack bytes, and took
+1.773 s. Sharing made one remote clone request, received 4,195,850 pack bytes,
+and took 1.465 s. Timing covers approval and execution on this machine.
+The fixture used the local Git file transport to count Git pack payloads.
+It exercised both paths without live GitHub or GitLab traffic.
+
 ## Phase-7 synchronization implementation
 
 The shared domain layer owns field-level three-way merge by stable IDs and

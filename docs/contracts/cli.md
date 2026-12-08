@@ -227,6 +227,15 @@ job with `wrgr job run JOB_ID`. Pass the profile ID to `profile progress` to see
 its latest run on this device, or pass a job ID to inspect a specific run. Use a
 fresh `profile review` before approving the remaining work. Existing verified checkouts are reused.
 
+During a single approved run, missing placements with the same repository
+source, HTTPS remotes, and Git authentication configuration can share one
+remote transfer. Each checkout keeps its own objects and retains the catalog's
+origin URL. Unsupported Git configuration, unavailable shared objects, and
+failed local copies fall back to an ordinary clone. Set the environment
+variable `WARIGARI_RESTORE_SHARE_OBJECTS=0` on the process running the job
+to use ordinary clones throughout. The review and progress formats are
+identical in both modes.
+
 To restore an older profile revision, preview
 `wrgr profile save --profile PROFILE_ID --rollback REVISION --json`, then add
 `--expect-review REVIEW --yes` to save the reviewed change. This appends the
