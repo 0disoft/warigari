@@ -409,6 +409,13 @@ and folder restoration. Automatic sync shows a notification when it applies
 catalog changes. Successful notifications close after six seconds. Dismiss
 other results after reviewing them.
 
+Enable **Automatically upload catalog changes** in **Catalog sync** to send
+local catalog changes from this device. Upload or download once to establish a
+baseline. After the last detected edit, Warigari waits one minute. A new edit
+restarts the wait. If a conflict is detected, open **Preview upload** to review it.
+The option is stored for the current private catalog connection, and the
+transfer history labels completed uploads as automatic.
+
 ## Git work and fresh views
 
 Select repository checkboxes in the project table, choose a Git operation, and

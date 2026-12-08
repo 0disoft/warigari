@@ -44,6 +44,43 @@ async function transfer(
   await expect(accepted).toHaveCount(previous + 1);
 }
 
+test('catalog auto-upload is opt-in and sends changes after the quiet period', async ({ page }) => {
+  test.setTimeout(150_000);
+  const fixture = syncFixture();
+  const runtime = await startRuntime(fixture);
+  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--yes', '--json', '--non-interactive'], {
+    encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  }));
+  const remoteHead = () => fixture.git(fixture.catalog, 'rev-parse', 'refs/heads/main');
+  try {
+    const { workspaceId } = cli('workspace', 'create', '--name', 'Development', '--root', runtime.workspaceRoot).data.receipt;
+    await page.goto(runtime.launchURL);
+    await selectAccount(page);
+    await connectCatalog(page);
+    const option = page.getByRole('checkbox', { name: 'Automatically upload catalog changes' });
+    await expect(option).toBeVisible({ timeout: 10_000 });
+    await expect(option).not.toBeChecked();
+
+    await transfer(page, 'upload');
+    const original = remoteHead();
+    await option.click();
+    await expect(option).toBeChecked();
+    cli('category', 'add', '--name', 'Automatic upload fixture', '--workspace', workspaceId);
+    await expect(page.getByText('Catalog changes are waiting to be uploaded.')).toBeVisible({ timeout: 12_000 });
+    expect(remoteHead()).toBe(original);
+    await expect(page.getByText('Automatically uploaded catalog commit')).toBeVisible({ timeout: 85_000 });
+    expect(remoteHead()).not.toBe(original);
+    expect(fixture.git(fixture.catalog, 'show', 'HEAD:catalog.json')).toContain('Automatic upload fixture');
+    await page.reload();
+    await expect(option).toBeChecked({ timeout: 12_000 });
+    await option.click();
+    await expect(option).not.toBeChecked();
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
 test('catalog previews explain an empty workspace, and upload shows portable paths and remotes', async ({ page }) => {
   const fixture = syncFixture();
   const runtime = await startRuntime(fixture);

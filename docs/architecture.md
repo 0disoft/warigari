@@ -305,6 +305,15 @@ merge, revalidation, and journaled acceptance as manual download. Conflicts
 remain available for manual review. The browser reads worker activity from an
 authenticated loopback endpoint and refreshes the shared views after acceptance.
 
+Automatic catalog upload is off by default. A separate device-local setting
+records consent for the repository, branch, account, and transport. The local UI
+worker waits for the same dirty catalog revision for one minute against an
+accepted baseline. It reuses the sync compare, transport lease, remote
+revalidation, non-force push, and operation journal. Admission rechecks consent
+and the revision under the store lock. A catalog migration still needs its own
+approved job. Automatic uploads contain ordinary catalog metadata, and a
+conflict requires a reviewed comparison.
+
 Downloaded workspace IDs may lack roots until `workspace.attach`. Acceptance
 keeps actual bindings and turns removed ones into local orphans. Physical
 application uses reviewed `category.place`/`repo.place` plans and selected phase-6

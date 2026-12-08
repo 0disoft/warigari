@@ -222,6 +222,10 @@ func (s *Store) syncUpdate(ctx context.Context, id string, update func(*SyncOper
 	return out, e
 }
 func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest string) (SyncOperation, error) {
+	return s.syncApply(ctx, p, request, digest, "")
+}
+
+func (s *Store) syncApply(ctx context.Context, p SyncPlan, request, digest, uploadRevision string) (SyncOperation, error) {
 	var op SyncOperation
 	var lease *flock.Flock
 	var cache string
@@ -237,7 +241,16 @@ func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest strin
 			return e
 		}
 		migration := p.Arguments["migrateCatalog"] == true
-		if e := requireApprovedJob(ctx, migration || (p.Command == "sync.upload" && view.Snapshot.Catalog.Version == 2)); e != nil {
+		// Explicit device consent authorizes only ordinary background catalog uploads.
+		if uploadRevision != "" {
+			if p.Command != "sync.upload" || migration || digest != automaticCatalogUploadDigest {
+				return domain.Fail("INVALID_ARGUMENT", "Automatic approval is limited to ordinary catalog uploads.")
+			}
+			if e := checkAutomaticUpload(root, view.Snapshot, uploadRevision); e != nil {
+				return e
+			}
+		}
+		if e := requireApprovedJob(ctx, migration || (p.Command == "sync.upload" && view.Snapshot.Catalog.Version == 2 && uploadRevision == "")); e != nil {
 			return e
 		}
 		ops, e := s.syncOperations(root)

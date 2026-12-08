@@ -22,7 +22,7 @@
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreNext, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, saveCatalogAutoUpload, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreNext, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import type { RestoreOutcome } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
@@ -180,6 +180,31 @@
   let busy = $state(false);
   let cloneAttempt = $state<{ workspaceId: string; planId: string } | null>(null);
   let restoreOutcome = $state<RestoreOutcome | null>(null);
+  let autoUploadSaving = $state(false);
+  let autoUploadError = $state<Feedback>('');
+  let autoUploadSaved = $state<{ connection: string; enabled: boolean } | null>(null);
+  const autoUpload = $derived(autoSync?.upload);
+  const autoUploadEnabled = $derived(autoUploadSaved && autoUploadSaved.connection === autoUpload?.connection
+    ? autoUploadSaved.enabled : autoUpload?.enabled === true);
+  $effect(() => {
+    if (autoUploadSaved && (autoUploadSaved.connection !== autoUpload?.connection || autoUploadSaved.enabled === autoUpload?.enabled)) {
+      autoUploadSaved = null;
+    }
+  });
+
+  async function changeAutomaticUpload() {
+    if (!autoUpload?.connection || autoUploadSaving) return;
+    autoUploadSaving = true;
+    autoUploadError = '';
+    try {
+      autoUploadSaved = await saveCatalogAutoUpload(autoUpload.connection, !autoUploadEnabled);
+    } catch (cause) {
+      autoUploadError = feedback('ui:sync.autoUploadSaveFailed', cause);
+    } finally {
+      autoUploadSaving = false;
+    }
+  }
+
   let restoreOutcomeError = $state<Feedback>('');
   let error = $state<Feedback>('');
   let errorPanel = $state<HTMLElement>();
@@ -1682,6 +1707,40 @@
             {/if}
             <CatalogCheckHistory activity={autoSync} />
           {/if}
+          {#if autoUpload?.connection}
+            <div class="sync-auto-upload">
+              <label>
+                <input type="checkbox" checked={autoUploadEnabled} disabled={autoUploadSaving}
+                  aria-describedby="catalog-auto-upload-help" onchange={(event) => {
+                    event.currentTarget.checked = autoUploadEnabled;
+                    void changeAutomaticUpload();
+                  }} />
+                {$i18n.t('ui:sync.autoUploadLabel')}
+              </label>
+              <p id="catalog-auto-upload-help">{$i18n.t('ui:sync.autoUploadHint')}</p>
+              {#if autoUploadError}
+                <p class="error" role="alert">{renderFeedback($i18n, autoUploadError)}</p>
+              {:else if autoUploadEnabled}
+                <div role="status">
+                  {#if autoUpload.state === 'baseline-required'}
+                    <p>{$i18n.t('ui:sync.autoUploadBaseline')}</p>
+                  {:else if autoUpload.state === 'paused'}
+                    <p>{$i18n.t('ui:sync.autoUploadPaused')}</p>
+                  {:else if autoUpload.state === 'waiting'}
+                    <p>{$i18n.t('ui:sync.autoUploadWaiting')}</p>
+                  {:else if autoUpload.state === 'uploading'}
+                    <p>{$i18n.t('ui:sync.autoUploadSending')}</p>
+                  {:else if autoUpload.state === 'conflict'}
+                    <p class="error">{$i18n.t('ui:sync.autoUploadConflict')}</p>
+                  {:else if autoUpload.state === 'failed'}
+                    <p class="error">{$i18n.t('ui:sync.autoUploadFailed')} {autoUpload.errorCode ?? ''}</p>
+                  {:else if autoUpload.state === 'uploaded' && autoUpload.commit}
+                    <p>{$i18n.t('ui:sync.autoUploadSent')} <CommitReference revision={'git:' + autoUpload.commit} repository={connected.repository} /></p>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          {/if}
         {:else if status}
           <p class="sync-copy">{$i18n.t('ui:sync.noRemote')}</p>
           <a href="#/github">{$i18n.t('ui:app.github')}</a>
@@ -1986,6 +2045,10 @@
   .sync-local { border-inline-start: 1px solid var(--line); padding-inline-start: var(--column-gap); }
   h2 { font-size: 1.375rem; }
   h4, h5 { margin: 0; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
+  .sync-auto-upload { margin: 1rem 0; }
+  .sync-auto-upload label { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 650; }
+  .sync-auto-upload p { margin: 0.35rem 0; }
+  .sync-auto-upload p:not(.error) { color: var(--text-muted); }
   .sync-copy { margin: 0.625rem 0 1.25rem; color: var(--text-muted); }
   .sync-copy strong { display: block; margin-block-start: 0.25rem; color: var(--text); font-weight: 650; }
   .sync-notice { margin-block: 0 1rem; }

@@ -48,6 +48,30 @@ func (s *Service) AutoDownloadCatalog(ctx context.Context) (storage.AutomaticCat
 	return store.AutoDownload(ctx)
 }
 
+func (s *Service) CatalogAutoUpload(ctx context.Context) (storage.CatalogAutoUpload, error) {
+	store, err := s.stateStore()
+	if err != nil {
+		return storage.CatalogAutoUpload{}, err
+	}
+	return store.CatalogAutoUpload(ctx)
+}
+
+func (s *Service) SetCatalogAutoUpload(ctx context.Context, connection string, enabled bool) (storage.CatalogAutoUpload, error) {
+	store, err := s.stateStore()
+	if err != nil {
+		return storage.CatalogAutoUpload{}, err
+	}
+	return store.SetCatalogAutoUpload(ctx, connection, enabled)
+}
+
+func (s *Service) AutoUploadCatalog(ctx context.Context, revision string) (storage.AutomaticCatalogCheck, error) {
+	store, err := s.stateStore()
+	if err != nil {
+		return storage.AutomaticCatalogCheck{}, err
+	}
+	return store.AutoUpload(ctx, revision)
+}
+
 type syncTransferRow struct {
 	ID         string               `json:"id"`
 	Command    string               `json:"command"`

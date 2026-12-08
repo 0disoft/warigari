@@ -187,6 +187,18 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 			}
 		}()
 	}
+	uploadDone := make(chan struct{})
+	go func() {
+		defer close(uploadDone)
+		handler.runCatalogUploads(runCtx)
+	}()
+	defer func() {
+		cancelRun()
+		select {
+		case <-uploadDone:
+		case <-time.After(6 * time.Second):
+		}
+	}()
 	ready(Ready{origin, launchFile, version})
 	if !noOpen {
 		launchCtx, cancel := context.WithTimeout(runCtx, 5*time.Second)

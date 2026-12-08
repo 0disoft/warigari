@@ -223,3 +223,46 @@ func TestCatalogV2SourceChangeAndWorkspaceTransfer(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomaticCatalogUploadUsesConsentOnVersionTwo(t *testing.T) {
+	ctx := t.Context()
+	fixture := syncRemotes(t)
+	store, root := syncDevice(t, fixture)
+	workspace, _, repo := sourceCatalog(t, store, root, fixture)
+	connectSync(t, store)
+	syncChange(t, store, "sync.upload", map[string]any{})
+	plan, err := store.SyncPrepare(ctx, change("sync.upload", "", map[string]any{"migrateCatalog": true}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := context.WithValue(ctx, approvedJobContextKey{}, domain.ID("req"))
+	upgrade, err := store.SyncApply(approved, plan, domain.ID("req"), domain.Hash("approve catalog migration"))
+	if err != nil || upgrade.State != "succeeded" {
+		t.Fatalf("sync migration: %+v, %v", upgrade, err)
+	}
+	setting, err := store.CatalogAutoUpload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetCatalogAutoUpload(ctx, setting.Connection, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Execute(ctx, change("repo.edit", workspace, map[string]any{"repositoryId": repo, "description": "Version two automatic update"})); err != nil {
+		t.Fatal(err)
+	}
+	execute := change("sync.upload", "", map[string]any{})
+	review, err := store.SyncPrepare(ctx, execute, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.SyncApply(ctx, review, execute.RequestID, execute.RequestDigest)
+	requireCode(t, err, "JOB_REQUIRED")
+	setting, err = store.CatalogAutoUpload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.AutoUpload(ctx, setting.Revision)
+	if err != nil || result.State != "uploaded" || result.Commit == "" || fixture.Pushes != 3 {
+		t.Fatalf("version two automatic upload: %+v, %v, %d pushes", result, err, fixture.Pushes)
+	}
+}

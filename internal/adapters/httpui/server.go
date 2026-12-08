@@ -37,6 +37,8 @@ type Server struct {
 	sessions               map[string]session
 	sessionCache           *os.Root
 	autoSync               autoSyncActivity
+	catalogUpload          catalogUploadActivity
+	catalogUploadChanged   chan struct{}
 	archiveAutoUpdate      bool
 	archiveUpdate          archiveUpdateActivity
 	loginTrace             *loginTrace
@@ -73,7 +75,7 @@ func New(origin string, assets fs.FS, app *application.Service) (*Server, error)
 	server := &Server{
 		origin: origin, host: address.Host, port: address.Port(), instance: application.ID("req"),
 		assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now, openFolder: openFolder,
-		toolPrefs: defaultToolPreferences(), autoSyncTrigger: make(chan struct{}, 1), approvedJobQueue: make(chan string, 16),
+		toolPrefs: defaultToolPreferences(), autoSyncTrigger: make(chan struct{}, 1), catalogUploadChanged: make(chan struct{}, 1), approvedJobQueue: make(chan string, 16),
 	}
 	server.openRepositoryTool = func(ctx context.Context, tool, directory string) error {
 		prefs := server.currentToolPreferences()
@@ -254,6 +256,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			activity.Revisions, _ = s.app.ObserveWorkbench(r.Context())
 		}
 		s.write(w, 200, application.Success(application.ID("req"), activity))
+	case "/api/v1/auto-upload":
+		s.catalogAutoUploadHandler(w, r)
 	case "/api/v1/auto-sync/check":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to trigger a catalog check.")

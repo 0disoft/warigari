@@ -53,7 +53,7 @@ loopback port on first launch and reuses it for the same local data profile.
 With `ui --port 0`, it chooses a temporary port for that run. `--host` is
 deliberately not supported.
 `ui --non-interactive` requires `--no-open`.
-`ui --no-auto-sync` disables background catalog downloads for that process.
+`ui --no-auto-sync` pauses automatic catalog downloads and uploads for that process.
 `ui --no-auto-update` disables automatic executable updates for that process.
 
 The foreground UI writes exactly one `status: accepted` JSON readiness envelope

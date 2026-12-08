@@ -242,7 +242,7 @@ func execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	}}
 	ui.Flags().IntVar(&port, "port", 0, "Loopback port (omit to reuse the remembered port, 0 to select a temporary port)")
 	ui.Flags().BoolVar(&noOpen, "no-open", false, "Keep the browser closed; open the private launch file manually")
-	ui.Flags().BoolVar(&noAutoSync, "no-auto-sync", false, "Disable periodic catalog downloads for this UI process")
+	ui.Flags().BoolVar(&noAutoSync, "no-auto-sync", false, "Pause automatic catalog downloads and uploads for this UI process")
 	ui.Flags().BoolVar(&noAutoUpdate, "no-auto-update", false, "Disable automatic executable updates for this UI process")
 	ui.AddCommand(
 		&cobra.Command{Use: "check-history", Short: "Read recent catalog and archive checks saved for this device profile", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {

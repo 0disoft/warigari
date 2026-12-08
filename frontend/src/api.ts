@@ -94,7 +94,21 @@ export interface AutoSyncCheck {
   source?: CheckSource;
 }
 
+export interface CatalogAutoUploadSetting {
+  connection: string;
+  enabled: boolean;
+  hasBaseline: boolean;
+}
+
+export interface CatalogAutoUploadActivity extends CatalogAutoUploadSetting {
+  state: 'off' | 'paused' | 'baseline-required' | 'idle' | 'waiting' | 'uploading' | 'uploaded' | 'current' | 'conflict' | 'failed';
+  nextAttemptAt?: string;
+  commit?: string;
+  errorCode?: string;
+}
+
 export interface AutoSyncActivity {
+  upload?: CatalogAutoUploadActivity;
   state: 'disabled' | 'waiting' | AutoSyncCheck['state'];
   appliedDownloads: number;
   instanceId: string;
@@ -450,6 +464,14 @@ export async function readAutoSync(signal: AbortSignal): Promise<AutoSyncActivit
     credentials: 'same-origin', signal, headers: { 'X-Warigari-Observe': '1' },
   });
   return response.status === 401 ? null : read(response);
+}
+
+export async function saveCatalogAutoUpload(connection: string, enabled: boolean): Promise<CatalogAutoUploadSetting> {
+  return read(await fetch('/api/v1/auto-upload', {
+    method: 'PUT', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify({ connection, enabled })
+  }));
 }
 
 export interface ArchiveUpdateActivity {

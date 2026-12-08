@@ -13,6 +13,7 @@ import (
 const autoSyncInterval = 5 * time.Minute
 
 type autoSyncActivity struct {
+	Upload             catalogUploadActivity       `json:"upload"`
 	State              string                      `json:"state"`
 	AppliedDownloads   int                         `json:"appliedDownloads"`
 	InstanceID         string                      `json:"instanceId"`
@@ -28,6 +29,7 @@ func (s *Server) autoSyncStatus() autoSyncActivity {
 	defer s.mu.Unlock()
 	status := s.autoSync
 	status.InstanceID = s.instance
+	status.Upload = s.catalogUpload
 	if !s.app.AutoSyncEnabled {
 		status.State = "disabled"
 	} else if status.State == "" {

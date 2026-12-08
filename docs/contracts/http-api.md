@@ -9,6 +9,16 @@ the shared Go dispatcher. Git operations and manual private catalog synchronizat
 are implemented; event streams remain unavailable.
 Explicit file-operation execution can change project placements; preview does not.
 
+## Catalog upload consent
+
+The catalog activity includes an additive `upload` view with a connection
+identifier and the worker state. To change the setting, send `connection`
+and boolean `enabled` to `PUT /api/v1/auto-upload` with the local session and
+CSRF token. Use the observed identifier from the activity to bind the consent
+to the current catalog destination. A stale destination returns `PLAN_STALE`.
+An upload already admitted to the transfer journal can finish after disabling
+the option. The setting stays off until explicitly enabled on each device.
+
 ## Session and origin boundary
 
 1. Bind to `127.0.0.1` and reuse the remembered port for this local data profile
@@ -39,7 +49,8 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | `DELETE /api/v1/session`                      | End this browser session                                    |
 | `GET /api/v1/version`                         | Authenticated app/contract versions                         |
 | `GET /api/v1/schema`                          | Authenticated command and data schema discovery             |
-| `GET /api/v1/auto-sync`                       | Read the local catalog download worker's activity and opt-in local change signals |
+| `GET /api/v1/auto-sync`                       | Read local catalog workers' activity and opt-in local change signals |
+| `PUT /api/v1/auto-upload`                     | Save device-local upload consent for the observed connection |
 | `GET /api/v1/archive-update`                  | Read the local application update worker's activity          |
 | `GET /api/v1/login-startup`                    | Inspect the current user's matching Windows logon tasks      |
 | `GET /api/v1/tool-preferences`                 | Read preferred terminal and editor presets and availability  |

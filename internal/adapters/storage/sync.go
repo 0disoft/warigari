@@ -55,7 +55,8 @@ type SyncOperation struct {
 var automaticCatalogDownloadDigest = domain.Hash("automatic catalog download")
 
 func (operation SyncOperation) Trigger() string {
-	if operation.Plan.Command == "sync.download" && operation.Digest == automaticCatalogDownloadDigest {
+	if (operation.Plan.Command == "sync.download" && operation.Digest == automaticCatalogDownloadDigest) ||
+		(operation.Plan.Command == "sync.upload" && operation.Digest == automaticCatalogUploadDigest) {
 		return "automatic"
 	}
 	return "manual"
@@ -373,7 +374,7 @@ func (s *Store) saveSyncPlan(root *os.Root, p SyncPlan) error {
 	return atomic(root, "sync-plans/"+p.ID+".json", raw)
 }
 func (s *Store) SyncPrepare(ctx context.Context, c Change, persist bool) (SyncPlan, error) {
-	return s.prepareSync(ctx, c, persist, false)
+	return s.prepareSync(ctx, c, persist, false, "")
 }
 
 type AutomaticCatalogCheck struct {
@@ -389,7 +390,7 @@ func (s *Store) AutoDownload(ctx context.Context) (AutomaticCatalogCheck, error)
 		RequestDigest: automaticCatalogDownloadDigest,
 		Arguments:     map[string]any{},
 	}
-	plan, err := s.prepareSync(ctx, change, false, true)
+	plan, err := s.prepareSync(ctx, change, false, true, "")
 	outcome := AutomaticCatalogCheck{State: "failed", Commit: plan.RemoteHead}
 	if err != nil {
 		return outcome, err
@@ -424,7 +425,7 @@ func (s *Store) AutoDownload(ctx context.Context) (AutomaticCatalogCheck, error)
 	return outcome, nil
 }
 
-func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bool) (SyncPlan, error) {
+func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bool, uploadRevision string) (SyncPlan, error) {
 	var p SyncPlan
 	var view View
 	e := s.locked(ctx, persist, func(root *os.Root) error {
@@ -432,6 +433,11 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 		view, e = s.syncView(root, persist)
 		if e != nil {
 			return e
+		}
+		if automatic && c.Command == "sync.upload" {
+			if e = checkAutomaticUpload(root, view.Snapshot, uploadRevision); e != nil {
+				return e
+			}
 		}
 		if automatic && view.Snapshot.Local.Sync == nil {
 			return nil
@@ -497,14 +503,15 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 	}
 	defer lock.Close()
 	acceptedHead := ""
-	if automatic && view.Snapshot.SyncBase != nil && configuration.RemoteRevision != nil {
+	autoDownload := automatic && c.Command == "sync.download"
+	if autoDownload && view.Snapshot.SyncBase != nil && configuration.RemoteRevision != nil {
 		acceptedHead = strings.TrimPrefix(*configuration.RemoteRevision, "git:")
 	}
 	head, remote, present, e := s.observeCatalog(ctx, cache, configuration, acceptedHead)
 	if e != nil {
 		return p, e
 	}
-	if automatic && ((head != "" && head == acceptedHead) || (!present && view.Snapshot.SyncBase == nil)) {
+	if autoDownload && ((head != "" && head == acceptedHead) || (!present && view.Snapshot.SyncBase == nil)) {
 		p.Configuration, p.RemoteHead, p.RemotePresent = configuration, head, present || head == acceptedHead && head != ""
 		return p, nil
 	}

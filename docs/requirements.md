@@ -42,7 +42,7 @@ document is not a claim that the features already exist.
 
 | ID | Requirement |
 | --- | --- |
-| R-030 | Use a private GitHub repository for manual upload and download. While the local UI process runs, check for remote changes at startup and every five minutes and automatically accept conflict-free catalog metadata. |
+| R-030 | Use a private GitHub repository for catalog transfer. The running local UI checks for remote changes at startup and every five minutes and accepts conflict-free catalog metadata. Each device can explicitly enable automatic uploads for one catalog connection. Automatic uploads require an accepted baseline. |
 | R-031 | Select an existing private sync repository or create a new one; preserve unrelated repository files. |
 | R-032 | Share category hierarchy, stable IDs, repository identities, and relative placement; keep device roots, bindings, credentials, and caches local. |
 | R-033 | Restore directory structure and selectively clone missing repositories. Ordinary directory contents are not uploaded. |
@@ -96,7 +96,7 @@ document is not a claim that the features already exist.
 ## Outside the first release
 
 - Transfer of uncommitted changes or arbitrary directory contents between devices.
-- Automatic catalog uploads, force push, or automatic Git conflict repair.
+- Force push or automatic Git conflict repair.
 - A separate native desktop shell, cloud service, user-account backend, agent
   runtime, direct model API integration, or unattended credential-bearing shell runner.
 - Automatic relocation/removal/recreation of linked worktrees, submodule
