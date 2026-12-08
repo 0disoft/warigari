@@ -34,14 +34,18 @@ func checksum(file string) (string, error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
-func archive(destination string, sources map[string]string, binary string) error {
+func archive(destination string, sources map[string]string, binary string, loginSetup []byte) error {
 	file, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 	output := zip.NewWriter(file)
-	for _, name := range []string{binary, "LICENSE", "THIRD_PARTY_NOTICES.md", "INSTALL.md"} {
+	names := []string{binary, "LICENSE", "THIRD_PARTY_NOTICES.md", "INSTALL.md"}
+	if loginSetup != nil {
+		names = append(names, "LaunchAtSignIn.vbs", "Setup-Login.ps1")
+	}
+	for _, name := range names {
 		header := &zip.FileHeader{
 			Name: name, Method: zip.Deflate,
 			Modified: time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC),
@@ -51,9 +55,13 @@ func archive(destination string, sources map[string]string, binary string) error
 			mode = 0755
 		}
 		header.SetMode(mode)
-		contents, err := os.ReadFile(sources[name])
-		if err != nil {
-			return err
+		contents := loginSetup
+		if name != "Setup-Login.ps1" {
+			var err error
+			contents, err = os.ReadFile(sources[name])
+			if err != nil {
+				return err
+			}
 		}
 		member, err := output.CreateHeader(header)
 		if err != nil {
@@ -67,6 +75,22 @@ func archive(destination string, sources map[string]string, binary string) error
 		return err
 	}
 	return file.Sync()
+}
+
+func windowsSetup() ([]byte, error) {
+	matcher, err := os.ReadFile("internal/adapters/httpui/windows_login_task_match.ps1")
+	if err != nil {
+		return nil, err
+	}
+	setup, err := os.ReadFile("scripts/release/setup-login.ps1")
+	if err != nil {
+		return nil, err
+	}
+	const marker = "# BEGIN WARIGARI TASK MATCHER"
+	if strings.Count(string(setup), marker) != 1 {
+		return nil, fmt.Errorf("expected one Windows task matcher marker")
+	}
+	return []byte(strings.Replace(string(setup), marker, string(matcher), 1)), nil
 }
 
 func prepare() error {
@@ -87,6 +111,10 @@ func prepare() error {
 		return err
 	}
 	defer os.RemoveAll(staging)
+	loginSetup, err := windowsSetup()
+	if err != nil {
+		return err
+	}
 	files := []entry{}
 	for _, t := range warigari.ReleaseTargets() {
 		platform := t.Platform()
@@ -100,7 +128,12 @@ func prepare() error {
 			binary:    filepath.Join("dist", "platforms", platform, binary),
 			"LICENSE": "LICENSE", "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md", "INSTALL.md": "docs/install.md",
 		}
-		if err = archive(output, sources, binary); err != nil {
+		var setup []byte
+		if t.OS == "win32" {
+			setup = loginSetup
+			sources["LaunchAtSignIn.vbs"] = "internal/adapters/httpui/windows_login_launcher.vbs"
+		}
+		if err = archive(output, sources, binary, setup); err != nil {
 			return err
 		}
 		digest, err := checksum(output)

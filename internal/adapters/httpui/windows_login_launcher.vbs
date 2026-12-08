@@ -24,6 +24,8 @@ runId = "no-id"
 On Error Resume Next
 If Not files Is Nothing Then runId = files.GetTempName()
 On Error GoTo 0
+RotateLog logPath
+RotateLog folder & "login-launch-process.log"
 LogAt entered, "launcher-entered", ""
 LogAt filesReady, "filesystem-ready", ""
 LogStage "shell-create-request", ""
@@ -151,10 +153,25 @@ Sub LogAt(value, stage, details)
     If Len(details) > 0 Then suffix = " " & details
     ' Diagnostic writes must never stop a scheduled launch.
     On Error Resume Next
+    If files.FileExists(logPath) Then
+        If files.GetFile(logPath).Size >= 131072 Then Exit Sub
+    End If
     Set output = files.OpenTextFile(logPath, 8, True, 0)
     If Err.Number = 0 Then
         output.WriteLine Stamp(value) & " [" & runId & "] " & stage & suffix
         output.Close
+    End If
+    On Error GoTo 0
+End Sub
+
+Sub RotateLog(path)
+    If files Is Nothing Then Exit Sub
+    On Error Resume Next
+    If files.FileExists(path) Then
+        If files.GetFile(path).Size >= 131072 Then
+            If files.FileExists(path & ".previous") Then files.DeleteFile path & ".previous"
+            files.MoveFile path, path & ".previous"
+        End If
     End If
     On Error GoTo 0
 End Sub

@@ -37,6 +37,26 @@ is available.
 The ZIP contains the long command name. Create a local shell alias if you want
 the `wrgr` shortcut for a direct installation.
 
+### Start at sign-in on Windows
+
+From a verified Windows ZIP extracted at its permanent location, run
+`./Setup-Login.ps1` in PowerShell. For an existing installation, extract the
+ZIP to a staging folder and pass `-ExecutablePath 'C:\Path\To\warigari.exe'`.
+Run this as the Windows user who should start Warigari at sign-in.
+
+Setup reuses a matching task, preserves its settings and registration, and
+backs up a recognized older script before replacing it. A task that runs the
+executable directly stays in place. Setup stops if several tasks match or if a
+launcher would have to be overwritten without recognizing its contents. A new
+task starts the hidden launcher 15 seconds after sign-in and ignores new
+instances while the previous launch is still running.
+
+`login-launch.log` and `login-launch-process.log` are kept beside the
+executable, with one previous generation of each. The files record the stages
+observed by the launcher and the process creation probe. To undo a launcher
+upgrade, restore its saved script at `LaunchAtSignIn.vbs`. To disable a new
+registration, disable the Warigari task in Windows Task Scheduler.
+
 ## Update
 
 Use `wrgr upgrade --check --json` for a read-only release observation. A
