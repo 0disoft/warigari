@@ -1,0 +1,13 @@
+{
+  "format": "warigari.restore-manifest",
+  "schemaVersion": 2,
+  "entries": [
+    {
+      "placementId": "repo_00000000-0000-4000-8000-000000000001",
+      "sourceId": "src_00000000-0000-4000-8000-000000000001",
+      "path": "project",
+      "remote": "github.com/example/project",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ]
+}

@@ -23,7 +23,7 @@
               "const": "warigari.restore-manifest"
             },
             "schemaVersion": {
-              "const": 1
+              "enum": [1, 2]
             },
             "entries": {
               "type": "array",

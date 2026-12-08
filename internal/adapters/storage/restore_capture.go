@@ -73,6 +73,7 @@ func (s *Store) CaptureRestore(ctx context.Context, workspaceID string, ids []st
 	if err != nil {
 		return report, err
 	}
+	report.Manifest.Version = view.Snapshot.Catalog.Version
 	workspace, local := view.Snapshot.Find(workspaceID)
 	root, err := restoreRoot(local, s.Directory)
 	if err != nil {
@@ -107,6 +108,10 @@ func (s *Store) CaptureRestore(ctx context.Context, workspaceID string, ids []st
 		item.Problem = gitProblem(err)
 		report.Projects = append(report.Projects, item)
 		if err == nil {
+			if report.Manifest.Version == 2 {
+				source := domain.RepositorySourceFor(repositories[id])
+				check.pin.RepositoryID, check.pin.PlacementID, check.pin.SourceID = "", id, source.ID
+			}
 			index, present := group[url]
 			if !present {
 				index = len(probes)

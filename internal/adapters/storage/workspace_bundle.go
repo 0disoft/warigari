@@ -130,8 +130,12 @@ func (s *Store) decodeWorkspaceBundle(raw []byte) (WorkspaceBundle, domain.Works
 	seen := map[string]bool{}
 	if bundle.Manifest != nil {
 		for _, entry := range bundle.Manifest.Entries {
-			repo, ok := repositories[entry.RepositoryID]
-			if !ok || seen[repo.ID] || entry.Path != paths[repo.ID] || !restoreCommit.MatchString(entry.Revision) ||
+			id := entry.RepositoryID
+			if bundle.Manifest.Version == 2 {
+				id = entry.PlacementID
+			}
+			repo, ok := repositories[id]
+			if !ok || seen[repo.ID] || entry.Path != paths[repo.ID] || !restoreCommit.MatchString(entry.Revision) || !entry.matchesPlacement(repo) ||
 				entry.Remote != gitremote.Key(repo.GitHub, gitlab[repo.ID]) {
 				return bundle, workspace, domain.Fail("SCHEMA_INVALID", "Pins must contain a verified full commit, relative path, and matching GitHub identity or included GitLab mapping.")
 			}

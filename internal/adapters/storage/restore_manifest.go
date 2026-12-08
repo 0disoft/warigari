@@ -15,10 +15,18 @@ const restoreManifestFormat = "warigari.restore-manifest"
 
 type RestorePin struct {
 	RepositoryID string `json:"repositoryId,omitempty"`
+	PlacementID  string `json:"placementId,omitempty"`
+	SourceID     string `json:"sourceId,omitempty"`
 	Path         string `json:"path"`
 	Remote       string `json:"remote"`
 	Revision     string `json:"revision"`
 	Transport    string `json:"transport,omitempty"`
+}
+
+func (pin RestorePin) matchesPlacement(repo domain.Repository) bool {
+	return (pin.RepositoryID == "" || pin.RepositoryID == repo.ID) &&
+		(pin.PlacementID == "" || pin.PlacementID == repo.ID) &&
+		(pin.SourceID == "" || (repo.Source != nil && pin.SourceID == repo.Source.ID))
 }
 
 type RestoreManifest struct {
@@ -37,12 +45,15 @@ type PinnedRestoreRow struct {
 }
 
 func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, manifest RestoreManifest) ([]PinnedRestoreRow, error) {
-	if manifest.Format != restoreManifestFormat || manifest.Version != 1 || len(manifest.Entries) < 1 || len(manifest.Entries) > gitPlanTargetLimit {
-		return nil, domain.Fail("SCHEMA_INVALID", "Choose a version 1 restore manifest with up to 128 entries.")
+	if err := s.Validator.CheckTyped("restore-manifest", manifest, nil); err != nil {
+		return nil, err
 	}
 	view, _, err := s.loadRestoreReview(ctx, workspaceID, "")
 	if err != nil {
 		return nil, err
+	}
+	if manifest.Version == 2 && view.Snapshot.Catalog.Version != 2 {
+		return nil, domain.Fail("SCHEMA_UNSUPPORTED", "Use a version 2 catalog to restore placements pinned by source ID.")
 	}
 	w, local := view.Snapshot.Find(workspaceID)
 	root, err := restoreRoot(local, s.Directory)
@@ -78,7 +89,7 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 				return nil, err
 			}
 			switch {
-			case entry.Remote != gitremote.Key(repo.GitHub, gitlab) || (entry.RepositoryID != "" && entry.RepositoryID != repo.ID):
+			case entry.Remote != gitremote.Key(repo.GitHub, gitlab) || !entry.matchesPlacement(repo):
 				row.Action = "identity-conflict"
 			default:
 				row.RepositoryID = repo.ID

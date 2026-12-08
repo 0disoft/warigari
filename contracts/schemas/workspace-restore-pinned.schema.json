@@ -13,6 +13,12 @@
           "repositoryId": {
             "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
           },
+          "placementId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "sourceId": {
+            "$ref": "urn:warigari:schema:catalog-v2:1#/properties/sources/items/properties/id"
+          },
           "path": {
             "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
           },

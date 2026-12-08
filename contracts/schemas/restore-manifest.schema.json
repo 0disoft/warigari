@@ -8,7 +8,7 @@
       "const": "warigari.restore-manifest"
     },
     "schemaVersion": {
-      "const": 1
+      "enum": [1, 2]
     },
     "entries": {
       "type": "array",
@@ -24,6 +24,21 @@
     "schemaVersion",
     "entries"
   ],
+  "if": { "properties": { "schemaVersion": { "const": 2 } } },
+  "then": {
+    "properties": {
+      "entries": { "type": "array", "items": {
+        "type": "object",
+        "properties": { "repositoryId": false, "placementId": true, "sourceId": true },
+        "required": ["placementId", "sourceId"]
+      } }
+    }
+  },
+  "else": {
+    "properties": {
+      "entries": { "type": "array", "items": { "type": "object", "properties": { "placementId": false, "sourceId": false } } }
+    }
+  },
   "$defs": {
     "entry": {
       "type": "object",
@@ -31,6 +46,12 @@
       "properties": {
         "repositoryId": {
           "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+        },
+        "placementId": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+        },
+        "sourceId": {
+          "$ref": "urn:warigari:schema:catalog-v2:1#/properties/sources/items/properties/id"
         },
         "path": {
           "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"

@@ -89,6 +89,15 @@ func TestSyncCatalogMigrationUsesExplicitApprovalOnBothDevices(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &committed); err != nil || committed.Version != 2 {
 		t.Fatalf("remote catalog: %s, %v", raw, err)
 	}
+	manifest, err := source.CaptureRestoreManifestWithTransport(ctx, workspace, []string{id}, "https")
+	if err != nil || manifest.Version != 2 || len(manifest.Entries) != 1 ||
+		manifest.Entries[0].PlacementID != id || manifest.Entries[0].RepositoryID != "" || manifest.Entries[0].SourceID == "" {
+		t.Fatalf("migration pin: %+v, %v", manifest, err)
+	}
+	existing, err := source.ReviewPinnedRestore(ctx, workspace, manifest)
+	if err != nil || len(existing) != 1 || existing[0].Action != "reuse" {
+		t.Fatalf("existing checkout: %+v, %v", existing, err)
+	}
 	_, err = receiver.AutoDownload(ctx)
 	requireCode(t, err, "SCHEMA_UNSUPPORTED")
 	accept, err := receiver.SyncPrepare(ctx, change("sync.download", "", map[string]any{"migrateCatalog": true}), true)
@@ -102,7 +111,21 @@ func TestSyncCatalogMigrationUsesExplicitApprovalOnBothDevices(t *testing.T) {
 	if _, err := receiver.Execute(ctx, change("workspace.attach", workspace, map[string]any{"root": receiverRoot})); err != nil {
 		t.Fatal(err)
 	}
-	clone, err := receiver.GitPrepare(ctx, change("repo.clone", workspace, map[string]any{"repositoryIds": []string{id}}), true)
+	conflicting := manifest
+	conflicting.Entries = append([]RestorePin(nil), manifest.Entries...)
+	conflicting.Entries[0].SourceID = domain.ID("src")
+	conflicts, err := receiver.ReviewPinnedRestore(ctx, workspace, conflicting)
+	if err != nil || len(conflicts) != 1 || conflicts[0].Action != "identity-conflict" {
+		t.Fatalf("unrelated source was accepted: %+v, %v", conflicts, err)
+	}
+	empty, err := receiver.ReviewPinnedRestore(ctx, workspace, manifest)
+	if err != nil || len(empty) != 1 || empty[0].Action != "clone" {
+		t.Fatalf("restore in empty folder: %+v, %v", empty, err)
+	}
+	pin := manifest.Entries[0]
+	clone, err := receiver.GitPrepare(ctx, change("repo.clone", workspace, map[string]any{
+		"repositoryIds": []string{id}, "checkoutRevision": pin.Revision, "expectedRemote": pin.Remote,
+	}), true)
 	if err != nil || clone.Plan.State != "ready" {
 		t.Fatalf("restore preview: %+v, %v", clone, err)
 	}
@@ -111,6 +134,9 @@ func TestSyncCatalogMigrationUsesExplicitApprovalOnBothDevices(t *testing.T) {
 	result, err := receiver.GitApply(approved, clone, domain.ID("req"), domain.Hash("restore a migrated placement"))
 	if err != nil || len(result.Items) != 1 || result.Items[0].State != "succeeded" {
 		t.Fatalf("restore from version 2: %+v, %v", result.Items, err)
+	}
+	if head := gitFixture(t, filepath.Join(receiverRoot, filepath.FromSlash(pin.Path)), "rev-parse", "HEAD"); head != pin.Revision {
+		t.Fatalf("restored HEAD %s differs from pinned HEAD %s", head, pin.Revision)
 	}
 	next, err := receiver.SyncPrepare(ctx, change("sync.upload", "", map[string]any{}), true)
 	if err != nil {
