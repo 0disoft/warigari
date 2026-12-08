@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.3.0.**
+**Development version: v1.4.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -65,6 +65,9 @@ In v1.3.0, Windows archives provide opt-in sign-in setup. The Diagnostics and
 Updates view shows the latest launcher stages, process creation time, and
 the results of the startup and first periodic catalog checks. See the
 [Windows sign-in guide](docs/install.md#start-at-sign-in-on-windows).
+In v1.4.0, each device can opt in to uploading catalog changes after a minute
+without edits. The automatic upload uses the same conflict checks and transfer
+history as a manual upload.
 
 In v0.11.0, `wrgr operation history` pages through file, Git, and catalog
 operations together. The workbench rereads affected views after changes from
@@ -80,7 +83,7 @@ tarballs. Direct archives are available from GitHub Releases.
 - Multiple workspaces, beginning with one default workspace.
 - Existing-folder discovery; scanning stops at each Git repository.
 - Classification changes move real folders without overwriting existing data.
-- Manual catalog upload/download using a private GitHub repository.
+- Manual catalog transfers, automatic downloads, and optional automatic uploads using a private GitHub repository.
 - Selective and batch clone, fetch, fast-forward-only pull, and ordinary push.
 - Machine-readable CLI contracts for external LLMs and scripts.
 - Package-manager installation, update notifications, and `wrgr upgrade`.

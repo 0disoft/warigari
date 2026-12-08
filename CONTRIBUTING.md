@@ -44,8 +44,8 @@ and builds the test-only transport fixture for CLI-only catalog scenarios.
 Output evidence is `dist/automation-smoke.json`. Keep the checked-in example
 client tested and free of duplicated domain policy or automatic mutation retries.
 
-For the ZIP upgrade acceptance test, keep the previous v1.2.1 archive and its
-`SHA256SUMS` under `dist/release/1.2.1`. Build the new archives with
+For the ZIP upgrade acceptance test, keep the previous v1.3.0 archive and its
+`SHA256SUMS` under `dist/release/1.3.0`. Build the new archives with
 `bun run release:local`, then point `WARIGARI_RELEASE_FIXTURES` to the absolute
 `dist/release` directory and run:
 

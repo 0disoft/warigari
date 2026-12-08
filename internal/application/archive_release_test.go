@@ -34,7 +34,7 @@ func TestArchiveUpgradeWithReleaseZIPs(t *testing.T) {
 	if !filepath.IsAbs(fixtures) {
 		t.Fatal("WARIGARI_RELEASE_FIXTURES must be absolute")
 	}
-	const previous = "1.2.1"
+	const previous = "1.3.0"
 	next := warigari.Version()
 	var platform warigari.ReleaseTarget
 	for _, target := range warigari.ReleaseTargets() {
