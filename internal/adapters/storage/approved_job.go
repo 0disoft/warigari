@@ -28,7 +28,10 @@ type ApprovedJob struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 }
 
-const approvedJobs = "approved-jobs"
+const (
+	approvedJobs          = "approved-jobs"
+	approvedJobWorkerLock = ".approved-job-worker.lock"
+)
 
 func (s *Store) readApprovedJob(root *os.Root, id string) (ApprovedJob, error) {
 	var job ApprovedJob
@@ -103,6 +106,33 @@ func (s *Store) ApprovedJob(ctx context.Context, id string) (ApprovedJob, error)
 		job, err = s.readApprovedJob(root, id)
 		return err
 	})
+	if err != nil || job.State != "running" {
+		return job, err
+	}
+	// A running record without a worker is an interrupted operation. Probe the
+	// worker lock without making an active job's status reads wait for it.
+	var workerIdle bool
+	err = s.withStoreLockWait(ctx, false, approvedJobWorkerLock, 0, func(_ *os.Root) error {
+		workerIdle = true
+		return s.locked(ctx, true, func(root *os.Root) error {
+			current, err := s.readApprovedJob(root, id)
+			if err != nil {
+				return err
+			}
+			if current.State == "running" {
+				current.State = "interrupted"
+				if err := s.saveApprovedJob(root, current); err != nil {
+					return err
+				}
+			}
+			job = current
+			return nil
+		})
+	})
+	var fault *domain.Fault
+	if !workerIdle && errors.As(err, &fault) && fault.Code == "STATE_LOCKED" {
+		return job, nil
+	}
 	return job, err
 }
 
@@ -110,7 +140,7 @@ func (s *Store) ApprovedJob(ctx context.Context, id string) (ApprovedJob, error)
 // execution. After a crash a running record is evidence to inspect, not a retry.
 func (s *Store) RunApprovedJob(ctx context.Context, id string, run func(context.Context, ApprovedJob) (json.RawMessage, error)) (ApprovedJob, error) {
 	var job ApprovedJob
-	err := s.withStoreLock(ctx, false, ".approved-job-worker.lock", func(workerRoot *os.Root) error {
+	err := s.withStoreLock(ctx, false, approvedJobWorkerLock, func(workerRoot *os.Root) error {
 		if workerRoot == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "The approved job was not found.")
 		}

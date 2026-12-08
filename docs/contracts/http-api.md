@@ -48,6 +48,7 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | `POST /api/v1/repository-folder`               | Open or copy the path of a verified repository folder |
 | `POST /api/v1/workspace-folder`                | Choose, inspect, or create a workspace folder               |
 | `POST /api/v1/commands`                       | Validated read, planning, or execution request              |
+| `POST /api/v1/session/jobs`                   | Enable the scoped job cookie using the local session and CSRF token |
 | `POST /api/v2/jobs`                           | Accept, start, or inspect a reviewed execution             |
 
 The job endpoint uses the JSON [job request](../../contracts/schemas/job-request.schema.json)

@@ -71,6 +71,10 @@ func (s *Store) locked(ctx context.Context, write bool, action func(*os.Root) er
 }
 
 func (s *Store) withStoreLock(ctx context.Context, write bool, lockName string, action func(*os.Root) error) error {
+	return s.withStoreLockWait(ctx, write, lockName, 5*time.Second, action)
+}
+
+func (s *Store) withStoreLockWait(ctx context.Context, write bool, lockName string, wait time.Duration, action func(*os.Root) error) error {
 	_, err := os.Stat(s.Directory)
 	if errors.Is(err, os.ErrNotExist) && !write {
 		return action(nil)
@@ -98,16 +102,21 @@ func (s *Store) withStoreLock(ctx context.Context, write bool, lockName string, 
 		return domain.Fail("IO_FAILED", "The store lock cannot be inspected.")
 	}
 	lock := flock.New(filepath.Join(canonical, lockName), flock.SetPermissions(0600))
-	deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	ok, err := lock.TryLockContext(deadline, 10*time.Millisecond)
+	defer lock.Close()
+	var ok bool
+	if wait != 0 {
+		deadline, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		ok, err = lock.TryLockContext(deadline, 10*time.Millisecond)
+	} else if ctx.Err() == nil {
+		ok, err = lock.TryLock()
+	}
 	if err != nil || !ok {
 		if ctx.Err() != nil {
 			return domain.Fail("CANCELLED", "The store operation was cancelled.")
 		}
 		return domain.Fail("STATE_LOCKED", "Another process is using the local store.")
 	}
-	defer lock.Close()
 	return action(root)
 }
 

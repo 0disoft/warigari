@@ -33,6 +33,10 @@ func TestApprovedJobReopenMarksUnknownExecutionInterrupted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	observed, err := reopened.ApprovedJob(ctx, id)
+	if err != nil || observed.State != "interrupted" || len(observed.Result) != 0 {
+		t.Fatalf("show did not recognize the interruption: %+v, %v", observed, err)
+	}
 	for range 2 {
 		job, err := reopened.RunApprovedJob(ctx, id, func(context.Context, ApprovedJob) (json.RawMessage, error) {
 			t.Fatal("an uncertain operation was replayed")

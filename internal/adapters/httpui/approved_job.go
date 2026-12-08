@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"time"
 
 	"warigari/internal/adapters/storage"
 	"warigari/internal/application"
@@ -56,13 +57,28 @@ func (s *Server) runApprovedJobs(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case id := <-s.approvedJobQueue:
-			if ctx.Err() != nil {
-				return
-			}
-			result := s.app.DispatchJob(ctx, application.JobRequest{APIVersion: 2, RequestID: application.ID("req"), Action: "run", JobID: id})
-			if !result.OK && len(result.Errors) > 0 {
-				log.Printf("Approved job %s: %s", id, result.Errors[0].Code)
-			}
+			s.runApprovedJob(ctx, id)
+		}
+	}
+}
+
+func (s *Server) runApprovedJob(ctx context.Context, id string) {
+	request := application.JobRequest{APIVersion: 2, RequestID: application.ID("req"), Action: "run", JobID: id}
+	for ctx.Err() == nil {
+		result := s.app.DispatchJob(ctx, request)
+		if result.OK || len(result.Errors) == 0 {
+			return
+		}
+		problem := result.Errors[0].Code
+		_, recorded := result.Data.(storage.ApprovedJob)
+		if problem != "STATE_LOCKED" || recorded {
+			log.Printf("Approved job %s: %s", id, problem)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
 		}
 	}
 }

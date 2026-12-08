@@ -587,6 +587,14 @@ async function approvedCommand<T>(
     return result.data;
   }
   try {
+    const session = await fetch('/api/v1/session/jobs', {
+      method: 'POST', credentials: 'same-origin', signal,
+      headers: { 'X-Warigari-CSRF': csrf }
+    });
+    if (!session.ok) {
+      const error = (await session.json()) as Envelope<unknown>;
+      throw new Error(error.errors?.[0]?.message ?? 'The approved job session is unavailable.');
+    }
     let state = await job('submit');
     if (state.state === 'queued') state = await job('run');
     while (state.state === 'queued' || state.state === 'running') {

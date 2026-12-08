@@ -146,10 +146,6 @@ func setSessionCookie(w http.ResponseWriter, value string, current session) {
 		Name: "warigari_session", Value: value, Path: "/api/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		MaxAge: int(sessionIdleTimeout / time.Second), Expires: current.Expires,
 	})
-	http.SetCookie(w, &http.Cookie{
-		Name: "warigari_job_session", Value: value, Path: "/api/v2", HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Expires: current.Expires,
-	})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -206,6 +202,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/v1/session/jobs":
+		if r.Method != http.MethodPost {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to enable the approved job session.")
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name: "warigari_job_session", Value: cookie.Value, Path: "/api/v2", HttpOnly: true,
+			SameSite: http.SameSiteStrictMode, Expires: current.Expires,
+		})
+		w.WriteHeader(http.StatusNoContent)
 	case "/api/v1/session/activity":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST to record user activity.")
@@ -225,7 +231,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: "warigari_session", Value: "", Path: "/api/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
-			http.SetCookie(w, &http.Cookie{Name: "warigari_job_session", Value: "", Path: "/api/v2", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 			s.write(w, 200, application.Success(application.ID("req"), map[string]any{"ended": true}))
 		default:
 			s.fail(w, 405, "INVALID_ARGUMENT", "This session method is not supported.")

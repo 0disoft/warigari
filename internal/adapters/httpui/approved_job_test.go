@@ -26,8 +26,17 @@ func TestApprovedJobSeparatesAuthenticatedIntakeFromExecution(t *testing.T) {
 	}()
 	defer func() { cancel(); <-done }()
 	cookie, csrf := login(t, s)
-	jobCookie := *cookie
-	jobCookie.Name = "warigari_job_session"
+	const sessionEndpoint = "/api/v1/session/jobs"
+	if got := request(s, "POST", sessionEndpoint, "", testOrigin, cookie, ""); got.Code != http.StatusForbidden {
+		t.Fatalf("job session accepted without CSRF: %d", got.Code)
+	}
+	enabled := request(s, "POST", sessionEndpoint, "", testOrigin, cookie, csrf)
+	cookies := enabled.Result().Cookies()
+	if enabled.Code != http.StatusNoContent || len(cookies) != 1 || cookies[0].Name != "warigari_job_session" ||
+		cookies[0].Path != "/api/v2" || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+		t.Fatalf("job session did not retain cookie protections: %d %+v", enabled.Code, cookies)
+	}
+	jobCookie := cookies[0]
 	root := t.TempDir()
 	dispatch := func(command, mode, workspace string, args map[string]any) application.Result {
 		return s.app.Dispatch(ctx, application.Request{APIVersion: 1, RequestID: application.ID("req"), Command: command,
@@ -68,13 +77,13 @@ func TestApprovedJobSeparatesAuthenticatedIntakeFromExecution(t *testing.T) {
 		Intent: &application.JobIntent{Command: "plan.apply", WorkspaceID: workspace, Arguments: map[string]any{"planId": planned.Plan.ID}}}
 	payload, _ := json.Marshal(submit)
 	const endpoint = "/api/v2/jobs"
-	if got := request(s, "POST", endpoint, string(payload), testOrigin, &jobCookie, ""); got.Code != http.StatusForbidden {
+	if got := request(s, "POST", endpoint, string(payload), testOrigin, jobCookie, ""); got.Code != http.StatusForbidden {
 		t.Fatalf("missing CSRF: %d", got.Code)
 	}
 	send := func(job application.JobRequest, want int) storage.ApprovedJob {
 		t.Helper()
 		data, _ := json.Marshal(job)
-		response := request(s, "POST", endpoint, string(data), testOrigin, &jobCookie, csrf)
+		response := request(s, "POST", endpoint, string(data), testOrigin, jobCookie, csrf)
 		var body struct {
 			APIVersion int
 			Data       storage.ApprovedJob
@@ -120,5 +129,11 @@ func TestApprovedJobSeparatesAuthenticatedIntakeFromExecution(t *testing.T) {
 	}
 	if info, err := os.Stat(placed); err != nil || !info.IsDir() {
 		t.Fatalf("approved job did not place the directory: %v", err)
+	}
+	if ended := request(s, "DELETE", "/api/v1/session", "", testOrigin, cookie, csrf); ended.Code != http.StatusOK {
+		t.Fatalf("existing session logout failed: %d", ended.Code)
+	}
+	if got := request(s, "POST", endpoint, string(payload), testOrigin, jobCookie, csrf); got.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked session could still access jobs: %d", got.Code)
 	}
 }

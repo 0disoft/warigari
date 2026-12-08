@@ -5,6 +5,39 @@ import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
 
+test('a migrated catalog applies a reviewed category through an approved job', async ({ page }) => {
+  const runtime = await startRuntime();
+  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json'], {
+    encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  })).data;
+  try {
+    const { workspaceId } = cli('workspace', 'create', '--root', runtime.workspaceRoot, '--yes').receipt;
+    const { review } = cli('catalog', 'migrate');
+    cli('catalog', 'migrate', '--expect-review', review, '--yes');
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByLabel('Workspace to manage').selectOption(workspaceId);
+    await page.getByRole('button', { name: 'Add category', exact: true }).click();
+    await page.getByLabel('Directory name', { exact: true }).fill('Approved');
+    await page.getByRole('button', { name: 'Preview file change', exact: true }).click();
+    const folder = path.join(runtime.workspaceRoot, 'Approved');
+    expect(existsSync(folder)).toBe(false);
+    const accepted = page.waitForResponse(response => response.url().endsWith('/api/v2/jobs') &&
+      response.request().postDataJSON().action === 'submit');
+    await page.getByRole('button', { name: 'Apply file change', exact: true }).click();
+    const response = await accepted;
+    expect(response.status()).toBe(202);
+    const { data: job } = await response.json();
+    await expect(page.locator('.project-entry').getByText('Approved', { exact: true })).toBeVisible();
+    expect(existsSync(folder)).toBe(true);
+    expect(cli('job', 'show', job.id)).toMatchObject({
+      id: job.id, state: 'completed', result: { ok: true, status: 'succeeded' }
+    });
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('deleting a local clone keeps the project available to clone and recover', async ({ page }) => {
   const runtime = await startRuntime();
   const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json'], {
