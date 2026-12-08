@@ -322,6 +322,37 @@
                 }
               }
             }
+          },
+          {
+            "type": "object",
+            "required": ["data"],
+            "properties": {
+              "data": {
+                "$ref": "urn:warigari:schema:restore-profile-run:1",
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "allOf": [
+                      {
+                        "contains": {
+                          "type": "object",
+                          "required": ["state"],
+                          "properties": { "state": { "enum": ["succeeded", "reused"] } }
+                        }
+                      },
+                      {
+                        "contains": {
+                          "type": "object",
+                          "required": ["state"],
+                          "properties": { "state": { "enum": ["blocked", "failed", "interrupted"] } }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
           }
         ]
       }

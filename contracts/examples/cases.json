@@ -11,6 +11,7 @@
     { "name": "job-request", "file": "job-request.json", "schema": "job-request", "valid": true },
     { "name": "approved-job", "file": "approved-job.json", "schema": "approved-job", "valid": true },
     { "name": "job-result", "file": "job-result.json", "schema": "job-result", "valid": true },
+    { "name": "job-result-partial-restore", "file": "job-result-partial-restore.json", "schema": "job-result", "valid": true },
     {
       "name": "ui-check-history",
       "file": "ui-check-history.json",
