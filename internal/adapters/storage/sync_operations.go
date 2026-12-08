@@ -409,6 +409,15 @@ func (s *Store) runSync(ctx context.Context, cache string, op SyncOperation, res
 		return finish(domain.Fail("PLAN_STALE", "The remote catalog or branch changed. Create a fresh comparison."), false)
 	}
 	if op.Plan.Command == "sync.upload" && op.Commit == "" {
+		if op.Plan.Arguments["migrateCatalog"] == true {
+			document, err := s.readCatalogGitLab(work, cache, head)
+			if err != nil {
+				return finish(err, false)
+			}
+			if !slices.Equal(document.Entries, op.Plan.LegacyGitLab) {
+				return finish(domain.Fail("PLAN_STALE", "The migration no longer matches the shared GitLab entries at the reviewed commit."), false)
+			}
+		}
 		commit, e := s.createSyncCommit(work, cache, head, op)
 		if e != nil {
 			return finish(e, false)

@@ -1,0 +1,23 @@
+{
+  "format": "warigari.catalog",
+  "schemaVersion": 2,
+  "sources": [
+    {
+      "id": "src_00000000-0000-4000-8000-000000000001",
+      "origin": { "provider": "github", "project": "developer/project" },
+      "upstream": { "provider": "github", "project": "upstream/project" }
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "ws_00000000-0000-4000-8000-000000000001",
+      "name": "Development",
+      "scan": { "defaultExclusionsDisabled": [], "ignorePatterns": [] },
+      "categories": [],
+      "placements": [
+        { "id": "repo_00000000-0000-4000-8000-000000000001", "sourceId": "src_00000000-0000-4000-8000-000000000001", "categoryId": null, "directoryName": "project" },
+        { "id": "repo_00000000-0000-4000-8000-000000000002", "sourceId": "src_00000000-0000-4000-8000-000000000001", "categoryId": null, "directoryName": "verification" }
+      ]
+    }
+  ]
+}

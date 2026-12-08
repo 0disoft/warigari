@@ -110,14 +110,24 @@
     "gitLabMappings": {
       "$ref": "urn:warigari:schema:catalog-gitlab-mappings:1#/$defs/selection"
     },
+    "legacyGitLab": {
+      "type": "array",
+      "items": { "$ref": "urn:warigari:schema:catalog-gitlab-mappings:1#/$defs/entry" }
+    },
     "remoteCatalogPresent": {
       "type": "boolean"
     },
     "remote": {
-      "$ref": "urn:warigari:schema:catalog:1"
+      "oneOf": [
+        { "$ref": "urn:warigari:schema:catalog:1" },
+        { "$ref": "urn:warigari:schema:catalog-v2:1" }
+      ]
     },
     "target": {
-      "$ref": "urn:warigari:schema:catalog:1"
+      "oneOf": [
+        { "$ref": "urn:warigari:schema:catalog:1" },
+        { "$ref": "urn:warigari:schema:catalog-v2:1" }
+      ]
     },
     "decisions": {
       "type": "object",

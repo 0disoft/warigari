@@ -110,13 +110,20 @@ func (s *Store) decodeWorkspaceBundle(raw []byte) (WorkspaceBundle, domain.Works
 		repositories[repo.ID] = repo
 	}
 	gitlab := map[string]string{}
+	for id, repo := range repositories {
+		if repo.Source != nil && repo.Source.Origin != nil && repo.Source.Origin.Provider == "gitlab" {
+			gitlab[id] = repo.Source.Origin.Project
+		}
+	}
 	if bundle.GitLab != nil {
+		seen := map[string]bool{}
 		for _, entry := range bundle.GitLab.Entries {
 			repo, ok := repositories[entry.RepositoryID]
-			if !ok || repo.GitHub != nil || gitlab[repo.ID] != "" || gitremote.Key(nil, entry.Project) == "" ||
+			if !ok || seen[entry.RepositoryID] || repo.GitHub != nil || (gitlab[repo.ID] != "" && gitlab[repo.ID] != entry.Project) || gitremote.Key(nil, entry.Project) == "" ||
 				canonicalRestoreRemote("gitlab.com/"+entry.Project) != "gitlab.com/"+entry.Project {
 				return bundle, workspace, domain.Fail("SCHEMA_INVALID", "GitLab mappings must be unique and belong to projects in this bundle.")
 			}
+			seen[entry.RepositoryID] = true
 			gitlab[repo.ID] = entry.Project
 		}
 	}

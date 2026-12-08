@@ -372,6 +372,19 @@
         "gitLabMappings": {
           "$ref": "urn:warigari:schema:catalog-gitlab-mappings:1#/$defs/selection"
         },
+        "catalogMigration": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "from": { "const": 1 },
+            "to": { "const": 2 },
+            "sharedGitLab": {
+              "type": "array",
+              "items": { "$ref": "urn:warigari:schema:catalog-gitlab-mappings:1#/$defs/entry" }
+            }
+          },
+          "required": ["from", "to", "sharedGitLab"]
+        },
         "workspaces": {
           "type": "array",
           "items": {

@@ -135,6 +135,46 @@ explicit rollback, restored-away requests require new review and a new request
 ID. Cancellation/recovery use plan identity or byte-digest confirmation rather
 than a full operation/request replay API in this phase.
 
+## Catalog version 2
+
+Installation keeps existing catalogs readable in version 1 until migration is
+approved. Catalog version 2 gives repository sources their own IDs and keeps
+existing repository IDs as checkout placement IDs. Paths, bindings, and local
+files keep their existing identities. GitLab mappings stay device-local unless
+they already appear in the legacy catalog's explicitly shared mapping document.
+
+```sh
+wrgr catalog migrate --json
+wrgr catalog migrate --expect-review REVIEW_DIGEST --yes --json
+wrgr sync upload --migrate-catalog --plan --json
+wrgr sync download --migrate-catalog --plan --json
+```
+
+Use the first pair only for a disconnected catalog. For a connected catalog,
+first bring version 1 into sync and update the clients that write to the private
+catalog. The upload preview requires the exact accepted version 1 branch head.
+After the upgrade is published, each device reviews and applies its own download
+preview. Automatic download leaves a version 1 device at its existing baseline
+until that approval. The catalog repository and branch are kept, including
+their use as the vault's scope.
+
+```sh
+wrgr catalog source REPO_ID --origin github:OWNER/FORK --upstream github:OWNER/UPSTREAM --json
+wrgr catalog source REPO_ID --share-from OTHER_REPO_ID --json
+```
+
+Repeat the reviewed command with `--expect-review REVIEW_DIGEST --yes` to apply
+it. Editing an existing shared definition creates a separate definition for the
+selected placement. The metadata change checks the registered origin against
+an existing binding and leaves the checkout's Git configuration alone.
+
+The migration keeps the prior snapshot available in `storage backups`.
+Restoring it is a local metadata operation. For a connected rollback, coordinate
+the catalog branch with the devices before reinstalling a version 1 executable.
+A version 1 client cannot safely represent version 2 source sharing or upstream
+roles. Preserve the version 2 branch history and subsequent local changes
+before restoring a prior snapshot.
+
 ## Implemented discovery flow
 
 ```sh

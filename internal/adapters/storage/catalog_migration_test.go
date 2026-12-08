@@ -1,0 +1,179 @@
+package storage
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"warigari/internal/domain"
+)
+
+func TestLocalCatalogMigrationPreservesCheckoutAndBacksUpLegacyBytes(t *testing.T) {
+	ctx := t.Context()
+	s, root, workspace := registeredFixture(t)
+	dir := filepath.Join(root, "project")
+	initRepository(t, dir)
+	if _, err := s.Execute(ctx, change("repo.add", workspace, map[string]any{"relativePath": "project", "categoryId": nil})); err != nil {
+		t.Fatal(err)
+	}
+	dirtyPath := filepath.Join(dir, "local.txt")
+	if err := os.WriteFile(dirtyPath, []byte("uncommitted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, local := before.Snapshot.Find(workspace)
+	id := w.Repositories[0].ID
+	review, err := s.MigrateLocalCatalog(ctx, "")
+	if err != nil || review.Applied || review.Placements != 1 {
+		t.Fatalf("migration preview: %+v, %v", review, err)
+	}
+	_, err = s.MigrateLocalCatalog(ctx, domain.Hash("unrelated review"))
+	requireCode(t, err, "PLAN_STALE")
+	applied, err := s.MigrateLocalCatalog(ctx, review.Review)
+	if err != nil || !applied.Applied {
+		t.Fatalf("migration: %+v, %v", applied, err)
+	}
+	reopened, err := New(s.Directory, s.Validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := reopened.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, migrated := after.Snapshot.Find(workspace)
+	if after.Snapshot.Catalog.Version != 2 || w.Repositories[0].ID != id || w.Repositories[0].Source == nil ||
+		domain.Hash(*binding(local, id)) != domain.Hash(*binding(migrated, id)) {
+		t.Fatalf("placement changed during migration: %+v", after.Snapshot)
+	}
+	if contents, err := os.ReadFile(dirtyPath); err != nil || string(contents) != "uncommitted" {
+		t.Fatalf("dirty file changed: %q, %v", contents, err)
+	}
+	backup, err := os.ReadFile(filepath.Join(s.Directory, filepath.FromSlash(snapshotName(*before.Digest))))
+	if err != nil || domain.Digest(backup) != *before.Digest {
+		t.Fatalf("missing exact rollback snapshot: %v", err)
+	}
+}
+
+func TestSyncCatalogMigrationUsesExplicitApprovalOnBothDevices(t *testing.T) {
+	ctx := t.Context()
+	f := syncRemotes(t)
+	source, root := syncDevice(t, f)
+	receiver, receiverRoot := syncDevice(t, f)
+	workspace, _, id := sourceCatalog(t, source, root, f)
+	connectSync(t, source)
+	upload := syncChange(t, source, "sync.upload", map[string]any{})
+	connectSync(t, receiver)
+	syncChange(t, receiver, "sync.download", map[string]any{})
+	plan, err := source.SyncPrepare(ctx, change("sync.upload", "", map[string]any{"migrateCatalog": true}), true)
+	if err != nil || plan.Target.Version != 2 || plan.RemoteHead != upload.Commit {
+		t.Fatalf("connected migration preview: %+v, %v", plan, err)
+	}
+	if got := gitFixture(t, f.Catalog, "rev-parse", "main"); got != upload.Commit {
+		t.Fatalf("preview moved the remote: %s", got)
+	}
+	upgrade, err := source.SyncApply(ctx, plan, domain.ID("req"), domain.Hash("approve catalog migration"))
+	if err != nil || upgrade.State != "succeeded" {
+		t.Fatalf("sync migration: %+v, %v", upgrade, err)
+	}
+	raw := gitFixture(t, f.Catalog, "show", "main:catalog.json")
+	var committed domain.Catalog
+	if err := json.Unmarshal([]byte(raw), &committed); err != nil || committed.Version != 2 {
+		t.Fatalf("remote catalog: %s, %v", raw, err)
+	}
+	_, err = receiver.AutoDownload(ctx)
+	requireCode(t, err, "SCHEMA_UNSUPPORTED")
+	syncChange(t, receiver, "sync.download", map[string]any{"migrateCatalog": true})
+	if _, err := receiver.Execute(ctx, change("workspace.attach", workspace, map[string]any{"root": receiverRoot})); err != nil {
+		t.Fatal(err)
+	}
+	clone, err := receiver.GitPrepare(ctx, change("repo.clone", workspace, map[string]any{"repositoryIds": []string{id}}), true)
+	if err != nil || clone.Plan.State != "ready" {
+		t.Fatalf("restore preview: %+v, %v", clone, err)
+	}
+	result, err := receiver.GitApply(ctx, clone, domain.ID("req"), domain.Hash("restore a migrated placement"))
+	if err != nil || len(result.Items) != 1 || result.Items[0].State != "succeeded" {
+		t.Fatalf("restore from version 2: %+v, %v", result.Items, err)
+	}
+	syncChange(t, receiver, "sync.upload", map[string]any{})
+}
+
+func TestCatalogV2SourceChangeAndWorkspaceTransfer(t *testing.T) {
+	ctx := t.Context()
+	s, root, workspace := registeredFixture(t)
+	for _, path := range []string{"primary", "secondary"} {
+		dir := filepath.Join(root, path)
+		initRepository(t, dir)
+		gitFixture(t, dir, "remote", "add", "origin", "https://github.com/fixture/project.git")
+		if _, err := s.Execute(ctx, change("repo.add", workspace, map[string]any{"relativePath": path, "categoryId": nil})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migration, err := s.MigrateLocalCatalog(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MigrateLocalCatalog(ctx, migration.Review); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := view.Snapshot.Find(workspace)
+	primary, secondary := w.Repositories[0].ID, w.Repositories[1].ID
+	origin := &domain.ProjectRemote{Provider: "github", Project: "fixture/project"}
+	upstream := &domain.ProjectRemote{Provider: "github", Project: "upstream/project"}
+	source, err := s.ChangeCatalogSource(ctx, workspace, primary, "", origin, upstream, "")
+	if err != nil || source.Applied {
+		t.Fatalf("source preview: %+v, %v", source, err)
+	}
+	if _, err := s.ChangeCatalogSource(ctx, workspace, primary, "", origin, upstream, source.Review); err != nil {
+		t.Fatal(err)
+	}
+	link, err := s.ChangeCatalogSource(ctx, workspace, secondary, primary, nil, nil, "")
+	if err != nil || link.Source.ID != source.Source.ID {
+		t.Fatalf("link preview: %+v, %v", link, err)
+	}
+	if _, err := s.ChangeCatalogSource(ctx, workspace, secondary, primary, nil, nil, link.Review); err != nil {
+		t.Fatal(err)
+	}
+	portable, err := s.ExportWorkspace(ctx, workspace, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := domain.Encode(portable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := New(filepath.Join(t.TempDir(), "data"), s.Validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incoming, err := receiver.ImportWorkspace(ctx, raw, "")
+	if err != nil || !incoming.Created || incoming.Repositories != 2 {
+		t.Fatalf("transfer preview: %+v, %v", incoming, err)
+	}
+	if _, err := receiver.ImportWorkspace(ctx, raw, incoming.Review); err != nil {
+		t.Fatal(err)
+	}
+	imported, err := receiver.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ = imported.Snapshot.Find(workspace)
+	for _, repo := range w.Repositories {
+		if repo.Source == nil || repo.Source.ID != source.Source.ID || repo.Source.Upstream == nil || *repo.Source.Upstream != *upstream {
+			t.Fatalf("workspace transfer changed the shared source: %+v", repo)
+		}
+	}
+	for _, relative := range []string{"primary", "secondary"} {
+		if got := gitFixture(t, filepath.Join(root, relative), "remote", "get-url", "origin"); got != "https://github.com/fixture/project.git" {
+			t.Fatalf("source review changed the existing origin of %s: %s", relative, got)
+		}
+	}
+}

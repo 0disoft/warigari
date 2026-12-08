@@ -55,12 +55,13 @@ type Category struct {
 	Name     string  `json:"name"`
 }
 type Repository struct {
-	ID            string   `json:"id"`
-	CategoryID    *string  `json:"categoryId"`
-	DirectoryName string   `json:"directoryName"`
-	GitHub        *GitHub  `json:"github"`
-	Tags          []string `json:"tags,omitempty"`
-	Description   string   `json:"description,omitempty"`
+	ID            string            `json:"id"`
+	CategoryID    *string           `json:"categoryId"`
+	DirectoryName string            `json:"directoryName"`
+	GitHub        *GitHub           `json:"github"`
+	Tags          []string          `json:"tags,omitempty"`
+	Description   string            `json:"description,omitempty"`
+	Source        *RepositorySource `json:"-"`
 }
 type Workspace struct {
 	ID           string       `json:"id"`
@@ -196,6 +197,9 @@ func (c Catalog) Canonical() Catalog {
 			r := &w.Repositories[j]
 			r.CategoryID = clonePtr(r.CategoryID)
 			r.GitHub = clonePtr(r.GitHub)
+			if source := r.Source; source != nil {
+				r.Source = &RepositorySource{ID: source.ID, Origin: clonePtr(source.Origin), Upstream: clonePtr(source.Upstream)}
+			}
 			// Empty tags are omitted from the canonical representation.
 			r.Tags = append([]string(nil), r.Tags...)
 			sort.Strings(r.Tags)

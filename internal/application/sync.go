@@ -16,6 +16,10 @@ func syncPlanData(p storage.SyncPlan, persisted bool) map[string]any {
 	if len(p.GitLabMappings) > 0 {
 		result["gitLabMappings"] = p.GitLabMappings
 	}
+	if p.Arguments["migrateCatalog"] == true {
+		result["catalogMigration"] = map[string]any{"from": p.Before.Catalog.Version, "to": p.Target.Version,
+			"sharedGitLab": append([]storage.CatalogGitLabEntry{}, p.LegacyGitLab...)}
+	}
 	return result
 }
 func syncResult(id string, op storage.SyncOperation) Result {
@@ -173,6 +177,9 @@ func (s *Service) dispatchSync(ctx context.Context, r Request, store *storage.St
 		}
 		return syncResult(r.RequestID, op), true
 	case "sync.connect", "sync.upload", "sync.download":
+		if r.Mode == "execute" && r.Arguments["migrateCatalog"] == true {
+			return Failure(r.RequestID, "USER_SELECTION_REQUIRED", "Save a migration plan and explicitly submit the reviewed plan ID."), true
+		}
 		p, e := store.SyncPrepare(ctx, storage.Change{Command: r.Command, RequestID: r.RequestID, RequestDigest: digest, Arguments: r.Arguments}, r.Mode != "dry-run")
 		if e != nil {
 			return failResult(r.RequestID, e), true

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:catalog-migration:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+    "previousVersion": { "const": 1 },
+    "targetVersion": { "const": 2 },
+    "placements": { "type": "integer", "minimum": 0 },
+    "applied": { "type": "boolean" }
+  },
+  "required": ["review", "previousVersion", "targetVersion", "placements", "applied"],
+  "$defs": {
+    "sourceChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+        "placementId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
+        "source": { "$ref": "urn:warigari:schema:catalog-v2:1#/properties/sources/items" },
+        "applied": { "type": "boolean" }
+      },
+      "required": ["review", "placementId", "source", "applied"]
+    }
+  }
+}

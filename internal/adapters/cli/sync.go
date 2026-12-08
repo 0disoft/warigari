@@ -53,6 +53,7 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 	sync.AddCommand(&cobra.Command{Use: "status", Short: "Inspect manual catalog connection, pending placements, and retained orphans", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "sync.status", "execute", map[string]any{}) }})
 	for _, verb := range []string{"connect", "create", "upload", "download"} {
 		var plan, dry bool
+		var migrateCatalog bool
 		var gitLabRepositories []string
 		var repository, branch, transport, owner, name string
 		c := &cobra.Command{Use: verb, Short: "Review manual private catalog synchronization without moving project folders", Args: cobra.NoArgs}
@@ -61,6 +62,9 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 		c.MarkFlagsMutuallyExclusive("plan", "dry-run")
 		if verb == "upload" {
 			c.Flags().StringArrayVar(&gitLabRepositories, "gitlab-repository", nil, "Include this repository's GitLab mapping; repeat to select more")
+		}
+		if verb == "upload" || verb == "download" {
+			c.Flags().BoolVar(&migrateCatalog, "migrate-catalog", false, "Review a version 2 catalog migration or adoption")
 		}
 		if verb == "connect" {
 			c.Flags().StringVar(&repository, "repository", "", "Canonical GitHub owner/repository")
@@ -89,6 +93,9 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				return
 			}
 			args := map[string]any{}
+			if migrateCatalog {
+				args["migrateCatalog"] = true
+			}
 			if len(gitLabRepositories) > 0 {
 				args["gitLabRepositoryIds"] = gitLabRepositories
 			}

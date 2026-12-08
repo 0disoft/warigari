@@ -58,6 +58,8 @@
         "sync.recovery",
         "sync.upload",
         "sync.download",
+        "catalog.migrate",
+        "catalog.source",
         "plan.list",
         "plan.show",
         "plan.resolve",
@@ -2141,6 +2143,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "migrateCatalog": {
+              "const": true
+            },
             "gitLabRepositoryIds": {
               "type": "array",
               "minItems": 1,
@@ -2180,7 +2185,11 @@
         "arguments": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {},
+          "properties": {
+            "migrateCatalog": {
+              "const": true
+            }
+          },
           "required": []
         },
         "mode": {
@@ -2200,6 +2209,101 @@
           "workspaceId"
         ]
       }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "catalog.migrate"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          }
+        },
+        "mode": {
+          "enum": [
+            "plan",
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "catalog.source"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "placementId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "shareFrom": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "origin": {
+              "$ref": "urn:warigari:schema:catalog-v2:1#/$defs/remote"
+            },
+            "upstream": {
+              "$ref": "urn:warigari:schema:catalog-v2:1#/$defs/remote"
+            },
+            "review": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "required": [
+            "placementId"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "shareFrom"
+              ],
+              "properties": {
+                "shareFrom": true,
+                "origin": false,
+                "upstream": false
+              }
+            },
+            {
+              "required": [
+                "origin"
+              ],
+              "properties": {
+                "origin": true,
+                "shareFrom": false
+              }
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "plan",
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
     },
     {
       "type": "object",

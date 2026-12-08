@@ -139,6 +139,13 @@ func gitLabForRepository(root *os.Root, repo domain.Repository) (string, error) 
 		return "", nil
 	}
 	mapping, err := readGitLabMapping(root, repo.ID)
+	if err == nil && repo.Source != nil && repo.Source.Origin != nil && repo.Source.Origin.Provider == "gitlab" {
+		shared := repo.Source.Origin.Project
+		if mapping.Project != "" && mapping.Project != shared {
+			return "", domain.Fail("PLAN_BLOCKED", "The local GitLab mapping conflicts with the shared repository source.")
+		}
+		return shared, nil
+	}
 	return mapping.Project, err
 }
 

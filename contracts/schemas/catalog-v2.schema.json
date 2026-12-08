@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:catalog-v2:1",
+  "title": "Warigari catalog v2 with shared sources and checkout placements",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "warigari.catalog"
+    },
+    "schemaVersion": {
+      "const": 2
+    },
+    "workspaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "scan": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "defaultExclusionsDisabled": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              "ignorePatterns": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              }
+            },
+            "required": [
+              "defaultExclusionsDisabled",
+              "ignorePatterns"
+            ]
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                },
+                "parentId": {
+                  "anyOf": [
+                    {
+                      "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                }
+              },
+              "required": [
+                "id",
+                "parentId",
+                "name"
+              ]
+            }
+          },
+          "placements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+                },
+                "categoryId": {
+                  "anyOf": [
+                    {
+                      "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "directoryName": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+                },
+                "tags": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/repositoryTags"
+                },
+                "description": {
+                  "$ref": "urn:warigari:schema:common:1#/$defs/repositoryDescription"
+                },
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "^src_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                }
+              },
+              "required": [
+                "id",
+                "categoryId",
+                "directoryName",
+                "sourceId"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scan",
+          "categories",
+          "placements"
+        ]
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^src_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/remote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upstream": {
+            "$ref": "#/$defs/remote"
+          }
+        },
+        "required": [
+          "id",
+          "origin"
+        ]
+      }
+    }
+  },
+  "required": [
+    "format",
+    "schemaVersion",
+    "workspaces",
+    "sources"
+  ],
+  "$defs": {
+    "remote": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "github",
+            "gitlab"
+          ]
+        },
+        "project": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "provider",
+        "project"
+      ]
+    }
+  }
+}

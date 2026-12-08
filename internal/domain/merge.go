@@ -65,20 +65,40 @@ func flatten(c Catalog) map[string]map[string]any {
 			if v.Description != "" {
 				entry["description"] = v.Description
 			}
+			if c.Version == 2 {
+				source := RepositorySourceFor(v)
+				raw, _ := json.Marshal(source)
+				var fields map[string]any
+				_ = json.Unmarshal(raw, &fields)
+				fields["kind"] = "repository-source"
+				out[source.ID] = fields
+				delete(entry, "github")
+				entry["sourceId"] = source.ID
+			}
 			out[v.ID] = entry
 		}
 	}
 	return out
 }
-func unflatten(entries map[string]map[string]any) Catalog {
+func unflatten(entries map[string]map[string]any, version int) (Catalog, bool) {
 	c := EmptyCatalog()
+	c.Version = version
 	ids := []string{}
+	sources := map[string]RepositorySource{}
+	usedSources := map[string]bool{}
+	incomplete := false
 	for id := range entries {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
 		v := entries[id]
+		if v["kind"] == "repository-source" {
+			raw, _ := json.Marshal(v)
+			var source RepositorySource
+			_ = json.Unmarshal(raw, &source)
+			sources[id] = source
+		}
 		if v["kind"] != "workspace" {
 			continue
 		}
@@ -89,7 +109,7 @@ func unflatten(entries map[string]map[string]any) Catalog {
 	}
 	for _, id := range ids {
 		v := entries[id]
-		if v["kind"] == "workspace" {
+		if v["kind"] == "workspace" || v["kind"] == "repository-source" {
 			continue
 		}
 		for i := range c.Workspaces {
@@ -107,11 +127,22 @@ func unflatten(entries map[string]map[string]any) Catalog {
 				var e Repository
 				_ = json.Unmarshal(raw, &e)
 				e.ID = id
+				if c.Version == 2 {
+					sourceID, _ := v["sourceId"].(string)
+					source, found := sources[sourceID]
+					if !found {
+						incomplete = true
+					} else {
+						e.Source = &source
+						e.GitHub = GitHubProjection(source)
+						usedSources[sourceID] = true
+					}
+				}
 				w.Repositories = append(w.Repositories, e)
 			}
 		}
 	}
-	return c.Canonical()
+	return c.Canonical(), incomplete || len(sources) != len(usedSources)
 }
 
 type CatalogChangeCounts struct {
@@ -143,6 +174,9 @@ func CatalogChanges(before, after Catalog) CatalogChangeCounts {
 
 // MergeCatalog compares portable fields, never JSON text or filesystem paths.
 func MergeCatalog(base, local, remote Catalog, decisions map[string]string, v *Validator) (Catalog, []MergeConflict, error) {
+	if base.Version != local.Version || local.Version != remote.Version {
+		return Catalog{}, nil, Fail("SCHEMA_UNSUPPORTED", "Catalog versions differ. Review the catalog migration before syncing.")
+	}
 	b, l, r := flatten(base), flatten(local), flatten(remote)
 	keys := map[string]bool{}
 	for id := range b {
@@ -230,15 +264,15 @@ func MergeCatalog(base, local, remote Catalog, decisions map[string]string, v *V
 	// Retain invalid ownership edges as an explicit structural conflict, not a dropped entity.
 	orphan := false
 	for _, e := range out {
-		if e["kind"] != "workspace" {
+		if e["kind"] != "workspace" && e["kind"] != "repository-source" {
 			id, _ := e["workspaceId"].(string)
 			if out[id] == nil || out[id]["kind"] != "workspace" {
 				orphan = true
 			}
 		}
 	}
-	target := unflatten(out)
-	if orphan || v.CheckTyped("catalog", target, nil) != nil {
+	target, incomplete := unflatten(out, local.Version)
+	if orphan || incomplete || v.CheckTyped("catalog", target, nil) != nil {
 		value := choose("", "catalog", "CATALOG_CONFLICT", base, local, remote)
 		raw, _ := json.Marshal(value)
 		if json.Unmarshal(raw, &target) != nil {

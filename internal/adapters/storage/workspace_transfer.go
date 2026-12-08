@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"os"
+	"slices"
 
 	"warigari/internal/domain"
 )
@@ -45,6 +46,12 @@ func (s *Store) importWorkspace(ctx context.Context, workspace domain.Workspace,
 			base = *view.Digest
 		} else {
 			catalog = domain.EmptyCatalog()
+		}
+		if slices.ContainsFunc(workspace.Repositories, func(repo domain.Repository) bool { return repo.Source != nil }) {
+			if catalog.Version == 1 && view.Initialized {
+				return domain.Fail("SCHEMA_UNSUPPORTED", "Migrate this catalog to version 2 before importing repository sources.")
+			}
+			catalog.Version = 2
 		}
 		next, proposed := domain.ReviewWorkspaceImport(catalog, workspace)
 		proposed.Review = domain.Hash([]string{base, digest})

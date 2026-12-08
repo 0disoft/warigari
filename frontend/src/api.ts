@@ -168,10 +168,11 @@ async function read<T>(response: Response): Promise<T> {
 export interface WorkspaceTransferDocument {
   format: string;
   schemaVersion: number;
-  catalog: { workspaces: {
+  catalog: { sources?: { id: string; origin: { provider: string; project: string } | null }[]; workspaces: {
     id: string; name: string;
     categories: { id: string; name: string; parentId: string | null }[];
-    repositories: { id: string; directoryName: string; categoryId: string | null; github: object | null }[];
+    repositories?: { id: string; directoryName: string; categoryId: string | null; github: object | null }[];
+    placements?: { id: string; directoryName: string; categoryId: string | null; sourceId: string }[];
   }[] };
 }
 

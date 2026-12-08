@@ -34,6 +34,7 @@ type SyncPlan struct {
 	Decisions      map[string]string      `json:"decisions"`
 	Conflicts      []domain.MergeConflict `json:"conflicts"`
 	GitLabMappings []CatalogGitLabEntry   `json:"gitLabMappings,omitempty"`
+	LegacyGitLab   []CatalogGitLabEntry   `json:"legacyGitLab,omitempty"`
 }
 type SyncOperation struct {
 	Format    string             `json:"format"`
@@ -227,11 +228,47 @@ func syncConnection(arguments map[string]any, previous *domain.Sync, account str
 }
 
 func (p SyncPlan) compareCatalog(v *domain.Validator) (domain.Catalog, []domain.MergeConflict, error) {
+	if migrating, _ := p.Arguments["migrateCatalog"].(bool); migrating {
+		target, err := p.migrationTarget(v)
+		return target, []domain.MergeConflict{}, err
+	}
 	base := domain.EmptyCatalog()
 	if p.Before.SyncBase != nil {
 		base = *p.Before.SyncBase
+	} else {
+		base.Version = p.Before.Catalog.Version
+	}
+	if !p.RemotePresent {
+		p.Remote.Version = p.Before.Catalog.Version
 	}
 	return domain.MergeCatalog(base, p.Before.Catalog, p.Remote, p.Decisions, v)
+}
+
+func (p SyncPlan) migrationTarget(v *domain.Validator) (domain.Catalog, error) {
+	if len(p.Decisions) != 0 {
+		return domain.Catalog{}, domain.Fail("INVALID_ARGUMENT", "A catalog migration does not accept merge decisions.")
+	}
+	before := p.Before.Catalog
+	base := p.Before.SyncBase
+	if before.Version != 1 || !p.RemotePresent || (base != nil && domain.Hash(base.Canonical()) != p.Before.CatalogRevision()) {
+		return domain.Catalog{}, domain.Fail("PLAN_BLOCKED", "Finish ordinary catalog synchronization before reviewing a migration.")
+	}
+	if p.Command == "sync.download" && p.Remote.Version == 2 && (base != nil || len(before.Workspaces) == 0) {
+		return p.Remote.Canonical(), nil
+	}
+	if p.Command != "sync.upload" || base == nil || p.Remote.Version != 1 || p.Configuration.RemoteRevision == nil ||
+		*p.Configuration.RemoteRevision != "git:"+p.RemoteHead || domain.Hash(p.Remote.Canonical()) != p.Before.CatalogRevision() {
+		return domain.Catalog{}, domain.Fail("PLAN_BLOCKED", "Upload migration requires the exact accepted version 1 catalog commit.")
+	}
+	workspaces := catalogGitLabWorkspaces(before)
+	shared := map[string]string{}
+	for _, entry := range p.LegacyGitLab {
+		if workspaces[entry.RepositoryID] == entry.WorkspaceID {
+			shared[entry.RepositoryID] = entry.Project
+		}
+	}
+	target := domain.UpgradeCatalog(before, shared)
+	return target, v.CheckTyped("catalog", target, nil)
 }
 
 func (s *Store) validateSyncPlan(p SyncPlan) error {
@@ -246,6 +283,9 @@ func (s *Store) validateSyncPlan(p SyncPlan) error {
 	}
 	if e := validateCatalogGitLabPlan(p); e != nil {
 		return e
+	}
+	if len(p.LegacyGitLab) > 0 && (p.Command != "sync.upload" || p.Arguments["migrateCatalog"] != true || !validCatalogGitLabEntries(p.LegacyGitLab)) {
+		return domain.Fail("SCHEMA_INVALID", "Legacy shared mappings are only valid on a catalog migration upload.")
 	}
 	if p.Command == "sync.connect" {
 		expected := syncConnection(p.Arguments, p.Before.Local.Sync, p.Configuration.Account)
@@ -460,11 +500,21 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 		return p, domain.Fail("RESOURCE_NOT_FOUND", "This branch has no catalog.json. Upload a reviewed initial catalog first.")
 	}
 	if c.Arguments["gitLabRepositoryIds"] != nil {
+		if view.Snapshot.Catalog.Version == 2 || c.Arguments["migrateCatalog"] == true {
+			return p, domain.Fail("INVALID_ARGUMENT", "Use a reviewed repository source for a version 2 catalog.")
+		}
 		if _, e := s.readCatalogGitLab(ctx, cache, head); e != nil {
 			return p, e
 		}
 	}
 	p = SyncPlan{Format: "warigari.sync-plan", Version: 1, ID: domain.ID("plan"), DeviceID: view.Snapshot.Local.DeviceID, Command: c.Command, State: "ready", Created: time.Now().UTC().Format(time.RFC3339Nano), RequestID: c.RequestID, Digest: c.RequestDigest, Arguments: c.Arguments, Initialized: view.Initialized, Before: snapshotForPlan(view.Snapshot), Configuration: configuration, RemoteHead: head, RemotePresent: present, Remote: remote, Target: view.Snapshot.Catalog.Canonical(), Decisions: map[string]string{}, Conflicts: []domain.MergeConflict{}}
+	if c.Command == "sync.upload" && c.Arguments["migrateCatalog"] == true {
+		document, err := s.readCatalogGitLab(ctx, cache, head)
+		if err != nil {
+			return p, err
+		}
+		p.LegacyGitLab = document.Entries
+	}
 	if c.Command != "sync.connect" {
 		p.Target, p.Conflicts, e = p.compareCatalog(s.Validator)
 		if e != nil {

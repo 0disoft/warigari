@@ -58,7 +58,10 @@ func ExportWorkspace(workspace Workspace, categoryID string) (WorkspaceTransfer,
 	}
 	catalog := EmptyCatalog()
 	catalog.Workspaces = append(catalog.Workspaces, portable)
-	return WorkspaceTransfer{Format: workspaceTransferFormat, Version: 1, Catalog: catalog.Canonical()}, nil
+	if slices.ContainsFunc(portable.Repositories, func(repo Repository) bool { return repo.Source != nil }) {
+		catalog.Version = 2
+	}
+	return WorkspaceTransfer{Format: workspaceTransferFormat, Version: catalog.Version, Catalog: catalog.Canonical()}, nil
 }
 
 func DecodeWorkspaceTransfer(raw []byte, validator *Validator) (Workspace, error) {
@@ -70,8 +73,12 @@ func DecodeWorkspaceTransfer(raw []byte, validator *Validator) (Workspace, error
 	if len(fields) != 3 || fields["format"] != workspaceTransferFormat || fields["catalog"] == nil {
 		return Workspace{}, Fail("SCHEMA_INVALID", "Provide a Warigari workspace transfer document.")
 	}
-	if fields["schemaVersion"] != json.Number("1") {
+	version, _ := fields["schemaVersion"].(json.Number)
+	if version != "1" && version != "2" {
 		return Workspace{}, Fail("SCHEMA_UNSUPPORTED", "This workspace transfer version is not supported.")
+	}
+	if object(fields["catalog"])["schemaVersion"] != version {
+		return Workspace{}, Fail("SCHEMA_INVALID", "The transfer and catalog versions must agree.")
 	}
 	if err := validator.Check("catalog", fields["catalog"], nil); err != nil {
 		return Workspace{}, err
@@ -164,7 +171,8 @@ func ReviewWorkspaceImport(current Catalog, incoming Workspace) (Catalog, Worksp
 	}
 	for _, item := range incoming.Repositories {
 		here := repositories[item.ID]
-		if newEntry(item.ID, equalParent(item.CategoryID, here.CategoryID) && item.DirectoryName == here.DirectoryName && SameGitHub(item.GitHub, here.GitHub)) {
+		sourceMatches := item.Source == nil || Hash(item.Source) == Hash(RepositorySourceFor(here))
+		if newEntry(item.ID, equalParent(item.CategoryID, here.CategoryID) && item.DirectoryName == here.DirectoryName && SameGitHub(item.GitHub, here.GitHub) && sourceMatches) {
 			target.Repositories = append(target.Repositories, item)
 			review.Repositories++
 		}

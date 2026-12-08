@@ -78,6 +78,9 @@ func NewValidator() (*Validator, error) {
 }
 
 func (v *Validator) Validate(name string, value any, catalog any) []Issue {
+	if name == "catalog" && fmt.Sprint(object(value)["schemaVersion"]) == "2" {
+		name = "catalog-v2"
+	}
 	schema := v.schemas["urn:warigari:schema:"+name+":1"]
 	if schema == nil {
 		return []Issue{{"schema", "SCHEMA_UNSUPPORTED", "The document schema is not supported."}}
@@ -104,6 +107,20 @@ func (v *Validator) Validate(name string, value any, catalog any) []Issue {
 			issues = append(issues, Issue{"schema", "SCHEMA_INVALID", "Schema validation failed."})
 		}
 		return issues
+	}
+	if name == "catalog-v2" {
+		projected, err := validateCatalogV2(value)
+		if err != nil {
+			return []Issue{{"semantic", "CATALOG_INVALID", err.Error()}}
+		}
+		return semantic("catalog", object(projected), nil)
+	}
+	if name == "local-state" && fmt.Sprint(object(catalog)["schemaVersion"]) == "2" {
+		var err error
+		catalog, err = validateCatalogV2(catalog)
+		if err != nil {
+			return []Issue{{"semantic", "CATALOG_INVALID", err.Error()}}
+		}
 	}
 	return semantic(name, object(value), catalog)
 }

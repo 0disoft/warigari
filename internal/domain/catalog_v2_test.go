@@ -1,0 +1,46 @@
+package domain
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestCatalogV2SharesSourceAndMergesIndependentPlacementChange(t *testing.T) {
+	raw, err := os.ReadFile("../../contracts/examples/catalog-v2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := DefaultValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var base Catalog
+	if err := json.Unmarshal(raw, &base); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.CheckTyped("catalog", base, nil); err != nil {
+		t.Fatal(err)
+	}
+	a, b := Clone(base), Clone(base)
+	a.Workspaces[0].Repositories[0].DirectoryName = "renamed"
+	for i := range b.Workspaces[0].Repositories {
+		b.Workspaces[0].Repositories[i].Source.Upstream.Project = "upstream/renamed"
+	}
+	result, conflicts, err := MergeCatalog(base, a, b, nil, v)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("merge: %+v, %v", conflicts, err)
+	}
+	placements := result.Workspaces[0].Repositories
+	if got := WorkspacePaths(result.Workspaces[0])[placements[0].ID]; got != "renamed" {
+		t.Fatalf("merged path = %q", got)
+	}
+	if placements[0].Source.ID != placements[1].Source.ID || placements[1].Source.Upstream.Project != "upstream/renamed" {
+		t.Fatalf("merge split or lost shared source: %+v", placements)
+	}
+	invalid := strings.Replace(string(raw), "\"sourceId\": \"src_00000000-0000-4000-8000-000000000001\"", "\"sourceId\": \"src_00000000-0000-4000-8000-000000000099\"", 1)
+	if _, err := v.CheckBytes("catalog", []byte(invalid), nil); err == nil {
+		t.Fatal("a dangling source reference passed validation")
+	}
+}

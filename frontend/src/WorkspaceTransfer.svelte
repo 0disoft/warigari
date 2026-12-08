@@ -23,8 +23,16 @@
   let pinTransport = $state<'https' | 'ssh'>('https');
   let pins = $state<string[]>([]);
   let mappings = $state<string[]>([]);
+  const repositoryList = $derived.by(() => {
+    const workspace = document?.catalog.workspaces[0];
+    if (!workspace?.placements) return workspace?.repositories ?? [];
+    const sources = new Map(document?.catalog.sources?.map(source => [source.id, source.origin]));
+    return workspace.placements.map(placement => {
+      const origin = sources.get(placement.sourceId);
+      return { ...placement, github: origin?.provider === 'github' ? origin : null };
+    });
+  });
   const bundleRepositories = $derived.by(() => {
-    const repositoryList = document?.catalog.workspaces[0]?.repositories ?? [];
     if (!scope || !document) return repositoryList;
     const paths = new Map(categoryOptions(document).map(category => [category.id, category.path]));
     const category = paths.get(scope);
@@ -235,7 +243,7 @@
   {/if}
   {#if selected && document?.catalog.workspaces[0]?.id === selected.id}
     {#key selected.id}
-      <GitLabTransfer workspaceId={selected.id} repositories={document.catalog.workspaces[0].repositories} />
+      <GitLabTransfer workspaceId={selected.id} repositories={repositoryList} />
     {/key}
   {/if}
 </details>

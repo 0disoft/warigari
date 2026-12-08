@@ -192,7 +192,10 @@ func (s *Store) snapshot(data []byte) (domain.Snapshot, error) {
 			return domain.Snapshot{}, domain.Fail("SCHEMA_UNSUPPORTED", "This metadata format is not recognized; no writes are permitted.")
 		}
 	}
-	for _, entry := range []map[string]any{object, asObject(object["catalog"]), asObject(object["localState"])} {
+	for index, entry := range []map[string]any{object, asObject(object["catalog"]), asObject(object["localState"])} {
+		if index == 1 && fmt.Sprint(entry["schemaVersion"]) == "2" {
+			continue
+		}
 		if version, ok := entry["schemaVersion"]; ok && fmt.Sprint(version) != "1" {
 			return domain.Snapshot{}, domain.Fail("SCHEMA_UNSUPPORTED", "This state version is unsupported. Upgrade before writing.")
 		}
@@ -214,6 +217,9 @@ func (s *Store) snapshot(data []byte) (domain.Snapshot, error) {
 		return domain.Snapshot{}, domain.Fail("SCHEMA_INVALID", "Accepted baseline content is missing. Preserve the state and inspect recovery snapshots.")
 	}
 	if snapshot.SyncBase != nil {
+		if err := s.Validator.Check("catalog", object["syncBase"], nil); err != nil {
+			return domain.Snapshot{}, err
+		}
 		if snapshot.Local.Sync == nil || snapshot.Local.Sync.AcceptedRevision == nil || *snapshot.Local.Sync.AcceptedRevision != domain.Hash(snapshot.SyncBase.Canonical()) {
 			return domain.Snapshot{}, domain.Fail("SCHEMA_INVALID", "The accepted sync baseline does not match its content revision.")
 		}
@@ -260,7 +266,8 @@ func (s *Store) checkDocument(name string, data []byte) error {
 		return err
 	}
 	object := asObject(value)
-	if version, present := object["schemaVersion"]; present && fmt.Sprint(version) != "1" {
+	if version, present := object["schemaVersion"]; present && fmt.Sprint(version) != "1" &&
+		!(name == "catalog" && fmt.Sprint(version) == "2") {
 		return domain.Fail("SCHEMA_UNSUPPORTED", "This metadata version is unsupported. Upgrade before writing.")
 	}
 	if format, present := object["format"]; present && format != "warigari."+name {

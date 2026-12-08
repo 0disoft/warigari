@@ -2,6 +2,8 @@
   "format": "warigari.contract-cases",
   "version": 1,
   "cases": [
+    { "name": "catalog-v2", "file": "catalog-v2.json", "schema": "catalog-v2", "valid": true },
+    { "name": "catalog-migration", "file": "catalog-migration.json", "schema": "catalog-migration", "valid": true },
     { "name": "job-request", "file": "job-request.json", "schema": "job-request", "valid": true },
     { "name": "approved-job", "file": "approved-job.json", "schema": "approved-job", "valid": true },
     { "name": "job-result", "file": "job-result.json", "schema": "job-result", "valid": true },

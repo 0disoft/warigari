@@ -11,10 +11,13 @@
       "additionalProperties": false,
       "properties": {
         "format": { "const": "warigari.workspace-transfer" },
-        "schemaVersion": { "const": 1 },
-        "catalog": { "$ref": "urn:warigari:schema:catalog:1" }
+        "schemaVersion": { "enum": [1, 2] },
+        "catalog": {}
       },
-      "required": ["format", "schemaVersion", "catalog"]
+      "required": ["format", "schemaVersion", "catalog"],
+      "if": { "properties": { "schemaVersion": { "const": 1 } } },
+      "then": { "properties": { "catalog": { "$ref": "urn:warigari:schema:catalog:1" } } },
+      "else": { "properties": { "catalog": { "$ref": "urn:warigari:schema:catalog-v2:1" } } }
     },
     "manifest": { "$ref": "urn:warigari:schema:restore-manifest:1" },
     "gitlab": { "$ref": "urn:warigari:schema:gitlab-transfer:1" }

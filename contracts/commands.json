@@ -2186,6 +2186,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "migrateCatalog": { "const": true },
           "gitLabRepositoryIds": {
             "type": "array",
             "minItems": 1,
@@ -2222,7 +2223,7 @@
       "argumentsSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {},
+        "properties": { "migrateCatalog": { "const": true } },
         "required": []
       },
       "resultDataSchema": "urn:warigari:schema:sync-operation:1",
@@ -2238,6 +2239,49 @@
         "dry-run"
       ],
       "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "catalog.migrate",
+      "words": "catalog migrate",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" } }
+      },
+      "resultDataSchema": "urn:warigari:schema:catalog-migration:1",
+      "executionConfirmation": "required",
+      "requestModes": ["plan", "execute"],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "catalog.source",
+      "words": "catalog source",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": ["cli", "http"],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "placementId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
+          "shareFrom": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
+          "origin": { "$ref": "urn:warigari:schema:catalog-v2:1#/$defs/remote" },
+          "upstream": { "$ref": "urn:warigari:schema:catalog-v2:1#/$defs/remote" },
+          "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" }
+        },
+        "required": ["placementId"],
+        "oneOf": [
+          { "required": ["shareFrom"], "properties": { "shareFrom": true, "origin": false, "upstream": false } },
+          { "required": ["origin"], "properties": { "origin": true, "shareFrom": false } }
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:catalog-migration:1#/$defs/sourceChange",
+      "executionConfirmation": "required",
+      "requestModes": ["plan", "execute"],
+      "replayPolicy": "inspect-before-retry"
     },
     {
       "id": "plan.list",
