@@ -191,6 +191,7 @@ func execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	addFileCommands(root, dispatch, &yes, &nonInteractive)
 	addGitCommands(root, dispatch, &yes, &nonInteractive, &jsonMode, diagnostics)
 	addSyncCommands(root, dispatch, &yes, &nonInteractive)
+	addApprovedJobCommands(root, dispatch, &yes)
 	var port int
 	var noOpen, noAutoSync, noAutoUpdate bool
 	ui := &cobra.Command{Use: "ui", Short: "Open the bundled local web interface", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {

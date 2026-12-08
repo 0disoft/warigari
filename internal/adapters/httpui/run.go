@@ -146,6 +146,19 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	finished := make(chan error, 1)
 	go func() { finished <- server.Serve(listener) }()
+	jobsCtx, stopJobs := context.WithCancel(runCtx)
+	jobsDone := make(chan struct{})
+	go func() {
+		defer close(jobsDone)
+		handler.runApprovedJobs(jobsCtx)
+	}()
+	defer func() {
+		stopJobs()
+		select {
+		case <-jobsDone:
+		case <-time.After(6 * time.Second):
+		}
+	}()
 	if app.AutoSyncEnabled {
 		syncCtx, cancelSync := context.WithCancel(runCtx)
 		syncDone := make(chan struct{})

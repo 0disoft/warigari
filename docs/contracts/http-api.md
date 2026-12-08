@@ -48,6 +48,20 @@ access. Sessions are local and unrelated to GitHub's authentication token.
 | `POST /api/v1/repository-folder`               | Open or copy the path of a verified repository folder |
 | `POST /api/v1/workspace-folder`                | Choose, inspect, or create a workspace folder               |
 | `POST /api/v1/commands`                       | Validated read, planning, or execution request              |
+| `POST /api/v2/jobs`                           | Accept, start, or inspect a reviewed execution             |
+
+The job endpoint uses the JSON [job request](../../contracts/schemas/job-request.schema.json)
+and [job result](../../contracts/schemas/job-result.schema.json) contracts.
+Requests require the exact Origin and session CSRF token. Session bootstrap
+issues a cookie scoped to the v2 API.
+
+Submit a reviewed intent with `action: submit`. The request ID becomes the job
+ID and resubmitting the same intent returns that job. Use `action: run` with
+the job ID to schedule execution in the local server. A 202 response confirms
+intake or scheduling. Use `action: show` to inspect the job and its result even
+after disconnecting. If the worker stops during execution, another run request
+marks the job interrupted without replaying the underlying operation. Inspect
+the original operation before approving further work.
 | `GET /api/v1/operations/{operationId}/events` | Future authenticated SSE progress and outcomes; unavailable |
 
 Use the [request schema](../../contracts/schemas/request.schema.json), explicit

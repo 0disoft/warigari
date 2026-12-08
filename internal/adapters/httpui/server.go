@@ -50,6 +50,7 @@ type Server struct {
 	controlToken           string
 	stopFunc               func()
 	autoSyncTrigger        chan struct{}
+	approvedJobQueue       chan string
 }
 
 func secret() string {
@@ -71,7 +72,7 @@ func New(origin string, assets fs.FS, app *application.Service) (*Server, error)
 	server := &Server{
 		origin: origin, host: address.Host, port: address.Port(), instance: application.ID("req"),
 		assets: assets, app: app, bootstrap: secret(), sessions: make(map[string]session), now: time.Now, openFolder: openFolder,
-		toolPrefs: defaultToolPreferences(), autoSyncTrigger: make(chan struct{}, 1),
+		toolPrefs: defaultToolPreferences(), autoSyncTrigger: make(chan struct{}, 1), approvedJobQueue: make(chan string, 16),
 	}
 	server.openRepositoryTool = func(ctx context.Context, tool, directory string) error {
 		prefs := server.currentToolPreferences()
@@ -145,6 +146,10 @@ func setSessionCookie(w http.ResponseWriter, value string, current session) {
 		Name: "warigari_session", Value: value, Path: "/api/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		MaxAge: int(sessionIdleTimeout / time.Second), Expires: current.Expires,
 	})
+	http.SetCookie(w, &http.Cookie{
+		Name: "warigari_job_session", Value: value, Path: "/api/v2", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Expires: current.Expires,
+	})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +185,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.openSession(w, r)
 		return
 	}
-	cookie, err := r.Cookie("warigari_session")
+	cookieName := "warigari_session"
+	if r.URL.Path == "/api/v2/jobs" {
+		cookieName = "warigari_job_session"
+	}
+	cookie, err := r.Cookie(cookieName)
 	if err != nil {
 		s.fail(w, 401, "LOCAL_SESSION_REQUIRED", "Connect using the local launch link.")
 		return
@@ -216,6 +225,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: "warigari_session", Value: "", Path: "/api/v1", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+			http.SetCookie(w, &http.Cookie{Name: "warigari_job_session", Value: "", Path: "/api/v2", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 			s.write(w, 200, application.Success(application.ID("req"), map[string]any{"ended": true}))
 		default:
 			s.fail(w, 405, "INVALID_ARGUMENT", "This session method is not supported.")
@@ -347,6 +357,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.command(w, r)
+	case "/api/v2/jobs":
+		s.approvedJob(w, r)
 	default:
 		s.fail(w, 404, "RESOURCE_NOT_FOUND", "This API resource is not available.")
 	}

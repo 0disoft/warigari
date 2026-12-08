@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:approved-job:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" },
+    "state": { "enum": ["queued", "running", "completed", "interrupted"] },
+    "createdAt": { "$ref": "urn:warigari:schema:common:1#/$defs/timestamp" },
+    "intent": { "$ref": "#/$defs/intent" },
+    "result": { "$ref": "urn:warigari:schema:result:1" }
+  },
+  "required": ["id", "state", "createdAt", "intent"],
+  "if": { "properties": { "state": { "const": "completed" } } },
+  "then": { "properties": { "result": {} }, "required": ["result"] },
+  "else": { "not": { "properties": { "result": {} }, "required": ["result"] } },
+  "$defs": {
+    "intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": { "enum": ["plan.apply", "workspace.restore-apply", "repo.publish"] },
+        "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+        "arguments": { "type": "object" }
+      },
+      "required": ["command", "arguments"]
+    }
+  }
+}

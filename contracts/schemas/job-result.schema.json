@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:job-result:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": { "const": 2 },
+    "requestId": { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" },
+    "ok": { "type": "boolean" },
+    "status": { "enum": ["accepted", "succeeded", "partially-succeeded", "failed", "cancelled", "interrupted"] },
+    "data": {
+      "anyOf": [
+        { "$ref": "urn:warigari:schema:approved-job:1" },
+        { "type": "object", "maxProperties": 0 }
+      ]
+    },
+    "errors": {
+      "type": "array",
+      "items": { "$ref": "urn:warigari:schema:common:1#/$defs/error" }
+    }
+  },
+  "required": ["apiVersion", "requestId", "ok", "status", "data", "errors"]
+}

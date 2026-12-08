@@ -57,6 +57,16 @@ func addRequestCommand(root *cobra.Command, app *application.Service, write func
 		}
 		request, e := application.DecodeRequest(raw)
 		if e != nil {
+			if job, jobErr := application.DecodeJobRequest(raw); jobErr == nil {
+				if job.Action == "submit" && !*yes {
+					result := application.Failure(job.RequestID, "USER_SELECTION_REQUIRED", "Review the intent and pass --yes to submit it.")
+					result.APIVersion = 2
+					write(result)
+					return
+				}
+				write(app.DispatchJob(cmd.Context(), job))
+				return
+			}
 			code := "SCHEMA_INVALID"
 			var fault *domain.Fault
 			if errors.As(e, &fault) {

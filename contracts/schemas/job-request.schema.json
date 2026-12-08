@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:job-request:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": { "const": 2 },
+    "requestId": { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" },
+    "action": { "enum": ["submit", "show", "run"] },
+    "jobId": { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" },
+    "intent": { "$ref": "urn:warigari:schema:approved-job:1#/$defs/intent" }
+  },
+  "required": ["apiVersion", "requestId", "action"],
+  "if": { "properties": { "action": { "const": "submit" } } },
+  "then": {
+    "properties": { "intent": {}, "jobId": false },
+    "required": ["intent"]
+  },
+  "else": {
+    "properties": { "jobId": {}, "intent": false },
+    "required": ["jobId"]
+  }
+}

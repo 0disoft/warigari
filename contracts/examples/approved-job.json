@@ -1,0 +1,9 @@
+{
+  "id": "req_00000000-0000-4000-8000-000000000025",
+  "state": "queued",
+  "createdAt": "2026-12-08T00:00:00Z",
+  "intent": {
+    "command": "plan.apply",
+    "arguments": { "planId": "plan_00000000-0000-4000-8000-000000000025" }
+  }
+}

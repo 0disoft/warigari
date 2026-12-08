@@ -39,6 +39,14 @@ shell text or raw Git execution arguments.
 
 Global options: `--workspace <id>`, `--json`, `--non-interactive`, `--yes`, and
 `--request-id req_<uuid>`.
+
+Use `wrgr job submit PLAN_ID --yes --json` after reviewing a plan.
+`--wait` executes the accepted job and returns its final status and exit code.
+Without `--wait`, use `wrgr job run JOB_ID --json` to start and wait for it.
+`wrgr job show JOB_ID --json` reads the journal and saved outcome.
+`wrgr request --file FILE --yes --json` also accepts the typed
+[version 2 job request](../../contracts/schemas/job-request.schema.json)
+for approved restore groups and reviewed first publication.
 Phase 2 read-only commands accept no positional arguments except the shell for
 `completion`. `--version` is an alias for the version query. `ui` chooses a
 loopback port on first launch and reuses it for the same local data profile.

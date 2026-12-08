@@ -1,0 +1,9 @@
+{
+  "apiVersion": 2,
+  "requestId": "req_00000000-0000-4000-8000-000000000025",
+  "action": "submit",
+  "intent": {
+    "command": "plan.apply",
+    "arguments": { "planId": "plan_00000000-0000-4000-8000-000000000025" }
+  }
+}
