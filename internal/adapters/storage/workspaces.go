@@ -329,6 +329,11 @@ func (s *Store) Prepare(ctx context.Context, change Change, persist bool) (Works
 }
 
 func (s *Store) apply(ctx context.Context, root *os.Root, view View, plan WorkspacePlan, requestID, digest string) (domain.Receipt, error) {
+	_, changesPlacement := plan.Arguments["directoryName"]
+	fileMutation := plan.File != nil && (plan.Command != "repo.edit" || changesPlacement)
+	if err := requireApprovedJob(ctx, view.Snapshot.Catalog.Version == 2 && fileMutation); err != nil {
+		return domain.Receipt{}, err
+	}
 	if plan.File != nil {
 		return s.applyFiles(ctx, root, view, plan, requestID, digest)
 	}

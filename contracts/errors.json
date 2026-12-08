@@ -67,6 +67,10 @@
       "exitCode": 3
     },
     {
+      "code": "JOB_REQUIRED",
+      "exitCode": 3
+    },
+    {
       "code": "PLAN_DEVICE_MISMATCH",
       "exitCode": 3
     },

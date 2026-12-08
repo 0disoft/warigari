@@ -154,7 +154,8 @@ Use the first pair only for a disconnected catalog. For a connected catalog,
 first bring version 1 into sync and update the clients that write to the private
 catalog. The upload preview requires the exact accepted version 1 branch head.
 After the upgrade is published, each device reviews and applies its own download
-preview. Automatic download leaves a version 1 device at its existing baseline
+preview using `wrgr job submit PLAN_ID --yes --wait --json` for each migration
+plan. Automatic download leaves a version 1 device at its existing baseline
 until that approval. The catalog repository and branch are kept, including
 their use as the vault's scope.
 
@@ -167,6 +168,13 @@ Repeat the reviewed command with `--expect-review REVIEW_DIGEST --yes` to apply
 it. Editing an existing shared definition creates a separate definition for the
 selected placement. The metadata change checks the registered origin against
 an existing binding and leaves the checkout's Git configuration alone.
+
+On a migrated catalog, submit checkout placement changes, clone plans, and
+catalog uploads with `wrgr job submit PLAN_ID --yes --wait --json`. For
+`workspace restore-apply` and a reviewed `repo publish`, pass
+`--job --yes --wait` along with their existing approval arguments. Omitting
+`--wait` leaves the approved job queued. Use `wrgr job run JOB_ID` to start it,
+or `wrgr job show JOB_ID --json` to read its state and outcome.
 
 The migration keeps the prior snapshot available in `storage backups`.
 Restoring it is a local metadata operation. For a connected rollback, coordinate

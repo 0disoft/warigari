@@ -118,7 +118,7 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 	var publishPath, publishOwner, publishName, publishReview string
 	var publishDescription, publishHomepage string
 	var publishFiles, publishTopics []string
-	var publishPlan, skipPublishMetadata bool
+	var publishPlan, skipPublishMetadata, publishJob, waitForPublish bool
 	publish := &cobra.Command{Use: "publish", Short: "Publish an existing folder as a private GitHub repository", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		mode := "execute"
 		args := map[string]any{"relativePath": publishPath, "name": publishName}
@@ -148,6 +148,14 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 			}
 			args["files"], args["review"] = publishFiles, publishReview
 		}
+		if waitForPublish && !publishJob {
+			dispatch.write(application.Failure(dispatch.effectiveRequestID(), "INVALID_ARGUMENT", "Use --wait together with --job."))
+			return
+		}
+		if publishJob {
+			dispatch.submitWorkspaceJob(cmd.Context(), "repo.publish", args, waitForPublish)
+			return
+		}
 		dispatch.run(cmd, "repo.publish", mode, args)
 	}}
 	publish.Flags().StringVar(&publishPath, "path", "", "Existing folder relative to the workspace")
@@ -160,6 +168,9 @@ func addGitCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInt
 	publish.Flags().StringVar(&publishReview, "review", "", "Revision returned by the preview")
 	publish.Flags().StringArrayVar(&publishFiles, "file", nil, "Reviewed file to include in the initial commit; repeat to select more")
 	publish.Flags().BoolVar(&publishPlan, "plan", false, "Review files and repository destination")
+	publish.Flags().BoolVar(&publishJob, "job", false, "Submit approved publication as a durable job")
+	publish.Flags().BoolVar(&waitForPublish, "wait", false, "Execute the approved job and return its final outcome")
+	publish.MarkFlagsMutuallyExclusive("plan", "job")
 	_ = publish.MarkFlagRequired("path")
 	_ = publish.MarkFlagRequired("name")
 	group("repo").AddCommand(publish)

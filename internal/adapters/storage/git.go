@@ -630,6 +630,9 @@ func (s *Store) GitApply(ctx context.Context, p GitPlan, requestID, digest strin
 		if e != nil {
 			return e
 		}
+		if e := requireApprovedJob(ctx, view.Snapshot.Catalog.Version == 2 && p.Command == "repo.clone"); e != nil {
+			return e
+		}
 		if e = s.guardSync(root); e != nil {
 			return e
 		}

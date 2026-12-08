@@ -99,6 +99,9 @@ func (s *Store) Publish(ctx context.Context, workspace string, request PublishRe
 	if err != nil {
 		return p, err
 	}
+	if err := requireApprovedJob(ctx, execute && view.Snapshot.Catalog.Version == 2); err != nil {
+		return p, err
+	}
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return p, err

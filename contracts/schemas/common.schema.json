@@ -201,6 +201,7 @@
         "BINDING_AMBIGUOUS",
         "PLAN_STALE",
         "PLAN_BLOCKED",
+        "JOB_REQUIRED",
         "PLAN_DEVICE_MISMATCH",
         "PRECONDITION_FAILED",
         "USER_SELECTION_REQUIRED",

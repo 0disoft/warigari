@@ -558,6 +558,50 @@ export async function disconnect(): Promise<void> {
   csrf = '';
 }
 
+interface ApprovedJob<T> {
+  id: string;
+  state: 'queued' | 'running' | 'completed' | 'interrupted';
+  result?: Envelope<T>;
+}
+
+async function approvedCommand<T>(
+  id: string, command: string, args: Record<string, unknown>, workspaceId?: string, signal?: AbortSignal
+): Promise<Envelope<T>> {
+  async function job(action: 'submit' | 'run' | 'show') {
+    const response = await fetch('/api/v2/jobs', {
+      method: 'POST', credentials: 'same-origin', signal,
+      headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+      body: JSON.stringify({
+        apiVersion: 2,
+        requestId: action === 'submit' ? id : `req_${crypto.randomUUID()}`,
+        action,
+        ...(action === 'submit'
+          ? { intent: { command, arguments: args, ...(workspaceId ? { workspaceId } : {}) } }
+          : { jobId: id })
+      })
+    });
+    const result = (await response.json()) as Envelope<ApprovedJob<T>>;
+    if (!result.ok || result.apiVersion !== 2) {
+      throw new Error(result.errors?.[0]?.message ?? 'The approved job response is unavailable.');
+    }
+    return result.data;
+  }
+  try {
+    let state = await job('submit');
+    if (state.state === 'queued') state = await job('run');
+    while (state.state === 'queued' || state.state === 'running') {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      signal?.throwIfAborted();
+      state = await job('show');
+    }
+    if (state.result) return state.result;
+    throw new Error('The job was interrupted. Inspect the underlying operation before retrying.');
+  } catch (cause) {
+    if (signal?.aborted) throw cause;
+    throw new Error(`${cause instanceof Error ? cause.message : String(cause)} (job ${id})`);
+  }
+}
+
 // Git batches retain item outcomes even when the overall command fails.
 export async function commandOutcome<T>(
   name: string,
@@ -567,6 +611,7 @@ export async function commandOutcome<T>(
   signal?: AbortSignal
 ): Promise<Envelope<T>> {
   try {
+    const requestId = `req_${crypto.randomUUID()}`;
     const response = await fetch('/api/v1/commands', {
       method: 'POST',
       credentials: 'same-origin',
@@ -574,7 +619,7 @@ export async function commandOutcome<T>(
       headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
       body: JSON.stringify({
         apiVersion: 1,
-        requestId: `req_${crypto.randomUUID()}`,
+        requestId,
         command: name,
         mode,
         arguments: args,
@@ -583,6 +628,10 @@ export async function commandOutcome<T>(
     });
     const result = (await response.json()) as Envelope<T>;
     if (result.apiVersion !== 1) throw new Error('The command response is unavailable.');
+    if (mode === 'execute' && result.errors?.[0]?.code === 'JOB_REQUIRED' &&
+        ['plan.apply', 'workspace.restore-apply', 'repo.publish'].includes(name)) {
+      return await approvedCommand<T>(requestId, name, args, workspaceId, signal);
+    }
     return result;
   } finally {
     if (invalidatesWorkbench(name, mode)) refreshWorkbench();

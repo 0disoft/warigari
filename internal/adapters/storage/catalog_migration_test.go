@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -76,7 +77,10 @@ func TestSyncCatalogMigrationUsesExplicitApprovalOnBothDevices(t *testing.T) {
 	if got := gitFixture(t, f.Catalog, "rev-parse", "main"); got != upload.Commit {
 		t.Fatalf("preview moved the remote: %s", got)
 	}
-	upgrade, err := source.SyncApply(ctx, plan, domain.ID("req"), domain.Hash("approve catalog migration"))
+	_, err = source.SyncApply(ctx, plan, domain.ID("req"), domain.Hash("unapproved catalog migration"))
+	requireCode(t, err, "JOB_REQUIRED")
+	approved := context.WithValue(ctx, approvedJobContextKey{}, domain.ID("req"))
+	upgrade, err := source.SyncApply(approved, plan, domain.ID("req"), domain.Hash("approve catalog migration"))
 	if err != nil || upgrade.State != "succeeded" {
 		t.Fatalf("sync migration: %+v, %v", upgrade, err)
 	}
@@ -87,7 +91,14 @@ func TestSyncCatalogMigrationUsesExplicitApprovalOnBothDevices(t *testing.T) {
 	}
 	_, err = receiver.AutoDownload(ctx)
 	requireCode(t, err, "SCHEMA_UNSUPPORTED")
-	syncChange(t, receiver, "sync.download", map[string]any{"migrateCatalog": true})
+	accept, err := receiver.SyncPrepare(ctx, change("sync.download", "", map[string]any{"migrateCatalog": true}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := receiver.SyncApply(approved, accept, domain.ID("req"), domain.Hash("adopt reviewed catalog format"))
+	if err != nil || applied.State != "succeeded" {
+		t.Fatalf("catalog adoption: %+v, %v", applied, err)
+	}
 	if _, err := receiver.Execute(ctx, change("workspace.attach", workspace, map[string]any{"root": receiverRoot})); err != nil {
 		t.Fatal(err)
 	}
@@ -95,11 +106,20 @@ func TestSyncCatalogMigrationUsesExplicitApprovalOnBothDevices(t *testing.T) {
 	if err != nil || clone.Plan.State != "ready" {
 		t.Fatalf("restore preview: %+v, %v", clone, err)
 	}
-	result, err := receiver.GitApply(ctx, clone, domain.ID("req"), domain.Hash("restore a migrated placement"))
+	_, err = receiver.GitApply(ctx, clone, domain.ID("req"), domain.Hash("unapproved clone"))
+	requireCode(t, err, "JOB_REQUIRED")
+	result, err := receiver.GitApply(approved, clone, domain.ID("req"), domain.Hash("restore a migrated placement"))
 	if err != nil || len(result.Items) != 1 || result.Items[0].State != "succeeded" {
 		t.Fatalf("restore from version 2: %+v, %v", result.Items, err)
 	}
-	syncChange(t, receiver, "sync.upload", map[string]any{})
+	next, err := receiver.SyncPrepare(ctx, change("sync.upload", "", map[string]any{}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploaded, err := receiver.SyncApply(approved, next, domain.ID("req"), domain.Hash("upload a version 2 catalog"))
+	if err != nil || uploaded.State != "succeeded" {
+		t.Fatalf("catalog upload: %+v, %v", uploaded, err)
+	}
 }
 
 func TestCatalogV2SourceChangeAndWorkspaceTransfer(t *testing.T) {

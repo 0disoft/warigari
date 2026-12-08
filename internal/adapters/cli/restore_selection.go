@@ -110,15 +110,27 @@ func addRestoreProgressCommands(group *cobra.Command, dispatch commandDispatcher
 	group.AddCommand(progress)
 
 	var approved string
+	var restoreJob, waitForRestore bool
 	apply := &cobra.Command{Use: "restore-apply PLAN_ID", Short: "Apply a reviewed bind or clone plan and record progress", Args: cobra.ExactArgs(1)}
 	apply.Flags().StringVar(&approved, "selection-revision", "", "Revision from the saved restore review")
+	apply.Flags().BoolVar(&restoreJob, "job", false, "Submit the reviewed restore as a durable job")
+	apply.Flags().BoolVar(&waitForRestore, "wait", false, "Execute the approved job and return its final outcome")
 	_ = apply.MarkFlagRequired("selection-revision")
 	apply.Run = func(cmd *cobra.Command, values []string) {
 		if !*yes {
 			dispatch.write(application.Failure(dispatch.effectiveRequestID(), "USER_SELECTION_REQUIRED", "Review the restore plan, then confirm it with --yes."))
 			return
 		}
-		dispatch.run(cmd, "workspace.restore-apply", "execute", map[string]any{"planId": values[0], "selectionRevision": approved})
+		args := map[string]any{"planId": values[0], "selectionRevision": approved}
+		if waitForRestore && !restoreJob {
+			dispatch.write(application.Failure(dispatch.effectiveRequestID(), "INVALID_ARGUMENT", "Use --wait together with --job."))
+			return
+		}
+		if restoreJob {
+			dispatch.submitWorkspaceJob(cmd.Context(), "workspace.restore-apply", args, waitForRestore)
+			return
+		}
+		dispatch.run(cmd, "workspace.restore-apply", "execute", args)
 	}
 	group.AddCommand(apply)
 }

@@ -10,6 +10,15 @@ import (
 	"warigari/internal/domain"
 )
 
+type approvedJobContextKey struct{}
+
+func requireApprovedJob(ctx context.Context, required bool) error {
+	if _, approved := ctx.Value(approvedJobContextKey{}).(string); required && !approved {
+		return domain.Fail("JOB_REQUIRED", "Submit the reviewed action as an approved job. For a saved CLI plan, use job submit PLAN_ID --yes --wait.")
+	}
+	return nil
+}
+
 // ApprovedJob records intake separately from the existing operation journals.
 type ApprovedJob struct {
 	ID      string          `json:"id"`
@@ -124,7 +133,7 @@ func (s *Store) RunApprovedJob(ctx context.Context, id string, run func(context.
 		if err != nil || job.State != "running" {
 			return err
 		}
-		result, err := run(ctx, job)
+		result, err := run(context.WithValue(ctx, approvedJobContextKey{}, job.ID), job)
 		if err != nil {
 			return err
 		}

@@ -118,6 +118,9 @@ func (s *Store) RecordRestoreApproval(ctx context.Context, workspaceID, revision
 		if err != nil {
 			return err
 		}
+		if err := requireApprovedJob(ctx, view.Snapshot.Catalog.Version == 2); err != nil {
+			return err
+		}
 		workspace, local := view.Snapshot.Find(workspaceID)
 		if workspace == nil || local == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "Select a workspace with a local folder.")

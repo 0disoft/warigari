@@ -236,6 +236,10 @@ func (s *Store) SyncApply(ctx context.Context, p SyncPlan, request, digest strin
 		if e != nil {
 			return e
 		}
+		migration := p.Arguments["migrateCatalog"] == true
+		if e := requireApprovedJob(ctx, migration || (p.Command == "sync.upload" && view.Snapshot.Catalog.Version == 2)); e != nil {
+			return e
+		}
 		ops, e := s.syncOperations(root)
 		if e != nil {
 			return e
