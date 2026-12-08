@@ -181,6 +181,17 @@ func assertForkGitRoutes(t *testing.T, forkURL, originalURL string) {
 	if problem := p.Targets[0].Error; problem == nil || problem.Code != "BINDING_AMBIGUOUS" || len(transportCalls) != 2 {
 		t.Fatalf("the original was not blocked as a push destination: %+v, %v", problem, transportCalls)
 	}
+
+	gitFixture(t, dir, "remote", "set-url", "--push", "origin", forkURL)
+	p = work("repo.push")
+	gitFixture(t, dir, "config", "--local", "core.worktree", ".")
+	_, err = s.GitApply(ctx, p, domain.ID("req"), domain.Hash(p.Plan.ID))
+	requireCode(t, err, "PLAN_STALE")
+	blocked := work("repo.push").Targets[0]
+	if blocked.Status.RepositoryID != repo.ID || blocked.Error == nil ||
+		blocked.Error.Code != "GIT_STRUCTURE_UNSUPPORTED" || len(transportCalls) != 2 {
+		t.Fatalf("an unverifiable checkout lost its blocked plan identity: %+v, %+v", blocked.Status, blocked.Error)
+	}
 }
 
 func fixtureRewrite(path, remote string) string {

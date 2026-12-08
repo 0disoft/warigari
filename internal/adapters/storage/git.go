@@ -289,32 +289,35 @@ func (s *Store) gitSafeWithConfigCache(ctx context.Context, root *os.Root, targe
 }
 
 func (s *Store) inspectGitCheckout(ctx context.Context, root *os.Root, target GitTarget, cache *discovery.GitConfigCache, observation *discovery.Candidate) (gitclient.Status, error) {
+	unavailable := func(err error) (gitclient.Status, error) {
+		return gitclient.Unknown(target.Repository.ID, err), err
+	}
 	if e := fileops.Relative(target.Path, false); e != nil {
-		return gitclient.Status{}, e
+		return unavailable(e)
 	}
 	id, e := fileops.ID(root, target.Path)
 	if e != nil || id != target.Identity {
-		return gitclient.Status{}, domain.Fail("BINDING_AMBIGUOUS", "The repository directory no longer matches its native binding.")
+		return unavailable(domain.Fail("BINDING_AMBIGUOUS", "The repository directory no longer matches its native binding."))
 	}
 	observed, e := cache.Observe(ctx, root, target.Path)
 	if observation != nil {
 		*observation = observed
 	}
 	if e != nil {
-		return gitclient.Status{}, e
+		return unavailable(e)
 	}
 	if !observedRemoteMatches(observed, target.Repository, target.GitLab) {
-		return gitclient.Status{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Only a verified ordinary repository matching its catalog identity is supported.")
+		return unavailable(domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Only a verified ordinary repository matching its catalog identity is supported."))
 	}
 	if target.Evidence != "" && observed.Evidence != target.Evidence {
-		return gitclient.Status{}, domain.Fail("PLAN_STALE", "Repository configuration or HEAD evidence changed.")
+		return unavailable(domain.Fail("PLAN_STALE", "Repository configuration or HEAD evidence changed."))
 	}
 	marker, e := fileops.FirstGitMarker(root, target.Path)
 	if e != nil {
-		return gitclient.Status{}, e
+		return unavailable(e)
 	}
 	if marker != fileops.NoGitMarker {
-		return gitclient.Status{}, domain.Fail("GIT_IN_PROGRESS", "Git locks, in-progress work, or special administration block this operation.")
+		return unavailable(domain.Fail("GIT_IN_PROGRESS", "Git locks, in-progress work, or special administration block this operation."))
 	}
 	for _, area := range []string{"objects", "refs", "logs"} {
 		p := path.Join(target.Path, ".git", area)
@@ -322,7 +325,7 @@ func (s *Store) inspectGitCheckout(ctx context.Context, root *os.Root, target Gi
 			continue
 		}
 		if e := discovery.NoLinks(root, p, true); e != nil {
-			return gitclient.Status{}, domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Linked Git administration is unsupported.")
+			return unavailable(domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "Linked Git administration is unsupported."))
 		}
 	}
 	return s.gitClient().Status(ctx, filepath.Join(root.Name(), filepath.FromSlash(target.Path)), target.Repository.ID, nil)
