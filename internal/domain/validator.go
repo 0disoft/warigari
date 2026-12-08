@@ -3,7 +3,6 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/dlclark/regexp2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -22,17 +21,6 @@ type Issue struct {
 	Message string `json:"message"`
 }
 type Validator struct{ schemas map[string]*jsonschema.Schema }
-type regexAdapter struct {
-	expression *regexp2.Regexp
-	source     string
-}
-
-func (r regexAdapter) String() string { return r.source }
-func (r regexAdapter) MatchString(value string) bool {
-	ok, err := r.expression.MatchString(value)
-	return err == nil && ok
-}
-
 type denyLoader struct{}
 
 func (denyLoader) Load(string) (any, error) {
@@ -52,14 +40,7 @@ func NewValidator() (*Validator, error) {
 	compiler.DefaultDraft(jsonschema.Draft2020)
 	compiler.AssertFormat()
 	compiler.UseLoader(denyLoader{})
-	compiler.UseRegexpEngine(func(source string) (jsonschema.Regexp, error) {
-		re, err := regexp2.Compile(source, regexp2.ECMAScript|regexp2.Unicode)
-		if err != nil {
-			return nil, err
-		}
-		re.MatchTimeout = 100 * time.Millisecond
-		return regexAdapter{re, source}, nil
-	})
+	compiler.UseRegexpEngine(compileSchemaPattern)
 	resources := warigari.Contracts()["schemas"].(map[string]any)
 	for id, document := range resources {
 		if err := compiler.AddResource(id, document); err != nil {
