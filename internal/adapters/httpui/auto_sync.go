@@ -50,6 +50,7 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration, diagno
 	defer ticker.Stop()
 	scheduled := time.Now()
 	source := "startup"
+	tracedInterval := false
 	for ctx.Err() == nil {
 		started := time.Now().UTC()
 		next := scheduled.Add(interval).UTC()
@@ -59,6 +60,11 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration, diagno
 		s.autoSync.NextCheckAt = &next
 		s.mu.Unlock()
 
+		traceCheck := s.loginTrace != nil && (source == "startup" || (source == "interval" && !tracedInterval))
+		if traceCheck {
+			tracedInterval = source == "interval"
+			s.loginTrace.record(started, "catalog-"+source+"-started", "")
+		}
 		attempt, cancel := context.WithTimeout(ctx, time.Minute)
 		outcome, err := s.app.AutoDownloadCatalog(attempt)
 		cancel()
@@ -77,6 +83,9 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration, diagno
 		check := storage.CheckRecord{
 			StartedAt: started, FinishedAt: time.Now().UTC(), State: outcome.State, Commit: outcome.Commit,
 			ErrorCode: errorCode, ErrorMessage: errorMessage, InstanceID: s.instance, Source: source,
+		}
+		if traceCheck {
+			s.loginTrace.recordCatalog(check)
 		}
 		var saveErr error
 		if check.State != "unconfigured" {

@@ -464,6 +464,21 @@ export interface LoginStartupStatus {
   state: 'enabled' | 'disabled' | 'multiple' | 'not-found' | 'unavailable';
   source: 'windows-tasks' | '';
   entries?: { name: string; enabled: boolean }[];
+  timeline?: {
+    taskStartedAt?: string;
+    runId?: string;
+    stages?: LoginStartupStage[];
+  };
+}
+
+export interface LoginStartupStage {
+  kind: string;
+  at: string;
+  pid?: number;
+  exitCode?: number;
+  state?: string;
+  commit?: string;
+  errorCode?: string;
 }
 
 export interface ToolOption {

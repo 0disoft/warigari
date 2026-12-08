@@ -51,9 +51,11 @@ launcher would have to be overwritten without recognizing its contents. A new
 task starts the hidden launcher 15 seconds after sign-in and ignores new
 instances while the previous launch is still running.
 
-`login-launch.log` and `login-launch-process.log` are kept beside the
-executable, with one previous generation of each. The files record the stages
-observed by the launcher and the process creation probe. To undo a launcher
+`login-launch.log`, `login-launch-process.log`, and `login-launch-ui.log` are
+kept beside the executable, with one previous generation of each. Review the
+last observed stages and the first two catalog checks under Diagnostics and
+Updates. Open the timeline after sign-in or refresh the runtime status to see
+more recent observations. To undo a launcher
 upgrade, restore its saved script at `LaunchAtSignIn.vbs`. To disable a new
 registration, disable the Warigari task in Windows Task Scheduler.
 

@@ -10,6 +10,8 @@
   let showHistory = $state(false);
   let checks = $state<CheckHistory | null>(null);
   let historyUnavailable = $state(false);
+  const timeline = $derived(startup?.timeline);
+  const lastStage = $derived(timeline?.stages?.at(-1));
   const format = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'short' }));
   const historyTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
   const sources = {
@@ -38,6 +40,24 @@
     'not-found': 'ui:runtime.loginNotFound',
     unavailable: 'ui:runtime.unavailable'
   } as const;
+  const stageLabels = {
+    'launcher-entered': 'ui:runtime.stageLauncher',
+    'app-launch-request': 'ui:runtime.stageRequest',
+    'app-process-observed': 'ui:runtime.stageProcess',
+    'ui-ready': 'ui:runtime.stageReady',
+    'ui-reused': 'ui:runtime.stageReused',
+    'catalog-startup-finished': 'ui:runtime.stageCatalogStartup',
+    'catalog-interval-finished': 'ui:runtime.stageCatalogInterval',
+  } as const;
+  const expectedStages = [
+    'launcher-entered', 'app-launch-request', 'app-process-observed', 'ui-ready',
+    'catalog-startup-finished', 'catalog-interval-finished',
+  ] as const;
+
+  function stageLabel(kind: string) {
+    const label = stageLabels[kind as keyof typeof stageLabels];
+    return label ? $i18n.t(label) : kind;
+  }
 
   $effect(() => {
     if (!active) return;
@@ -177,6 +197,43 @@
   </dl>
   {#if autoSync?.historyWriteFailed || archive?.historyWriteFailed}
     <p class="error" role="status">{$i18n.t('ui:runtime.checkHistoryWriteFailed')}</p>
+  {/if}
+  {#if timeline}
+    {@const unobserved = expectedStages.filter((kind) => !timeline.stages?.some((stage) => stage.kind === kind))}
+    <details>
+      <summary>
+        {$i18n.t('ui:runtime.loginTimeline')}
+        {#if lastStage} · {stageLabel(lastStage.kind)}{/if}
+      </summary>
+      {#if timeline.taskStartedAt}
+        <p>
+          {$i18n.t('ui:runtime.taskLastRun')}
+          <time datetime={timeline.taskStartedAt}>{historyTime.format(new Date(timeline.taskStartedAt))}</time>
+        </p>
+      {/if}
+      {#if timeline.runId}<p>{$i18n.t('ui:runtime.launchId')} <code>{timeline.runId}</code></p>{/if}
+      {#if timeline.stages?.length}
+        <ol class="check-records">
+          {#each timeline.stages as stage}
+            <li>
+              <time datetime={stage.at}>{historyTime.format(new Date(stage.at))}</time>
+              · {stageLabel(stage.kind)}
+              {#if stage.pid}<code>PID {stage.pid}</code>{/if}
+              {#if stage.exitCode !== undefined}<code>{$i18n.t('ui:runtime.launchExitCode')} {stage.exitCode}</code>{/if}
+              {#if stage.state}
+                {@const result = catalogResults[stage.state]}
+                · {result ? $i18n.t(result) : stage.state}
+              {/if}
+              {#if stage.commit}<code title={stage.commit}>{stage.commit.slice(0, 12)}</code>{/if}
+              {#if stage.errorCode}<code>{stage.errorCode}</code>{/if}
+            </li>
+          {/each}
+        </ol>
+      {/if}
+      {#if unobserved.length}
+        <p>{$i18n.t('ui:runtime.launchUnobserved')} {unobserved.map(stageLabel).join(' · ')}</p>
+      {/if}
+    </details>
   {/if}
   <details bind:open={showHistory}>
     <summary>{$i18n.t('ui:runtime.checkHistory')}</summary>

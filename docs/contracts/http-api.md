@@ -91,6 +91,13 @@ The login startup inspection reads current-user Windows Task Scheduler
 logon tasks that match this executable or its recognized windowless launcher.
 It checks registration without starting a task. Other startup mechanisms and
 platforms may report no match or an unavailable status.
+On Windows, the same response may include a `timeline` with the last run time
+of a single recognized task and the stages recorded for the latest launcher run.
+The task time is reported separately from the launcher's own timestamps. When
+the task's latest run is newer than the launcher evidence, the response leaves
+the launcher stages unobserved. The local stage list may include process creation,
+UI readiness, and the outcomes of the startup and first periodic catalog check.
+The existing `ui.check-history` command and its saved format remain unchanged.
 
 The repository folder endpoint accepts an optional fixed action. Omit it or
 use `folder` to open the file manager, use `path` to return the verified local

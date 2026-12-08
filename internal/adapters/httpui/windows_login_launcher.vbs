@@ -1,6 +1,6 @@
 Option Explicit
 
-Dim files, folder, exe, logPath, runId, entered, filesReady, shell, result, failure
+Dim files, folder, exe, logPath, runId, entered, filesReady, shell, result, failure, environment
 entered = Now
 folder = Left(WScript.ScriptFullName, InStrRev(WScript.ScriptFullName, "\"))
 exe = folder & "warigari.exe"
@@ -26,6 +26,7 @@ If Not files Is Nothing Then runId = files.GetTempName()
 On Error GoTo 0
 RotateLog logPath
 RotateLog folder & "login-launch-process.log"
+RotateLog folder & "login-launch-ui.log"
 LogAt entered, "launcher-entered", ""
 LogAt filesReady, "filesystem-ready", ""
 LogStage "shell-create-request", ""
@@ -62,6 +63,13 @@ If runId <> "no-id" Then
         LogStage "observer-launch-returned", ""
     End If
 End If
+
+On Error Resume Next
+Set environment = shell.Environment("PROCESS")
+environment("WARIGARI_LOGIN_TRACE_ID") = runId
+failure = Err.Number
+On Error GoTo 0
+If failure <> 0 Then LogStage "trace-context-failed", "error=" & failure
 
 LogStage "app-launch-request", ""
 On Error Resume Next
@@ -139,7 +147,13 @@ Function Stamp(value)
 End Function
 
 Function ProcessStamp(value)
-    ProcessStamp = Left(value, 4) & "-" & Mid(value, 5, 2) & "-" & Mid(value, 7, 2) & "T" & Mid(value, 9, 2) & ":" & Mid(value, 11, 2) & ":" & Mid(value, 13, 9)
+    Dim offset, zone
+    offset = Mid(value, 23, 3)
+    zone = ""
+    If IsNumeric(offset) Then
+        zone = Mid(value, 22, 1) & Two(CInt(offset) \ 60) & ":" & Two(CInt(offset) Mod 60)
+    End If
+    ProcessStamp = Left(value, 4) & "-" & Mid(value, 5, 2) & "-" & Mid(value, 7, 2) & "T" & Mid(value, 9, 2) & ":" & Mid(value, 11, 2) & ":" & Mid(value, 13, 9) & zone
 End Function
 
 Sub LogStage(stage, details)

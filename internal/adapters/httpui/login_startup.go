@@ -1,9 +1,10 @@
 package httpui
 
 type loginStartupStatus struct {
-	Source  string              `json:"source"`
-	State   string              `json:"state"`
-	Entries []loginStartupEntry `json:"entries,omitempty"`
+	Source   string              `json:"source"`
+	State    string              `json:"state"`
+	Entries  []loginStartupEntry `json:"entries,omitempty"`
+	Timeline *loginTimeline      `json:"timeline,omitempty"`
 }
 
 type loginStartupEntry struct {

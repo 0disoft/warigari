@@ -39,6 +39,7 @@ type Server struct {
 	autoSync               autoSyncActivity
 	archiveAutoUpdate      bool
 	archiveUpdate          archiveUpdateActivity
+	loginTrace             *loginTrace
 	attempts               int
 	window                 time.Time
 	now                    func() time.Time

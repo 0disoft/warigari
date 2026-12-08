@@ -32,7 +32,7 @@ func readLoginStartup(ctx context.Context) loginStartupStatus {
 	}
 	systemRoot := os.Getenv("SystemRoot")
 	if !filepath.IsAbs(systemRoot) {
-		return fallback
+		return withLoginTimeline(fallback, target, nil)
 	}
 	program := filepath.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -49,11 +49,27 @@ func readLoginStartup(ctx context.Context) loginStartupStatus {
 		"WARIGARI_STARTUP_PROBE_LAUNCHER_SHA256="+hex.EncodeToString(digest[:]))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	raw, err := cmd.Output()
-	var entries []loginStartupEntry
-	if err != nil || json.Unmarshal(raw, &entries) != nil {
-		return fallback
+	var observations []struct {
+		loginStartupEntry
+		LastRunAt *time.Time `json:"lastRunAt"`
 	}
-	return summarizeLoginStartup(source, entries)
+	if err != nil || json.Unmarshal(raw, &observations) != nil {
+		return withLoginTimeline(fallback, target, nil)
+	}
+	entries := make([]loginStartupEntry, len(observations))
+	for index, observation := range observations {
+		entries[index] = observation.loginStartupEntry
+	}
+	var lastRunAt *time.Time
+	if len(observations) == 1 {
+		lastRunAt = observations[0].LastRunAt
+	}
+	return withLoginTimeline(summarizeLoginStartup(source, entries), target, lastRunAt)
+}
+
+func withLoginTimeline(status loginStartupStatus, target string, lastRunAt *time.Time) loginStartupStatus {
+	status.Timeline = readLoginTimeline(filepath.Dir(target), lastRunAt)
+	return status
 }
 
 const loginTaskScript = `
@@ -64,10 +80,19 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $taskMatches = Find-WarigariLogonTasks $env:WARIGARI_STARTUP_PROBE_TARGET $env:WARIGARI_STARTUP_PROBE_LAUNCHER_SHA256 $identity
 $entries = foreach ($match in $taskMatches) {
     if ($match.Kind -ne 'unrecognized') {
-        @{
+        $entry = @{
             name = $match.Task.TaskPath + $match.Task.TaskName
             enabled = $match.Enabled
         }
+        try {
+            $info = Get-ScheduledTaskInfo -InputObject $match.Task
+            if ($info.LastRunTime.Year -ge 2000) {
+                $entry.lastRunAt = $info.LastRunTime.ToUniversalTime().ToString('o')
+            }
+        } catch {
+            # A history read is optional. Keep reporting the task registration.
+        }
+        $entry
     }
 }
 ConvertTo-Json -InputObject @($entries) -Compress

@@ -51,7 +51,16 @@ func savePreferredPort(cache *os.Root, port int) error {
 	return cache.Rename(temporary, "port")
 }
 
-func Run(ctx context.Context, app *application.Service, port int, useRememberedPort, noOpen, autoUpdate bool, ready func(Ready), diagnostics io.Writer) error {
+func Run(ctx context.Context, app *application.Service, port int, useRememberedPort, noOpen, autoUpdate bool, ready func(Ready), diagnostics io.Writer) (runErr error) {
+	entered := time.Now()
+	trace := currentLoginTrace(noOpen)
+	trace.record(entered, "ui-entered", " pid="+strconv.Itoa(os.Getpid()))
+	startupComplete := false
+	defer func() {
+		if !startupComplete && runErr != nil {
+			trace.record(time.Now(), "ui-startup-failed", "")
+		}
+	}()
 	updates.CleanupPreviousExecutables()
 	cacheDirectory, err := app.UISessionCache()
 	if err != nil {
@@ -93,6 +102,7 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 						_, _ = fmt.Fprintln(diagnostics, "The browser could not be opened. Open the private launch file shown above.")
 					}
 				}
+				trace.record(time.Now(), "ui-reused", "")
 				return nil
 			}
 			// Unrelated process holds the remembered port: fall back to a free loopback port.
@@ -116,6 +126,7 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 	controlToken := secret()
 	handler.sessionCache = cache
 	handler.archiveAutoUpdate = autoUpdate
+	handler.loginTrace = trace
 	handler.controlToken = controlToken
 	handler.stopFunc = cancelRun
 	handler.pruneSessions()
@@ -146,6 +157,8 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	finished := make(chan error, 1)
 	go func() { finished <- server.Serve(listener) }()
+	trace.record(time.Now(), "ui-ready", "")
+	startupComplete = true
 	jobsCtx, stopJobs := context.WithCancel(runCtx)
 	jobsDone := make(chan struct{})
 	go func() {
