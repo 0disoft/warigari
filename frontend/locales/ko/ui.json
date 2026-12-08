@@ -1,4 +1,8 @@
 {
+  "restoreBatch.checkExpected": "저장한 프로젝트의 예상 폴더 확인",
+  "restoreBatch.expectedOnly": "예상 폴더만 확인했습니다. 저장한 프로젝트를 검토하면 전체 작업공간을 검색합니다.",
+  "restore.checkExpected": "예상 폴더 확인",
+  "restore.expectedOnly": "예상 폴더만 확인했습니다. 전체 작업공간을 검색하려면 프로젝트를 검토하세요.",
   "runtime.checkInstalled": "업데이트 설치 완료",
   "runtime.checkHistory": "저장된 확인 기록",
   "runtime.checkStartup": "시작 직후",

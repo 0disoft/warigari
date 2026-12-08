@@ -202,6 +202,11 @@ Use `wrgr workspace restore-outcome --workspace WORKSPACE_ID --json` to verify t
 clone in that workspace, or add `--plan PLAN_ID` for a specific attempt. The report shows both
 the recorded operation result and whether each checkout is still connected at the planned path.
 
+Use **Check expected folders** to inspect catalog paths and saved previous paths before
+searching the whole workspace. The CLI offers the same scope with
+`wrgr workspace restore-next --workspace WORKSPACE_ID --repository REPOSITORY_ID --preferred-only --json`.
+Run the full review to find checkouts in other folders and to get clone recommendations.
+
 The report includes matching checkout evidence and eligible clone groups. It
 creates no saved plan and changes no files. To restore, choose a checkout or
 clone group and preview the corresponding bind or clone plan before applying it.

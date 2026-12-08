@@ -313,6 +313,9 @@
             "manifest": {
               "$ref": "urn:warigari:schema:restore-manifest:1"
             },
+            "preferredOnly": {
+              "type": "boolean"
+            },
             "selectionRevision": {
               "type": "string",
               "pattern": "^sha256:[a-f0-9]{64}$"
@@ -328,8 +331,37 @@
             }
           },
           "required": [],
-          "minProperties": 1,
-          "maxProperties": 1
+          "oneOf": [
+            {
+              "properties": {
+                "manifest": {}
+              },
+              "required": [
+                "manifest"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "selectionRevision": {},
+                "preferredOnly": {}
+              },
+              "required": [
+                "selectionRevision"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "repositoryIds": {},
+                "preferredOnly": {}
+              },
+              "required": [
+                "repositoryIds"
+              ],
+              "additionalProperties": false
+            }
+          ]
         },
         "mode": {
           "enum": [

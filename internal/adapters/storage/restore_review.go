@@ -74,6 +74,10 @@ func (s *Store) ReviewSavedRestore(ctx context.Context, workspaceID, expected st
 
 // ReviewRestore inspects a reviewed saved selection or explicit project IDs.
 func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string, ids []string) (SavedRestoreReview, error) {
+	return s.reviewRestore(ctx, workspaceID, expected, ids, false)
+}
+
+func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string, ids []string, preferredOnly bool) (SavedRestoreReview, error) {
 	result := SavedRestoreReview{
 		WorkspaceID: workspaceID, SelectionRevision: expected, Projects: []SavedRestoreReviewRow{},
 		Checkouts: map[string][]SavedRestoreCheckout{}, CloneGroups: [][]string{},
@@ -144,6 +148,9 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 				row.CheckoutGroup = key
 				wanted[key] = GitTarget{Repository: repo, GitLab: gitlab}
 				preferred = append(preferred, row.DesiredPath)
+				if preferredOnly && row.PreviousPath != "" && row.PreviousPath != row.DesiredPath {
+					preferred = append(preferred, row.PreviousPath)
+				}
 				if b != nil && b.ActualPath != row.DesiredPath {
 					preferred = append(preferred, b.ActualPath)
 				}
@@ -153,12 +160,20 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 	}
 	var clones []string
 	if len(wanted) != 0 {
-		report, err := discovery.ScanRestore(ctx, canonical, *w, *local, preferred, &s.restoreGitConfig)
+		var candidates []discovery.Candidate
+		complete := false
+		if preferredOnly {
+			candidates, _, err = discovery.PreferredRestoreCheckouts(ctx, root, *w, *local, preferred, &s.restoreGitConfig)
+		} else {
+			var report discovery.Report
+			report, err = discovery.ScanRestore(ctx, canonical, *w, *local, preferred, &s.restoreGitConfig)
+			candidates, complete = report.Candidates, report.Complete
+		}
 		if err != nil {
 			return result, err
 		}
-		result.ScanComplete = &report.Complete
-		result.Checkouts = s.savedRestoreCheckouts(ctx, root, report.Candidates, wanted)
+		result.ScanComplete = &complete
+		result.Checkouts = s.savedRestoreCheckouts(ctx, root, candidates, wanted)
 		categories := cloneCategoryPaths(w, paths)
 		for i := range result.Projects {
 			row := &result.Projects[i]
@@ -167,12 +182,14 @@ func (s *Store) ReviewRestore(ctx context.Context, workspaceID, expected string,
 			}
 			matches := result.Checkouts[row.CheckoutGroup]
 			switch {
-			case !report.Complete:
+			case !complete && !preferredOnly:
 				row.Reason = "incomplete"
 			case len(matches) > 1:
 				row.Reason = "ambiguous"
 			case len(matches) == 1:
 				row.Action, row.Reason = "existing", ""
+			case preferredOnly:
+				row.Reason = "incomplete"
 			default:
 				_, _, row.Problem = inspectCloneTarget(root, local, categories, rootID, bindings[row.ID], row.DesiredPath, true)
 				if row.Problem == nil {

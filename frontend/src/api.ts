@@ -351,7 +351,7 @@ export interface RestoreNext {
 }
 
 export function readRestoreNext(
-  workspaceId: string, selection: { selectionRevision: string } | { repositoryIds: string[] }, signal?: AbortSignal
+  workspaceId: string, selection: ({ selectionRevision: string } | { repositoryIds: string[] }) & { preferredOnly?: boolean }, signal?: AbortSignal
 ): Promise<RestoreNext> {
   return command<RestoreNext>('workspace.restore-next', selection, workspaceId, 'execute', signal);
 }

@@ -1,4 +1,8 @@
 {
+  "restoreBatch.checkExpected": "Vérifier les dossiers des projets enregistrés",
+  "restoreBatch.expectedOnly": "Seuls les dossiers attendus ont été vérifiés. Examinez les projets enregistrés pour rechercher dans tout l’espace de travail.",
+  "restore.checkExpected": "Vérifier les dossiers attendus",
+  "restore.expectedOnly": "Seuls les dossiers attendus ont été vérifiés. Examinez le projet pour rechercher dans tout l’espace de travail.",
   "runtime.checkInstalled": "Mise à jour installée",
   "runtime.checkHistory": "Historique des vérifications enregistré",
   "runtime.checkStartup": "Au démarrage",

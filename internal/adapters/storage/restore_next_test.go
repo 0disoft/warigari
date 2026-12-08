@@ -35,6 +35,11 @@ func TestRestoreNextChoosesMatchingCheckoutAndProtectsOccupiedPath(t *testing.T)
 		t.Fatal(err)
 	}
 
+	preferred, err := store.NextPreferredRestoreActions(t.Context(), workspace, "", []string{repository})
+	if err != nil || len(preferred.Actions) != 1 || preferred.Actions[0].Kind != "scan-incomplete" ||
+		preferred.Actions[0].AlternativeClone || len(preferred.CloneGroups) != 0 {
+		t.Fatalf("checking only the expected path suggested a clone: %+v: %v", preferred, err)
+	}
 	guidance, err := store.NextRestoreActions(t.Context(), workspace, "", []string{repository})
 	if err != nil || len(guidance.Actions) != 1 || guidance.Actions[0].Kind != "choose-checkout" || len(guidance.CloneGroups) != 0 {
 		t.Fatalf("existing checkout guidance = %+v: %v", guidance, err)
@@ -45,7 +50,18 @@ func TestRestoreNextChoosesMatchingCheckoutAndProtectsOccupiedPath(t *testing.T)
 		matches[0].Dirty == nil || !*matches[0].Dirty || matches[0].DirectoryIdentity == "" {
 		t.Fatalf("existing checkout lost its branch, dirty status, or identity: %+v", matches)
 	}
-	if err := os.Rename(existing, filepath.Join(t.TempDir(), "work")); err != nil {
+	if err := os.Rename(existing, checkout); err != nil {
+		t.Fatal(err)
+	}
+	preferred, err = store.NextPreferredRestoreActions(t.Context(), workspace, "", []string{repository})
+	if err != nil || len(preferred.Actions) != 1 || preferred.Actions[0].Kind != "choose-checkout" ||
+		preferred.Actions[0].AlternativeClone || len(preferred.CloneGroups) != 0 {
+		t.Fatalf("expected path checkout guidance = %+v: %v", preferred, err)
+	}
+	if found := preferred.Review.Checkouts[group]; len(found) != 1 || found[0].Path != "project" || found[0].Dirty == nil || !*found[0].Dirty {
+		t.Fatalf("expected path checkout lost its evidence: %+v", found)
+	}
+	if err := os.Rename(checkout, filepath.Join(t.TempDir(), "work")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(checkout, 0700); err != nil {

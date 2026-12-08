@@ -111,20 +111,47 @@ func BenchmarkRestoreScan(b *testing.B) {
 	for _, count := range []int{100, 500, 1000} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {
 			root := b.TempDir()
+			// Reuse eight configurations to model a warm cache and keep setup
+			// independent of the number of Git subprocesses a host can launch.
+			const configurationCount = 8
 			for i := range count {
 				project := fmt.Sprintf("project-%04d", i)
-				restoreCheckout(b, root, project, project)
+				restoreCheckout(b, root, project, fmt.Sprintf("remote-%d", i%configurationCount))
 			}
 			ctx := context.Background()
 			w, local := domain.Workspace{}, domain.LocalWorkspace{}
 			paths := []string{"project-0000"}
-			for _, mode := range []string{"baseline", "repeat"} {
+			for _, mode := range []string{"baseline", "repeat", "preferred-only"} {
 				b.Run(mode, func(b *testing.B) {
 					cache := &GitConfigCache{}
+					if mode == "preferred-only" {
+						handle, err := os.OpenRoot(root)
+						if err != nil {
+							b.Fatal(err)
+						}
+						defer handle.Close()
+						if _, _, err := PreferredRestoreCheckouts(ctx, handle, w, local, paths, cache); err != nil {
+							b.Fatal(err)
+						}
+						b.ResetTimer()
+						visited := 0
+						for range b.N {
+							matches, count, err := PreferredRestoreCheckouts(ctx, handle, w, local, paths, cache)
+							if err != nil || len(matches) != 1 || matches[0].Path != paths[0] || !matches[0].Registerable {
+								b.Fatalf("fixture expected path: %+v, %v", matches, err)
+							}
+							visited = count
+						}
+						b.StopTimer()
+						b.ReportMetric(float64(visited), "entries/op")
+						return
+					}
 					if mode == "repeat" {
-						warm, err := ScanRestore(ctx, root, w, local, paths, cache)
-						if err != nil || !warm.Complete || len(cache.entries) != count {
-							b.Fatalf("could not warm fixture: %v", err)
+						limits := DefaultLimits
+						limits.Seconds = 120
+						warm, err := scanWorkspace(ctx, root, w, local, Options{}, limits, map[string]bool{paths[0]: true}, cache)
+						if err != nil || !warm.Complete || len(cache.entries) != configurationCount {
+							b.Fatalf("could not warm fixture: %v, %d cached, %d visited", err, len(cache.entries), warm.Visited)
 						}
 					}
 					b.ResetTimer()
@@ -145,5 +172,24 @@ func BenchmarkRestoreScan(b *testing.B) {
 				})
 			}
 		})
+	}
+}
+
+func TestPreferredRestoreCheckoutsRespectsRootAndDiscoveryBoundaries(t *testing.T) {
+	requireRestoreGit(t)
+	rootPath := t.TempDir()
+	restoreCheckout(t, rootPath, "allowed/project", "project")
+	restoreCheckout(t, rootPath, "node_modules/ignored", "ignored")
+	restoreCheckout(t, rootPath, "allowed/project/vendor/nested", "nested")
+	restoreCheckout(t, rootPath, "elsewhere/project", "other")
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	matches, visited, err := PreferredRestoreCheckouts(t.Context(), root, domain.Workspace{}, domain.LocalWorkspace{},
+		[]string{"allowed/project", "node_modules/ignored", "allowed/project/vendor/nested", "missing", "allowed/project"}, &GitConfigCache{})
+	if err != nil || visited != 3 || len(matches) != 1 || matches[0].Path != "allowed/project" || !matches[0].Registerable {
+		t.Fatalf("expected only the allowed, explicitly requested checkout: %+v, visited=%d, err=%v", matches, visited, err)
 	}
 }

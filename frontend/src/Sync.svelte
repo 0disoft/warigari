@@ -222,6 +222,7 @@
     row: SavedRestoreReviewRow;
     matches: SavedRestoreCheckout[];
     evidence: RestoreEvidence;
+    preferredOnly: boolean;
   } | null>(null);
   let boundProject = $state<{ workspace: string; repository: string } | null>(null);
   let restoreOpen = $state(false);
@@ -234,6 +235,7 @@
   let savedSelection = $state<RestoreSelection | null>(null);
   const restoreBatchSlot = 'restore-batch';
   let savedReview = $state<RestoreNext | null>(null);
+  let savedPreferredOnly = $state(false);
   let savedReviewError = $state<Feedback>('');
   let restoreProgress = $state<RestoreProgress | null>(null);
   let restoreProgressError = $state<Feedback>('');
@@ -399,11 +401,12 @@
 
   function clearSavedReview() {
     savedReview = null;
+    savedPreferredOnly = false;
     savedReviewError = '';
     clearReview(restoreBatchSlot);
   }
 
-  async function previewSavedProjects() {
+  async function previewSavedProjects(preferredOnly = false) {
     if (busy || !savedSelection || selectionChanged || !savedSelection.entries.length) return;
     const { workspaceId, revision } = savedSelection;
     const controller = new AbortController();
@@ -411,7 +414,8 @@
     busy = true;
     abort = controller;
     try {
-      savedReview = await readRestoreNext(workspaceId, { selectionRevision: revision }, controller.signal);
+      savedReview = await readRestoreNext(workspaceId, { selectionRevision: revision, ...(preferredOnly ? { preferredOnly } : {}) }, controller.signal);
+      savedPreferredOnly = preferredOnly;
     } catch (cause) {
       if (!controller.signal.aborted) savedReviewError = feedback('ui:restoreBatch.error', cause);
     } finally {
@@ -446,7 +450,7 @@
     return plan('repo.clone', { repositoryIds: [item.id] }, 'restore-project', workspaceId, undefined, evidence);
   }
 
-  async function findCheckout(item: RestoreProject, workspaceId: string) {
+  async function findCheckout(item: RestoreProject, workspaceId: string, preferredOnly = false) {
     busy = true;
     error = '';
     boundProject = null;
@@ -455,7 +459,7 @@
     const controller = new AbortController();
     abort = controller;
     try {
-      const result = await readRestoreNext(workspaceId, { repositoryIds: [item.id] }, controller.signal);
+      const result = await readRestoreNext(workspaceId, { repositoryIds: [item.id], ...(preferredOnly ? { preferredOnly } : {}) }, controller.signal);
       if (restoreProjectId !== item.id || restoreWorkspace?.id !== workspaceId) return;
       const row = result.review.projects[0];
       const action = result.actions[0];
@@ -466,7 +470,7 @@
         await previewFreshClone(item, workspaceId, result.review);
       } else {
         const matches = row.checkoutGroup ? result.review.checkouts[row.checkoutGroup] ?? [] : [];
-        checkoutSearch = { action, row, matches, evidence: result.review };
+        checkoutSearch = { action, row, matches, evidence: result.review, preferredOnly };
       }
     } catch (cause) {
       if (!controller.signal.aborted) error = feedback('ui:sync.planError', cause);
@@ -1094,7 +1098,8 @@
         <div class="sync-actions" role="group" aria-label={$i18n.t('ui:restoreSelection.title')}>
           <button type="button" disabled={busy || !canSaveSelection} onclick={saveSelectedProjects}>{$i18n.t('ui:restoreSelection.save')}</button>
           {#if savedSelection.entries.length}
-            <button type="button" disabled={busy || selectionChanged} onclick={previewSavedProjects}>{$i18n.t('ui:restoreBatch.review')}</button>
+            <button type="button" disabled={busy || selectionChanged} onclick={() => previewSavedProjects(true)}>{$i18n.t('ui:restoreBatch.checkExpected')}</button>
+            <button type="button" disabled={busy || selectionChanged} onclick={() => previewSavedProjects()}>{$i18n.t('ui:restoreBatch.review')}</button>
           {/if}
           <label><input type="checkbox" bind:checked={savedOnly} onchange={() => { restorePage = 1; }} /> {$i18n.t('ui:restoreSelection.only')}</label>
           <span>{$i18n.t('ui:restoreSelection.count', { count: selectedRestoreIDs.length })}</span>
@@ -1116,7 +1121,7 @@
         {/each}
         {#if savedReviewError}<p class="error" role="alert">{renderFeedback($i18n, savedReviewError)}</p>{/if}
         {#if savedReview?.review.workspaceId === workspaceId && savedReview.review.selectionRevision === savedSelection.revision && !selectionChanged}
-          <SavedRestoreReview result={savedReview} disabled={busy}
+          <SavedRestoreReview result={savedReview} preferredOnly={savedPreferredOnly} disabled={busy}
             onbind={(repositoryId, candidate) => plan('repo.bind', {
               repositoryId, relativePath: candidate.relativePath, expectedDirectoryIdentity: candidate.directoryIdentity,
             }, restoreBatchSlot, workspaceId)}
@@ -1157,12 +1162,19 @@
               <p class="error">{$i18n.t('ui:restore.unverifiedAt', { path: item.actualPath })}</p>
               <a href={'#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: item.id })}>{$i18n.t('ui:overview.openProjects')}</a>
             {/if}
+            <button type="button" disabled={busy} onclick={() => findCheckout(item, workspaceId, true)}>
+              {$i18n.t('ui:restore.checkExpected')}
+            </button>
             <button type="button" disabled={busy} onclick={() => findCheckout(item, workspaceId)}>
               {$i18n.t('ui:restore.reviewProject')}
             </button>
             {#if checkoutSearch?.action.repositoryId === item.id}
-              {@const { action, row, matches, evidence } = checkoutSearch}
-              {#if row.reason === 'incomplete'}<p role="status">{$i18n.t(row.actualPath ? 'ui:restore.partialBound' : 'ui:restore.partial')}</p>{/if}
+              {@const { action, row, matches, evidence, preferredOnly } = checkoutSearch}
+              {#if preferredOnly}
+                <p role="status">{$i18n.t('ui:restore.expectedOnly')}</p>
+              {:else if row.reason === 'incomplete'}
+                <p role="status">{$i18n.t(row.actualPath ? 'ui:restore.partialBound' : 'ui:restore.partial')}</p>
+              {/if}
               {#if action.kind === 'choose-checkout'}
                 <h5>{$i18n.t('ui:restore.checkouts')}</h5>
                 <ul class="preview-list">

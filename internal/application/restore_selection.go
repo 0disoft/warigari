@@ -60,6 +60,7 @@ func (s *Service) dispatchRestoreReview(ctx context.Context, request Request) Re
 		Revision      string                   `json:"selectionRevision"`
 		RepositoryIDs []string                 `json:"repositoryIds"`
 		Manifest      *storage.RestoreManifest `json:"manifest"`
+		PreferredOnly bool                     `json:"preferredOnly"`
 	}
 	raw, _ := json.Marshal(request.Arguments)
 	if err := json.Unmarshal(raw, &args); err != nil {
@@ -77,7 +78,11 @@ func (s *Service) dispatchRestoreReview(ctx context.Context, request Request) Re
 			}
 			return Success(request.RequestID, result)
 		}
-		result, err := store.NextRestoreActions(ctx, request.WorkspaceID, args.Revision, args.RepositoryIDs)
+		review := store.NextRestoreActions
+		if args.PreferredOnly {
+			review = store.NextPreferredRestoreActions
+		}
+		result, err := review(ctx, request.WorkspaceID, args.Revision, args.RepositoryIDs)
 		if err != nil {
 			return failResult(request.RequestID, err)
 		}

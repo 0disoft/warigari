@@ -2,8 +2,9 @@
   import type { RestoreNext, SavedRestoreCheckout } from './api';
   import { i18n } from './i18n';
 
-  let { result, disabled, onbind, onclone }: {
+  let { result, preferredOnly, disabled, onbind, onclone }: {
     result: RestoreNext;
+    preferredOnly: boolean;
     disabled: boolean;
     onbind: (id: string, candidate: SavedRestoreCheckout) => void;
     onclone: (ids: string[]) => void;
@@ -37,7 +38,9 @@
 
 <section class="batch-review" aria-label={$i18n.t('ui:restoreBatch.title')}>
   <h4>{$i18n.t('ui:restoreBatch.title')}</h4>
-  {#if review.scanComplete === false}<p role="status">{$i18n.t('ui:restoreBatch.incomplete')}</p>{/if}
+  {#if review.scanComplete === false}
+    <p role="status">{$i18n.t(preferredOnly ? 'ui:restoreBatch.expectedOnly' : 'ui:restoreBatch.incomplete')}</p>
+  {/if}
   <ul class="batch-list">
     {#each review.projects as row (row.id)}
       {@const next = actionByID.get(row.id)}

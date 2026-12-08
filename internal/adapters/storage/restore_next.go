@@ -26,7 +26,15 @@ type RestoreNext struct {
 // NextRestoreActions interprets the same checkout review and journal evidence
 // for callers that need guidance before preparing an ordinary bind or clone plan.
 func (s *Store) NextRestoreActions(ctx context.Context, workspaceID, revision string, ids []string) (RestoreNext, error) {
-	review, err := s.ReviewRestore(ctx, workspaceID, revision, ids)
+	return s.nextRestoreActions(ctx, workspaceID, revision, ids, false)
+}
+
+func (s *Store) NextPreferredRestoreActions(ctx context.Context, workspaceID, revision string, ids []string) (RestoreNext, error) {
+	return s.nextRestoreActions(ctx, workspaceID, revision, ids, true)
+}
+
+func (s *Store) nextRestoreActions(ctx context.Context, workspaceID, revision string, ids []string, preferredOnly bool) (RestoreNext, error) {
+	review, err := s.reviewRestore(ctx, workspaceID, revision, ids, preferredOnly)
 	if err != nil {
 		return RestoreNext{}, err
 	}
@@ -46,6 +54,11 @@ func (s *Store) NextRestoreActions(ctx context.Context, workspaceID, revision st
 		groups = progress.Groups
 	}
 	actions := restoreNextActions(review, groups)
+	if preferredOnly {
+		for i := range actions {
+			actions[i].AlternativeClone = false
+		}
+	}
 	return RestoreNext{Review: review, Actions: actions, CloneGroups: restoreNextCloneGroups(review, actions)}, nil
 }
 

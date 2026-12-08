@@ -1,4 +1,8 @@
 {
+  "restoreBatch.checkExpected": "检查已保存项目的预期目录",
+  "restoreBatch.expectedOnly": "仅检查了预期目录。查看已保存的项目可搜索整个工作区。",
+  "restore.checkExpected": "检查预期目录",
+  "restore.expectedOnly": "仅检查了预期目录。查看此项目可搜索整个工作区。",
   "runtime.checkInstalled": "更新已安装",
   "runtime.checkHistory": "已保存的检查记录",
   "runtime.checkStartup": "启动时",

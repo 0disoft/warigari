@@ -1,4 +1,8 @@
 {
+  "restoreBatch.checkExpected": "सहेजे गए प्रोजेक्ट के अपेक्षित फ़ोल्डर जाँचें",
+  "restoreBatch.expectedOnly": "केवल अपेक्षित फ़ोल्डर जाँचे गए। पूरे कार्यक्षेत्र में खोजने के लिए सहेजे गए प्रोजेक्ट की समीक्षा करें।",
+  "restore.checkExpected": "अपेक्षित फ़ोल्डर जाँचें",
+  "restore.expectedOnly": "केवल अपेक्षित फ़ोल्डर जाँचे गए। पूरे कार्यक्षेत्र में खोजने के लिए प्रोजेक्ट की समीक्षा करें।",
   "runtime.checkInstalled": "अपडेट इंस्टॉल हुआ",
   "runtime.checkHistory": "सहेजा गया जाँच इतिहास",
   "runtime.checkStartup": "शुरू होते समय",

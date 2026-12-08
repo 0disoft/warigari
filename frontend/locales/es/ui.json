@@ -1,4 +1,8 @@
 {
+  "restoreBatch.checkExpected": "Comprobar carpetas de los proyectos guardados",
+  "restoreBatch.expectedOnly": "Solo se comprobaron las carpetas previstas. Revisa los proyectos guardados para buscar en todo el espacio de trabajo.",
+  "restore.checkExpected": "Comprobar carpetas previstas",
+  "restore.expectedOnly": "Solo se comprobaron las carpetas previstas. Revisa el proyecto para buscar en todo el espacio de trabajo.",
   "runtime.checkInstalled": "Actualización instalada",
   "runtime.checkHistory": "Historial de comprobaciones guardado",
   "runtime.checkStartup": "Al iniciar",

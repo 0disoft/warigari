@@ -63,8 +63,15 @@ async function reviewProject(page: Page, launchURL: string, guided = false, unco
   await projectRow(page).getByRole('button', { name: projectPath, exact: true }).click();
   const request = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
     response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-next');
+  await page.getByRole('button', { name: 'Check expected folders' }).click();
+  const preferred = await (await request).json();
+  expect(validateContract('workspace-restore-next', preferred.data)).toEqual([]);
+  expect(preferred.data.cloneGroups).toEqual([]);
+  expect(preferred.data.actions[0].alternativeClone).toBeUndefined();
+  const full = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
+    response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-next');
   await page.getByRole('button', { name: 'Review this project' }).click();
-  const response = await request;
+  const response = await full;
   expect(response.ok()).toBe(true);
   const result = (await response.json()).data;
   expect(validateContract('workspace-restore-next', result)).toEqual([]);

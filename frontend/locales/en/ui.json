@@ -1,4 +1,8 @@
 {
+  "restoreBatch.checkExpected": "Check saved projects’ expected folders",
+  "restoreBatch.expectedOnly": "Only expected folders were checked. Review saved projects to search the entire workspace.",
+  "restore.checkExpected": "Check expected folders",
+  "restore.expectedOnly": "Only expected folders were checked. Review the project to search the entire workspace.",
   "runtime.checkInstalled": "Update installed",
   "runtime.checkHistory": "Saved check history",
   "runtime.checkStartup": "At startup",
