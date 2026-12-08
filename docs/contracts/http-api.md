@@ -316,6 +316,13 @@ eligible for a new plan. An operation ID directs the caller to recorded work in
 progress or recovery. The actions are guidance for preparing a regular plan,
 which still uses its existing approval and revision checks.
 
+`ui.check-history` (`wrgr ui check-history --json`) returns the last 12 saved checks
+per kind for the local data profile, including earlier UI processes. Each record
+has start and finish times, a process instance ID, and the observed result. Source
+values distinguish startup, interval, and manually requested catalog checks.
+Imported catalog records from older releases have an unknown source. This
+command reads local evidence even while the UI is stopped.
+
 `workspace.restore-progress` reads the current selection by default or an
 explicit prior revision. Its groups resolve operation IDs and item outcomes
 from existing journals and receipts. Reading progress never starts transport

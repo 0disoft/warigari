@@ -2,18 +2,24 @@ package httpui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
+
+	"warigari/internal/adapters/storage"
+	"warigari/internal/adapters/updates"
+	"warigari/internal/domain"
 )
 
 const archiveUpdateInterval = 15 * time.Minute
 
 type archiveUpdateActivity struct {
-	State            string     `json:"state"`
-	LastCheckAt      *time.Time `json:"lastCheckAt,omitempty"`
-	NextCheckAt      *time.Time `json:"nextCheckAt,omitempty"`
-	InstalledVersion string     `json:"installedVersion,omitempty"`
+	State              string     `json:"state"`
+	LastCheckAt        *time.Time `json:"lastCheckAt,omitempty"`
+	NextCheckAt        *time.Time `json:"nextCheckAt,omitempty"`
+	InstalledVersion   string     `json:"installedVersion,omitempty"`
+	HistoryWriteFailed bool       `json:"historyWriteFailed,omitempty"`
 }
 
 func (s *Server) archiveUpdateStatus() archiveUpdateActivity {
@@ -32,42 +38,58 @@ func (s *Server) archiveUpdateStatus() archiveUpdateActivity {
 }
 
 func (s *Server) runArchiveUpdates(ctx context.Context, diagnostics io.Writer) {
-	ticker := time.NewTicker(archiveUpdateInterval)
+	s.runArchiveUpdateChecks(ctx, diagnostics, archiveUpdateInterval, s.app.AutoUpgradeArchive)
+}
+
+func (s *Server) runArchiveUpdateChecks(ctx context.Context, diagnostics io.Writer, interval time.Duration, upgrade func(context.Context) (updates.Status, error)) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	scheduled := time.Now()
+	source := "startup"
 	for ctx.Err() == nil {
-		next := scheduled.Add(archiveUpdateInterval).UTC()
+		started := time.Now().UTC()
+		next := scheduled.Add(interval).UTC()
 		s.mu.Lock()
 		s.archiveUpdate.State = "checking"
 		s.archiveUpdate.NextCheckAt = &next
 		s.mu.Unlock()
 
-		version, err := s.app.AutoUpgradeArchive(ctx)
-		if ctx.Err() != nil {
-			return
-		}
+		status, err := upgrade(ctx)
 		finished := time.Now().UTC()
+		check := storage.CheckRecord{StartedAt: started, FinishedAt: finished, Source: source, State: status.State,
+			InstanceID: s.instance, Version: status.Installed}
 		activity := archiveUpdateActivity{State: "checked", LastCheckAt: &finished, NextCheckAt: &next}
 		if err != nil {
 			activity.State = "failed"
+			check.State, check.ErrorCode = "failed", "IO_FAILED"
+			check.ErrorMessage = "The automatic archive update check failed."
+			var fault *domain.Fault
+			if errors.As(err, &fault) {
+				check.ErrorCode = fault.Code
+			} else if errors.Is(err, context.Canceled) {
+				check.ErrorCode = "CANCELLED"
+			}
 			_, _ = fmt.Fprintf(diagnostics, "Warigari archive update deferred: %v\n", err)
 		}
-		if version != "" {
+		if status.State == "upgraded" && err == nil {
 			activity.State = "restart-required"
-			activity.InstalledVersion = version
+			activity.InstalledVersion = status.Installed
 			activity.NextCheckAt = nil
-			_, _ = fmt.Fprintf(diagnostics, "Warigari %s was installed and will run on the next launch.\n", version)
+			_, _ = fmt.Fprintf(diagnostics, "Warigari %s was installed and will run on the next launch.\n", status.Installed)
 		}
+		_, saveErr := s.persistCheck(ctx, diagnostics, "archive", check)
+		activity.HistoryWriteFailed = saveErr != nil
 		s.mu.Lock()
 		s.archiveUpdate = activity
 		s.mu.Unlock()
-		if version != "" {
+		if activity.State == "restart-required" {
 			return
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case scheduled = <-ticker.C:
+			source = "interval"
 		}
 	}
 }

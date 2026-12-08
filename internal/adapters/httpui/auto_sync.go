@@ -2,42 +2,25 @@ package httpui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io/fs"
+	"fmt"
+	"io"
 	"time"
 	"warigari/internal/adapters/storage"
 	"warigari/internal/domain"
 )
 
-const (
-	autoSyncInterval     = 5 * time.Minute
-	autoSyncHistoryLimit = 12
-)
-
-type autoSyncCheck struct {
-	StartedAt    time.Time `json:"startedAt"`
-	FinishedAt   time.Time `json:"finishedAt"`
-	State        string    `json:"state"`
-	Commit       string    `json:"commit,omitempty"`
-	ErrorCode    string    `json:"errorCode,omitempty"`
-	ErrorMessage string    `json:"errorMessage,omitempty"`
-	InstanceID   string    `json:"instanceId"`
-}
+const autoSyncInterval = 5 * time.Minute
 
 type autoSyncActivity struct {
-	State            string                      `json:"state"`
-	AppliedDownloads int                         `json:"appliedDownloads"`
-	InstanceID       string                      `json:"instanceId"`
-	Checking         bool                        `json:"checking"`
-	NextCheckAt      *time.Time                  `json:"nextCheckAt,omitempty"`
-	Checks           []autoSyncCheck             `json:"checks,omitempty"`
-	Revisions        *storage.WorkbenchRevisions `json:"revisions,omitempty"`
-}
-
-type autoSyncHistory struct {
-	Version int             `json:"version"`
-	Checks  []autoSyncCheck `json:"checks"`
+	State              string                      `json:"state"`
+	AppliedDownloads   int                         `json:"appliedDownloads"`
+	InstanceID         string                      `json:"instanceId"`
+	Checking           bool                        `json:"checking"`
+	NextCheckAt        *time.Time                  `json:"nextCheckAt,omitempty"`
+	Checks             []storage.CheckRecord       `json:"checks,omitempty"`
+	Revisions          *storage.WorkbenchRevisions `json:"revisions,omitempty"`
+	HistoryWriteFailed bool                        `json:"historyWriteFailed,omitempty"`
 }
 
 func (s *Server) autoSyncStatus() autoSyncActivity {
@@ -53,34 +36,6 @@ func (s *Server) autoSyncStatus() autoSyncActivity {
 	return status
 }
 
-func (s *Server) loadAutoSyncHistory(name string) ([]autoSyncCheck, bool) {
-	if s.sessionCache == nil {
-		return nil, false
-	}
-	raw, err := readSessionFile(s.sessionCache, name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, true
-	}
-	var history autoSyncHistory
-	if err != nil || json.Unmarshal(raw, &history) != nil || history.Version != 1 || len(history.Checks) > autoSyncHistoryLimit {
-		return nil, false
-	}
-	return history.Checks, true
-}
-
-func (s *Server) saveAutoSyncHistory(name string, history []autoSyncCheck) {
-	raw, err := json.Marshal(autoSyncHistory{Version: 1, Checks: history})
-	if err != nil {
-		return
-	}
-	temporary := ".catalog-checks-" + secret()
-	if err := createSessionFile(s.sessionCache, temporary, raw); err != nil {
-		return
-	}
-	defer s.sessionCache.Remove(temporary)
-	_ = s.sessionCache.Rename(temporary, name)
-}
-
 func (s *Server) triggerAutoSync() {
 	select {
 	case s.autoSyncTrigger <- struct{}{}:
@@ -88,12 +43,13 @@ func (s *Server) triggerAutoSync() {
 	}
 }
 
-func (s *Server) runAutoSync(ctx context.Context, interval time.Duration) {
-	historyFile := "catalog-checks-" + s.port + ".json"
-	history, save := s.loadAutoSyncHistory(historyFile)
+func (s *Server) runAutoSync(ctx context.Context, interval time.Duration, diagnostics io.Writer) {
+	saved, _ := s.app.ReadCheckHistory(ctx)
+	history := saved.Catalog
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	scheduled := time.Now()
+	source := "startup"
 	for ctx.Err() == nil {
 		started := time.Now().UTC()
 		next := scheduled.Add(interval).UTC()
@@ -118,19 +74,22 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration) {
 				errorMessage = "Automatic catalog check failed."
 			}
 		}
-		check := autoSyncCheck{
+		check := storage.CheckRecord{
 			StartedAt: started, FinishedAt: time.Now().UTC(), State: outcome.State, Commit: outcome.Commit,
-			ErrorCode: errorCode, ErrorMessage: errorMessage, InstanceID: s.instance,
+			ErrorCode: errorCode, ErrorMessage: errorMessage, InstanceID: s.instance, Source: source,
 		}
-		// Publish a replacement slice so concurrent HTTP responses can encode their snapshot safely.
-		history = append([]autoSyncCheck{check}, history[:min(len(history), autoSyncHistoryLimit-1)]...)
-		if save {
-			s.saveAutoSyncHistory(historyFile, history)
+		saved, err := s.persistCheck(ctx, diagnostics, "catalog", check)
+		if err == nil {
+			history = saved.Catalog
+		} else {
+			// Keep the live observation available even if the report cannot be saved.
+			history = append([]storage.CheckRecord{check}, history[:min(len(history), storage.CheckHistoryLimit-1)]...)
 		}
 		s.mu.Lock()
 		s.autoSync.Checking = false
 		s.autoSync.Checks = history
 		s.autoSync.State = outcome.State
+		s.autoSync.HistoryWriteFailed = err != nil
 		if outcome.State == "applied" {
 			s.autoSync.AppliedDownloads++
 		}
@@ -140,9 +99,21 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-s.autoSyncTrigger:
+			source = "manual"
 			scheduled = time.Now()
 			ticker.Reset(interval)
 		case scheduled = <-ticker.C:
+			source = "interval"
 		}
 	}
+}
+
+func (s *Server) persistCheck(ctx context.Context, diagnostics io.Writer, kind string, check storage.CheckRecord) (storage.CheckHistory, error) {
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	history, err := s.app.AppendCheck(saveCtx, kind, check)
+	if err != nil {
+		_, _ = fmt.Fprintf(diagnostics, "Warigari could not save the %s check history: %v\n", kind, err)
+	}
+	return history, err
 }

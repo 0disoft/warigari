@@ -151,7 +151,7 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 		syncDone := make(chan struct{})
 		go func() {
 			defer close(syncDone)
-			handler.runAutoSync(syncCtx, autoSyncInterval)
+			handler.runAutoSync(syncCtx, autoSyncInterval, diagnostics)
 		}()
 		defer func() {
 			cancelSync()

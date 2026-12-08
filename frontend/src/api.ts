@@ -91,6 +91,7 @@ export interface AutoSyncCheck {
   state: 'unconfigured' | 'no-catalog' | 'current' | 'applied' | 'conflict' | 'failed';
   commit?: string;
   instanceId: string;
+  source?: CheckSource;
 }
 
 export interface AutoSyncActivity {
@@ -101,6 +102,24 @@ export interface AutoSyncActivity {
   nextCheckAt?: string;
   checks?: AutoSyncCheck[];
   revisions?: WorkbenchRevisions;
+  historyWriteFailed?: boolean;
+}
+
+export type CheckSource = 'startup' | 'interval' | 'manual' | 'unknown';
+export interface CheckRecord {
+  startedAt: string;
+  finishedAt: string;
+  state: string;
+  source: CheckSource;
+  instanceId: string;
+  commit?: string;
+  version?: string;
+  errorCode?: string;
+  errorMessage?: string;
+}
+export interface CheckHistory {
+  catalog: CheckRecord[];
+  archive: CheckRecord[];
 }
 
 let csrf = '';
@@ -437,6 +456,7 @@ export interface ArchiveUpdateActivity {
   lastCheckAt?: string;
   nextCheckAt?: string;
   installedVersion?: string;
+  historyWriteFailed?: boolean;
 }
 
 export interface LoginStartupStatus {

@@ -1,4 +1,13 @@
 {
+  "runtime.checkInstalled": "अपडेट इंस्टॉल हुआ",
+  "runtime.checkHistory": "सहेजा गया जाँच इतिहास",
+  "runtime.checkStartup": "शुरू होते समय",
+  "runtime.checkInterval": "निर्धारित जाँच",
+  "runtime.checkManual": "मैन्युअल अनुरोध",
+  "runtime.checkUnknown": "अज्ञात ट्रिगर",
+  "runtime.noCheckHistory": "कोई जाँच दर्ज नहीं है।",
+  "runtime.checkHistoryWriteFailed": "जाँच पूरी हुई, लेकिन उसका इतिहास सहेजा नहीं जा सका।",
+  "runtime.checkInstance": "प्रक्रिया",
   "capture.transport": "कमिट सत्यापन का प्रोटोकॉल",
   "capture.verify": "चुने गए कमिट सत्यापित करें",
   "capture.verified": "सत्यापित कमिट",

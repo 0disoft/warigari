@@ -1,4 +1,13 @@
 {
+  "runtime.checkInstalled": "Update installed",
+  "runtime.checkHistory": "Saved check history",
+  "runtime.checkStartup": "At startup",
+  "runtime.checkInterval": "Scheduled",
+  "runtime.checkManual": "Requested manually",
+  "runtime.checkUnknown": "Unknown trigger",
+  "runtime.noCheckHistory": "No checks recorded.",
+  "runtime.checkHistoryWriteFailed": "A check finished, but its history could not be saved.",
+  "runtime.checkInstance": "Process",
   "capture.transport": "Transport for commit verification",
   "capture.verify": "Verify selected commits",
   "capture.verified": "Verified commit",

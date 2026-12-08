@@ -74,15 +74,11 @@ func (s *Service) HoldUpgrade(ctx context.Context, input io.Reader, ready func(*
 
 // AutoUpgradeArchive prepares the release before taking the snapshot writer lock.
 // The running process keeps its loaded version and the next launch uses the replacement.
-func (s *Service) AutoUpgradeArchive(ctx context.Context) (string, error) {
+func (s *Service) AutoUpgradeArchive(ctx context.Context) (updates.Status, error) {
 	if !s.SupportsArchiveUpdates() {
-		return "", nil
+		return updates.Status{State: "unsupported"}, nil
 	}
-	status, err := s.upgradeArchive(ctx, nil)
-	if err != nil || status.State != "upgraded" {
-		return "", err
-	}
-	return status.Installed, nil
+	return s.upgradeArchive(ctx, nil)
 }
 
 func (s *Service) UpgradeArchive(ctx context.Context, id string, expected *string) Result {

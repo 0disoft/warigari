@@ -1,4 +1,13 @@
 {
+  "runtime.checkInstalled": "업데이트 설치 완료",
+  "runtime.checkHistory": "저장된 확인 기록",
+  "runtime.checkStartup": "시작 직후",
+  "runtime.checkInterval": "예약 확인",
+  "runtime.checkManual": "수동 요청",
+  "runtime.checkUnknown": "실행 계기 미확인",
+  "runtime.noCheckHistory": "기록된 확인이 없습니다.",
+  "runtime.checkHistoryWriteFailed": "확인을 마쳤지만 기록을 저장하지 못했습니다.",
+  "runtime.checkInstance": "프로세스",
   "capture.transport": "커밋 검증에 사용할 전송 방식",
   "capture.verify": "선택한 커밋 검증",
   "capture.verified": "검증된 커밋",

@@ -1,4 +1,13 @@
 {
+  "runtime.checkInstalled": "Actualización instalada",
+  "runtime.checkHistory": "Historial de comprobaciones guardado",
+  "runtime.checkStartup": "Al iniciar",
+  "runtime.checkInterval": "Programada",
+  "runtime.checkManual": "Solicitada manualmente",
+  "runtime.checkUnknown": "Origen desconocido",
+  "runtime.noCheckHistory": "No hay comprobaciones registradas.",
+  "runtime.checkHistoryWriteFailed": "La comprobación terminó, pero no se pudo guardar su historial.",
+  "runtime.checkInstance": "Proceso",
   "capture.transport": "Transporte para verificar commits",
   "capture.verify": "Verificar los commits seleccionados",
   "capture.verified": "Commit verificado",

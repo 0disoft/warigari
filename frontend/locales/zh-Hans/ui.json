@@ -1,4 +1,13 @@
 {
+  "runtime.checkInstalled": "更新已安装",
+  "runtime.checkHistory": "已保存的检查记录",
+  "runtime.checkStartup": "启动时",
+  "runtime.checkInterval": "定时检查",
+  "runtime.checkManual": "手动请求",
+  "runtime.checkUnknown": "触发来源未知",
+  "runtime.noCheckHistory": "没有检查记录。",
+  "runtime.checkHistoryWriteFailed": "检查已完成，但无法保存记录。",
+  "runtime.checkInstance": "进程",
   "capture.transport": "提交验证的传输方式",
   "capture.verify": "验证选中的提交",
   "capture.verified": "已验证提交",

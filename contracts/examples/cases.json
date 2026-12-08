@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "ui-check-history",
+      "file": "ui-check-history.json",
+      "schema": "ui-check-history",
+      "valid": true
+    },
+    {
       "name": "workspace-restore-outcome",
       "file": "workspace-restore-outcome.json",
       "schema": "workspace-restore-outcome",

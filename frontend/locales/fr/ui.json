@@ -1,4 +1,13 @@
 {
+  "runtime.checkInstalled": "Mise à jour installée",
+  "runtime.checkHistory": "Historique des vérifications enregistré",
+  "runtime.checkStartup": "Au démarrage",
+  "runtime.checkInterval": "Planifiée",
+  "runtime.checkManual": "Demandée manuellement",
+  "runtime.checkUnknown": "Déclenchement inconnu",
+  "runtime.noCheckHistory": "Aucune vérification enregistrée.",
+  "runtime.checkHistoryWriteFailed": "La vérification est terminée, mais son historique n’a pas pu être enregistré.",
+  "runtime.checkInstance": "Processus",
   "capture.transport": "Protocole de vérification des commits",
   "capture.verify": "Vérifier les commits sélectionnés",
   "capture.verified": "Commit vérifié",

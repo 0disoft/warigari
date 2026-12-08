@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { readArchiveUpdate, readLoginStartup, type ArchiveUpdateActivity, type AutoSyncActivity, type LoginStartupStatus } from './api';
+  import { command, readArchiveUpdate, readLoginStartup, type ArchiveUpdateActivity, type AutoSyncActivity, type CheckHistory, type CheckRecord, type LoginStartupStatus } from './api';
   import { i18n } from './i18n';
 
   let { active, autoSync, runningVersion }: { active: boolean; autoSync: AutoSyncActivity | null; runningVersion: string } = $props();
@@ -7,7 +7,30 @@
   let startup = $state<LoginStartupStatus | null>(null);
   let inspecting = $state(false);
   let inspection = $state(0);
+  let showHistory = $state(false);
+  let checks = $state<CheckHistory | null>(null);
+  let historyUnavailable = $state(false);
   const format = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'short' }));
+  const historyTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
+  const sources = {
+    startup: 'ui:runtime.checkStartup',
+    interval: 'ui:runtime.checkInterval',
+    manual: 'ui:runtime.checkManual',
+    unknown: 'ui:runtime.checkUnknown',
+  } as const;
+  const catalogResults: Record<string, 'ui:sync.checkUnconfigured' | 'ui:sync.checkNoCatalog' |
+    'ui:sync.checkCurrent' | 'ui:sync.checkApplied' | 'ui:sync.checkConflict' | 'ui:sync.checkFailed'> = {
+    unconfigured: 'ui:sync.checkUnconfigured', 'no-catalog': 'ui:sync.checkNoCatalog', current: 'ui:sync.checkCurrent',
+    applied: 'ui:sync.checkApplied', conflict: 'ui:sync.checkConflict', failed: 'ui:sync.checkFailed',
+  };
+  const archiveResults = {
+    current: 'ui:updates.current',
+    ahead: 'ui:updates.ahead',
+    'prerelease-only': 'ui:updates.prerelease',
+    unpublished: 'ui:updates.unpublished',
+    upgraded: 'ui:runtime.checkInstalled',
+    failed: 'ui:runtime.archiveFailed',
+  } as const;
   const startupLabels = {
     enabled: 'ui:runtime.loginEnabled',
     disabled: 'ui:runtime.loginDisabled',
@@ -44,7 +67,49 @@
       .finally(() => { if (!controller.signal.aborted) inspecting = false; });
     return () => controller.abort();
   });
+
+  $effect(() => {
+    if (!active || !showHistory) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const result = await command<CheckHistory>('ui.check-history', {}, undefined, 'execute', controller.signal);
+        if (controller.signal.aborted) return;
+        checks = result;
+        historyUnavailable = false;
+      } catch {
+        if (controller.signal.aborted) return;
+        historyUnavailable = true;
+      }
+      timer = setTimeout(read, 5000);
+    };
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
+  });
 </script>
+
+{#snippet checkList(records: CheckRecord[], kind: 'catalog' | 'archive')}
+  {#if records.length === 0}
+    <p>{$i18n.t('ui:runtime.noCheckHistory')}</p>
+  {:else}
+    <ul class="check-records">
+      {#each records as check (check.instanceId + check.startedAt)}
+        {@const label = kind === 'catalog' ? catalogResults[check.state] : archiveResults[check.state as keyof typeof archiveResults]}
+        <li>
+          <time datetime={check.startedAt}>{historyTime.format(new Date(check.startedAt))}</time>
+          <span aria-hidden="true"> → </span>
+          <time datetime={check.finishedAt}>{historyTime.format(new Date(check.finishedAt))}</time>
+          · {$i18n.t(sources[check.source] ?? sources.unknown)} · {label ? $i18n.t(label) : check.state}
+          {#if check.commit}<code title={check.commit}>{check.commit.slice(0, 12)}</code>{/if}
+          {#if check.version}<code>{check.version}</code>{/if}
+          {#if check.errorCode}<code title={check.errorMessage}>{check.errorCode}</code>{/if}
+          <small>{$i18n.t('ui:runtime.checkInstance')} <code>{check.instanceId}</code></small>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
 
 <section aria-labelledby="runtime-status-title">
   <div class="section-heading">
@@ -110,6 +175,22 @@
       </div>
     {/if}
   </dl>
+  {#if autoSync?.historyWriteFailed || archive?.historyWriteFailed}
+    <p class="error" role="status">{$i18n.t('ui:runtime.checkHistoryWriteFailed')}</p>
+  {/if}
+  <details bind:open={showHistory}>
+    <summary>{$i18n.t('ui:runtime.checkHistory')}</summary>
+    {#if historyUnavailable}
+      <p class="error" role="status">{$i18n.t('ui:runtime.unavailable')}</p>
+    {:else if checks}
+      <h3>{$i18n.t('ui:runtime.sync')}</h3>
+      {@render checkList(checks.catalog, 'catalog')}
+      <h3>{$i18n.t('ui:runtime.archive')}</h3>
+      {@render checkList(checks.archive, 'archive')}
+    {:else}
+      <p role="status">{$i18n.t('ui:runtime.checking')}</p>
+    {/if}
+  </details>
 </section>
 
 <style>
@@ -120,4 +201,5 @@
   dd { margin: .35rem 0 0; }
   small { display: block; margin-top: .3rem; }
   ul { margin: .3rem 0 0; padding-inline-start: 1.1rem; }
+  .check-records li { margin-bottom: .55rem; overflow-wrap: anywhere; }
 </style>

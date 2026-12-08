@@ -1,0 +1,22 @@
+{
+  "catalog": [
+    {
+      "startedAt": "2026-01-01T00:05:00Z",
+      "finishedAt": "2026-01-01T00:05:01Z",
+      "state": "current",
+      "source": "interval",
+      "instanceId": "instance-a",
+      "commit": "abcdef0123456789abcdef0123456789abcdef01"
+    }
+  ],
+  "archive": [
+    {
+      "startedAt": "2026-01-01T00:00:00Z",
+      "finishedAt": "2026-01-01T00:00:01Z",
+      "state": "current",
+      "source": "startup",
+      "instanceId": "instance-a",
+      "version": "0.23.0"
+    }
+  ]
+}

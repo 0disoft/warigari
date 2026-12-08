@@ -119,6 +119,39 @@ test('background diagnostics show enabled login startup and pending archive rest
   }
 });
 
+test('background diagnostics show the same saved checks as the CLI', async ({ page }) => {
+  const startedAt = '2026-01-01T00:00:00Z';
+  const finishedAt = '2026-01-01T00:00:01Z';
+  const history = {
+    catalog: [
+      { startedAt, finishedAt, state: 'current', source: 'startup', instanceId: 'previous-instance', commit: 'abcdef0123456789' },
+      { startedAt: '2025-12-31T23:55:00Z', finishedAt: '2025-12-31T23:55:01Z', state: 'current',
+        source: 'manual', instanceId: 'another-instance' },
+    ],
+    archive: [{ startedAt, finishedAt, state: 'current', source: 'interval', instanceId: 'previous-instance', version: '0.22.0' }],
+  };
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'], prepare({ dataDirectory }) {
+    mkdirSync(dataDirectory, { recursive: true });
+    writeFileSync(path.join(dataDirectory, 'automatic-checks.json'), JSON.stringify({ version: 1, ...history }));
+  } });
+  try {
+    const cli = JSON.parse(execFileSync(binary, ['ui', 'check-history', '--json'], {
+      encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory },
+    }));
+    expect(cli.data).toEqual(history);
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Diagnostics & updates');
+    await page.getByText('Saved check history', { exact: true }).click();
+    const activity = page.getByRole('region', { name: 'Background activity' });
+    await expect(activity.getByText('At startup', { exact: false })).toContainText('abcdef012345');
+    await expect(activity.getByText('Requested manually', { exact: false })).toBeVisible();
+    await expect(activity.getByText('Scheduled', { exact: false })).toContainText('0.22.0');
+    await expect(activity.getByText('previous-instance', { exact: true })).toHaveCount(2);
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('a direct visit requires a session and the connected UI fits a narrow screen', async ({
   page
 }) => {

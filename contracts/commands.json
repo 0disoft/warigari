@@ -381,6 +381,31 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "ui.check-history",
+      "words": "ui check-history",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:ui-check-history:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:ui-check-history:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "workspace.restore-outcome",
       "words": "workspace restore-outcome",
       "scope": "workspace",

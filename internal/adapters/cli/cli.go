@@ -242,6 +242,9 @@ func execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	ui.Flags().BoolVar(&noAutoSync, "no-auto-sync", false, "Disable periodic catalog downloads for this UI process")
 	ui.Flags().BoolVar(&noAutoUpdate, "no-auto-update", false, "Disable automatic executable updates for this UI process")
 	ui.AddCommand(
+		&cobra.Command{Use: "check-history", Short: "Read recent catalog and archive checks saved for this device profile", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+			dispatch.run(cmd, "ui.check-history", "execute", map[string]any{})
+		}},
 		&cobra.Command{Use: "status", Short: "Check whether the local UI server is running", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 			lastCommand = "ui.status"
 			info, err := httpui.QueryInstance(ctx, app)

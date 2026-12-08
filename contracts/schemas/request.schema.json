@@ -23,6 +23,7 @@
         "workspace.gitlab-export",
         "workspace.gitlab-import",
         "workspace.restore-progress",
+        "ui.check-history",
         "workspace.restore-outcome",
         "workspace.restore-apply",
         "repo.gitlab",
@@ -485,6 +486,34 @@
       "required": [
         "workspaceId"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "ui.check-history"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
     },
     {
       "type": "object",

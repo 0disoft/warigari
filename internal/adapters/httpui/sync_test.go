@@ -3,6 +3,7 @@ package httpui
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,7 +162,7 @@ func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		server.runAutoSync(ctx, 100*time.Millisecond)
+		server.runAutoSync(ctx, 100*time.Millisecond, io.Discard)
 	}()
 	defer func() {
 		cancel()
@@ -190,16 +191,17 @@ func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 	if activity.NextCheckAt == nil || !first.StartedAt.Before(second.StartedAt) ||
 		first.FinishedAt.Before(first.StartedAt) || second.FinishedAt.Before(second.StartedAt) ||
 		first.State != "current" || second.State != "current" || first.Commit == "" || first.Commit != second.Commit ||
+		first.Source != "startup" || second.Source != "interval" ||
 		first.InstanceID != activity.InstanceID || second.InstanceID != activity.InstanceID {
 		t.Fatalf("unexpected activity: %+v", activity)
 	}
 	cancel()
 	<-stopped
-	saved, readable := server.loadAutoSyncHistory("catalog-checks-" + server.port + ".json")
-	if !readable || len(saved) < 2 || !slices.ContainsFunc(saved, func(check autoSyncCheck) bool {
+	saved, err := server.app.ReadCheckHistory(t.Context())
+	if err != nil || len(saved.Catalog) < 2 || !slices.ContainsFunc(saved.Catalog, func(check storage.CheckRecord) bool {
 		return check.StartedAt.Equal(first.StartedAt) && check.Commit == first.Commit && check.InstanceID == first.InstanceID
 	}) {
-		t.Fatalf("completed check was not saved: %+v", saved)
+		t.Fatalf("completed check was not saved: %+v, %v", saved, err)
 	}
 	status = call(domain.ID("req"), "sync.status", "execute", map[string]any{})
 	if status.Data.(map[string]any)["automaticSync"] != true {
