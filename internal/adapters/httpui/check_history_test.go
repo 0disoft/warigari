@@ -3,6 +3,7 @@ package httpui
 import (
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -93,5 +94,8 @@ func TestCatalogManualCheckIsNotRecordedAsScheduled(t *testing.T) {
 	if results[0].Source != "manual" || results[1].Source != "startup" ||
 		results[0].InstanceID != results[1].InstanceID {
 		t.Fatalf("trigger classification was lost: %+v", results)
+	}
+	if _, err := os.Stat(server.app.Store.Directory); !os.IsNotExist(err) {
+		t.Fatalf("an unconfigured check initialized catalog data: %v", err)
 	}
 }

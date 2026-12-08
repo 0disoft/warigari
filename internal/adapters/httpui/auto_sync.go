@@ -78,18 +78,24 @@ func (s *Server) runAutoSync(ctx context.Context, interval time.Duration, diagno
 			StartedAt: started, FinishedAt: time.Now().UTC(), State: outcome.State, Commit: outcome.Commit,
 			ErrorCode: errorCode, ErrorMessage: errorMessage, InstanceID: s.instance, Source: source,
 		}
-		saved, err := s.persistCheck(ctx, diagnostics, "catalog", check)
-		if err == nil {
-			history = saved.Catalog
-		} else {
-			// Keep the live observation available even if the report cannot be saved.
+		var saveErr error
+		if check.State != "unconfigured" {
+			saved, err := s.persistCheck(ctx, diagnostics, "catalog", check)
+			saveErr = err
+			if saveErr == nil {
+				history = saved.Catalog
+			}
+		}
+		if check.State == "unconfigured" || saveErr != nil {
+			// An unconfigured worker must not initialize device metadata. Keep
+			// the live observation available for this session.
 			history = append([]storage.CheckRecord{check}, history[:min(len(history), storage.CheckHistoryLimit-1)]...)
 		}
 		s.mu.Lock()
 		s.autoSync.Checking = false
 		s.autoSync.Checks = history
 		s.autoSync.State = outcome.State
-		s.autoSync.HistoryWriteFailed = err != nil
+		s.autoSync.HistoryWriteFailed = saveErr != nil
 		if outcome.State == "applied" {
 			s.autoSync.AppliedDownloads++
 		}
