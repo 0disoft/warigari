@@ -89,6 +89,9 @@ func (s *Service) UpgradeArchive(ctx context.Context, id string, expected *strin
 	if err != nil {
 		return failResult(id, err)
 	}
+	if expected == nil && status.State == "available" && status.Latest != nil && updates.CrossesMajor(status.Installed, *status.Latest) {
+		return Failure(id, "USER_SELECTION_REQUIRED", "Review the release and supply its version with --target to install a new major version.")
+	}
 	return Success(id, status)
 }
 
@@ -113,6 +116,9 @@ func (s *Service) upgradeArchive(ctx context.Context, expected *string) (updates
 func applyArchiveObservation(status updates.Status, expected *string, install func() (string, *string, error)) (updates.Status, error) {
 	if expected != nil && (status.Latest == nil || *status.Latest != *expected) {
 		return status, domain.Fail("PLAN_STALE", "The latest release differs from the reviewed target. Check for updates again.")
+	}
+	if expected == nil && status.Latest != nil && updates.CrossesMajor(status.Installed, *status.Latest) {
+		return status, nil
 	}
 	if install == nil {
 		return status, nil

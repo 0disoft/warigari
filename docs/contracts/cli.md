@@ -183,6 +183,12 @@ A version 1 client cannot safely represent version 2 source sharing or upstream
 roles. Preserve the version 2 branch history and subsequent local changes
 before restoring a prior snapshot.
 
+Version 2 workspace transfers carry source definitions. Version 2 restore
+manifests record both `placementId` and `sourceId` alongside the path, origin,
+and revision. Both IDs must match before a pinned checkout can be reused or
+cloned. Existing version 1 restore manifests and `.repos` files can still be
+reviewed by the new executable.
+
 ## Implemented discovery flow
 
 ```sh
@@ -525,9 +531,13 @@ command. The global package launcher delegates `upgrade --yes` to the installed
 package manager. Official ZIP builds with `archiveUpdates: true` can run
 `upgrade --yes` to install a verified GitHub release for the next launch. Add
 `--target VERSION` to require the exact version previously reviewed. Archive
-upgrades install the candidate from that check. The same ZIP builds also check
-and apply compatible GitHub releases while the UI is running. Other direct
-executables return manual replacement instructions.
+upgrades install the candidate from that check. Automatic archive installation
+is limited to the current major version. For a new major version, review it
+with `upgrade --check`, then use `upgrade --target VERSION --yes`. This gate
+applies to executables containing the new updater. Earlier executables still
+follow their original archive update policy, and installing the new executable
+does not migrate their catalog. Other direct executables return manual
+replacement instructions.
 
 On Windows, a pnpm upgrade launched by `cmd.exe` returns
 `USER_SELECTION_REQUIRED` before changing the installation. Use the pnpm

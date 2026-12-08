@@ -69,6 +69,12 @@ func parseVersion(value string) []string {
 	}
 	return parts
 }
+
+func CrossesMajor(installed, target string) bool {
+	from, to := parseVersion(installed), parseVersion(target)
+	return from != nil && to != nil && from[1] != to[1]
+}
+
 func compare(a, b []string) int {
 	for i := 1; i <= 3; i++ {
 		if n := compareNumber(a[i], b[i]); n != 0 {

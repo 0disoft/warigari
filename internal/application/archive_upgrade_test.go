@@ -22,6 +22,24 @@ func TestArchiveUpgradeChecksTargetBeforeInstallation(t *testing.T) {
 	}
 }
 
+func TestArchiveUpgradeRequiresReviewAcrossMajorVersions(t *testing.T) {
+	latest := "1.0.0"
+	status := updates.Status{Installed: "0.22.0", Latest: &latest, State: "available"}
+	check, err := applyArchiveObservation(status, nil, func() (string, *string, error) {
+		t.Fatal("an automatic update invoked installation across a major version")
+		return "", nil, nil
+	})
+	if err != nil || check.State != "available" || check.Installed != status.Installed {
+		t.Fatalf("automatic major update: %+v, %v", check, err)
+	}
+	explicit, err := applyArchiveObservation(status, &latest, func() (string, *string, error) {
+		return latest, nil, nil
+	})
+	if err != nil || explicit.State != "upgraded" || explicit.Installed != latest || !explicit.RestartRequired {
+		t.Fatalf("reviewed major update: %+v, %v", explicit, err)
+	}
+}
+
 func TestArchiveUpgradeReturnsTypedInstalledStatus(t *testing.T) {
 	latest, backup := "0.1.0-dev.3", "snapshot-before-upgrade.json"
 	status := updates.Status{
