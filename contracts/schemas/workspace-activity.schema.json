@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-activity:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "path": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "observedAt": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+          },
+          "fetchedAt": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "dirty": {
+            "type": "boolean"
+          },
+          "incoming": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "outgoing": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "repositoryId",
+          "path",
+          "dirty",
+          "incoming",
+          "outgoing"
+        ]
+      }
+    }
+  },
+  "required": [
+    "projects"
+  ]
+}

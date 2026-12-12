@@ -1,0 +1,11 @@
+{
+  "projects": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "path": "project",
+      "dirty": false,
+      "incoming": null,
+      "outgoing": null
+    }
+  ]
+}

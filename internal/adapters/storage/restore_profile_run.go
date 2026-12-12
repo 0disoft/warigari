@@ -14,6 +14,7 @@ import (
 )
 
 type RestoreProfileRow struct {
+	checkout *SavedRestoreCheckout
 	domain.RestoreProfileEntry
 	WorkspaceID string             `json:"workspaceId,omitempty"`
 	Path        string             `json:"path,omitempty"`
@@ -47,6 +48,10 @@ type RestoreProfileRun struct {
 }
 
 func (s *Store) ReviewRestoreProfile(ctx context.Context, id string) (RestoreProfileReview, error) {
+	return s.reviewRestoreProfile(ctx, id, false)
+}
+
+func (s *Store) reviewRestoreProfile(ctx context.Context, id string, inspectWorktree bool) (RestoreProfileReview, error) {
 	var result RestoreProfileReview
 	view, err := s.Load(ctx)
 	if err != nil {
@@ -65,7 +70,7 @@ func (s *Store) ReviewRestoreProfile(ctx context.Context, id string) (RestorePro
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		row, location := s.inspectProfilePlacement(ctx, view, placements[pin.PlacementID], pin)
+		row, location := s.inspectProfilePlacement(ctx, view, placements[pin.PlacementID], pin, inspectWorktree)
 		if location != "" {
 			if prior, exists := locations[location]; exists {
 				problem := gitProblem(domain.Fail("PATH_CONFLICT", "Multiple placements resolve to the same local directory."))
@@ -88,7 +93,7 @@ func (s *Store) ReviewRestoreProfile(ctx context.Context, id string) (RestorePro
 	return result, nil
 }
 
-func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placement profilePlacement, pin domain.RestoreProfileEntry) (RestoreProfileRow, string) {
+func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placement profilePlacement, pin domain.RestoreProfileEntry, inspectWorktree bool) (RestoreProfileRow, string) {
 	row := RestoreProfileRow{RestoreProfileEntry: pin, WorkspaceID: placement.Workspace, Action: "conflict"}
 	var location string
 	conflict := func(err error) (RestoreProfileRow, string) {
@@ -158,6 +163,10 @@ func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placemen
 		return conflict(err)
 	}
 	row.DirectoryID = seen.DirectoryIdentity
+	if inspectWorktree {
+		checkout := s.inspectRestoreCheckout(ctx, root, seen, GitTarget{Repository: placement.Repo, GitLab: gitLabProject(source.Origin)})
+		row.checkout = &checkout
+	}
 	if bound != nil {
 		if !matchesDirectoryDigest(bound, seen.DirectoryIdentity) {
 			return conflict(domain.Fail("BINDING_AMBIGUOUS", "The directory identity differs from the recorded binding."))
@@ -351,7 +360,7 @@ func (s *Store) restoreProfileItem(ctx context.Context, run RestoreProfileRun, i
 		return domain.Fail("PLAN_STALE", "The approved restore profile revision is no longer current.")
 	}
 	placement := profilePlacements(catalog)[item.PlacementID]
-	fresh, _ := s.inspectProfilePlacement(ctx, view, placement, item.RestoreProfileEntry)
+	fresh, _ := s.inspectProfilePlacement(ctx, view, placement, item.RestoreProfileEntry, false)
 	if domain.Hash(fresh) != domain.Hash(item.RestoreProfileRow) {
 		return domain.Fail("PLAN_STALE", "This placement changed after approval. Review it again.")
 	}

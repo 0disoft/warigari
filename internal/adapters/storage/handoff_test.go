@@ -71,3 +71,26 @@ func TestHandoffChecksLocalWorkAndPublication(t *testing.T) {
 	gitFixture(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD^")
 	check("unknown", false)
 }
+
+func TestWorkspaceActivityReadsOnlyRecordedStatus(t *testing.T) {
+	store, dir, ws, id, _ := handoffFixture(t)
+	ctx := t.Context()
+	rows, err := store.ProjectActivity(ctx, ws)
+	if err != nil || len(rows) != 1 || rows[0].ObservedAt != "" {
+		t.Fatalf("initial activity %+v %v", rows, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.GitStatus(ctx, ws, []string{id}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	store.Git = &gitclient.Client{Run: func(context.Context, string, string, ...string) ([]byte, error) {
+		t.Fatal("dashboard launched Git")
+		return nil, nil
+	}}
+	rows, err = store.ProjectActivity(ctx, ws)
+	if err != nil || len(rows) != 1 || !rows[0].Dirty || rows[0].ObservedAt == "" || rows[0].Branch != "main" {
+		t.Fatalf("cached activity %+v %v", rows, err)
+	}
+}

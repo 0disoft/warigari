@@ -19,6 +19,7 @@
         "workspace.handoff-check",
         "session.list",
         "session.save",
+        "workspace.activity",
         "workspace.restore-capture",
         "workspace.restore-pinned",
         "workspace.project-tree",
@@ -357,6 +358,28 @@
         "mode": {
           "enum": [
             "plan",
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.activity"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "mode": {
+          "enum": [
             "execute"
           ]
         },

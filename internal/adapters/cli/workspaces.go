@@ -62,6 +62,9 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	addReadinessCommand(group, dispatch)
 	addRehearsalCommand(group, dispatch)
 	addRestoreReviewCommand(group, dispatch)
+	group.AddCommand(&cobra.Command{Use: "activity", Short: "Read cached Git observations for linked projects", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		dispatch.run(cmd, "workspace.activity", "execute", map[string]any{})
+	}})
 	addRestoreManifestCommands(group, dispatch)
 	addReposCommands(group, dispatch, yes)
 	addRestoreProgressCommands(group, dispatch, yes)

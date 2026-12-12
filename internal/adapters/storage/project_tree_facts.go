@@ -14,10 +14,13 @@ import (
 )
 
 type projectGitFact struct {
-	branch   string
-	incoming *int
-	outgoing *int
-	dirty    bool
+	observedAt string
+	fetchedAt  *string
+	problem    string
+	branch     string
+	incoming   *int
+	outgoing   *int
+	dirty      bool
 }
 
 func (f projectGitFact) matches(filter string) bool {
@@ -110,7 +113,10 @@ func (s *Store) readProjectGitFacts(ctx context.Context) (map[string]indexedProj
 		if err != nil || status == nil {
 			continue
 		}
-		fact := projectGitFact{incoming: status.Incoming, outgoing: status.Outgoing, dirty: status.Dirty}
+		fact := projectGitFact{incoming: status.Incoming, outgoing: status.Outgoing, dirty: status.Dirty, observedAt: status.ObservedAt, fetchedAt: status.FetchedAt}
+		if status.Error != nil {
+			fact.problem = status.Error.Code
+		}
 		if status.Branch != nil {
 			fact.branch = *status.Branch
 		}
@@ -207,4 +213,41 @@ func (index *projectTreeIndex) projectTags(archived map[string]bool, selected, s
 		tags = append(tags, ProjectTagCount{selected, count})
 	}
 	return tags, len(counts) != 0
+}
+
+type ActivityRow struct {
+	ID         string  `json:"repositoryId"`
+	Path       string  `json:"path"`
+	Branch     string  `json:"branch,omitempty"`
+	ObservedAt string  `json:"observedAt,omitempty"`
+	FetchedAt  *string `json:"fetchedAt,omitempty"`
+	Problem    string  `json:"errorCode,omitempty"`
+	Dirty      bool    `json:"dirty"`
+	Incoming   *int    `json:"incoming"`
+	Outgoing   *int    `json:"outgoing"`
+}
+
+// ProjectActivity reads only recorded bindings and observations, never the checkouts.
+func (s *Store) ProjectActivity(ctx context.Context, workspaceID string) ([]ActivityRow, error) {
+	view, _, err := s.loadRestoreReview(ctx, workspaceID, "")
+	if err != nil {
+		return nil, err
+	}
+	workspace, local := view.Snapshot.Find(workspaceID)
+	index := s.projectTree.describe(view, workspace, local)
+	facts, err := s.readProjectGitFacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]ActivityRow, 0, len(index.linked))
+	for _, id := range index.linked {
+		item := index.items[id]
+		row := ActivityRow{ID: id, Path: *item.repository.ActualPath}
+		if fact, ok := facts[id]; ok && matchesNativeDirectoryIdentity(item.binding, fact.identity) {
+			row.Branch, row.ObservedAt, row.FetchedAt, row.Problem = fact.branch, fact.observedAt, fact.fetchedAt, fact.problem
+			row.Dirty, row.Incoming, row.Outgoing = fact.dirty, fact.incoming, fact.outgoing
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }

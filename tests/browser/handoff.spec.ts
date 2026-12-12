@@ -1,0 +1,68 @@
+import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { binary, startRuntime } from '../support/runtime.mjs';
+import { openView } from '../support/browser-navigation';
+
+test('inspect recorded activity, review and save a session, then reopen its pins', async ({ page }) => {
+  test.setTimeout(100_000);
+  const environment: Record<string, string> = {};
+  const runtime = await startRuntime({
+    environment, uiArgs: ['--no-auto-sync'],
+    prepare({ directory }: { directory: string }) {
+      environment.XDG_CONFIG_HOME = directory;
+      mkdirSync(path.join(directory, 'git'));
+      const target = path.join(directory, 'remote.git').replaceAll('\\', '/');
+      writeFileSync(path.join(directory, 'git/config'),
+        '[protocol]\n allow = never\n[protocol "file"]\n allow = always\n[url "' + target + '"]\n insteadOf = https://github.com/example/project.git\n');
+    }
+  });
+  const env = { ...process.env, ...environment, WARIGARI_DATA_DIR: runtime.dataDirectory };
+  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json', '--non-interactive'], {
+    encoding: 'utf8', env
+  })).data;
+  try {
+    const checkout = path.join(runtime.workspaceRoot, 'project');
+    mkdirSync(checkout);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8', env }).trim();
+    git('init', '--bare', '--initial-branch=main', path.join(runtime.directory, 'remote.git'));
+    git('init', '--initial-branch=main');
+    git('remote', 'add', 'origin', 'https://github.com/example/project.git');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'initial');
+    git('push', '-u', path.join(runtime.directory, 'remote.git'), 'main');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('branch', '--set-upstream-to=origin/main');
+    const { workspaceId } = cli('workspace', 'create', '--root', runtime.workspaceRoot, '--yes').receipt;
+    cli('repo', 'add', '--workspace', workspaceId, '--path', 'project', '--category', 'root', '--yes');
+    const { review } = cli('catalog', 'migrate');
+    cli('catalog', 'migrate', '--expect-review', review, '--yes');
+    const calls: string[] = [];
+    page.on('request', req => {
+      if (req.url().endsWith('/api/v1/commands')) calls.push(req.postDataJSON().command);
+    });
+    await page.goto(runtime.launchURL);
+    const panel = page.locator('.git-activity');
+    await panel.locator('summary').click();
+    await expect(panel.getByRole('checkbox', { name: 'project' })).toBeVisible();
+    expect(calls).not.toContain('repo.status');
+    await panel.getByRole('checkbox', { name: 'project' }).check();
+    await panel.getByRole('button', { name: 'Refresh Git status' }).click();
+    await expect(panel).toContainText('main', { timeout: 15000 });
+    await panel.getByRole('button', { name: 'Check handoff' }).click();
+    await panel.getByLabel('Session name').fill('Laptop work', { timeout: 15000 });
+    await panel.getByRole('button', { name: 'Preview session' }).click();
+    await expect(panel).toContainText(git('rev-parse', 'HEAD'), { timeout: 15000 });
+    expect(cli('session', 'list').sessions).toEqual([]);
+    await panel.getByRole('button', { name: 'Save session' }).click();
+    await expect(panel.getByRole('status')).toContainText('Saved locally', { timeout: 15000 });
+    const [session] = cli('session', 'list').sessions;
+    expect(cli('session', 'review', session.profileId).rows[0].state).toBe('connected');
+    await openView(page, 'Catalog sync');
+    await page.getByText('Shared restore profiles', { exact: true }).click();
+    await page.getByRole('button', { name: /Laptop work/ }).click();
+    await expect(page.getByRole('region', { name: 'Review profile restore' })).toContainText('main');
+  } finally {
+    await runtime.stop();
+  }
+});

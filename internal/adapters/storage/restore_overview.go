@@ -158,7 +158,7 @@ func (s *Store) ReviewProfileOverview(ctx context.Context, id string) (RestoreOv
 	if err != nil {
 		return RestoreOverview{}, err
 	}
-	review, err := s.ReviewRestoreProfile(ctx, id)
+	review, err := s.reviewRestoreProfile(ctx, id, true)
 	if err != nil {
 		return RestoreOverview{}, err
 	}
@@ -169,6 +169,9 @@ func (s *Store) ReviewProfileOverview(ctx context.Context, id string) (RestoreOv
 			WorkspaceID: placement.WorkspaceID, Path: placement.Path, Remote: placement.Remote, Origin: placement.Origin,
 			SourceID: placement.SourceID, Role: placement.Role, Revision: placement.Commit, Problem: placement.Problem, Previous: attempts[placement.PlacementID]}
 		next := RestoreNextAction{RepositoryID: row.RepositoryID, Kind: "attention"}
+		if placement.checkout != nil {
+			row.Checkouts = []SavedRestoreCheckout{*placement.checkout}
+		}
 		switch placement.Action {
 		case "reuse":
 			next.Kind = "connected"

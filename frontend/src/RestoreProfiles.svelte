@@ -19,6 +19,8 @@
   const controller = new AbortController();
   onDestroy(() => controller.abort());
   let available = $state<boolean>();
+  type Session = { profileId: string; revision: string; name: string; createdAt: string; branches: Record<string, string> };
+  let sessions = $state<Session[]>([]);
   let profiles = $state<Profile[]>([]);
   let selection = $state('');
   let name = $state('');
@@ -35,6 +37,7 @@
   let progress = $state<Run>();
   let jobId = $state('');
   const active = $derived(profiles.find(profile => profile.id === selection));
+  const session = $derived(sessions.find(item => item.profileId === active?.id && item.revision === active?.revisions.at(-1)?.revision));
   const names = $derived(new Map(workspaces.map(ws => [ws.id, ws.name])));
   const ready = $derived(review?.rows.some(row => row.state === 'bind' || row.state === 'clone') &&
     !review.rows.some(row => row.next.kind === 'wait-for-restore' || row.next.kind === 'review-recovery'));
@@ -59,6 +62,14 @@
     const result = await command<{ enabled: boolean; profiles: Profile[] }>('profile.list', {}, undefined, 'execute', controller.signal);
     available = result.enabled;
     profiles = result.profiles;
+    sessions = [];
+    if (available && profiles.length) {
+      try {
+        sessions = (await command<{ sessions: Session[] }>('session.list', {}, undefined, 'execute', controller.signal)).sessions;
+      } catch (cause) {
+        if (!controller.signal.aborted) error = cause instanceof Error ? cause.message : String(cause);
+      }
+    }
   }
 
   function choose(id: string) {
@@ -138,6 +149,16 @@
   {#if available === false}
     <p>{$i18n.t('ui:restoreProfiles.requiresV2')}</p>
   {:else if available}
+    {#if sessions.length}
+      <h3>{$i18n.t('ui:handoff.sessions')}</h3>
+      <div class="profile-controls">
+        {#each sessions as item (item.profileId)}
+          <button type="button" disabled={busy} onclick={() => { choose(item.profileId); void inspect(); }}>
+            {item.name} · {new Date(item.createdAt).toLocaleString()}
+          </button>
+        {/each}
+      </div>
+    {/if}
     <label>
       {$i18n.t('ui:restoreProfiles.profile')}
       <select value={selection} onchange={event => choose(event.currentTarget.value)} disabled={busy}>
@@ -213,8 +234,15 @@
               {names.get(row.workspaceId ?? '') ?? ''} <code>{row.path ?? row.key}</code>
               · {row.remote ?? row.role}
               {#if row.origin && row.origin !== row.remote}<code>{row.origin}</code>{/if}
+              {#if session && review.profileRevision === session.revision}
+                · <code>{session.branches[row.key]}</code>
+              {/if}
               {#if row.revision} · <code title={row.revision}>{row.revision.slice(0, 12)}</code>{/if}
               {#if row.problem}<p>{row.problem.message}</p>{/if}
+              {#each row.checkouts ?? [] as checkout}
+                {#if checkout.dirty == null}<p>{$i18n.t('ui:restore.unknown')}</p>
+                {:else if checkout.dirty}<p>{$i18n.t('ui:rehearsal.dirty')}</p>{/if}
+              {/each}
               <RestorePreviousAttempt {row} />
             </li>
           {/each}

@@ -160,6 +160,12 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return dispatchPlan(ctx, request, store, digest)
 	case "repo.gitlab", "repo.set-gitlab":
 		return repositoryGitLab(ctx, request, store)
+	case "workspace.activity":
+		rows, err := store.ProjectActivity(ctx, request.WorkspaceID)
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		return Success(request.RequestID, map[string]any{"projects": rows})
 	case "workspace.handoff-check":
 		ids, transport := handoffArguments(request)
 		report, err := store.CheckHandoff(ctx, request.WorkspaceID, ids, transport)

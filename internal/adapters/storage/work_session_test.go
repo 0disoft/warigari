@@ -72,6 +72,12 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if existing {
+			checkouts := review.Rows[0].Checkouts
+			if len(checkouts) != 1 || checkouts[0].Dirty == nil || !*checkouts[0].Dirty {
+				t.Fatalf("missing local work warning: %+v", checkouts)
+			}
+		}
 		run := profileJob(t, receiver, profile, review.Review)
 		if len(run.Items) != 1 || run.Items[0].State != "succeeded" {
 			t.Fatalf("restore: %+v", run)

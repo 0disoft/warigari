@@ -228,6 +228,27 @@
       "replayPolicy": "inspect-before-retry"
     },
     {
+      "id": "workspace.activity",
+      "words": "workspace activity",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "resultDataSchema": "urn:warigari:schema:workspace-activity:1",
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "read-only"
+    },
+    {
       "id": "workspace.restore-capture",
       "words": "workspace restore-capture",
       "scope": "workspace",

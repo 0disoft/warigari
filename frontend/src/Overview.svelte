@@ -31,6 +31,14 @@
   }
 </script>
 
+{#snippet activity(id: string)}
+  {#await import('./GitActivity.svelte') then { default: GitActivity }}
+    {#key id}<GitActivity workspaceId={id} />{/key}
+  {:catch}
+    <p role="alert">{$i18n.t('ui:git.statusError')}</p>
+  {/await}
+{/snippet}
+
 {#snippet workspaceName(name: string)}
   <div class="workspace-name">
     <Folder size={20} strokeWidth={1.7} aria-hidden="true" />
@@ -66,6 +74,7 @@
             <a class="button-link" href="#/workspaces">{$i18n.t('ui:overview.manageWorkspaces')}</a>
           </div>
         </div>
+        {@render activity(workspace.id)}
       </section>
     {:else if !listing}
       <section aria-labelledby="overview-title">
@@ -90,6 +99,7 @@
                   {$i18n.t('ui:overview.openProjects')}
                 </a>
               </div>
+              {@render activity(item.id)}
             </li>
           {/each}
         </ul>
