@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.6.0.**
+**Development version: v1.7.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
