@@ -145,7 +145,13 @@ wrgr workspace rehearse bundle.json --root /path/to/projects --check-remotes --c
 Omit `--root` to inspect the locally connected root. Repeat `--repository` to
 limit a rehearsal to selected repository IDs and `--credential` to check exact
 vault entry names. `--check-remotes` explicitly requests Git read checks for
-up to 32 unique remote and transport combinations. Bundle pins use their
+up to 32 distinct remote and transport combinations per batch. Add
+`--all-batches` to process every batch in one rehearsal, or repeat the same
+command with `--remote-cursor TOKEN` from `remoteProgress.nextCursor`. After the
+last batch, use `retryCursor` with the same flag to check only failed routes.
+Counts cover the series. Project access results cover the current request.
+After cancellation, restart at the last completed cursor. Changed catalog,
+root identity, selection or routes require a fresh rehearsal. Bundle pins use their
 recorded transport when `--transport` is omitted, with HTTPS as the fallback.
 The read-only result includes the bundle's import preview when applicable.
 Use `workspace bundle-import`, `workspace attach`, or the existing restore

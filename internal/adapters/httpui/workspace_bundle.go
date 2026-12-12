@@ -66,17 +66,21 @@ func bundleRehearsalOptions(query url.Values) (storage.RehearsalOptions, bool) {
 		Root: query.Get("root"), Transport: query.Get("transport"),
 		RepositoryIDs: query["repositoryId"], CredentialNames: query["credentialName"],
 		CheckRemotes: query.Get("checkRemotes") == "true",
+		RemoteCursor: query.Get("remoteCursor"), AllBatches: query.Get("allBatches") == "true",
 	}
 	for name, values := range query {
 		switch name {
 		case "repositoryId", "credentialName":
-		case "phase", "root", "transport", "checkRemotes":
+		case "phase", "root", "transport", "checkRemotes", "remoteCursor", "allBatches":
 			if len(values) != 1 {
 				return options, false
 			}
 		default:
 			return options, false
 		}
+	}
+	if value := query.Get("allBatches"); value != "" && value != "true" && value != "false" {
+		return options, false
 	}
 	value := query.Get("checkRemotes")
 	return options, value == "" || value == "true" || value == "false"

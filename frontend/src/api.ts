@@ -252,12 +252,14 @@ export interface RehearsalOptions {
   repositoryIds?: string[];
   credentialNames?: string[];
   checkRemotes: boolean;
+  remoteCursor?: string;
   transport?: 'https' | 'ssh';
 }
 
 export async function rehearseBundle<T>(file: File, options: RehearsalOptions, signal?: AbortSignal): Promise<T> {
   const query = new URLSearchParams({ phase: 'rehearse', checkRemotes: String(options.checkRemotes) });
   if (options.root) query.set('root', options.root);
+  if (options.remoteCursor) query.set('remoteCursor', options.remoteCursor);
   if (options.transport) query.set('transport', options.transport);
   for (const name of options.credentialNames ?? []) query.append('credentialName', name);
   for (const id of options.repositoryIds ?? []) query.append('repositoryId', id);

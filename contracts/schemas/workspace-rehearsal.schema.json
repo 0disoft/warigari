@@ -14,6 +14,18 @@
     "credentials"
   ],
   "properties": {
+    "remoteProgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "checked", "failed"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0, "maximum": 512 },
+        "checked": { "type": "integer", "minimum": 0, "maximum": 512 },
+        "failed": { "type": "integer", "minimum": 0, "maximum": 512 },
+        "nextCursor": { "type": "string", "maxLength": 584 },
+        "retryCursor": { "type": "string", "maxLength": 584 }
+      }
+    },
     "source": {
       "enum": [
         "workspace",

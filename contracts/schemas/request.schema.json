@@ -915,6 +915,14 @@
               "minLength": 1,
               "maxLength": 4096
             },
+            "allBatches": {
+              "type": "boolean"
+            },
+            "remoteCursor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 584
+            },
             "checkRemotes": {
               "type": "boolean"
             },

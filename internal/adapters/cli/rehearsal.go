@@ -14,6 +14,8 @@ func addRehearsalCommand(group *cobra.Command, dispatch commandDispatcher) {
 	cmd.Flags().StringArrayVar(&options.RepositoryIDs, "repository", nil, "Repository ID to check; repeat to select a subset")
 	cmd.Flags().StringArrayVar(&options.CredentialNames, "credential", nil, "Exact vault entry name to check; never enter a value")
 	cmd.Flags().BoolVar(&options.CheckRemotes, "check-remotes", false, "Check Git read access for up to 32 distinct routes")
+	cmd.Flags().BoolVar(&options.AllBatches, "all-batches", false, "Check every remaining batch of 32 routes with --check-remotes")
+	cmd.Flags().StringVar(&options.RemoteCursor, "remote-cursor", "", "Resume or retry routes from a previous remote check")
 	cmd.Flags().StringVar(&options.Transport, "transport", "", "HTTPS or SSH; defaults to each bundle pin's transport or HTTPS")
 	cmd.Run = func(cmd *cobra.Command, args []string) {
 		id := dispatch.effectiveRequestID()
@@ -32,6 +34,12 @@ func addRehearsalCommand(group *cobra.Command, dispatch commandDispatcher) {
 			return
 		}
 		arguments := map[string]any{"checkRemotes": options.CheckRemotes}
+		if options.AllBatches {
+			arguments["allBatches"] = true
+		}
+		if options.RemoteCursor != "" {
+			arguments["remoteCursor"] = options.RemoteCursor
+		}
 		if options.Root != "" {
 			arguments["root"] = options.Root
 		}

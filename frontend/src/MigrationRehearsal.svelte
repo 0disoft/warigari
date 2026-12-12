@@ -29,6 +29,7 @@
     scanComplete: boolean | null;
     tools: Record<string, 'available' | 'missing'>;
     projects: Project[];
+    remoteProgress?: { total: number; checked: number; failed: number; nextCursor?: string; retryCursor?: string };
     credentials: { name: string; state: 'available' | 'missing' | 'unavailable' | 'locked' }[];
     import?: WorkspaceBundleReview;
   };
@@ -40,11 +41,15 @@
   let names = $state('');
   let checkRemotes = $state(false);
   let transport = $state<'' | 'https' | 'ssh'>('');
-  let result = $state<{ report: Report; bundle?: File; alternate: boolean }>();
+  let result = $state<{ report: Report; bundle?: File; alternate: boolean; options: RehearsalOptions }>();
   let error = $state<Feedback>('');
   let active = $state<AbortController>();
   const workspace = $derived(workspaces.find(item => item.id === source));
   const bundleSelected = $derived(source === 'bundle' || !workspaces.length);
+
+  function resume(cursor: string, all = false) {
+    if (result) void runChecks(result.options, result.bundle, result.report.workspaceId, cursor, all);
+  }
 
   onDestroy(() => active?.abort());
 
@@ -53,24 +58,41 @@
     if (active || (bundleSelected ? !file : !workspace)) return;
     error = '';
     result = undefined;
-    const controller = new AbortController();
-    active = controller;
     const options: RehearsalOptions = {
       root: root.trim() || undefined,
       credentialNames: [...new Set(names.split(/[\s,]+/).filter(Boolean))],
       checkRemotes,
       transport: transport || undefined
     };
-    const bundle = bundleSelected ? file : undefined;
+    await runChecks(options, bundleSelected ? file : undefined, workspace?.id);
+  }
+
+  async function runChecks(options: RehearsalOptions, bundle?: File, workspaceId?: string, cursor?: string, all = false) {
+    if (active) return;
+    const controller = new AbortController();
+    active = controller;
+    error = '';
     try {
-      const report = bundle
-        ? await rehearseBundle<Report>(bundle, options, controller.signal)
-        : await command<Report>('workspace.rehearse', {
-            ...options, credentialNames: options.credentialNames?.length ? options.credentialNames : undefined
-          }, workspace?.id, 'execute', controller.signal);
-      if (!controller.signal.aborted) {
-        result = { report, bundle, alternate: !!options.root && report.root !== workspace?.root };
-      }
+      do {
+        const request = { ...options, remoteCursor: cursor };
+        const report = bundle
+          ? await rehearseBundle<Report>(bundle, request, controller.signal)
+          : await command<Report>('workspace.rehearse', {
+              ...request, credentialNames: options.credentialNames?.length ? options.credentialNames : undefined
+            }, workspaceId, 'execute', controller.signal);
+        if (controller.signal.aborted) return;
+        if (cursor && result) {
+          const previous = new Map(result.report.projects.map(row => [row.repositoryId, row.remoteAccess]));
+          for (const project of report.projects) {
+            if (project.remoteAccess === 'not-checked') {
+              project.remoteAccess = previous.get(project.repositoryId) ?? 'not-checked';
+            }
+          }
+        }
+        const linked = workspaces.find(item => item.id === report.workspaceId);
+        result = { report, bundle, options, alternate: report.root !== linked?.root };
+        cursor = report.remoteProgress?.nextCursor;
+      } while (all && cursor && !controller.signal.aborted);
     } catch (cause) {
       if (!controller.signal.aborted) error = feedback('ui:rehearsal.error', cause);
     } finally {
@@ -152,6 +174,20 @@
         {#each report.import.conflicts as conflict}
           <p class="error"><code>{conflict.path}</code> · {$i18n.t('ui:rehearsal.importConflict')}</p>
         {/each}
+      {/if}
+      {#if report.remoteProgress}
+        {@const progress = report.remoteProgress}
+        <p role="status">{$i18n.t('ui:rehearsal.progress', { checked: progress.checked, total: progress.total, failed: progress.failed })}</p>
+        <div class="workspace-actions">
+          {#if progress.nextCursor}
+            {@const cursor = progress.nextCursor}
+            <button disabled={!!active} onclick={() => resume(cursor)}>{$i18n.t('ui:rehearsal.next')}</button>
+            <button disabled={!!active} onclick={() => resume(cursor, true)}>{$i18n.t('ui:rehearsal.all')}</button>
+          {:else if progress.retryCursor}
+            {@const retry = progress.retryCursor}
+            <button disabled={!!active} onclick={() => resume(retry, true)}>{$i18n.t('ui:rehearsal.retry')}</button>
+          {/if}
+        </div>
       {/if}
       <ul class="rehearsal-projects">
         {#each report.projects as project (project.repositoryId)}

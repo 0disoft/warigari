@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,5 +138,65 @@ func TestMigrationRehearsalPreservesDirtyCheckoutAndEmptyRoot(t *testing.T) {
 	raw, _ := domain.Encode(report)
 	if strings.Contains(string(raw), bare) {
 		t.Fatal("rehearsal exposed the fixture transport path")
+	}
+}
+
+func TestRemoteRehearsalBatches(t *testing.T) {
+	for _, count := range []int{32, 33, 128} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			origins := map[string]rehearsalOrigin{}
+			var rows []RehearsalProject
+			for i := range count {
+				name := fmt.Sprintf("fixture/repo%d", i)
+				origins[name] = rehearsalOrigin{source: domain.RepositorySource{Origin: &domain.ProjectRemote{Provider: "gitlab", Project: name}}}
+				rows = append(rows, RehearsalProject{ID: name, Remote: "gitlab.com/" + name, Transport: "https", RemoteAccess: "not-checked"})
+			}
+			rows = append(rows, rows[0])
+			var calls syncatomic.Int32
+			store := Store{Directory: t.TempDir(), Git: &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+				if !slices.Contains(args, "ls-remote") {
+					t.Errorf("unexpected call %v", args)
+				}
+				if calls.Add(1) == 1 {
+					return nil, domain.Fail("AUTH_REQUIRED", "fixture")
+				}
+				return nil, nil
+			}}}
+			run := func(cursor string, all bool) *RemoteProgress {
+				projects := slices.Clone(rows)
+				p, err := store.checkRehearsalRemotes(t.Context(), projects, origins, "original", RehearsalOptions{CheckRemotes: true, RemoteCursor: cursor, AllBatches: all})
+				if err != nil || p.Total != count || projects[0].RemoteAccess != projects[count].RemoteAccess {
+					t.Fatalf("batch: %+v %v", p, err)
+				}
+				return p
+			}
+			p := run("", false)
+			if p.Checked != 32 || p.Failed != 1 || calls.Load() != 32 || (p.NextCursor != "") != (count > 32) {
+				t.Fatalf("first batch: %+v", p)
+			}
+			if count > 32 {
+				opts := RehearsalOptions{CheckRemotes: true, RemoteCursor: p.NextCursor}
+				if _, err := store.checkRehearsalRemotes(t.Context(), slices.Clone(rows), origins, "changed", opts); gitProblemCode(err) != "PLAN_STALE" {
+					t.Fatalf("stale: %v", err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				if _, err := store.checkRehearsalRemotes(ctx, slices.Clone(rows), origins, "original", opts); gitProblemCode(err) != "CANCELLED" {
+					t.Fatalf("cancel: %v", err)
+				}
+				p = run(p.NextCursor, true)
+			}
+			if p.Checked != count || p.NextCursor != "" || p.RetryCursor == "" || int(calls.Load()) != count {
+				t.Fatalf("resume: %+v calls %d", p, calls.Load())
+			}
+			p = run(p.RetryCursor, false)
+			if p.Checked != count || p.Failed != 0 || p.RetryCursor != "" || int(calls.Load()) != count+1 {
+				t.Fatalf("retry: %+v", p)
+			}
+			p = run("", true)
+			if p.Checked != count || int(calls.Load()) != 2*count+1 {
+				t.Fatalf("all: %+v", p)
+			}
+		})
 	}
 }

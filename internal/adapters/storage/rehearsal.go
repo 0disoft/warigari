@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 
 	"warigari/internal/adapters/fileops"
@@ -14,21 +15,24 @@ type RehearsalOptions struct {
 	Root            string   `json:"root,omitempty"`
 	RepositoryIDs   []string `json:"repositoryIds,omitempty"`
 	CredentialNames []string `json:"credentialNames,omitempty"`
+	AllBatches      bool     `json:"allBatches,omitempty"`
+	RemoteCursor    string   `json:"remoteCursor,omitempty"`
 	CheckRemotes    bool     `json:"checkRemotes,omitempty"`
 	Transport       string   `json:"transport,omitempty"`
 }
 
 type Rehearsal struct {
-	Source        string                 `json:"source"`
-	WorkspaceID   string                 `json:"workspaceId"`
-	WorkspaceName string                 `json:"workspaceName"`
-	Root          string                 `json:"root,omitempty"`
-	RootState     string                 `json:"rootState"`
-	ScanComplete  *bool                  `json:"scanComplete"`
-	Tools         map[string]string      `json:"tools"`
-	Projects      []RehearsalProject     `json:"projects"`
-	Credentials   []CredentialReadiness  `json:"credentials"`
-	Import        *WorkspaceBundleReview `json:"import,omitempty"`
+	RemoteProgress *RemoteProgress        `json:"remoteProgress,omitempty"`
+	Source         string                 `json:"source"`
+	WorkspaceID    string                 `json:"workspaceId"`
+	WorkspaceName  string                 `json:"workspaceName"`
+	Root           string                 `json:"root,omitempty"`
+	RootState      string                 `json:"rootState"`
+	ScanComplete   *bool                  `json:"scanComplete"`
+	Tools          map[string]string      `json:"tools"`
+	Projects       []RehearsalProject     `json:"projects"`
+	Credentials    []CredentialReadiness  `json:"credentials"`
+	Import         *WorkspaceBundleReview `json:"import,omitempty"`
 }
 
 type RehearsalProject struct {
@@ -56,6 +60,9 @@ func (s *Store) Rehearse(ctx context.Context, workspaceID string, bundleData []b
 	tools map[string]string, lookup func(string) (string, error), probe ToolVersionProbe) (Rehearsal, error) {
 	result := Rehearsal{Source: "workspace", RootState: "unlinked", Tools: tools,
 		Projects: []RehearsalProject{}, Credentials: []CredentialReadiness{}}
+	if !options.CheckRemotes && (options.AllBatches || options.RemoteCursor != "") {
+		return result, domain.Fail("INVALID_ARGUMENT", "Enable remote checks to use remote batches.")
+	}
 	if len(options.CredentialNames) > 32 || (options.Transport != "" && options.Transport != "https" && options.Transport != "ssh") {
 		return result, domain.Fail("INVALID_ARGUMENT", "Choose HTTPS or SSH and at most 32 credential entry names.")
 	}
@@ -178,7 +185,12 @@ func (s *Store) Rehearse(ctx context.Context, workspaceID string, bundleData []b
 		return result, err
 	}
 	if options.CheckRemotes {
-		s.checkRehearsalRemotes(ctx, result.Projects, origins)
+		revision := domain.Hash([]any{snapshot.Digest, domain.Digest(bundleData), evidence, workspaceID, selected, options.Transport})
+		progress, err := s.checkRehearsalRemotes(ctx, result.Projects, origins, revision, options)
+		if err != nil {
+			return result, err
+		}
+		result.RemoteProgress = progress
 	}
 	if len(options.CredentialNames) != 0 {
 		result.Credentials = s.credentialReadiness(ctx, snapshot.Snapshot.Local.Sync, options.CredentialNames)
@@ -327,24 +339,94 @@ func (s *Store) describeRehearsal(ctx context.Context, canonical, evidence strin
 	return nil
 }
 
-func (s *Store) checkRehearsalRemotes(ctx context.Context, projects []RehearsalProject, origins map[string]rehearsalOrigin) {
-	type route struct{ remote, transport string }
-	groups := map[route][]int{}
-	ordered := []route{}
+type RemoteProgress struct {
+	Total       int    `json:"total"`
+	Checked     int    `json:"checked"`
+	Failed      int    `json:"failed"`
+	NextCursor  string `json:"nextCursor,omitempty"`
+	RetryCursor string `json:"retryCursor,omitempty"`
+}
+
+type rehearsalRoute struct{ Remote, Transport string }
+
+// Cursors select routes only. Access results always come from fresh Git probes.
+func (s *Store) checkRehearsalRemotes(ctx context.Context, projects []RehearsalProject, origins map[string]rehearsalOrigin, revision string, options RehearsalOptions) (*RemoteProgress, error) {
+	groups := map[rehearsalRoute][]int{}
+	var ordered []rehearsalRoute
 	for i, item := range projects {
 		if item.RemoteAccess != "not-checked" {
 			continue
 		}
-		key := route{item.Remote, item.Transport}
+		key := rehearsalRoute{item.Remote, item.Transport}
 		if _, exists := groups[key]; !exists {
-			if len(ordered) == remoteAccessLimit {
-				continue
-			}
 			ordered = append(ordered, key)
 		}
 		groups[key] = append(groups[key], i)
 	}
-	jobs := make(chan route, len(ordered))
+	prefix := domain.Hash([]any{revision, ordered, groupsByRoute(ordered, groups)}) + "."
+	flags := strings.Repeat("p", len(ordered))
+	if options.RemoteCursor != "" {
+		var ok bool
+		flags, ok = strings.CutPrefix(options.RemoteCursor, prefix)
+		if !ok || len(flags) != len(ordered) {
+			return nil, domain.Fail("PLAN_STALE", "The rehearsal routes changed. Start a fresh check.")
+		}
+		if strings.Trim(flags, "pf-") != "" || !strings.Contains(flags, "p") {
+			return nil, domain.Fail("INVALID_ARGUMENT", "Invalid remote batch cursor.")
+		}
+	}
+	var pending []rehearsalRoute
+	for i, flag := range flags {
+		if flag == 'p' {
+			pending = append(pending, ordered[i])
+		}
+	}
+	for len(pending) > 0 {
+		count := min(remoteAccessLimit, len(pending))
+		s.probeRehearsalBatch(ctx, projects, origins, groups, pending[:count])
+		if ctx.Err() != nil {
+			return nil, domain.Fail("CANCELLED", "Remote checks cancelled. Resume from the last completed batch.")
+		}
+		if !options.AllBatches {
+			break
+		}
+		pending = pending[count:]
+	}
+	progress := &RemoteProgress{Total: len(ordered)}
+	remaining := []byte(flags)
+	for i, key := range ordered {
+		switch projects[groups[key][0]].RemoteAccess {
+		case "readable":
+			remaining[i] = '-'
+		case "not-checked":
+		default:
+			remaining[i] = 'f'
+		}
+		if remaining[i] != 'p' {
+			progress.Checked++
+		}
+		if remaining[i] == 'f' {
+			progress.Failed++
+		}
+	}
+	if progress.Checked < progress.Total {
+		progress.NextCursor = prefix + string(remaining)
+	} else if progress.Failed > 0 {
+		progress.RetryCursor = prefix + strings.ReplaceAll(string(remaining), "f", "p")
+	}
+	return progress, nil
+}
+
+func groupsByRoute(ordered []rehearsalRoute, groups map[rehearsalRoute][]int) [][]int {
+	result := make([][]int, len(ordered))
+	for i, key := range ordered {
+		result[i] = groups[key]
+	}
+	return result
+}
+
+func (s *Store) probeRehearsalBatch(ctx context.Context, projects []RehearsalProject, origins map[string]rehearsalOrigin, groups map[rehearsalRoute][]int, ordered []rehearsalRoute) {
+	jobs := make(chan rehearsalRoute, len(ordered))
 	for _, key := range ordered {
 		jobs <- key
 	}
@@ -358,7 +440,7 @@ func (s *Store) checkRehearsalRemotes(ctx context.Context, projects []RehearsalP
 				}
 				group := groups[key]
 				origin := origins[projects[group[0]].ID].source.Origin
-				state := s.probeRemote(ctx, origin, key.transport)
+				state := s.probeRemote(ctx, origin, key.Transport)
 				for _, i := range group {
 					projects[i].RemoteAccess = state
 				}
