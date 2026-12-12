@@ -431,6 +431,14 @@ checks are explicitly requested after releasing the metadata lock. The
 report returns to the regular import or restore approval flow before any
 workspace or project state changes.
 
+Checkout identity and remote matching share one observation path across
+readiness, restore and profile review. Each checkout has its own Git status
+deadline under the request context. Rehearsal reuses the binding observation
+and verifies directory identity and Git evidence before reading status.
+Remote progress cursors bind a route selection to the source snapshot, root
+identity, and ordered routes. They carry no authorization. Only fresh probes
+supply access results. The UI retains prior results for the current series.
+
 ## Operation history index
 
 History queries reuse a versioned device-local index of validated journal
