@@ -163,6 +163,7 @@
     status.pending || status.recorded || status.unconfiguredWorkspaces.length || status.orphanBindings.length
   ));
   let pinnedReviewGeneration = $state(0);
+  let rehearsalGeneration = $state(0);
   let rehearsalImport = $state<{ source: File }>();
   let bundleRestore = $state<{ workspaceId: string; source: File }>();
   function openBundleRestore(workspaceId: string, source: File) {
@@ -935,6 +936,7 @@
       await refresh(true);
       if (clone) cloneAttempt = clone;
       busy = false;
+      if (current.slot === 'rehearsal') rehearsalGeneration++;
       if (current.slot === 'pinned-restore') pinnedReviewGeneration++;
     }
     if (succeeded && current.clonePlacement) {
@@ -1276,6 +1278,15 @@
   {/if}
 {/snippet}
 
+{#snippet migrationRehearsal()}
+  <MigrationRehearsal workspaces={listing?.workspaces ?? []} onimport={source => rehearsalImport = { source }}
+    disabled={busy} generation={rehearsalGeneration}
+    onclear={() => clearReview('rehearsal')}
+    onplan={(name, args, evidence) => plan(name, args, 'rehearsal', evidence.workspaceId, undefined, evidence)}>
+    {@render reviewAt('rehearsal')}
+  </MigrationRehearsal>
+{/snippet}
+
 {#snippet reviewAt(slot: string)}
   {#if review?.slot === slot}
     {@const current = review}
@@ -1316,10 +1327,10 @@
       {#if preview.root && preview.command !== 'repo.clone' && !current.clonePlacement}
         <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: preview.root })}</p>
       {/if}
-      {#if (slot === 'restore-project' || slot === restoreBatchSlot) && preview.command === 'repo.bind'}
+      {#if (slot === 'restore-project' || slot === 'rehearsal' || slot === restoreBatchSlot) && preview.command === 'repo.bind'}
         <p>{$i18n.t('ui:restore.bindHint')}</p>
       {/if}
-      {#if (slot === 'restore-project' || slot === restoreBatchSlot) && preview.targets && current.workspaceId}
+      {#if (slot === 'restore-project' || slot === 'rehearsal' || slot === restoreBatchSlot) && preview.targets && current.workspaceId}
         {@const ready = preview.targets.filter(target => !target.error)}
         {@const folders = new Set(ready.flatMap(target => target.createParents ?? []))}
         <p>{$i18n.t('ui:restore.counts', {
@@ -1334,7 +1345,7 @@
             <li>
               <strong>{target.repository.directoryName}</strong>
               {#if target.gitlab}<p class="root-path">gitlab.com/{target.gitlab}</p>{/if}
-              <div class="root-path">{preview.root && (target.error || slot === 'restore-project' || slot === restoreBatchSlot) ? localPath(preview.root, target.path) : target.path}</div>
+              <div class="root-path">{preview.root && (target.error || slot === 'restore-project' || slot === 'rehearsal' || slot === restoreBatchSlot) ? localPath(preview.root, target.path) : target.path}</div>
               {#if target.error}
                 <p class="error">
                   {blockingCategory
@@ -1625,7 +1636,7 @@
         <a href="#/catalog-sync">{$i18n.t('ui:restore.exit')}</a>
       </div>
       {#if !offlineRestore}
-        <MigrationRehearsal workspaces={listing?.workspaces ?? []} onimport={source => rehearsalImport = { source }} />
+        {@render migrationRehearsal()}
         <WorkspaceTransfer workspaces={listing?.workspaces ?? []} bind:rehearsalImport onrestoreBundle={openBundleRestore} />
       {/if}
       <ol class="restore-steps">
@@ -1682,7 +1693,7 @@
       </div>
     </section>
   {:else}
-    <MigrationRehearsal workspaces={listing?.workspaces ?? []} onimport={source => rehearsalImport = { source }} />
+    {@render migrationRehearsal()}
     <WorkspaceTransfer workspaces={listing?.workspaces ?? []} bind:rehearsalImport onrestoreBundle={openBundleRestore} catalogMappings={!!connected?.remoteRevision} />
     <RestoreProfiles workspaces={listing?.workspaces ?? []} />
     <div class="sync-columns">

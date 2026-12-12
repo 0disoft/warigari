@@ -57,3 +57,43 @@ test('rehearse a bundle in empty and dirty roots before handing it to import rev
     await runtime.stop();
   }
 });
+
+test('review only selected rehearsal projects and recheck occupied destinations', async ({ page }) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  function cli(...args: string[]) {
+    return JSON.parse(execFileSync(binary, [...args, '--json', '--non-interactive'], {
+      encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    })).data;
+  }
+  try {
+    const { workspace } = JSON.parse(readFileSync(path.join(root, 'contracts/examples/workspace-bundle.json'), 'utf8'));
+    const ws = workspace.catalog.workspaces[0];
+    const project = ws.repositories[0];
+    ws.repositories.push({ ...project, id: 'repo_00000000-0000-4000-8000-000000000002',
+      directoryName: 'second', github: { ...project.github, name: 'second' } });
+    const file = path.join(runtime.directory, 'workspace.json');
+    writeFileSync(file, JSON.stringify(workspace));
+    const { review } = cli('workspace', 'import', file);
+    cli('workspace', 'import', file, '--expect-review', review, '--yes');
+    cli('workspace', 'attach', '--workspace', ws.id, '--root', runtime.workspaceRoot, '--yes');
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Catalog sync');
+    const panel = page.locator('details.rehearsal');
+    await panel.locator('summary').click();
+    await panel.getByLabel('Rehearsal source').selectOption(ws.id);
+    await panel.getByRole('button', { name: 'Run rehearsal' }).click();
+    await panel.getByRole('checkbox', { name: 'second', exact: true }).uncheck();
+    const reviewButton = panel.getByRole('button', { name: 'Review existing checkouts and clone options' });
+    await reviewButton.click();
+    const batch = panel.locator('.batch-review');
+    await expect(batch.getByRole('button', { name: 'Preview 1 new clone' })).toBeVisible();
+    await expect(batch).not.toContainText('second');
+    mkdirSync(path.join(runtime.workspaceRoot, 'project'));
+    await reviewButton.click();
+    await expect(batch).toBeVisible();
+    await expect(batch.getByRole('button', { name: 'Preview 1 new clone' })).toHaveCount(0);
+    expect(readdirSync(runtime.workspaceRoot)).toEqual(['project']);
+  } finally {
+    await runtime.stop();
+  }
+});

@@ -475,13 +475,20 @@ The report identifies matching checkouts, repositories that need a clone, and
 placements that need review. Existing checkouts can show uncommitted changes
 and static tool requirements. A required commit in a bundle is checked
 against the available checkout. **Check Git read access** uses local Git
-credentials and checks up to 32 distinct remote and transport combinations.
+credentials and checks up to 32 distinct remote and transport combinations per
+batch. Continue one batch at a time or check all remaining routes. Stopping
+retains the last completed batch on this screen. Retry failed routes separately
+when all batches finish.
 Rows without an observation show an unverified result. Git read access does
 not establish that every required commit is available remotely.
 
 Use **Continue to bundle import review** to open the same file in the existing
 import approval panel. For a catalog workspace, continue to the existing
-checkout review or open Workspaces to connect the selected root.
+checkout review or open Workspaces to connect the selected root. At the linked
+root, filter results and select projects for a fresh review. Filtering keeps
+off-screen selections. **Select ready projects** resets the selection across
+all rows. Review checks the selected IDs again before offering bind or clone
+previews. The device's saved selection is independent of this temporary list.
 
 ### Check saved project readiness
 
