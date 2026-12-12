@@ -179,9 +179,17 @@ func profileLatestRunName(profileID string) string {
 }
 
 func (s *Store) LatestRestoreProfileRun(ctx context.Context, profileID string) (RestoreProfileRun, error) {
+	jobID, err := s.latestRestoreProfileJob(ctx, profileID)
+	if err != nil {
+		return RestoreProfileRun{}, err
+	}
+	return s.restoreProfileRunFor(ctx, profileID, jobID)
+}
+
+func (s *Store) latestRestoreProfileJob(ctx context.Context, profileID string) (string, error) {
 	var jobID string
 	err := s.locked(ctx, false, func(root *os.Root) error {
-		view, err := s.loadBase(root, false)
+		view, err := s.load(root, true)
 		if err != nil {
 			return err
 		}
@@ -197,9 +205,10 @@ func (s *Store) LatestRestoreProfileRun(ctx context.Context, profileID string) (
 		}
 		return domain.Fail("RESOURCE_NOT_FOUND", "This profile has no recorded restore on this device.")
 	})
-	if err != nil {
-		return RestoreProfileRun{}, err
-	}
+	return jobID, err
+}
+
+func (s *Store) restoreProfileRunFor(ctx context.Context, profileID, jobID string) (RestoreProfileRun, error) {
 	run, err := s.RestoreProfileRun(ctx, jobID)
 	if err == nil && run.ProfileID != profileID {
 		return RestoreProfileRun{}, domain.Fail("SCHEMA_INVALID", "The latest restore does not match this profile.")
@@ -270,12 +279,22 @@ func (s *Store) RunRestoreProfile(ctx context.Context, id, approved string) (Res
 		return run, domain.Fail("JOB_REQUIRED", "Submit the reviewed restore profile as an approved job.")
 	}
 	jobID := ctx.Value(approvedJobContextKey{}).(string)
+	attempts, err := s.profileRestoreAttempts(ctx, id)
+	if err != nil {
+		return run, err
+	}
 	review, err := s.ReviewRestoreProfile(ctx, id)
 	if err != nil {
 		return run, err
 	}
 	if approved != review.Review {
 		return run, domain.Fail("PLAN_STALE", "The restore profile or local evidence changed. Approve a fresh review.")
+	}
+	for _, row := range review.Rows {
+		if previous := attempts[row.PlacementID]; previous != nil && row.Action != "reuse" &&
+			previous.recoveryAction(row.PlacementID).Kind != "" {
+			return run, domain.Fail("PLAN_BLOCKED", "Inspect the earlier restore operation before approving the remaining placements.")
+		}
 	}
 	run = RestoreProfileRun{Version: 1, JobID: jobID, ProfileID: id, Revision: review.Revision, Items: make([]RestoreProfileItem, len(review.Rows))}
 	for i, row := range review.Rows {

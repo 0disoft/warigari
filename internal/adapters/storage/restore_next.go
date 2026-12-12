@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"os"
+	"path"
 	"slices"
 	"strings"
 
@@ -21,6 +22,7 @@ type RestoreNext struct {
 	Review      SavedRestoreReview  `json:"review"`
 	Actions     []RestoreNextAction `json:"actions"`
 	CloneGroups [][]string          `json:"cloneGroups"`
+	progress    []RestoreProgressGroup
 }
 
 // NextRestoreActions interprets the same checkout review and journal evidence
@@ -34,16 +36,22 @@ func (s *Store) NextPreferredRestoreActions(ctx context.Context, workspaceID, re
 }
 
 func (s *Store) nextRestoreActions(ctx context.Context, workspaceID, revision string, ids []string, preferredOnly bool) (RestoreNext, error) {
+	var groups []RestoreProgressGroup
+	if revision != "" {
+		if len(ids) != 0 {
+			return RestoreNext{}, domain.Fail("INVALID_ARGUMENT", "Choose a saved selection revision or explicit repository IDs.")
+		}
+		progress, err := s.restoreProgress(ctx, workspaceID, revision, true)
+		if err != nil {
+			return RestoreNext{}, err
+		}
+		groups = progress.Groups
+	}
 	review, err := s.reviewRestore(ctx, workspaceID, revision, ids, preferredOnly)
 	if err != nil {
 		return RestoreNext{}, err
 	}
-	var groups []RestoreProgressGroup
 	if revision != "" {
-		progress, err := s.RestoreProgress(ctx, workspaceID, revision)
-		if err != nil {
-			return RestoreNext{}, err
-		}
 		current, _, err := s.loadRestoreReview(ctx, workspaceID, revision)
 		if err != nil {
 			return RestoreNext{}, err
@@ -51,7 +59,6 @@ func (s *Store) nextRestoreActions(ctx context.Context, workspaceID, revision st
 		if review.LocalRevision != current.Snapshot.Local.Revision || review.CatalogRevision != current.Snapshot.CatalogRevision() {
 			return RestoreNext{}, domain.Fail("PLAN_STALE", "The workspace changed during restore review. Review the selection again.")
 		}
-		groups = progress.Groups
 	}
 	actions := restoreNextActions(review, groups)
 	if preferredOnly {
@@ -59,7 +66,7 @@ func (s *Store) nextRestoreActions(ctx context.Context, workspaceID, revision st
 			actions[i].AlternativeClone = false
 		}
 	}
-	return RestoreNext{Review: review, Actions: actions, CloneGroups: restoreNextCloneGroups(review, actions)}, nil
+	return RestoreNext{Review: review, Actions: actions, CloneGroups: restoreNextCloneGroups(review, actions), progress: groups}, nil
 }
 
 func restoreNextActions(review SavedRestoreReview, groups []RestoreProgressGroup) []RestoreNextAction {
@@ -132,6 +139,7 @@ type PinnedRestoreNext struct {
 	LocalRevision   string              `json:"localStateRevision"`
 	Entries         []PinnedRestoreRow  `json:"entries"`
 	Actions         []RestoreNextAction `json:"actions"`
+	progress        map[string]*RestorePlacementAttempt
 }
 
 // NextPinnedRestoreActions adds the shared next-action vocabulary and durable
@@ -166,36 +174,43 @@ func (s *Store) NextPinnedRestoreActions(ctx context.Context, workspaceID string
 	slices.SortFunc(batches, func(a, b GitBatch) int { return strings.Compare(b.Started, a.Started) })
 	_, local := view.Snapshot.Find(workspaceID)
 	result.Actions = make([]RestoreNextAction, 0, len(result.Entries))
+	result.progress = make(map[string]*RestorePlacementAttempt)
 	for _, row := range result.Entries {
-		result.Actions = append(result.Actions, s.pinnedNextAction(ctx, row, workspaceID, local, batches))
+		action, attempt := s.pinnedNextAction(ctx, row, workspaceID, local, batches)
+		result.Actions = append(result.Actions, action)
+		if attempt != nil {
+			result.progress[row.Path] = attempt
+		}
 	}
 	return result, nil
 }
 
-func (s *Store) pinnedNextAction(ctx context.Context, row PinnedRestoreRow, workspaceID string, local *domain.LocalWorkspace, batches []GitBatch) RestoreNextAction {
+func (s *Store) pinnedNextAction(ctx context.Context, row PinnedRestoreRow, workspaceID string, local *domain.LocalWorkspace, batches []GitBatch) (RestoreNextAction, *RestorePlacementAttempt) {
 	action := RestoreNextAction{RepositoryID: row.RepositoryID, Kind: "attention"}
+	if row.Action == "missing-entry" || row.Action == "identity-conflict" {
+		return action, nil
+	}
+	recorded, attempt := s.pinnedCloneAction(ctx, workspaceID, local, row, batches)
 	switch row.Action {
 	case "reuse":
 		action.Kind = "connected"
-		return action
-	case "missing-entry", "identity-conflict":
-		return action
+		return action, attempt
 	case "bind":
 		action.Kind = "choose-checkout"
-		return action
+		return action, attempt
 	case "clone":
 		action.Kind = "preview-clone"
 	default:
 		action.Kind = "review-placement"
 		action.AlternativeClone = row.Revision != ""
 	}
-	if recorded, ok := s.pinnedCloneAction(ctx, workspaceID, local, row, batches); ok {
-		return recorded
+	if recorded.Kind != "" {
+		return recorded, attempt
 	}
-	return action
+	return action, attempt
 }
 
-func (s *Store) pinnedCloneAction(ctx context.Context, workspaceID string, local *domain.LocalWorkspace, row PinnedRestoreRow, batches []GitBatch) (RestoreNextAction, bool) {
+func (s *Store) pinnedCloneAction(ctx context.Context, workspaceID string, local *domain.LocalWorkspace, row PinnedRestoreRow, batches []GitBatch) (RestoreNextAction, *RestorePlacementAttempt) {
 	for _, batch := range batches {
 		if batch.Plan.Plan.WorkspaceID != workspaceID || batch.Plan.Command != "repo.clone" ||
 			argString(batch.Plan.Arguments, "expectedRemote") != row.Remote ||
@@ -203,32 +218,38 @@ func (s *Store) pinnedCloneAction(ctx context.Context, workspaceID string, local
 			continue
 		}
 		for i, item := range batch.Items {
-			if item.EntityID != row.RepositoryID {
+			target := batch.Plan.Targets[i]
+			if item.EntityID != row.RepositoryID ||
+				(target.Path != row.Path && (argString(batch.Plan.Arguments, "alternateName") == "" || path.Dir(target.Path) != path.Dir(row.Path))) {
 				continue
 			}
 			action := RestoreNextAction{RepositoryID: row.RepositoryID, OperationID: batch.ID}
+			attempt := &RestorePlacementAttempt{PlanID: batch.Plan.Plan.ID, OperationID: batch.ID, Path: target.Path, State: "remaining"}
 			switch item.State {
 			case "succeeded":
-				if s.pinnedCloneStillPresent(ctx, local, row, batch.Plan.Targets[i], item) {
+				attempt.State = "complete"
+				if s.pinnedCloneStillPresent(ctx, local, row, target, item) {
 					action.Kind = "connected"
-					return action, true
+					return action, attempt
 				}
 			case "running", "pending", "interrupted":
 				action.Kind = "review-recovery"
+				attempt.State = "needs-review"
 				if batch.State == "running" {
 					lease := s.batchLock(batch.ID)
 					available, err := lease.TryLock()
 					_ = lease.Close()
 					if err == nil && !available {
 						action.Kind = "wait-for-restore"
+						attempt.State = "running"
 					}
 				}
-				return action, true
+				return action, attempt
 			}
-			return RestoreNextAction{}, false
+			return RestoreNextAction{}, attempt
 		}
 	}
-	return RestoreNextAction{}, false
+	return RestoreNextAction{}, nil
 }
 
 func (s *Store) pinnedCloneStillPresent(ctx context.Context, local *domain.LocalWorkspace, row PinnedRestoreRow, target GitTarget, item GitItem) bool {

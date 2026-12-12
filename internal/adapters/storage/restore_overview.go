@@ -23,24 +23,56 @@ type RestoreOverview struct {
 }
 
 type RestorePlacement struct {
-	Key          string                 `json:"key"`
-	RepositoryID string                 `json:"repositoryId,omitempty"`
-	WorkspaceID  string                 `json:"workspaceId,omitempty"`
-	Path         string                 `json:"path,omitempty"`
-	ActualPath   string                 `json:"actualPath,omitempty"`
-	Origin       string                 `json:"origin,omitempty"`
-	Remote       string                 `json:"remote,omitempty"`
-	SourceID     string                 `json:"sourceId,omitempty"`
-	Role         string                 `json:"role,omitempty"`
-	Revision     string                 `json:"revision,omitempty"`
-	CurrentHead  string                 `json:"currentHead,omitempty"`
-	Transport    string                 `json:"transport,omitempty"`
-	State        string                 `json:"state"`
-	Reason       string                 `json:"reason,omitempty"`
-	Problem      *domain.Diagnostic     `json:"problem,omitempty"`
-	Checkouts    []SavedRestoreCheckout `json:"checkouts,omitempty"`
-	CanClone     bool                   `json:"canClone,omitempty"`
-	Next         RestoreNextAction      `json:"next"`
+	Key          string                   `json:"key"`
+	RepositoryID string                   `json:"repositoryId,omitempty"`
+	WorkspaceID  string                   `json:"workspaceId,omitempty"`
+	Path         string                   `json:"path,omitempty"`
+	ActualPath   string                   `json:"actualPath,omitempty"`
+	Origin       string                   `json:"origin,omitempty"`
+	Remote       string                   `json:"remote,omitempty"`
+	SourceID     string                   `json:"sourceId,omitempty"`
+	Role         string                   `json:"role,omitempty"`
+	Revision     string                   `json:"revision,omitempty"`
+	CurrentHead  string                   `json:"currentHead,omitempty"`
+	Transport    string                   `json:"transport,omitempty"`
+	State        string                   `json:"state"`
+	Reason       string                   `json:"reason,omitempty"`
+	Problem      *domain.Diagnostic       `json:"problem,omitempty"`
+	Checkouts    []SavedRestoreCheckout   `json:"checkouts,omitempty"`
+	CanClone     bool                     `json:"canClone,omitempty"`
+	Next         RestoreNextAction        `json:"next"`
+	Previous     *RestorePlacementAttempt `json:"previous,omitempty"`
+}
+
+// RestorePlacementAttempt describes the last recorded attempt independently
+// from what can be verified on disk now.
+type RestorePlacementAttempt struct {
+	State       string `json:"state"`
+	Path        string `json:"path,omitempty"`
+	PlanID      string `json:"planId,omitempty"`
+	OperationID string `json:"operationId,omitempty"`
+	JobID       string `json:"jobId,omitempty"`
+}
+
+func (attempt RestorePlacementAttempt) recoveryAction(id string) RestoreNextAction {
+	next := RestoreNextAction{RepositoryID: id, OperationID: attempt.OperationID}
+	switch attempt.State {
+	case "running":
+		next.Kind = "wait-for-restore"
+	case "needs-review":
+		if attempt.OperationID != "" || attempt.JobID != "" {
+			next.Kind = "review-recovery"
+		}
+	}
+	return next
+}
+
+func placementAttempt(group RestoreProgressGroup, item RestoreProgressItem) RestorePlacementAttempt {
+	attempt := RestorePlacementAttempt{State: item.State, Path: item.Path, PlanID: group.PlanID, OperationID: group.OperationID}
+	if item.State == "needs-review" && item.recoverable && group.State == "running" {
+		attempt.State = "running"
+	}
+	return attempt
 }
 
 func (row *RestorePlacement) setNext(next RestoreNextAction) {
@@ -66,6 +98,16 @@ func (s *Store) ReviewRestoreOverview(ctx context.Context, workspaceID, revision
 	result := RestoreOverview{Source: "selection", WorkspaceID: workspaceID, SelectionRevision: revision,
 		CatalogRevision: review.CatalogRevision, LocalRevision: review.LocalRevision,
 		ScanComplete: review.ScanComplete, Rows: make([]RestorePlacement, 0, len(review.Projects)), CloneGroups: next.CloneGroups}
+	previous := make(map[string]*RestorePlacementAttempt)
+	for _, group := range next.progress {
+		for _, item := range group.Items {
+			if group.OperationID == "" && previous[item.ID] != nil {
+				continue
+			}
+			attempt := placementAttempt(group, item)
+			previous[item.ID] = &attempt
+		}
+	}
 	for i, project := range review.Projects {
 		path := project.DesiredPath
 		if path == "" {
@@ -73,7 +115,7 @@ func (s *Store) ReviewRestoreOverview(ctx context.Context, workspaceID, revision
 		}
 		row := RestorePlacement{Key: project.ID, RepositoryID: project.ID, WorkspaceID: workspaceID,
 			Path: path, ActualPath: project.ActualPath, Remote: project.remote,
-			Reason: project.Reason, Problem: project.Problem, Checkouts: review.Checkouts[project.CheckoutGroup]}
+			Reason: project.Reason, Problem: project.Problem, Checkouts: review.Checkouts[project.CheckoutGroup], Previous: previous[project.ID]}
 		row.setNext(next.Actions[i])
 		result.Rows = append(result.Rows, row)
 	}
@@ -95,7 +137,16 @@ func (s *Store) ReviewPinnedRestoreOverview(ctx context.Context, workspaceID str
 		row := RestorePlacement{Key: pin.Path, RepositoryID: action.RepositoryID, WorkspaceID: workspaceID,
 			Path: pin.Path, ActualPath: pin.ActualPath, Remote: pin.Remote, SourceID: pin.SourceID,
 			Revision: pin.Revision, CurrentHead: pin.CurrentHead, Transport: pin.Transport,
-			Reason: pin.Action, Checkouts: pin.Checkouts, CanClone: pin.CanClone}
+			Reason: pin.Action, Checkouts: pin.Checkouts, CanClone: pin.CanClone, Previous: next.progress[pin.Path]}
+		if row.Previous != nil {
+			if action.Kind != "connected" {
+				if recovery := row.Previous.recoveryAction(row.RepositoryID); recovery.Kind != "" {
+					action = recovery
+				}
+			} else if action.OperationID == row.Previous.OperationID && row.Previous.Path != row.Path {
+				row.ActualPath, row.CurrentHead = row.Previous.Path, row.Revision
+			}
+		}
 		row.setNext(action)
 		result.Rows = append(result.Rows, row)
 	}
@@ -103,6 +154,10 @@ func (s *Store) ReviewPinnedRestoreOverview(ctx context.Context, workspaceID str
 }
 
 func (s *Store) ReviewProfileOverview(ctx context.Context, id string) (RestoreOverview, error) {
+	attempts, err := s.profileRestoreAttempts(ctx, id)
+	if err != nil {
+		return RestoreOverview{}, err
+	}
 	review, err := s.ReviewRestoreProfile(ctx, id)
 	if err != nil {
 		return RestoreOverview{}, err
@@ -112,7 +167,7 @@ func (s *Store) ReviewProfileOverview(ctx context.Context, id string) (RestoreOv
 	for _, placement := range review.Rows {
 		row := RestorePlacement{Key: placement.PlacementID, RepositoryID: placement.PlacementID,
 			WorkspaceID: placement.WorkspaceID, Path: placement.Path, Remote: placement.Remote, Origin: placement.Origin,
-			SourceID: placement.SourceID, Role: placement.Role, Revision: placement.Commit, Problem: placement.Problem}
+			SourceID: placement.SourceID, Role: placement.Role, Revision: placement.Commit, Problem: placement.Problem, Previous: attempts[placement.PlacementID]}
 		next := RestoreNextAction{RepositoryID: row.RepositoryID, Kind: "attention"}
 		switch placement.Action {
 		case "reuse":
@@ -123,6 +178,11 @@ func (s *Store) ReviewProfileOverview(ctx context.Context, id string) (RestoreOv
 			row.ActualPath, row.CurrentHead = row.Path, row.Revision
 		case "clone":
 			next.Kind = "preview-clone"
+		}
+		if row.Previous != nil && next.Kind != "connected" {
+			if recovery := row.Previous.recoveryAction(row.RepositoryID); recovery.Kind != "" {
+				next = recovery
+			}
 		}
 		row.setNext(next)
 		result.Rows = append(result.Rows, row)

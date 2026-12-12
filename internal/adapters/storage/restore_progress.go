@@ -201,19 +201,29 @@ func (s *Store) restorePlanAttempt(root *os.Root, planID, workspaceID string) (r
 }
 
 func (s *Store) RestoreProgress(ctx context.Context, workspaceID, revision string) (RestoreProgress, error) {
+	return s.restoreProgress(ctx, workspaceID, revision, false)
+}
+
+func (s *Store) restoreProgress(ctx context.Context, workspaceID, revision string, requireCurrent bool) (RestoreProgress, error) {
 	result := RestoreProgress{WorkspaceID: workspaceID, Groups: []RestoreProgressGroup{}}
 	err := s.locked(ctx, false, func(root *os.Root) error {
 		view, err := s.load(root, true)
 		if err != nil {
 			return err
 		}
-		workspace, _ := view.Snapshot.Find(workspaceID)
+		workspace, local := view.Snapshot.Find(workspaceID)
+		if requireCurrent && (workspace == nil || local == nil) {
+			return domain.Fail("RESOURCE_NOT_FOUND", "Select a workspace with a local folder.")
+		}
 		if workspace == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "The restore workspace was not found.")
 		}
 		selection, current, err := readRestoreSelection(root, "restore-projects-"+workspaceID+".json", workspaceID)
 		if err != nil {
 			return err
+		}
+		if requireCurrent && revision != current {
+			return domain.Fail("PLAN_STALE", "The saved restore selection changed. Reload it before reviewing.")
 		}
 		if revision == "" {
 			revision = current
@@ -309,6 +319,9 @@ func (s *Store) observeRestoreAttempt(root *os.Root, snapshot domain.Snapshot, w
 		}
 		group.OperationID, group.ObservedAt = op.Operation.ID, historyTime(op.Operation.Started, op.Operation.Finished)
 		group.Items[0].recoverable = active(op)
+		if !group.Items[0].recoverable {
+			group.Items[0].State = "remaining"
+		}
 		if actual, _ := op.Plan.Arguments["relativePath"].(string); actual != "" {
 			group.Items[0].Path = actual
 		}

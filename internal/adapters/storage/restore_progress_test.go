@@ -83,6 +83,12 @@ func TestRestoreProgressRecoversCloneAfterProcessExit(t *testing.T) {
 		t.Error("reopening progress or reapplying a known plan started another Git subprocess")
 		return nil, errors.New("unexpected Git")
 	}}
+	reviewed, err := reopened.ReviewRestoreOverview(ctx, workspaceID, selection.Revision, nil, false)
+	if err != nil || len(reviewed.Rows) != 1 || reviewed.Rows[0].State != "connected" || len(reviewed.CloneGroups) != 0 ||
+		reviewed.Rows[0].Previous == nil || reviewed.Rows[0].Previous.OperationID != gitOperationID(plan.Plan.ID) ||
+		reviewed.Rows[0].Previous.State != "complete" {
+		t.Fatalf("overview did not recover the published checkout: %+v: %v", reviewed, err)
+	}
 	progress, err := reopened.RestoreProgress(ctx, workspaceID, selection.Revision)
 	if err != nil || len(progress.Groups) != 1 || progress.Groups[0].State != "complete" ||
 		progress.Groups[0].OperationID != gitOperationID(plan.Plan.ID) || progress.Groups[0].Items[0].State != "complete" {

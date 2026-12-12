@@ -43,7 +43,20 @@
           "$ref": "urn:warigari:schema:workspace-restore-pinned:1#/properties/entries/items/properties/checkouts"
         },
         "canClone": { "type": "boolean" },
-        "next": { "$ref": "urn:warigari:schema:workspace-restore-next:1#/$defs/action" }
+        "next": { "$ref": "urn:warigari:schema:workspace-restore-next:1#/$defs/action" },
+        "previous": { "$ref": "#/$defs/attempt" }
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": { "enum": ["complete", "remaining", "running", "needs-review"] },
+        "path": { "$ref": "urn:warigari:schema:common:1#/$defs/relativePath" },
+        "planId": { "$ref": "urn:warigari:schema:common:1#/$defs/planId" },
+        "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" },
+        "jobId": { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" }
       }
     }
   }

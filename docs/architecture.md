@@ -104,6 +104,13 @@ preview catalog additions, reuse matching paths and identities, and pass their
 versions to the same restore review. New GitLab mappings use deterministic
 repository IDs and become discoverable only after the catalog commit.
 
+Restore overviews project selection, manifest, and profile evidence onto
+one placement model for the workbench and CLI. The previous-attempt state
+comes from existing journals, approval records, and receipts. A new profile
+approval checks for unresolved earlier work on the same placements. Reopening
+the overview can reconcile already-published work through the existing
+recovery path; it starts no clone or Git transport.
+
 The credential vault stores a versioned AES-256-GCM document under its own
 local lock and remote tree entry. Associated data binds the document to the
 configured repository and branch. A separate random recovery code unlocks the

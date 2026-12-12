@@ -81,6 +81,15 @@ func TestPinnedRestoreReusesExactHeadAndStagesAlternateAndMissingCheckouts(t *te
 		t.Fatalf("alternate restore = %+v", batch.Items)
 	}
 	assertAction("revision-conflict", "connected")
+	overview, err := s.ReviewPinnedRestoreOverview(ctx, workspace, manifest)
+	if err != nil || len(overview.Rows) != 1 || overview.Rows[0].State != "connected" ||
+		overview.Rows[0].ActualPath != "project-pinned" || overview.Rows[0].CurrentHead != old ||
+		overview.Rows[0].Previous == nil || overview.Rows[0].Previous.State != "complete" {
+		t.Fatalf("overview lost the verified alternate checkout: %+v: %v", overview, err)
+	}
+	if err := s.Validator.CheckTyped("restore-overview", overview, nil); err != nil {
+		t.Fatal(err)
+	}
 	if got := gitFixture(t, filepath.Join(root, "project-pinned"), "rev-parse", "HEAD"); got != old {
 		t.Fatalf("alternate checkout = %q, want %s", got, old)
 	}

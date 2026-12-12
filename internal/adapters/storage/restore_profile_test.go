@@ -206,6 +206,41 @@ func TestRestoreProfileAcrossDevicesReusesAndResumes(t *testing.T) {
 		!slices.ContainsFunc(partial.Items, func(row RestoreProfileItem) bool { return row.Action == "clone" && row.State == "failed" }) {
 		t.Fatalf("partial restore: %+v", partial)
 	}
+	failedIndex := slices.IndexFunc(partial.Items, func(item RestoreProfileItem) bool { return item.State == "failed" })
+	cloneID := gitOperationID(partial.Items[failedIndex].PlanID)
+	var failedClone GitBatch
+	if err := receiver.locked(ctx, true, func(root *os.Root) error {
+		var err error
+		failedClone, err = receiver.readGitBatchFile(root, cloneID)
+		if err != nil {
+			return err
+		}
+		uncertain := domain.Clone(failedClone)
+		uncertain.State, uncertain.Items[0].State = "interrupted", "interrupted"
+		return receiver.saveGit(root, uncertain)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := domain.Clone(partial)
+	interrupted.Items[failedIndex].State = "interrupted"
+	if err := receiver.saveRestoreProfileRun(ctx, interrupted); err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := receiver.ReviewProfileOverview(ctx, id)
+	if err != nil || !slices.ContainsFunc(blocked.Rows, func(row RestorePlacement) bool {
+		return row.RepositoryID == secondID && row.State == "attention" &&
+			row.Next.Kind == "review-recovery" && row.Next.OperationID == cloneID
+	}) {
+		t.Fatalf("interrupted clone must point to recovery: %+v, %v", blocked, err)
+	}
+	_, err = receiver.RunRestoreProfile(approved, id, blocked.Review)
+	requireCode(t, err, "PLAN_BLOCKED")
+	if err := receiver.locked(ctx, true, func(root *os.Root) error { return receiver.saveGit(root, failedClone) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.saveRestoreProfileRun(ctx, partial); err != nil {
+		t.Fatal(err)
+	}
 	f.FailClone = false
 	reopened, err := New(receiver.Directory, receiver.Validator)
 	if err != nil {
@@ -220,6 +255,18 @@ func TestRestoreProfileAcrossDevicesReusesAndResumes(t *testing.T) {
 	remaining, err := receiver.ReviewRestoreProfile(ctx, id)
 	if err != nil || !slices.ContainsFunc(remaining.Rows, func(row RestoreProfileRow) bool { return row.Action == "reuse" }) {
 		t.Fatalf("resume review: %+v, %v", remaining, err)
+	}
+	resumed, err := receiver.ReviewProfileOverview(ctx, id)
+	if err != nil || resumed.Review != remaining.Review || len(resumed.Rows) != 2 ||
+		!slices.ContainsFunc(resumed.Rows, func(row RestorePlacement) bool {
+			return row.RepositoryID == first && row.State == "connected" && row.Previous != nil && row.Previous.State == "complete"
+		}) || !slices.ContainsFunc(resumed.Rows, func(row RestorePlacement) bool {
+		return row.RepositoryID == secondID && row.State == "clone" && row.Previous != nil && row.Previous.State == "remaining"
+	}) {
+		t.Fatalf("resume overview lost the completed and remaining placements: %+v, %v", resumed, err)
+	}
+	if err := receiver.Validator.CheckTyped("restore-overview", resumed, nil); err != nil {
+		t.Fatal(err)
 	}
 	finished := profileJob(t, receiver, id, remaining.Review)
 	if !fetched.Load() || slices.ContainsFunc(finished.Items, func(item RestoreProfileItem) bool { return item.State != "reused" && item.State != "succeeded" }) {
