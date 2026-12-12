@@ -59,6 +59,10 @@ func (s *Store) CaptureRestoreManifestWithTransport(ctx context.Context, workspa
 }
 
 func (s *Store) CaptureRestore(ctx context.Context, workspaceID string, ids []string, transport string) (RestoreCapture, error) {
+	return s.captureRestore(ctx, workspaceID, ids, transport, nil)
+}
+
+func (s *Store) captureRestore(ctx context.Context, workspaceID string, ids []string, transport string, handoff *Handoff) (RestoreCapture, error) {
 	pinTransport := transport
 	if transport == "" {
 		transport = "https"
@@ -137,6 +141,9 @@ func (s *Store) CaptureRestore(ctx context.Context, workspaceID string, ids []st
 			err = s.checkAdvertisedRestoreCommit(ctx, root, check, probe.tips)
 		}
 		row := &report.Projects[check.index]
+		if handoff != nil {
+			handoff.Projects[check.index] = s.handoffObservation(ctx, root, check, err)
+		}
 		if err != nil {
 			row.Problem = gitProblem(err)
 			continue

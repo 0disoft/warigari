@@ -1,0 +1,14 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "projects": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "path": "project",
+      "state": "dirty",
+      "dirty": true,
+      "branch": "main",
+      "verified": true,
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:handoff:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "projects": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "path": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "dirty",
+              "unknown",
+              "ready",
+              "diverged",
+              "unpublished"
+            ]
+          },
+          "branch": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string"
+          },
+          "upstream": {
+            "type": "string"
+          },
+          "incoming": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outgoing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "dirty": {
+            "type": "boolean"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "problem": {
+            "$ref": "urn:warigari:schema:workspace-restore-review:1#/properties/projects/items/properties/problem"
+          }
+        },
+        "required": [
+          "repositoryId",
+          "state",
+          "verified",
+          "path"
+        ]
+      }
+    }
+  },
+  "required": [
+    "workspaceId",
+    "projects"
+  ]
+}

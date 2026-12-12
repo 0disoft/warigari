@@ -12,6 +12,19 @@ import (
 )
 
 func addRestoreManifestCommands(group *cobra.Command, dispatch commandDispatcher) {
+	var projects []string
+	var protocol string
+	check := &cobra.Command{Use: "handoff-check", Short: "Check local work and verify published commits for selected or linked projects", Args: cobra.NoArgs,
+		Run: func(cmd *cobra.Command, _ []string) {
+			args := map[string]any{"transport": protocol}
+			if len(projects) > 0 {
+				args["repositoryIds"] = projects
+			}
+			dispatch.run(cmd, "workspace.handoff-check", "execute", args)
+		}}
+	check.Flags().StringArrayVar(&projects, "repo", nil, "Repository ID, repeat to limit checks to a subset")
+	check.Flags().StringVar(&protocol, "transport", "https", "Git transport (https or ssh)")
+	group.AddCommand(check)
 	for _, name := range []string{"restore-manifest", "restore-capture"} {
 		var selected []string
 		var output, transport string

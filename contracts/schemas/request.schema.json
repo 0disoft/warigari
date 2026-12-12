@@ -16,6 +16,7 @@
         "workspace.repos-export",
         "workspace.repos-import",
         "workspace.restore-manifest",
+        "workspace.handoff-check",
         "workspace.restore-capture",
         "workspace.restore-pinned",
         "workspace.project-tree",
@@ -234,6 +235,45 @@
           "required": [
             "repositoryIds"
           ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.handoff-check"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            },
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "maxItems": 128,
+              "uniqueItems": true
+            }
+          },
+          "required": []
         },
         "mode": {
           "enum": [

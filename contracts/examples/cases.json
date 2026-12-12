@@ -2,6 +2,7 @@
   "format": "warigari.contract-cases",
   "version": 1,
   "cases": [
+    {"name":"handoff","schema":"handoff","file":"handoff.json","valid":true},
     {
       "name": "workspace-rehearsal",
       "file": "workspace-rehearsal.json",

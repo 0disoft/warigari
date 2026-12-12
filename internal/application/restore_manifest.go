@@ -39,3 +39,11 @@ func restoreManifestRequest(ctx context.Context, request Request, store *storage
 	}
 	return Success(request.RequestID, map[string]any{"entries": rows})
 }
+
+func handoffArguments(request Request) ([]string, string) {
+	var ids []string
+	raw, _ := json.Marshal(request.Arguments["repositoryIds"])
+	_ = json.Unmarshal(raw, &ids)
+	transport, _ := request.Arguments["transport"].(string)
+	return ids, transport
+}

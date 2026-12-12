@@ -116,6 +116,47 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "workspace.handoff-check",
+      "words": "workspace handoff-check",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "transport": {
+            "enum": [
+              "https",
+              "ssh"
+            ]
+          },
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "maxItems": 128,
+            "uniqueItems": true
+          }
+        },
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:handoff:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:handoff:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "workspace.restore-capture",
       "words": "workspace restore-capture",
       "scope": "workspace",
