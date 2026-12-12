@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.5.0.**
+**Development version: v1.6.0.**
 Warigari supports CLI and local UI project management, private catalog
 synchronization, and second-device restoration. The CLI exposes strict JSON
 automation and an updater for verified global npm, pnpm, and Bun installs.
@@ -71,6 +71,9 @@ history as a manual upload.
 In v1.5.0, the same worker schedules automatic downloads and uploads. The
 Catalog sync page and `wrgr sync automatic-status --json` show the latest
 check, pending uploads, retry times, and transfers that need review.
+In v1.6.0, saved selections, exact-commit manifests, and shared profiles show
+the same restore states and previous-attempt evidence. Review the remaining
+placements after reopening the workbench or use `wrgr workspace restore-overview`.
 
 In v0.11.0, `wrgr operation history` pages through file, Git, and catalog
 operations together. The workbench rereads affected views after changes from
