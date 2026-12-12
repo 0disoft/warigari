@@ -135,10 +135,9 @@ func (s *Store) Environment(ctx context.Context, workspaceID string, opts Enviro
 		return report, err
 	}
 	defer data.Close()
-	for _, row := range readiness.Projects {
-		if ctx.Err() != nil {
-			return report, domain.Fail("CANCELLED", "Environment checks cancelled.")
-		}
+	checks := make([]EnvironmentCheck, len(readiness.Projects))
+	checkCheckoutBatch(ctx, len(checks), func(i int) {
+		row := readiness.Projects[i]
 		check := EnvironmentCheck{ID: row.ID, State: "review", Expected: expected[row.ID], Issues: []string{}}
 		b := bindings[row.ID]
 		if root == nil || row.State != "ready" || b == nil {
@@ -175,10 +174,19 @@ func (s *Store) Environment(ctx context.Context, workspaceID string, opts Enviro
 		}
 		if len(check.Issues) == 0 {
 			check.State = "ready"
+		}
+		checks[i] = check
+	})
+	for i := range checks {
+		if checks[i].ID == "" {
+			report.Checks = checks[:i]
+			return report, domain.Fail("CANCELLED", "Environment checks cancelled.")
+		}
+		if checks[i].State == "ready" {
 			report.Ready++
 		}
-		report.Checks = append(report.Checks, check)
 	}
+	report.Checks = checks
 	latest, _, err := s.loadRestoreReview(ctx, workspaceID, "")
 	if err != nil {
 		return report, err
