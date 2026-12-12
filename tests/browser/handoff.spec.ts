@@ -57,7 +57,10 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await panel.getByRole('button', { name: 'Save session' }).click();
     await expect(panel.getByRole('status')).toContainText('Saved locally', { timeout: 15000 });
     const [session] = cli('session', 'list').sessions;
-    expect(cli('session', 'review', session.profileId).rows[0].state).toBe('connected');
+    const overview = cli('session', 'review', session.profileId);
+    expect(overview.rows[0].state).toBe('connected');
+    cli('session', 'resume', session.profileId, '--review', overview.review, '--yes', '--wait');
+    expect(cli('profile', 'progress', session.profileId).items[0].state).toBe('reused');
     await openView(page, 'Catalog sync');
     await page.getByText('Shared restore profiles', { exact: true }).click();
     await page.getByRole('button', { name: /Laptop work/ }).click();

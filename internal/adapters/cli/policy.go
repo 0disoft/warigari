@@ -37,6 +37,9 @@ func loadCommandMeta() {
 			commandMetaByWords[c.Words] = c
 			commandMetaByID[c.ID] = c
 		}
+		// Session shortcuts dispatch the same reviewed profile operations.
+		commandMetaByWords["session review"] = commandMetaByID["profile.restore-overview"]
+		commandMetaByWords["session resume"] = commandMetaByID["profile.apply"]
 	})
 }
 
