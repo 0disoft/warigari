@@ -135,13 +135,34 @@ explicit rollback, restored-away requests require new review and a new request
 ID. Cancellation/recovery use plan identity or byte-digest confirmation rather
 than a full operation/request replay API in this phase.
 
+## Browse and clone from GitLab.com
+
+```sh
+wrgr gitlab account --json
+wrgr gitlab projects --account ACCOUNT --search TEXT --page 1 --json
+wrgr gitlab branches GROUP/SUBGROUP/PROJECT --account ACCOUNT --page 1 --json
+wrgr gitlab access GROUP/SUBGROUP/PROJECT --transport ssh --json
+wrgr gitlab placements GROUP/SUBGROUP/PROJECT --workspace WORKSPACE --json
+wrgr repo clone --gitlab GROUP/SUBGROUP/PROJECT --workspace WORKSPACE --branch BRANCH --plan --json
+wrgr plan apply PLAN_ID --json
+```
+
+Project and branch discovery use the active GitLab.com account in `glab`. The
+listing checks that account against `ACCOUNT` before and after each page. Read
+`hasNext` to decide whether to request the next page. Git access checks and
+clones use the selected HTTPS or SSH transport directly. If `glab` is missing,
+enter the known project path and optionally a branch. Omit the branch to use
+the repository's default. For an existing unlinked catalog placement, use
+`--repo ID` instead of `--gitlab` to reuse it.
+
 ## Catalog version 2
 
 Installation keeps existing catalogs readable in version 1 until migration is
 approved. Catalog version 2 gives repository sources their own IDs and keeps
 existing repository IDs as checkout placement IDs. Paths, bindings, and local
-files keep their existing identities. GitLab mappings stay device-local unless
-they already appear in the legacy catalog's explicitly shared mapping document.
+files keep their existing identities. Migration imports GitLab origins from the
+legacy shared mapping document. New clones on version 2 record a shared origin.
+Device-only mappings that were never explicitly shared keep their local scope.
 
 ```sh
 wrgr catalog migrate --json

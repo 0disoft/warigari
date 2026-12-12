@@ -1771,109 +1771,192 @@
           },
           "alternateName": {
             "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+          },
+          "gitlab": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
           }
         },
         "required": [],
         "oneOf": [
           {
+            "type": "object",
+            "properties": {
+              "repositoryIds": {}
+            },
             "required": [
               "repositoryIds"
             ],
             "not": {
               "anyOf": [
                 {
-                  "required": [
-                    "all"
-                  ],
                   "type": "object",
                   "properties": {
                     "all": {}
-                  }
+                  },
+                  "required": [
+                    "all"
+                  ]
                 },
                 {
-                  "required": [
-                    "github"
-                  ],
                   "type": "object",
                   "properties": {
                     "github": {}
-                  }
+                  },
+                  "required": [
+                    "github"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "gitlab": {}
+                  },
+                  "required": [
+                    "gitlab"
+                  ]
                 }
               ]
-            },
-            "type": "object",
-            "properties": {
-              "repositoryIds": {}
             }
           },
           {
-            "required": [
-              "all"
-            ],
+            "type": "object",
             "properties": {
               "all": {
                 "const": true
               }
             },
+            "required": [
+              "all"
+            ],
             "not": {
               "anyOf": [
                 {
-                  "required": [
-                    "repositoryIds"
-                  ],
                   "type": "object",
                   "properties": {
                     "repositoryIds": {}
-                  }
+                  },
+                  "required": [
+                    "repositoryIds"
+                  ]
                 },
                 {
-                  "required": [
-                    "github"
-                  ],
                   "type": "object",
                   "properties": {
                     "github": {}
-                  }
+                  },
+                  "required": [
+                    "github"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "gitlab": {}
+                  },
+                  "required": [
+                    "gitlab"
+                  ]
                 }
               ]
-            },
-            "type": "object"
+            }
           },
           {
+            "type": "object",
+            "properties": {
+              "github": {}
+            },
             "required": [
               "github"
             ],
             "not": {
               "anyOf": [
                 {
-                  "required": [
-                    "repositoryIds"
-                  ],
                   "type": "object",
                   "properties": {
                     "repositoryIds": {}
-                  }
+                  },
+                  "required": [
+                    "repositoryIds"
+                  ]
                 },
                 {
-                  "required": [
-                    "all"
-                  ],
                   "type": "object",
                   "properties": {
                     "all": {}
-                  }
+                  },
+                  "required": [
+                    "all"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "gitlab": {}
+                  },
+                  "required": [
+                    "gitlab"
+                  ]
                 }
               ]
-            },
+            }
+          },
+          {
             "type": "object",
             "properties": {
-              "github": {}
+              "gitlab": {}
+            },
+            "required": [
+              "gitlab"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "repositoryIds": {}
+                  },
+                  "required": [
+                    "repositoryIds"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "all": {}
+                  },
+                  "required": [
+                    "all"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "github": {}
+                  },
+                  "required": [
+                    "github"
+                  ]
+                }
+              ]
             }
           }
         ],
         "dependentRequired": {
-          "expectedSourceId": ["checkoutRevision", "expectedRemote"],
-          "expectedUpstream": ["expectedSourceId"],
+          "expectedSourceId": [
+            "checkoutRevision",
+            "expectedRemote"
+          ],
+          "expectedUpstream": [
+            "expectedSourceId"
+          ],
           "alternateName": [
             "checkoutRevision"
           ]
@@ -1904,6 +1987,47 @@
               "required": [
                 "repositoryIds"
               ],
+              "properties": {
+                "repositoryIds": {
+                  "type": "array",
+                  "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "type": "object",
+              "properties": {
+                "branch": {}
+              },
+              "required": [
+                "branch"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "checkoutRevision": {}
+                    },
+                    "required": [
+                      "checkoutRevision"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "all": {}
+                    },
+                    "required": [
+                      "all"
+                    ]
+                  }
+                ]
+              },
               "properties": {
                 "repositoryIds": {
                   "type": "array",
@@ -3810,6 +3934,194 @@
         "required": []
       },
       "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "gitlab.account",
+      "words": "gitlab account",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:gitlab-browse:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:gitlab-browse:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "gitlab.projects",
+      "words": "gitlab projects",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "account"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:gitlab-browse:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:gitlab-browse:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "gitlab.branches",
+      "words": "gitlab branches",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "project": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+          }
+        },
+        "required": [
+          "account",
+          "project"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:gitlab-browse:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:gitlab-browse:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "gitlab.access",
+      "words": "gitlab access",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+          },
+          "transport": {
+            "enum": [
+              "https",
+              "ssh"
+            ]
+          }
+        },
+        "required": [
+          "project"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:gitlab-browse:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:gitlab-browse:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "gitlab.placements",
+      "words": "gitlab placements",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+          }
+        },
+        "required": [
+          "project"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:gitlab-browse:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:gitlab-browse:1"
+      },
       "requestModes": [
         "execute"
       ],

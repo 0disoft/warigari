@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "gitlab-project-page",
+      "schema": "gitlab-browse",
+      "file": "gitlab-project-page.json",
+      "valid": true
+    },
+    {
       "name": "project-tree",
       "schema": "project-tree",
       "file": "project-tree.json",

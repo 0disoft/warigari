@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:gitlab-browse:1",
+  "title": "GitLab.com review observations",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
+        }
+      },
+      "required": [
+        "account"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "hasNext": {
+          "type": "boolean"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "project": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 1024,
+                "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+              },
+              "private": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "project",
+              "private"
+            ]
+          },
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "account",
+        "page",
+        "hasNext",
+        "projects"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "hasNext": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "default": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "default"
+            ]
+          },
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "account",
+        "page",
+        "hasNext",
+        "project",
+        "branches"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+        },
+        "transport": {
+          "enum": [
+            "https",
+            "ssh"
+          ]
+        },
+        "state": {
+          "enum": [
+            "readable",
+            "authentication-required",
+            "connection-failed",
+            "tool-missing",
+            "unknown"
+          ]
+        },
+        "observedAt": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+        }
+      },
+      "required": [
+        "project",
+        "transport",
+        "state",
+        "observedAt"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repository": {
+                "$ref": "urn:warigari:schema:project-tree:1#/$defs/repository"
+              },
+              "problem": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/error"
+              }
+            },
+            "required": [
+              "repository"
+            ]
+          }
+        }
+      },
+      "required": [
+        "project",
+        "matches"
+      ]
+    }
+  ]
+}

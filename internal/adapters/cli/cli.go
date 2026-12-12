@@ -190,6 +190,7 @@ func execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	addDiscoveryCommands(root, dispatch, &yes)
 	addFileCommands(root, dispatch, &yes, &nonInteractive)
 	addGitCommands(root, dispatch, &yes, &nonInteractive, &jsonMode, diagnostics)
+	addGitLabBrowseCommands(root, dispatch)
 	addSyncCommands(root, dispatch, &yes, &nonInteractive)
 	addApprovedJobCommands(root, dispatch, &yes)
 	addCatalogCommands(root, dispatch, &yes)

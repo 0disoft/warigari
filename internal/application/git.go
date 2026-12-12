@@ -78,6 +78,12 @@ func (s *Service) dispatchGit(ctx context.Context, request Request, store *stora
 		return result
 	}
 	switch request.Command {
+	case "gitlab.account", "gitlab.projects", "gitlab.branches", "gitlab.access", "gitlab.placements":
+		data, err := store.BrowseGitLab(ctx, request.Command, request.WorkspaceID, request.Arguments)
+		if err != nil {
+			return failResult(request.RequestID, err), true
+		}
+		return Success(request.RequestID, data), true
 	case "auth.status", "auth.login", "auth.select", "github.list", "github.branches", "github.create":
 		data, e := store.GitHub(ctx, request.Command, request.Arguments, request.Mode == "execute", request.RequestID, digest)
 		if e != nil {
@@ -97,8 +103,8 @@ func (s *Service) dispatchGit(ctx context.Context, request Request, store *stora
 		}
 		return Success(request.RequestID, data), true
 	case "repo.clone", "repo.fetch", "repo.pull", "repo.push":
-		if request.Mode == "execute" && str("checkoutRevision") != "" {
-			return Failure(request.RequestID, "USER_SELECTION_REQUIRED", "Review the revision clone plan and apply its plan ID."), true
+		if request.Mode == "execute" && (str("checkoutRevision") != "" || str("branch") != "") {
+			return Failure(request.RequestID, "USER_SELECTION_REQUIRED", "Review the branch or revision clone plan and apply its plan ID."), true
 		}
 		if request.Mode == "execute" {
 			batches, e := store.GitOperations(ctx, "", "list")

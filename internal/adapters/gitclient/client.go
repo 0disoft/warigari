@@ -44,7 +44,7 @@ func (b *buffer) Write(p []byte) (int, error) {
 func Execute(ctx context.Context, tool, directory string, args ...string) ([]byte, error) {
 	executable, err := exec.LookPath(tool)
 	if err != nil {
-		return nil, domain.Fail("DEPENDENCY_MISSING", "Install the required Git, SSH, or GitHub CLI executable.")
+		return nil, domain.Fail("DEPENDENCY_MISSING", "Install the required Git, SSH, GitHub CLI, or GitLab CLI executable.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -52,7 +52,7 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 	cmd.Dir = directory
 	for _, entry := range os.Environ() {
 		key := strings.ToUpper(strings.SplitN(entry, "=", 2)[0])
-		if strings.HasPrefix(key, "GIT_") || key == "GH_DEBUG" || key == "GH_HOST" || key == "LC_ALL" || key == "SSH_ASKPASS" {
+		if strings.HasPrefix(key, "GIT_") || key == "GH_DEBUG" || key == "GH_HOST" || (tool == "glab" && (key == "DEBUG" || key == "GLAB_DEBUG")) || key == "LC_ALL" || key == "SSH_ASKPASS" {
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)
@@ -86,14 +86,20 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 		code := "GIT_FAILED"
 		if tool == "git" && len(args) >= 5 && args[len(args)-5] == "ls-remote" && args[len(args)-4] == "--symref" {
 			code = remoteReadFailure(message)
+		} else if tool == "glab" && (strings.Contains(message, "401") || strings.Contains(message, "glab auth login") ||
+			strings.Contains(message, "no access token") || strings.Contains(message, "not logged in")) {
+			code = "AUTH_REQUIRED"
 		} else if strings.Contains(message, "authentication") || strings.Contains(message, "publickey") || strings.Contains(message, "could not read username") || strings.Contains(message, "gh auth login") || strings.Contains(message, "bad credentials") {
 			code = "AUTH_REQUIRED"
 		} else if strings.Contains(message, "could not resolve") || strings.Contains(message, "unable to access") || strings.Contains(message, "connection timed out") {
 			code = "NETWORK_FAILED"
 		} else if strings.Contains(message, "non-fast-forward") || strings.Contains(message, "fetch first") {
 			code = "GIT_DIVERGED"
-		} else if tool == "gh" {
+		} else if tool == "gh" || tool == "glab" {
 			code = "ACCESS_DENIED"
+		}
+		if tool == "glab" {
+			return nil, domain.Fail(code, "GitLab CLI could not read GitLab.com. Inspect its authentication and the selected project access.")
 		}
 		return nil, domain.Fail(code, "The external command failed. Inspect Git/GitHub authentication and repository access; raw subprocess output was withheld.")
 	}

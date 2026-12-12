@@ -1,0 +1,11 @@
+{
+  "account": "developer",
+  "page": 1,
+  "hasNext": false,
+  "projects": [
+    {
+      "project": "tools/platform/private-project",
+      "private": true
+    }
+  ]
+}

@@ -410,13 +410,15 @@ ZIPs are generated locally with a checksum manifest. See [phase 10](phase-10.md)
 ## Repository host identity
 
 `internal/adapters/gitremote` canonicalizes supported Git remote identities
-and constructs clone URLs. The shared catalog and offline workspace transfer
-remain version 1. A GitLab.com project uses a versioned per-repository mapping in
-the private `git-remotes` directory, with compare-before-write updates under
-the metadata lock. A GitHub catalog identity takes precedence. Discovery
-checks GitLab.com identity in memory so saved scans retain their existing
-shape. A reviewed GitLab clone stores its mapping with the target and
-revalidates it before execution. GitHub-only plans retain their previous form.
+and constructs clone URLs. Restore, clone, and transport checks share the
+repository source resolver in the storage adapter. Catalog v1 retains its
+device-only GitLab mapping in the private `git-remotes` directory. Catalog v2
+records the origin as a shared source when registering a new GitLab clone.
+A disagreement between a shared GitLab origin and an older device mapping
+requires review. The resolver preserves a fork's separate origin and upstream.
+GitLab discovery uses `glab` for paged API reads, while Git HTTPS and SSH
+retain their own credentials and verification. A reviewed clone stores the
+source and optional branch in its plan and verifies them before binding.
 
 ## Operation history index
 

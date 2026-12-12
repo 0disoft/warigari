@@ -158,6 +158,12 @@ func (s *Store) validateGitPlan(p GitPlan) error {
 		if t.GitLab != "" && (t.Repository.GitHub != nil || !gitremote.GitLabProject(t.GitLab) || strings.ToLower(t.GitLab) != t.GitLab) {
 			return domain.Fail("SCHEMA_INVALID", "The GitLab clone mapping is invalid.")
 		}
+		if shared := gitLabProject(domain.RepositorySourceFor(*r).Origin); shared != "" && shared != t.GitLab {
+			return domain.Fail("SCHEMA_INVALID", "The GitLab plan target differs from the shared source.")
+		}
+		if gitlab := argString(p.Arguments, "gitlab"); gitlab != "" && strings.ToLower(gitlab) != t.GitLab {
+			return domain.Fail("SCHEMA_INVALID", "The GitLab plan target differs from the requested project.")
+		}
 		seen[t.Repository.ID] = true
 		if p.Command == "repo.clone" {
 			if t.Path != pinnedClonePath(p.Arguments, desired[t.Repository.ID]) || p.Plan.Actions[i]["to"] != t.Path || !validCloneParents(p, local, categories, t) {
@@ -358,21 +364,30 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 	raw, _ := json.Marshal(change.Arguments["repositoryIds"])
 	_ = json.Unmarshal(raw, &ids)
 	all, _ := change.Arguments["all"].(bool)
-	if source, ok := change.Arguments["github"].(string); ok {
-		parts := strings.Split(source, "/")
-		if change.Command != "repo.clone" || len(parts) != 2 || !gitclient.LoginName.MatchString(parts[0]) || !gitclient.RepoName.MatchString(parts[1]) || parts[1] == "." || parts[1] == ".." {
-			return p, domain.Fail("INVALID_ARGUMENT", "Use a canonical GitHub owner/repository identity.")
+	newOrigin, err := newCloneProject(change.Arguments)
+	if err != nil {
+		return p, err
+	}
+	if newOrigin != nil {
+		if change.Command != "repo.clone" || len(ids) != 0 || all {
+			return p, domain.Fail("INVALID_ARGUMENT", "Choose one new clone source or explicitly select existing projects.")
 		}
 		id := domain.ID("repo")
 		if seed != nil && len(seed.Targets) == 1 {
 			id = seed.Targets[0].Repository.ID
 		}
+		if editRepo(w, id) != nil {
+			return p, domain.Fail("PLAN_STALE", "The new clone already has a catalog placement. Review that placement.")
+		}
 		name := argString(change.Arguments, "directoryName")
 		if name == "" {
-			name = parts[1]
+			name = cloneProjectName(newOrigin)
 		}
-		parent := argParent(change.Arguments, "categoryId")
-		repository := domain.Repository{ID: id, CategoryID: parent, DirectoryName: name, GitHub: &domain.GitHub{Host: "github.com", Owner: parts[0], Name: parts[1]}}
+		source := domain.RepositorySource{ID: domain.StableID("src", id), Origin: newOrigin}
+		repository := domain.Repository{ID: id, CategoryID: argParent(change.Arguments, "categoryId"), DirectoryName: name, GitHub: domain.GitHubProjection(source)}
+		if p.Draft.Catalog.Version == 2 {
+			repository.Source = &source
+		}
 		w.Repositories = append(w.Repositories, repository)
 		ids = []string{id}
 		p.Draft.Refresh()
@@ -386,6 +401,10 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 		}
 	}
 	revision := argString(change.Arguments, "checkoutRevision")
+	branch := argString(change.Arguments, "branch")
+	if branch != "" && (!gitclient.ValidBranchName(branch) || len(ids) != 1 || revision != "" || change.Command != "repo.clone") {
+		return p, domain.Fail("INVALID_ARGUMENT", "Choose one clone and a literal branch name.")
+	}
 	if (revision != "" && !validRestoreRevision(revision)) ||
 		((revision != "" || argString(change.Arguments, "expectedRemote") != "") && (len(ids) != 1 || change.Command != "repo.clone")) {
 		return p, domain.Fail("INVALID_ARGUMENT", "Choose exactly one repository for this restore revision.")
@@ -411,17 +430,24 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			return p, domain.Fail("RESOURCE_NOT_FOUND", "A selected repository is outside this workspace.")
 		}
 		t := GitTarget{Repository: *r, Path: desired[id], Status: gitclient.Unknown(id, domain.Fail("GIT_UPSTREAM_MISSING", "Status is not available yet."))}
-		t.GitLab, e = gitLabForRepository(data, *r)
-		if e != nil {
-			return p, e
+		source, err := repositorySource(data, *r)
+		if err != nil {
+			return p, err
 		}
+		if newOrigin != nil {
+			if source.Origin != nil && gitremote.ProjectKey(source.Origin) != gitremote.ProjectKey(newOrigin) {
+				return p, domain.Fail("PLAN_STALE", "The new clone source conflicts with the recorded mapping.")
+			}
+			source.Origin = newOrigin
+		}
+		t.GitLab = gitLabProject(source.Origin)
 		b := binding(local, id)
 		if change.Command == "repo.clone" {
 			if !restoreCloneSourceMatches(r, change.Arguments) ||
 				(argString(change.Arguments, "expectedSourceId") != "" && !restoreCommit.MatchString(revision)) {
 				return p, domain.Fail("PLAN_STALE", "The reviewed repository source or pinned revision is unavailable.")
 			}
-			if remote := argString(change.Arguments, "expectedRemote"); remote != "" && remote != gitremote.Key(r.GitHub, t.GitLab) {
+			if remote := argString(change.Arguments, "expectedRemote"); remote != "" && remote != gitremote.ProjectKey(source.Origin) {
 				return p, domain.Fail("PLAN_STALE", "The registered remote no longer matches the restore file.")
 			}
 			t.Path = pinnedClonePath(change.Arguments, t.Path)
@@ -431,7 +457,7 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 					return p, e
 				}
 			}
-			t.ParentIdentity, t.CreateParents, t.Error = inspectCloneTarget(root, local, categories, p.RootIdentity, b, t.Path, r.GitHub != nil || t.GitLab != "")
+			t.ParentIdentity, t.CreateParents, t.Error = inspectCloneTarget(root, local, categories, p.RootIdentity, b, t.Path, source.Origin != nil)
 			if argString(change.Arguments, "alternateName") != "" && len(t.CreateParents) != 0 {
 				t.CreateParents = nil
 				t.Error = gitProblem(domain.Fail("PLAN_BLOCKED", "Place the parent category before making an alternate checkout."))
@@ -1136,8 +1162,7 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 	upstream := argString(b.Plan.Arguments, "expectedUpstream")
 	var upstreamURL string
 	if upstream != "" {
-		github, gitlab := restoreRemoteParts(upstream)
-		upstreamURL = gitremote.CloneURL(github, gitlab, argString(b.Plan.Arguments, "transport"))
+		upstreamURL = gitremote.ProjectURL(gitremote.ParseKey(upstream), argString(b.Plan.Arguments, "transport"))
 		if !restoreCommit.MatchString(revision) || upstreamURL == "" {
 			return fail(domain.Fail("PLAN_STALE", "The reviewed upstream or commit cannot be fetched."))
 		}
@@ -1151,8 +1176,11 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 		return fail(cancelled)
 	}
 	arguments := []string{"clone", "--no-hardlinks", "--no-local", "--no-recurse-submodules", "--template="}
+	branch := argString(b.Plan.Arguments, "branch")
 	if revision != "" {
 		arguments = append(arguments, "--no-checkout")
+	} else if branch != "" {
+		arguments = append(arguments, "--branch="+branch)
 	}
 	if !shared {
 		if _, e = s.gitClient().Git(ctx, directory, append(arguments, "--", url, ".")...); e != nil {
@@ -1168,6 +1196,9 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 		if e = s.checkoutRestoreRevision(ctx, directory, revision); e != nil {
 			return fail(e)
 		}
+	}
+	if err := s.verifyCloneBranch(ctx, directory, branch); err != nil {
+		return fail(err)
 	}
 	observed, e := discovery.Observe(ctx, root, stage)
 	if ctx.Err() != nil {
@@ -1209,18 +1240,14 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 		if !alternate && binding(local, t.Repository.ID) != nil {
 			return domain.Fail("PATH_CONFLICT", "A binding appeared during cloning.")
 		}
-		if revision != "" || argString(b.Plan.Arguments, "expectedRemote") != "" {
-			if latest := editRepo(w, t.Repository.ID); latest == nil || domain.Hash(latest) != domain.Hash(t.Repository) ||
-				!restoreCloneSourceMatches(latest, b.Plan.Arguments) {
-				return domain.Fail("PLAN_STALE", "The repository changed while restoring this revision.")
-			}
-			remote, err := gitLabForRepository(data, t.Repository)
-			if err != nil || remote != t.GitLab {
-				return domain.Fail("PLAN_STALE", "The registered remote changed while restoring this revision.")
-			}
+		if err := checkRegisteredCloneSource(data, w, b.Plan, t); err != nil {
+			return err
+		}
+		if argString(b.Plan.Arguments, "gitlab") != "" && editRepo(w, t.Repository.ID) != nil {
+			return domain.Fail("PLAN_STALE", "The new GitLab placement appeared during the clone.")
 		}
 		if editRepo(w, t.Repository.ID) == nil {
-			w.Repositories = append(w.Repositories, t.Repository)
+			w.Repositories = append(w.Repositories, cloneDraftRepository(b.Plan, t))
 		}
 		if e = s.Validator.CheckTyped("catalog", view.Snapshot.Catalog, nil); e != nil {
 			return e
@@ -1262,13 +1289,16 @@ func (s *Store) bindCloned(data *os.Root, view View, b GitBatch, t GitTarget, it
 		return domain.Fail("PLAN_STALE", "Clone metadata root changed.")
 	}
 	if editRepo(w, t.Repository.ID) == nil {
-		w.Repositories = append(w.Repositories, t.Repository)
+		w.Repositories = append(w.Repositories, cloneDraftRepository(b.Plan, t))
 	}
 	if old := binding(local, t.Repository.ID); old != nil {
 		if old.ActualPath == t.Path && matchesNativeDirectoryIdentity(old, item.StageIdentity) {
 			return nil
 		}
 		return domain.Fail("BINDING_AMBIGUOUS", "Another clone binding exists.")
+	}
+	if err := saveCloneGitLabMapping(data, b.Plan, t, target.Catalog.Version); err != nil {
+		return err
 	}
 	revision := target.CatalogRevision()
 	oldRevision := local.TargetRevision
@@ -1721,8 +1751,20 @@ func (s *Store) reconcileClone(data *os.Root, b *GitBatch) (bool, error) {
 				return false, err
 			}
 		}
+		if branch := argString(b.Plan.Arguments, "branch"); branch != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err := s.verifyCloneBranch(ctx, filepath.Join(root.Name(), filepath.FromSlash(t.Path)), branch)
+			cancel()
+			if err != nil {
+				return false, err
+			}
+		}
 		view, e := s.loadBase(data, true)
 		if e != nil {
+			return false, e
+		}
+		workspace, _ := view.Snapshot.Find(b.Plan.Plan.WorkspaceID)
+		if e = checkRegisteredCloneSource(data, workspace, b.Plan, t); e != nil {
 			return false, e
 		}
 		if e = verifyPublishedCloneParents(root, t, item.ParentStageIdentities); e != nil {
@@ -1765,13 +1807,14 @@ func (s *Store) GitRetry(ctx context.Context, id string, ids []string, request, 
 		}
 	}
 	args := map[string]any{"repositoryIds": ids}
-	if argString(b.Plan.Arguments, "checkoutRevision") != "" || argString(b.Plan.Arguments, "expectedRemote") != "" {
+	if argString(b.Plan.Arguments, "checkoutRevision") != "" || argString(b.Plan.Arguments, "expectedRemote") != "" ||
+		argString(b.Plan.Arguments, "branch") != "" {
 		args = domain.Clone(b.Plan.Arguments)
 	}
-	if len(b.Items) == 1 && b.Plan.Arguments["github"] != nil {
+	if len(b.Items) == 1 && (b.Plan.Arguments["github"] != nil || b.Plan.Arguments["gitlab"] != nil) {
 		args = domain.Clone(b.Plan.Arguments)
 	}
-	if args["github"] != nil {
+	if args["github"] != nil || args["gitlab"] != nil {
 		var result GitPlan
 		e := s.locked(ctx, persist, func(root *os.Root) error {
 			if e := s.guardOperations(root); e != nil {

@@ -96,6 +96,11 @@
         "operation.resume",
         "auth.select",
         "github.list",
+        "gitlab.account",
+        "gitlab.projects",
+        "gitlab.branches",
+        "gitlab.access",
+        "gitlab.placements",
         "github.branches",
         "github.create",
         "operation.retry",
@@ -1697,103 +1702,181 @@
             },
             "alternateName": {
               "$ref": "urn:warigari:schema:common:1#/$defs/portableName"
+            },
+            "gitlab": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
             }
           },
           "required": [],
           "oneOf": [
             {
+              "type": "object",
+              "properties": {
+                "repositoryIds": {}
+              },
               "required": [
                 "repositoryIds"
               ],
               "not": {
                 "anyOf": [
                   {
-                    "required": [
-                      "all"
-                    ],
                     "type": "object",
                     "properties": {
                       "all": {}
-                    }
+                    },
+                    "required": [
+                      "all"
+                    ]
                   },
                   {
-                    "required": [
-                      "github"
-                    ],
                     "type": "object",
                     "properties": {
                       "github": {}
-                    }
+                    },
+                    "required": [
+                      "github"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "gitlab": {}
+                    },
+                    "required": [
+                      "gitlab"
+                    ]
                   }
                 ]
-              },
-              "type": "object",
-              "properties": {
-                "repositoryIds": {}
               }
             },
             {
-              "required": [
-                "all"
-              ],
+              "type": "object",
               "properties": {
                 "all": {
                   "const": true
                 }
               },
+              "required": [
+                "all"
+              ],
               "not": {
                 "anyOf": [
                   {
-                    "required": [
-                      "repositoryIds"
-                    ],
                     "type": "object",
                     "properties": {
                       "repositoryIds": {}
-                    }
+                    },
+                    "required": [
+                      "repositoryIds"
+                    ]
                   },
                   {
-                    "required": [
-                      "github"
-                    ],
                     "type": "object",
                     "properties": {
                       "github": {}
-                    }
+                    },
+                    "required": [
+                      "github"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "gitlab": {}
+                    },
+                    "required": [
+                      "gitlab"
+                    ]
                   }
                 ]
-              },
-              "type": "object"
+              }
             },
             {
+              "type": "object",
+              "properties": {
+                "github": {}
+              },
               "required": [
                 "github"
               ],
               "not": {
                 "anyOf": [
                   {
-                    "required": [
-                      "repositoryIds"
-                    ],
                     "type": "object",
                     "properties": {
                       "repositoryIds": {}
-                    }
+                    },
+                    "required": [
+                      "repositoryIds"
+                    ]
                   },
                   {
-                    "required": [
-                      "all"
-                    ],
                     "type": "object",
                     "properties": {
                       "all": {}
-                    }
+                    },
+                    "required": [
+                      "all"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "gitlab": {}
+                    },
+                    "required": [
+                      "gitlab"
+                    ]
                   }
                 ]
-              },
+              }
+            },
+            {
               "type": "object",
               "properties": {
-                "github": {}
+                "gitlab": {}
+              },
+              "required": [
+                "gitlab"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "repositoryIds": {}
+                    },
+                    "required": [
+                      "repositoryIds"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "all": {}
+                    },
+                    "required": [
+                      "all"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "github": {}
+                    },
+                    "required": [
+                      "github"
+                    ]
+                  }
+                ]
               }
             }
           ],
@@ -1835,6 +1918,47 @@
                 "required": [
                   "repositoryIds"
                 ],
+                "properties": {
+                  "repositoryIds": {
+                    "type": "array",
+                    "maxItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "type": "object",
+                "properties": {
+                  "branch": {}
+                },
+                "required": [
+                  "branch"
+                ]
+              },
+              "then": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "checkoutRevision": {}
+                      },
+                      "required": [
+                        "checkoutRevision"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "all": {}
+                      },
+                      "required": [
+                        "all"
+                      ]
+                    }
+                  ]
+                },
                 "properties": {
                   "repositoryIds": {
                     "type": "array",
@@ -3906,6 +4030,204 @@
           "workspaceId"
         ]
       }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "gitlab.account"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "gitlab.projects"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
+            },
+            "search": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          "required": [
+            "account"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "gitlab.branches"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$"
+            },
+            "search": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "project": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+            }
+          },
+          "required": [
+            "account",
+            "project"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "gitlab.access"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+            },
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            }
+          },
+          "required": [
+            "project"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "gitlab.placements"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$"
+            }
+          },
+          "required": [
+            "project"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
     },
     {
       "type": "object",
