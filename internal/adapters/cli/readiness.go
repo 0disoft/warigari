@@ -9,7 +9,7 @@ func addReadinessCommand(group *cobra.Command, dispatch commandDispatcher) {
 	cmd.Flags().StringArrayVar(&ids, "repository", nil, "Project ID to check; defaults to the saved restore selection")
 	cmd.Flags().StringArrayVar(&names, "credential", nil, "Exact vault entry name to check; never enter a value")
 	cmd.Flags().BoolVar(&projectTools, "project-tools", false, "Inspect static tool declarations and Dev Container files in verified local checkouts")
-	cmd.Flags().BoolVar(&projectToolVersions, "project-tool-versions", false, "Compare static declarations against locally installed Node.js, Go, and Python versions")
+	cmd.Flags().BoolVar(&projectToolVersions, "project-tool-versions", false, "Compare supported declarations against local tool versions")
 	cmd.Run = func(cmd *cobra.Command, _ []string) {
 		args := map[string]any{}
 		if len(ids) > 0 {

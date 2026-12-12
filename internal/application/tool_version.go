@@ -19,6 +19,10 @@ var installedToolVersion = map[string]*regexp.Regexp{
 	"node":   regexp.MustCompile(`^v([0-9]+\.[0-9]+\.[0-9]+)$`),
 	"go":     regexp.MustCompile(`^go version go([0-9]+\.[0-9]+(?:\.[0-9]+)?) [a-z0-9]+/[a-z0-9]+$`),
 	"python": regexp.MustCompile(`^Python ([0-9]+\.[0-9]+\.[0-9]+)$`),
+	"bun":    regexp.MustCompile("^([0-9]+\\.[0-9]+\\.[0-9]+)$"),
+	"npm":    regexp.MustCompile("^([0-9]+\\.[0-9]+\\.[0-9]+)$"),
+	"pnpm":   regexp.MustCompile("^([0-9]+\\.[0-9]+\\.[0-9]+)$"),
+	"yarn":   regexp.MustCompile("^([0-9]+\\.[0-9]+\\.[0-9]+)$"),
 }
 
 func (s *Service) projectToolVersion(ctx context.Context, root, tool string) storage.ToolVersionReadiness {

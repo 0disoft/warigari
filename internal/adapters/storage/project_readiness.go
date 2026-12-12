@@ -36,6 +36,8 @@ type ProjectTool struct {
 	Name         string                `json:"name"`
 	Versions     []string              `json:"versions"`
 	Command      string                `json:"command"`
+	Directive    string                `json:"directive,omitempty"`
+	Action       string                `json:"action,omitempty"`
 	VersionCheck *ToolVersionReadiness `json:"versionCheck,omitempty"`
 }
 
@@ -95,7 +97,7 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 		return result
 	}
 	result.State = "inspected"
-	for _, name := range []string{".tool-versions", "mise.toml"} {
+	for _, name := range []string{".tool-versions", "mise.toml", "package.json", "go.mod"} {
 		data, err := discovery.ReadFile(checkout, name, projectConfigLimit)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -103,11 +105,14 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 		source := ProjectToolSource{Path: name, State: "unavailable", Tools: []ProjectTool{}}
 		if err == nil {
 			check.readDeclarations(&source, data)
-			if check.probe != nil {
-				for i := range source.Tools {
-					tool := &source.Tools[i]
+			for i := range source.Tools {
+				tool := &source.Tools[i]
+				if check.probe != nil {
 					status := check.version(ctx, root.Name(), *tool, source.State == "declared")
 					tool.VersionCheck = &status
+				}
+				if tool.Directive != "" {
+					tool.Action = requirementAction(*tool)
 				}
 			}
 			if source.State == "declared" && len(source.Tools) == 0 {
@@ -138,6 +143,29 @@ var numericToolVersion = regexp.MustCompile(`^[0-9]{1,8}(\.[0-9]{1,8}){0,2}$`)
 func (check projectToolCheck) version(ctx context.Context, root string, tool ProjectTool, complete bool) ToolVersionReadiness {
 	unknown := ToolVersionReadiness{State: "review"}
 	command := projectCommands[tool.Name]
+	if tool.Directive != "" {
+		if tool.Command == "missing" {
+			return ToolVersionReadiness{State: "missing"}
+		}
+		if !complete || command == "" {
+			return unknown
+		}
+		if _, understood := requirementMatches(tool, "1.2.3"); !understood {
+			return unknown
+		}
+		observation := check.observeVersion(ctx, root, command)
+		if observation.State == "missing" {
+			return observation
+		}
+		if observation.State != "installed" || !numericToolVersion.MatchString(observation.Installed) {
+			return unknown
+		}
+		state := "mismatch"
+		if matches, _ := requirementMatches(tool, observation.Installed); matches {
+			state = "match"
+		}
+		return ToolVersionReadiness{State: state, Installed: observation.Installed}
+	}
 	if !complete || (command != "node" && command != "go" && command != "python") {
 		return unknown
 	}
@@ -149,11 +177,7 @@ func (check projectToolCheck) version(ctx context.Context, root string, tool Pro
 		}
 		constraints = append(constraints, version)
 	}
-	observation, ok := check.versions[command]
-	if !ok {
-		observation = check.probe(ctx, root, command)
-		check.versions[command] = observation
-	}
+	observation := check.observeVersion(ctx, root, command)
 	if observation.State == "missing" {
 		return observation
 	}
@@ -168,11 +192,28 @@ func (check projectToolCheck) version(ctx context.Context, root string, tool Pro
 	return ToolVersionReadiness{State: "mismatch", Installed: observation.Installed}
 }
 
+func (check projectToolCheck) observeVersion(ctx context.Context, root, command string) ToolVersionReadiness {
+	if observation, ok := check.versions[command]; ok {
+		return observation
+	}
+	observation := check.probe(ctx, root, command)
+	check.versions[command] = observation
+	return observation
+}
+
 var staticToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 var staticToolVersion = regexp.MustCompile(`^(?:(?:prefix:)?v?[0-9][A-Za-z0-9._+-]{0,62}|latest|lts(?:/[A-Za-z][A-Za-z0-9-]{0,47})?|system)$`)
 
 func (check projectToolCheck) readDeclarations(source *ProjectToolSource, data []byte) {
 	source.State = "declared"
+	switch source.Path {
+	case "package.json":
+		check.packageDeclarations(source, data)
+		return
+	case "go.mod":
+		check.goDeclarations(source, data)
+		return
+	}
 	if source.Path == ".tool-versions" {
 		for line := range strings.SplitSeq(string(data), "\n") {
 			value, _, _ := strings.Cut(line, "#")

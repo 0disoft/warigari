@@ -3,12 +3,8 @@
   import { feedback, renderFeedback, type Feedback } from './ui-text';
   import { i18n } from './i18n';
 
-  type ProjectEnvironment = {
-    state: 'inspected' | 'unavailable';
-    sources: {path: string; state: 'declared' | 'empty' | 'review' | 'present' | 'unavailable';
-      tools: {name: string; versions: string[]; command: 'found' | 'missing' | 'unverified';
-        versionCheck?: {state: 'match' | 'mismatch' | 'missing' | 'review'; installed?: string}}[]}[];
-  };
+  import ProjectToolEvidence, { type ProjectEnvironment } from './ProjectToolEvidence.svelte';
+
   type Report = {
     root: 'available' | 'unlinked' | 'unavailable';
     tools: Record<'git' | 'gh' | 'ssh', 'available' | 'missing'>;
@@ -130,35 +126,7 @@
                   {$i18n.t(checking === project.id ? 'ui:readiness.remoteChecking' : 'ui:readiness.remoteCheck')}
                 </button>
               {/if}
-              {#if project.environment}
-                {#if project.environment.state === 'unavailable'}
-                  <p>{$i18n.t('ui:readiness.projectTools.unavailable')}</p>
-                {:else if !project.environment.sources.length}
-                  <p>{$i18n.t('ui:readiness.projectTools.empty')}</p>
-                {:else}
-                  <ul>
-                    {#each project.environment.sources as source (source.path)}
-                      <li><code>{source.path}</code> · {$i18n.t(`ui:readiness.projectTools.source.${source.state}`)}
-                        {#if source.tools.length}
-                          <ul>
-                            {#each source.tools as tool}
-                              <li>
-                                <code>{tool.name} {tool.versions.join(', ')}</code> ·
-                                {#if tool.versionCheck}
-                                  {$i18n.t(`ui:readiness.projectTools.version.${tool.versionCheck.state}`)}
-                                  {#if tool.versionCheck.installed}<code>{tool.versionCheck.installed}</code>{/if}
-                                {:else}
-                                  {$i18n.t(`ui:readiness.projectTools.command.${tool.command}`)}
-                                {/if}
-                              </li>
-                            {/each}
-                          </ul>
-                        {/if}
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              {/if}
+              {#if project.environment}<ProjectToolEvidence environment={project.environment} />{/if}
               {#if access}
                 <p>{$i18n.t(`ui:readiness.remote.${access.state}`)}
                   · <time datetime={access.observedAt}>{new Date(access.observedAt).toLocaleString($i18n.locale)}</time>
