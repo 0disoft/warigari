@@ -1,0 +1,22 @@
+{
+  "source": "manifest",
+  "workspaceId": "ws_43f0bf5e-b333-4854-ac6d-c4a99dd83044",
+  "catalogRevision": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "localStateRevision": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+  "rows": [
+    {
+      "key": "projects/tools",
+      "workspaceId": "ws_43f0bf5e-b333-4854-ac6d-c4a99dd83044",
+      "repositoryId": "repo_7c4b191b-2fac-4f8d-a90a-19f41b31bcb5",
+      "path": "projects/tools",
+      "remote": "github.com/example/tools",
+      "revision": "b965df13f27aa6f57460dc671acbee2757a08d54",
+      "state": "clone",
+      "reason": "clone",
+      "next": {
+        "repositoryId": "repo_7c4b191b-2fac-4f8d-a90a-19f41b31bcb5",
+        "kind": "preview-clone"
+      }
+    }
+  ]
+}

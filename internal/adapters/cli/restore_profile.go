@@ -17,6 +17,10 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 		Run: func(cmd *cobra.Command, ids []string) {
 			dispatch.run(cmd, "profile.review", "execute", map[string]any{"profileId": ids[0]})
 		}})
+	group.AddCommand(&cobra.Command{Use: "restore-overview PROFILE_ID", Short: "Review profile placement states, evidence, and next actions", Args: cobra.ExactArgs(1),
+		Run: func(cmd *cobra.Command, ids []string) {
+			dispatch.run(cmd, "profile.restore-overview", "execute", map[string]any{"profileId": ids[0]})
+		}})
 	group.AddCommand(&cobra.Command{Use: "progress JOB_ID|PROFILE_ID", Short: "Read progress for a job or the latest run of a profile", Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, ids []string) {
 			key := "jobId"

@@ -170,12 +170,15 @@ func (s *Store) ImportWorkspaceBundle(ctx context.Context, raw []byte, phase, ex
 			return nil, err
 		}
 		return s.importGitLabTransfer(ctx, workspace.ID, document, domain.Digest(raw), expected, approved)
-	case "checkouts":
+	case "checkouts", "checkout-overview":
 		if bundle.Manifest == nil {
 			return nil, domain.Fail("RESOURCE_NOT_FOUND", "This bundle has no pinned checkouts.")
 		}
+		if phase == "checkout-overview" {
+			return s.ReviewPinnedRestoreOverview(ctx, workspace.ID, *bundle.Manifest)
+		}
 		return s.NextPinnedRestoreActions(ctx, workspace.ID, *bundle.Manifest)
 	default:
-		return nil, domain.Fail("INVALID_ARGUMENT", "Choose structure, mappings, or checkouts.")
+		return nil, domain.Fail("INVALID_ARGUMENT", "Choose structure, mappings, checkouts, or checkout-overview.")
 	}
 }

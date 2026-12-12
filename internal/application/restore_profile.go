@@ -39,6 +39,12 @@ func dispatchRestoreProfile(ctx context.Context, request Request, store *storage
 			return failResult(id, err)
 		}
 		return Success(id, review)
+	case "profile.restore-overview":
+		review, err := store.ReviewProfileOverview(ctx, profile)
+		if err != nil {
+			return failResult(id, err)
+		}
+		return Success(id, review)
 	case "profile.apply":
 		run, err := store.RunRestoreProfile(ctx, profile, arg("review"))
 		if err != nil {

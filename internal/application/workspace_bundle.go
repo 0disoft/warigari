@@ -32,8 +32,8 @@ func (s *Service) ExportWorkspaceBundle(ctx context.Context, id string, options 
 }
 
 func (s *Service) ImportWorkspaceBundle(ctx context.Context, id string, raw []byte, phase, expected string, approved []string) Result {
-	if !slices.Contains([]string{"structure", "mappings", "checkouts"}, phase) ||
-		(expected != "" && (!sha256Revision.MatchString(expected) || phase == "checkouts")) ||
+	if !slices.Contains([]string{"structure", "mappings", "checkouts", "checkout-overview"}, phase) ||
+		(expected != "" && (!sha256Revision.MatchString(expected) || phase == "checkouts" || phase == "checkout-overview")) ||
 		(len(approved) != 0 && (phase != "mappings" || expected == "" || len(approved) > 128)) ||
 		(phase == "mappings" && expected != "" && len(approved) == 0) {
 		return Failure(id, "INVALID_ARGUMENT", "Review a bundle stage first and explicitly select any mappings to apply.")

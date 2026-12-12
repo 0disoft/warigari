@@ -39,6 +39,7 @@ func addRestoreSelectionCommand(group *cobra.Command, dispatch commandDispatcher
 func addRestoreReviewCommand(group *cobra.Command, dispatch commandDispatcher) {
 	addRestoreObservation(group, dispatch, "restore-review", "Preview local checkout candidates and clone groups without saving plans")
 	addRestoreObservation(group, dispatch, "restore-next", "Show the next restore action for each reviewed project")
+	addRestoreObservation(group, dispatch, "restore-overview", "Review restore placement states, evidence, and next actions")
 	var plan string
 	outcome := &cobra.Command{Use: "restore-outcome", Short: "Verify the latest or specified clone against local workspace bindings", Args: cobra.NoArgs}
 	outcome.Flags().StringVar(&plan, "plan", "", "Reviewed clone plan ID (defaults to the latest clone in this workspace)")
@@ -61,7 +62,7 @@ func addRestoreObservation(group *cobra.Command, dispatch commandDispatcher, nam
 	cmd.Flags().StringVar(&revision, "selection-revision", "", "Revision from workspace restore-selection")
 	cmd.Flags().StringArrayVar(&repositories, "repository", nil, "Explicit repository ID; repeat to review multiple projects")
 	flags := []string{"selection-revision", "repository"}
-	if name == "restore-next" {
+	if name != "restore-review" {
 		cmd.Flags().StringVar(&manifest, "manifest", "", "Review the pins from a restore manifest")
 		cmd.Flags().BoolVar(&preferredOnly, "preferred-only", false, "Check desired and previously bound paths without searching the workspace")
 		cmd.MarkFlagsMutuallyExclusive("manifest", "preferred-only")

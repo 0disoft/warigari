@@ -77,7 +77,7 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return failResult(responseID, err)
 	}
 	switch request.Command {
-	case "workspace.restore-review", "workspace.restore-next":
+	case "workspace.restore-review", "workspace.restore-next", "workspace.restore-overview":
 		return s.dispatchRestoreReview(ctx, request)
 	case "update.status":
 		return s.UpdateStatus(ctx, request.RequestID)
@@ -92,7 +92,7 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 	}
 	digest := domain.Hash(map[string]any{"command": request.Command, "workspaceId": request.WorkspaceID, "mode": request.Mode, "arguments": request.Arguments})
 	switch request.Command {
-	case "profile.list", "profile.save", "profile.review", "profile.apply", "profile.progress":
+	case "profile.list", "profile.save", "profile.review", "profile.restore-overview", "profile.apply", "profile.progress":
 		return dispatchRestoreProfile(ctx, request, store)
 	case "catalog.migrate":
 		review, _ := request.Arguments["review"].(string)

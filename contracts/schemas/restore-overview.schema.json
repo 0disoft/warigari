@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:restore-overview:1",
+  "title": "Warigari local restore overview",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source", "rows"],
+  "properties": {
+    "source": { "enum": ["selection", "manifest", "profile"] },
+    "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+    "selectionRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+    "catalogRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+    "localStateRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+    "scanComplete": { "type": "boolean" },
+    "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" },
+    "profileRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+    "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
+    "cloneGroups": { "$ref": "urn:warigari:schema:workspace-restore-review:1#/properties/cloneGroups" },
+    "rows": { "type": "array", "items": { "$ref": "#/$defs/placement" } }
+  },
+  "$defs": {
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "state", "next"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "repositoryId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
+        "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
+        "sourceId": { "$ref": "urn:warigari:schema:catalog-v2:1#/properties/sources/items/properties/id" },
+        "path": { "$ref": "urn:warigari:schema:common:1#/$defs/relativePath" },
+        "actualPath": { "$ref": "urn:warigari:schema:common:1#/$defs/relativePath" },
+        "origin": { "type": "string" },
+        "remote": { "type": "string" },
+        "role": { "enum": ["origin", "upstream"] },
+        "revision": { "type": "string" },
+        "currentHead": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+        "transport": { "enum": ["https", "ssh"] },
+        "state": { "enum": ["connected", "bind", "clone", "attention"] },
+        "reason": { "type": "string" },
+        "problem": { "$ref": "urn:warigari:schema:common:1#/$defs/error" },
+        "checkouts": {
+          "$ref": "urn:warigari:schema:workspace-restore-pinned:1#/properties/entries/items/properties/checkouts"
+        },
+        "canClone": { "type": "boolean" },
+        "next": { "$ref": "urn:warigari:schema:workspace-restore-next:1#/$defs/action" }
+      }
+    }
+  }
+}

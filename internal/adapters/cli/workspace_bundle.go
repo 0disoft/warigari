@@ -24,7 +24,7 @@ func addWorkspaceBundleCommands(group *cobra.Command, dispatch commandDispatcher
 	var phase, expected string
 	var approved []string
 	importBundle := &cobra.Command{Use: "bundle-import FILE", Short: "Review structure, mappings, or pinned checkouts from a workspace bundle", Args: cobra.ExactArgs(1)}
-	importBundle.Flags().StringVar(&phase, "phase", "structure", "Choose structure, mappings, or checkouts")
+	importBundle.Flags().StringVar(&phase, "phase", "structure", "Choose structure, mappings, checkouts, or checkout-overview")
 	importBundle.Flags().StringVar(&expected, "expect-review", "", "Apply the exact preview of this file and phase")
 	importBundle.Flags().StringArrayVar(&approved, "approve", nil, "GitLab mapping repository ID to apply; repeat as needed")
 	importBundle.Run = func(cmd *cobra.Command, args []string) {

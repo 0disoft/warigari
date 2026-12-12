@@ -66,6 +66,22 @@ func (s *Service) dispatchRestoreReview(ctx context.Context, request Request) Re
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return Failure(request.RequestID, "INVALID_ARGUMENT", "Choose a saved selection revision or explicit repository IDs.")
 	}
+	if request.Command == "workspace.restore-overview" {
+		store, err := s.stateStore()
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		var view storage.RestoreOverview
+		if args.Manifest != nil {
+			view, err = store.ReviewPinnedRestoreOverview(ctx, request.WorkspaceID, *args.Manifest)
+		} else {
+			view, err = store.ReviewRestoreOverview(ctx, request.WorkspaceID, args.Revision, args.RepositoryIDs, args.PreferredOnly)
+		}
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		return Success(request.RequestID, view)
+	}
 	if request.Command == "workspace.restore-next" {
 		store, err := s.stateStore()
 		if err != nil {

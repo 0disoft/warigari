@@ -50,6 +50,15 @@ func TestRestoreNextChoosesMatchingCheckoutAndProtectsOccupiedPath(t *testing.T)
 		matches[0].Dirty == nil || !*matches[0].Dirty || matches[0].DirectoryIdentity == "" {
 		t.Fatalf("existing checkout lost its branch, dirty status, or identity: %+v", matches)
 	}
+	overview, err := store.ReviewRestoreOverview(t.Context(), workspace, "", []string{repository}, false)
+	if err != nil || len(overview.Rows) != 1 || overview.Rows[0].State != "bind" ||
+		overview.Rows[0].Remote != "github.com/fixture/project" || len(overview.Rows[0].Checkouts) != 1 ||
+		overview.Rows[0].Checkouts[0].Path != "work" || !*overview.Rows[0].Checkouts[0].Dirty {
+		t.Fatalf("overview lost checkout evidence: %+v: %v", overview, err)
+	}
+	if err := store.Validator.CheckTyped("restore-overview", overview, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(existing, checkout); err != nil {
 		t.Fatal(err)
 	}

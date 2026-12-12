@@ -18,6 +18,7 @@
         "workspace.restore-manifest",
         "workspace.restore-capture",
         "workspace.restore-pinned",
+        "workspace.restore-overview",
         "workspace.restore-next",
         "workspace.restore-review",
         "workspace.gitlab-export",
@@ -62,6 +63,7 @@
         "catalog.source",
         "profile.list",
         "profile.save",
+        "profile.restore-overview",
         "profile.review",
         "profile.apply",
         "profile.progress",
@@ -294,6 +296,80 @@
           },
           "required": [
             "manifest"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.restore-overview"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "manifest": {
+              "$ref": "urn:warigari:schema:restore-manifest:1"
+            },
+            "preferredOnly": {
+              "type": "boolean"
+            },
+            "selectionRevision": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            "repositoryIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "minItems": 1,
+              "maxItems": 512,
+              "uniqueItems": true
+            }
+          },
+          "required": [],
+          "oneOf": [
+            {
+              "properties": {
+                "manifest": {}
+              },
+              "required": [
+                "manifest"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "selectionRevision": {},
+                "preferredOnly": {}
+              },
+              "required": [
+                "selectionRevision"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "repositoryIds": {},
+                "preferredOnly": {}
+              },
+              "required": [
+                "repositoryIds"
+              ],
+              "additionalProperties": false
+            }
           ]
         },
         "mode": {
@@ -2408,6 +2484,40 @@
         "mode": {
           "enum": [
             "plan",
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "profile.restore-overview"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profileId": {
+              "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+            }
+          },
+          "required": [
+            "profileId"
+          ]
+        },
+        "mode": {
+          "enum": [
             "execute"
           ]
         }

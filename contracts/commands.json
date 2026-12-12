@@ -185,6 +185,82 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "workspace.restore-overview",
+      "words": "workspace restore-overview",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "manifest": {
+            "$ref": "urn:warigari:schema:restore-manifest:1"
+          },
+          "preferredOnly": {
+            "type": "boolean"
+          },
+          "selectionRevision": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "repositoryIds": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "minItems": 1,
+            "maxItems": 512,
+            "uniqueItems": true
+          }
+        },
+        "required": [],
+        "oneOf": [
+          {
+            "properties": {
+              "manifest": {}
+            },
+            "required": [
+              "manifest"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "selectionRevision": {},
+              "preferredOnly": {}
+            },
+            "required": [
+              "selectionRevision"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "repositoryIds": {},
+              "preferredOnly": {}
+            },
+            "required": [
+              "repositoryIds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:restore-overview:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:restore-overview:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "workspace.restore-next",
       "words": "workspace restore-next",
       "scope": "workspace",
@@ -706,7 +782,8 @@
             "enum": [
               "structure",
               "mappings",
-              "checkouts"
+              "checkouts",
+              "checkout-overview"
             ]
           },
           "approve": {
@@ -2336,6 +2413,37 @@
       "executionConfirmation": "required",
       "requestModes": ["plan", "execute"],
       "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "profile.restore-overview",
+      "words": "profile restore-overview",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "profileId": {
+            "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+          }
+        },
+        "required": [
+          "profileId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:restore-overview:1",
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "read-only",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:restore-overview:1"
+      }
     },
     {
       "id": "profile.review",

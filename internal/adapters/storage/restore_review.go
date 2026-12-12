@@ -26,6 +26,7 @@ type SavedRestoreReviewRow struct {
 	Reason        string             `json:"reason,omitempty"`
 	CheckoutGroup string             `json:"checkoutGroup,omitempty"`
 	Problem       *domain.Diagnostic `json:"problem,omitempty"`
+	remote        string
 }
 
 type SavedRestoreReview struct {
@@ -138,6 +139,7 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 				localRemotes[repo.ID] = gitlab
 			}
 			key := gitremote.Key(repo.GitHub, gitlab)
+			row.remote = key
 			verified := repositoryBindingVerified(ctx, root, b, repo, gitlab, &s.restoreGitConfig)
 			row.State = savedProjectState(root, true, b, entry.DesiredPath, key != "", verified)
 			row.Reason = row.State
