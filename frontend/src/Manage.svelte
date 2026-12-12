@@ -8,7 +8,7 @@
   import { watchChanges } from './changes';
   import Discovery from './Discovery.svelte';
   import Git from './Git.svelte';
-  import ProjectTree, { type Category, type Repository, type GitStatus } from './ProjectTree.svelte';
+  import ProjectTree, { type Category, type Repository, type GitStatus, type ProjectTreePage } from './ProjectTree.svelte';
   import { i18n } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { useToasts } from './toasts';
@@ -34,8 +34,11 @@
 
   const toasts = useToasts();
   let catalog = $state<Catalog | null>(null);
+  let treePage = $state<ProjectTreePage | null>(null);
+  let selectedIds = $state<string[]>([]);
   let statuses = $state<GitStatus[]>([]);
-  let visibleGitIds = $state<string[]>([]);
+  const visibleGitIds = $derived(treePage?.rows.flatMap(row =>
+    row.kind === 'repo' && row.repository.identityVerified ? [row.repository.id] : []) ?? []);
   let fileBusy = $state(false);
   let scanBusy = $state(false);
   let gitBusy = $state(false);
@@ -69,7 +72,7 @@
   let preview = $state<Preview | null>(null);
   let resolutionName = $state('');
   let resolutionChoice = $state('choose-placement');
-  let refreshRequest = 0;
+  let treeRevision = $state(0);
   let archiveRefresh = $state(0);
   let pathsObservedAt = $state('');
   const pathsObservationTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
@@ -107,25 +110,18 @@
     return Number.isNaN(parsed.getTime()) ? value : pathsObservationTime.format(parsed);
   }
 
-  async function refresh(silent = false) {
-    const request = ++refreshRequest;
+  function refresh(silent = false) {
+    treeRevision++;
     if (!silent) {
-      fileBusy = true;
       preview = null;
+      archiveRefresh++;
     }
-    try {
-      const next = await command<Catalog>('category.list', {}, workspace.id);
-      if (request === refreshRequest) {
-        catalog = next;
-        catalogError = '';
-        pathsObservedAt = new Date().toISOString();
-        if (!silent) archiveRefresh++;
-      }
-    } catch (cause) {
-      if (request === refreshRequest) catalogError = describe(cause);
-    } finally {
-      if (!silent) fileBusy = false;
-    }
+  }
+
+  function updateTree(next: ProjectTreePage) {
+    treePage = next;
+    pathsObservedAt = new Date().toISOString();
+    if (next.selected.length !== selectedIds.length) selectedIds = next.selected;
   }
 
   async function open(next: 'scan' | 'clone' | 'file', button: HTMLButtonElement) {
@@ -133,6 +129,18 @@
     preview = null;
     message = '';
     error = '';
+    if (next !== 'scan') {
+      fileBusy = true;
+      try {
+        catalog = await command<Catalog>('workspace.project-tree', { view: next === 'clone' ? 'clone' : 'categories' }, workspace.id);
+        catalogError = '';
+      } catch (cause) {
+        catalogError = describe(cause);
+        return;
+      } finally {
+        fileBusy = false;
+      }
+    }
     panel = next;
     await tick();
     document.getElementById(`project-${next}-title`)?.focus();
@@ -238,7 +246,7 @@
     try {
       if (metadataOnlyEdit) {
         await command('repo.edit', args, workspace.id, 'execute');
-        await refresh(true);
+        refresh(true);
         await onchanged();
         toasts.completed('project.details');
         fileBusy = false;
@@ -279,7 +287,7 @@
     error = '';
     try {
       await command('plan.apply', { planId: preview.plan.id }, workspace.id);
-      await refresh(true);
+      refresh(true);
       await onchanged();
       message = feedback(mode === 'repo.remove-checkout' ?
         (checkoutDeletion === 'permanent' ? 'ui:manage.checkoutPermanentlyDeleted' : 'ui:manage.checkoutRemoved') :
@@ -307,8 +315,10 @@
     }
   }
 
-  onMount(() => { void refresh(true); });
-  onMount(() => watchChanges(() => refresh(true), () => busy, () => { refreshRequest++; }, ['state']));
+  onMount(() => watchChanges(scopes => {
+    if (!scopes || scopes.includes('catalog') || scopes.includes('profile')) archiveRefresh++;
+    if (!scopes || scopes.includes('catalog') || scopes.includes('placements')) refresh(true);
+  }, () => busy, undefined, ['catalog', 'placements', 'profile']));
 </script>
 
 <div class="project-workbench">
@@ -319,7 +329,7 @@
         <Folder size={18} strokeWidth={1.7} aria-hidden="true" />
         {$i18n.t('ui:discovery.scanFolders')}
       </button>
-      <button onclick={event => open('clone', event.currentTarget)} disabled={busy || !catalog}>
+      <button onclick={event => open('clone', event.currentTarget)} disabled={busy || !treePage}>
         <GitBranch size={18} strokeWidth={1.7} aria-hidden="true" />
         {$i18n.t('ui:git.cloneGitHub')}
       </button>
@@ -502,9 +512,11 @@
 
   <Git workspaceId={workspace.id} workspaceRoot={workspace.root} onlink={linkExisting} repositories={catalog?.repositories ?? []}
     categories={catalog?.categories ?? []} cloning={panel === 'clone'} paused={panel !== null}
+    repositoryCount={treePage?.repositoryCount ?? 0} linkedCount={treePage?.linkedCount ?? 0}
+    selectedLinked={treePage?.selectedLinked ?? []} bind:selected={selectedIds}
     onclose={close} bind:busy={gitBusy} bind:statuses {visibleGitIds}>
     {#snippet actions()}
-      <button onclick={event => add(event.currentTarget)} disabled={busy || !catalog}>
+      <button onclick={event => add(event.currentTarget)} disabled={busy || !treePage}>
         <Plus size={18} strokeWidth={1.7} aria-hidden="true" />
         {$i18n.t('ui:manage.addCategory')}
       </button>
@@ -517,10 +529,9 @@
       {/if}
     {/snippet}
     {#snippet children(selection, onselection, onclone, onquickfetch)}
-      {#if catalog}
-        <ProjectTree workspaceId={workspace.id} {archiveRefresh} categories={catalog.categories} repositories={catalog.repositories} {statuses}
-          selected={selection} {busy} {requestedRepository} onedit={edit} onremovecheckout={removeCheckout} {onselection} {onclone} {onquickfetch} onvisible={ids => visibleGitIds = ids} />
-      {/if}
+      <ProjectTree workspaceId={workspace.id} {archiveRefresh} revision={treeRevision} {statuses}
+        selected={selection} {busy} {requestedRepository} onedit={edit} onremovecheckout={removeCheckout}
+        {onselection} {onclone} {onquickfetch} onread={updateTree} />
     {/snippet}
   </Git>
 </div>

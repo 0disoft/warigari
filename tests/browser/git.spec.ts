@@ -5,6 +5,18 @@ import { startRuntime } from '../support/runtime.mjs';
 import { fixture } from '../support/git-fixture.mjs';
 import { openView } from '../support/browser-navigation';
 
+function mockProjectPage<T extends { id: string }>(repositories: T[], args: { page?: number; selected?: string[] }) {
+  const pageCount = Math.max(1, Math.ceil(repositories.length / 40));
+  const page = Math.min(args.page ?? 1, pageCount);
+  const selected = (args.selected ?? []).filter(id => repositories.some(repo => repo.id === id));
+  return {
+    page, pageCount, pageSize: 40, total: repositories.length, repositoryCount: repositories.length,
+    linkedCount: repositories.length, hasGitHub: false, hasTags: false, tags: [], ancestors: [],
+    rows: repositories.slice((page - 1) * 40, page * 40).map(repository => ({ kind: 'repo', depth: 0, repository })),
+    selected, selectedLinked: selected, canExpand: false, canCollapse: false, focusParents: []
+  };
+}
+
 for (const size of [100, 500]) {
   test(`renders the first project page before refreshing Git status for ${size} repositories`, async ({ page }) => {
     const runtime = await startRuntime();
@@ -20,10 +32,9 @@ for (const size of [100, 500]) {
       await page.route('**/api/v1/commands', async route => {
         const request = route.request().postDataJSON();
         if (request.workspaceId !== f.workspace) return route.continue();
-        if (request.command === 'category.list') {
-          const response = await route.fetch();
-          const result = await response.json();
-          return route.fulfill({ response, json: { ...result, data: { ...result.data, categories: [], repositories: repos } } });
+        if (request.command === 'workspace.project-tree') {
+          return route.fulfill({ json: { apiVersion: 1, requestId: request.requestId, ok: true, status: 'succeeded',
+            errors: [], data: mockProjectPage(repos, request.arguments) } });
         }
         if (request.command !== 'repo.status') return route.continue();
         scopes.push(request.arguments);
@@ -81,10 +92,11 @@ test('Fetch all processes the repositories after the first bounded batch', async
       const request = route.request().postDataJSON();
       if (request.workspaceId !== f.workspace) return route.continue();
       const envelope = { apiVersion: 1, requestId: request.requestId, ok: true, status: 'succeeded', errors: [] };
-      if (request.command === 'category.list') {
-        const response = await route.fetch();
-        const result = await response.json();
-        return route.fulfill({ response, json: { ...result, data: { ...result.data, repositories } } });
+      if (request.command === 'workspace.project-tree') {
+        const data = request.arguments.view === 'linked'
+          ? { repositoryIds: repositories.map(repo => repo.id) }
+          : mockProjectPage(repositories, request.arguments);
+        return route.fulfill({ json: { ...envelope, data } });
       }
       if (request.command !== 'repo.fetch') return route.continue();
       const ids: string[] = request.arguments.repositoryIds;
@@ -156,9 +168,11 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
     statusRequests.length = 0;
     let deliver: () => void;
     const allowed = new Promise<void>(resolve => { deliver = resolve; });
+    const recorded = Promise.withResolvers<void>();
     const deferResult = async (route: import('@playwright/test').Route) => {
       if (route.request().postDataJSON()?.command !== 'plan.apply') return route.continue();
       const response = await route.fetch();
+      recorded.resolve();
       await allowed;
       await route.fulfill({ response });
     };
@@ -167,6 +181,7 @@ test('the UI previews Git fetch, reports counts, and preserves dirty work on pul
       await panel.getByRole('button', { name: 'Apply Git plan' }).click();
       const progress = panel.getByRole('region', { name: 'Git progress' });
       await expect(progress.getByText('project', { exact: true })).toBeVisible();
+      await recorded.promise;
       await page.clock.runFor(1600);
       await expect(progress.getByText('1 of 1 repositories finished')).toBeVisible();
     } finally {

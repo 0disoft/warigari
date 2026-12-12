@@ -380,3 +380,9 @@ digest and explicit approved IDs. The preview distinguishes missing entries,
 GitHub identities, mismatching checkouts, and changes to local mappings.
 Each approved sidecar is written atomically and partial writes report the IDs
 already applied. The workspace transfer and shared catalog formats stay at v1.
+
+
+For project-tree requests with large selections, the workbench may send the
+same `workspace.project-tree` execute envelope to `POST /api/v1/project-tree`.
+This read-only route accepts up to 2 MiB and uses the same session, Origin,
+CSRF, and typed command validation as `/api/v1/commands`.

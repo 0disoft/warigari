@@ -127,7 +127,7 @@
       if (!controller.signal.aborted) syncStatus = null;
     });
     void refresh();
-    const unwatch = watchChanges(refresh, undefined, summary.invalidate, ['state', 'sync', 'profile', 'selection', 'remotes', 'git', 'files']);
+    const unwatch = watchChanges(refresh, undefined, summary.invalidate, ['state']);
     return () => {
       summary.invalidate();
       controller.abort();
@@ -177,6 +177,8 @@
           const affected = new Set(previous ? changedScopes(previous, activity.revisions) : []);
           if (downloaded) {
             affected.add('state');
+            affected.add('catalog');
+            affected.add('placements');
             affected.add('sync');
           }
           previous = activity.revisions;

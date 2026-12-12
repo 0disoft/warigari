@@ -231,6 +231,14 @@ fresh `profile restore-overview` before approving the remaining work. Its
 are reused. A placement with an unresolved earlier operation must be reviewed
 in recovery before applying the rest of the profile.
 
+Use `wrgr workspace project-tree --workspace ID --search TEXT --page 2 --json`
+to read a page of up to 40 project and folder rows. It returns off-page ancestor
+context and verifies the displayed placements. Use `--focus REPOSITORY_ID` to
+locate a repository, `--attention` to check for unresolved placements, or
+`--git-filter` to filter recorded Git observations. `category list` and
+`repo list` continue to return the complete workspace. See the
+[project tree schema](../../contracts/schemas/project-tree.schema.json).
+
 `workspace restore-overview` accepts the same saved selection revision,
 explicit repository IDs, or manifest as `workspace restore-next`. To review
 the pins from a workspace bundle, use `workspace bundle-import FILE --phase checkout-overview`.

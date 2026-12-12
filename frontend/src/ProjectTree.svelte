@@ -8,6 +8,7 @@
     gitFilter: SavedGitFilter;
     hideArchived: boolean;
     collapsed: string[];
+    collapsedByDefault?: boolean;
     sortBy: SavedSortBy;
     sortDir: 'asc' | 'desc';
   }
@@ -29,7 +30,7 @@
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import { i18n } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
-  import { accessRepositoryFolder, readRepositoryArchives } from './api';
+  import { accessRepositoryFolder, command, readRepositoryArchives } from './api';
   import { useToasts } from './toasts';
 
   interface Placement {
@@ -62,13 +63,32 @@
     | { kind: 'repo'; item: Repository; depth: number };
   type GitFilter = '' | 'outgoing' | 'incoming' | 'dirty';
 
+  type TreeRow = { kind: 'category'; category: Category; depth: number; hasChildren?: boolean }
+    | { kind: 'repo'; repository: Repository; depth: number };
+  export interface ProjectTreePage {
+    page: number;
+    pageCount: number;
+    total: number;
+    repositoryCount: number;
+    linkedCount: number;
+    hasGitHub: boolean;
+    hasTags: boolean;
+    tags: { value: string; count: number }[];
+    rows: TreeRow[];
+    selected: string[];
+    selectedLinked: string[];
+    canExpand: boolean;
+    canCollapse: boolean;
+    focusParents: string[];
+  }
+
   let {
-    workspaceId, archiveRefresh, categories, repositories, statuses, selected, busy, requestedRepository, onedit, onremovecheckout, onselection, onclone, onquickfetch, onvisible
+    workspaceId, archiveRefresh, revision, statuses, selected, busy, requestedRepository,
+    onedit, onremovecheckout, onselection, onclone, onquickfetch, onread
   }: {
     workspaceId: string;
     archiveRefresh: number;
-    categories: Category[];
-    repositories: Repository[];
+    revision: number;
     statuses: GitStatus[];
     selected: string[];
     busy: boolean;
@@ -78,7 +98,7 @@
     onselection: (ids: string[]) => void;
     onclone: (id: string, trigger: HTMLButtonElement) => void;
     onquickfetch?: (id: string) => void;
-    onvisible: (ids: string[]) => void;
+    onread: (result: ProjectTreePage) => void;
   } = $props();
 
   let tree: HTMLTableElement;
@@ -98,12 +118,10 @@
   let folderError = $state<{ repositoryId: string; message: Feedback } | null>(null);
   let folderNotice = $state<{ repositoryId: string; path?: string } | null>(null);
   const hasActiveFilters = $derived(Boolean(query.trim() || tag || gitFilter || attention || hideArchived || sortBy));
-  const archiveTargets = $derived(repositories.flatMap(repo =>
-    repo.github?.host.toLowerCase() === 'github.com' ? [`${repo.id}/${repo.github.owner}/${repo.github.name}`] : []
-  ).sort().join('\n'));
-  const visibleRepositories = $derived(hideArchived
-    ? repositories.filter(repo => !archivedIds.has(repo.id))
-    : repositories);
+  let result = $state<ProjectTreePage | null>(null);
+  let loadError = $state<Feedback>('');
+  let pendingFocus = $state<string | null>(null);
+  const archiveTargets = $derived(result?.hasGitHub ?? false);
   $effect(() => {
     if (!hideArchived || !archiveTargets) return;
     void archiveRefresh;
@@ -112,10 +130,10 @@
     archivedIds = new Set();
     archiveState = 'loading';
     void readRepositoryArchives(workspaceId, controller.signal).then(
-      result => {
+      response => {
         if (controller.signal.aborted) return;
-        archivedIds = new Set(result.archivedIds);
-        archiveState = result.partial ? 'partial' : 'ready';
+        archivedIds = new Set(response.archivedIds);
+        archiveState = response.partial ? 'partial' : 'ready';
       },
       () => {
         if (!controller.signal.aborted) archiveState = 'failed';
@@ -123,191 +141,88 @@
     );
     return () => controller.abort();
   });
+
   let collapsed = $state(new Set<string>(savedState?.collapsed ?? []));
+  let collapsedByDefault = $state(savedState?.collapsedByDefault ?? false);
   let filteredCollapsed = $state(new Set<string>());
+  let filteredByDefault = $state(false);
   $effect(() => {
     workspaceTreeStates.set(workspaceId, {
-      query,
-      attention,
-      tag,
-      gitFilter,
-      hideArchived,
-      collapsed: [...collapsed],
-      sortBy,
-      sortDir
+      query, attention, tag, gitFilter, hideArchived, collapsed: [...collapsed], collapsedByDefault,
+      sortBy, sortDir
     });
   });
-  const search = $derived(query.trim().toLocaleLowerCase());
-  const filtering = $derived(Boolean(search || tag || attention || gitFilter));
+  const filtering = $derived(Boolean(query.trim() || tag || attention || gitFilter));
   const closed = $derived(filtering ? filteredCollapsed : collapsed);
-  const tagCounts = $derived.by(() => {
-    const counts = new Map<string, number>();
-    for (const repo of visibleRepositories) {
-      for (const value of repo.tags ?? []) counts.set(value, (counts.get(value) ?? 0) + 1);
-    }
-    return counts;
-  });
-  const tagOptions = $derived([...tagCounts]
-    .map(([value, count]) => {
-      const name = value.toLocaleLowerCase();
-      return { value, count, match: search && name.includes(search) ? (name === search ? 2 : 1) : 0 };
-    })
-    .filter(option => option.count > 1 || option.match > 0)
-    .sort((a, b) => b.match - a.match || b.count - a.count || a.value.localeCompare(b.value))
-    .slice(0, 12));
-  const extraSelectedTag = $derived(tag && !tagOptions.some(option => option.value === tag)
-    ? tagCounts.get(tag) : undefined);
-  $effect(() => {
-    if (tag && !tagCounts.has(tag)) {
-      tag = '';
-      filteredCollapsed = new Set();
-    }
-  });
+  const closedByDefault = $derived(filtering ? filteredByDefault : collapsedByDefault);
   const statusById = $derived(new Map(statuses.map(status => [status.repositoryId, status])));
-  const matchingRows = $derived.by(() => {
-    const groups = new Map<string | null, { categories: Category[]; repositories: Repository[] }>();
-    function children(id: string | null) {
-      let group = groups.get(id);
-      if (!group) {
-        group = { categories: [], repositories: [] };
-        groups.set(id, group);
-      }
-      return group;
-    }
-    for (const category of categories) children(category.parentId).categories.push(category);
-    for (const repo of visibleRepositories) children(repo.categoryId).repositories.push(repo);
-
-    const matchesAttention = (item: Placement) => !attention || item.unapplied;
-    const matchesPath = (item: Placement) =>
-      item.desiredPath.toLocaleLowerCase().includes(search) ||
-      (item.actualPath?.toLocaleLowerCase().includes(search) ?? false);
-    function matchesGitFilter(repo: Repository) {
-      if (!gitFilter) return true;
-      const status = statusById.get(repo.id);
-      if (!status) return false;
-      if (gitFilter === 'dirty') return status.dirty;
-      const count = status[gitFilter];
-      return count !== null && count > 0;
-    }
-    function compareRepos(a: Repository, b: Repository): number {
-      if (!sortBy) return 0;
-      const dir = sortDir === 'asc' ? 1 : -1;
-      const statusA = statusById.get(a.id);
-      const statusB = statusById.get(b.id);
-      switch (sortBy) {
-        case 'name':
-          return dir * a.directoryName.localeCompare(b.directoryName);
-        case 'branch':
-          return dir * (statusA?.branch ?? '').localeCompare(statusB?.branch ?? '');
-        case 'incoming':
-          return dir * ((statusA?.incoming ?? -1) - (statusB?.incoming ?? -1));
-        case 'outgoing':
-          return dir * ((statusA?.outgoing ?? -1) - (statusB?.outgoing ?? -1));
-        case 'status': {
-          const rank = (repo: Repository, status?: GitStatus) =>
-            repo.actualPath === null ? 0 : repo.unapplied ? 1 : status?.dirty ? 2 : ((status?.incoming ?? 0) + (status?.outgoing ?? 0)) > 0 ? 3 : 4;
-          return dir * (rank(a, statusA) - rank(b, statusB));
-        }
-        default:
-          return 0;
-      }
-    }
-    function collectRepositories(repos: Repository[], depth: number, rows: Row[]) {
-      const ordered = sortBy ? [...repos].sort(compareRepos) : repos;
-      for (const repo of ordered) {
-        const status = statusById.get(repo.id);
-        const githubSlug = repo.github ? `${repo.github.owner}/${repo.github.name}`.toLocaleLowerCase() : '';
-        const matchesSearch = !search ||
-          matchesPath(repo) ||
-          (repo.description?.toLocaleLowerCase().includes(search) ?? false) ||
-          (status?.branch?.toLocaleLowerCase().includes(search) ?? false) ||
-          githubSlug.includes(search) ||
-          (repo.tags?.some(value => value.toLocaleLowerCase().includes(search)) ?? false);
-        if ((!tag || repo.tags?.includes(tag)) && matchesAttention(repo) && matchesSearch && matchesGitFilter(repo)) {
-          rows.push({ kind: 'repo', item: repo, depth });
-        }
-      }
-    }
-    function collect(parent: string | null, depth: number, rows: Row[]) {
-      const group = groups.get(parent);
-      if (!group) return;
-      if (parent !== null) collectRepositories(group.repositories, depth, rows);
-      for (const category of group.categories) {
-        const index = rows.length;
-        const row: Row = { kind: 'category', item: category, depth, hasChildren: false };
-        rows.push(row);
-        collect(category.id, depth + 1, rows);
-        row.hasChildren = rows.length > index + 1;
-        if (!row.hasChildren && (gitFilter || tag || !matchesAttention(category) || !matchesPath(category))) rows.pop();
-      }
-      if (parent === null) collectRepositories(group.repositories, depth, rows);
-    }
-    const result: Row[] = [];
-    collect(null, 0, result);
-    return result;
-  });
-  const rows = $derived.by(() => {
-    const visible: Row[] = [];
-    let collapsedDepth = Infinity;
-    for (const row of matchingRows) {
-      if (row.depth > collapsedDepth) continue;
-      visible.push(row);
-      collapsedDepth = row.kind === 'category' && row.hasChildren && closed.has(row.item.id)
-        ? row.depth : Infinity;
-    }
-    return visible;
-  });
-  const folderIds = $derived(matchingRows.flatMap(row =>
-    row.kind === 'category' && row.hasChildren ? [row.item.id] : []));
-  const hasExpandedFolders = $derived(folderIds.some(id => !closed.has(id)));
-  const hasCollapsedFolders = $derived(folderIds.some(id => closed.has(id)));
-  const pageSize = 40;
-  let page = $state(1);
-  const pageCount = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
-  const pageRows = $derived(rows.slice((page - 1) * pageSize, page * pageSize));
+  const pageRows = $derived<Row[]>((result?.rows ?? []).map(row => row.kind === 'category'
+    ? { kind: row.kind, item: row.category, depth: row.depth, hasChildren: row.hasChildren ?? false }
+    : { kind: row.kind, item: row.repository, depth: row.depth }));
   const visibleIds = $derived(pageRows.flatMap(row => row.kind === 'repo' ? [row.item.id] : []));
-  $effect(() => {
-    if (page > pageCount) page = pageCount;
-  });
-  $effect(() => {
-    const visible = visibleIds;
-    untrack(() => onvisible(visible));
-  });
-  const hasFolderActions = $derived(repositories.some(repo => repo.github || canOpenFolder(repo)));
+  const hasFolderActions = $derived(pageRows.some(row => row.kind === 'repo' && (row.item.github || canOpenFolder(row.item))));
   const selectedIds = $derived(new Set(selected));
   const allVisibleSelected = $derived(visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id)));
   const someVisibleSelected = $derived(visibleIds.some(id => selectedIds.has(id)));
-
   const selectedVisibleCount = $derived(visibleIds.filter(id => selectedIds.has(id)).length);
   const selectedHiddenCount = $derived(selected.length - selectedVisibleCount);
+  let page = $state(1);
+  const currentPage = $derived(result?.page ?? page);
+  const pageCount = $derived(result?.pageCount ?? 1);
+  const hasGitQuery = $derived(Boolean(query.trim() || gitFilter || (sortBy && sortBy !== 'name')));
 
   $effect(() => {
     const requested = requestedRepository;
     if (!requested) {
       focusedRepository = null;
+      pendingFocus = null;
       return;
     }
-    if (focusedRepository === requested) return;
-    const repository = repositories.find(repo => repo.id === requested);
-    if (!repository) return;
-    const parents = new Map(categories.map(category => [category.id, category.parentId]));
+    if (requested === focusedRepository) return;
     focusedRepository = requested;
-    query = '';
-    attention = false;
-    tag = '';
-    gitFilter = '';
-    hideArchived = false;
-    const next = new Set(untrack(() => collapsed));
-    for (let parent = repository.categoryId; parent; parent = parents.get(parent) ?? null) next.delete(parent);
-    collapsed = next;
-    void tick().then(() => {
-      if (requested !== requestedRepository) return;
-      const index = rows.findIndex(row => row.item.id === requested);
-      if (index >= 0) page = Math.floor(index / pageSize) + 1;
-      return tick();
-    }).then(() => {
-      if (requested === requestedRepository) tree?.querySelector<HTMLElement>('[data-entity="' + CSS.escape(requested) + '"]')?.focus();
-    });
+    clearAllFilters();
+    pendingFocus = requested;
+  });
+
+  $effect(() => {
+    void revision;
+    // Branch search and Git filters use cached observations after a status read.
+    if (hasGitQuery) void statuses;
+    const focus = pendingFocus;
+    const args = {
+      page, search: query, tag, attention, collapsed: closedByDefault, folded: [...closed],
+      archived: hideArchived ? [...archivedIds] : [], selected: [...selected],
+      ...(gitFilter ? { gitFilter } : {}),
+      ...(sortBy ? { sort: sortBy, descending: sortDir === 'desc' } : {}),
+      ...(focus ? { focus } : {})
+    };
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void command<ProjectTreePage>('workspace.project-tree', args, workspaceId, 'execute', controller.signal).then(async next => {
+        if (controller.signal.aborted) return;
+        result = next;
+        loadError = '';
+        onread(next);
+        if (next.page !== page) page = next.page;
+        if (focus) {
+          const exceptions = new Set(collapsed);
+          for (const parent of next.focusParents) {
+            if (collapsedByDefault) exceptions.add(parent);
+            else exceptions.delete(parent);
+          }
+          collapsed = exceptions;
+          pendingFocus = null;
+          await tick();
+          if (requestedRepository === focus) tree?.querySelector<HTMLElement>('[data-entity="' + CSS.escape(focus) + '"]')?.focus();
+        }
+      }, cause => {
+        if (!controller.signal.aborted) loadError = feedback('ui:manage.error', cause);
+      });
+    }, 100);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   });
 
   function selectVisible(checked: boolean) {
@@ -321,14 +236,20 @@
     setClosedFolders(next);
   }
 
-  function setClosedFolders(next: Set<string>) {
-    if (filtering) filteredCollapsed = next;
-    else collapsed = next;
+  function setClosedFolders(next: Set<string>, defaultClosed = closedByDefault) {
+    if (filtering) {
+      filteredCollapsed = next;
+      filteredByDefault = defaultClosed;
+    } else {
+      collapsed = next;
+      collapsedByDefault = defaultClosed;
+    }
   }
 
   function resetFiltersView() {
     page = 1;
     filteredCollapsed = new Set();
+    filteredByDefault = false;
   }
 
   function clearAllFilters() {
@@ -341,6 +262,7 @@
     sortBy = '';
     sortDir = 'asc';
     filteredCollapsed = new Set();
+    filteredByDefault = false;
   }
 
   function toggleSort(column: Exclude<SavedSortBy, ''>) {
@@ -429,22 +351,19 @@
 <div class="project-filters">
   <label class="project-search">
     <Search size={18} strokeWidth={1.8} aria-hidden="true" />
-    <input type="search" aria-label={$i18n.t('ui:projectTree.find')} bind:value={query}
+    <input type="search" aria-label={$i18n.t('ui:projectTree.find')} bind:value={query} maxlength={1024}
       placeholder={$i18n.t('ui:projectTree.searchPlaceholder')} oninput={resetFiltersView} disabled={busy} />
   </label>
-  {#if tagCounts.size}
+  {#if result?.hasTags}
     <select class="tag-filter" aria-label={$i18n.t('ui:projectTree.filterByTag')} bind:value={tag}
-      onchange={resetFiltersView} disabled={busy || (!tagOptions.length && extraSelectedTag === undefined)}>
+      onchange={resetFiltersView} disabled={busy || !result.tags.length}>
       <option value="">{$i18n.t('ui:projectTree.allTags')}</option>
-      {#if extraSelectedTag !== undefined}
-        <option value={tag}>{$i18n.t('ui:projectTree.tagCount', { value: tag, count: extraSelectedTag })}</option>
-      {/if}
-      {#each tagOptions as option (option.value)}
+      {#each result.tags as option (option.value)}
         <option value={option.value}>{$i18n.t('ui:projectTree.tagCount', { value: option.value, count: option.count })}</option>
       {/each}
     </select>
   {/if}
-  {#if repositories.length}
+  {#if result?.repositoryCount}
     <select class="git-status-filter" aria-label={$i18n.t('ui:projectTree.filterByGitStatus')} bind:value={gitFilter}
       onchange={resetFiltersView} disabled={busy}>
       <option value="">{$i18n.t('ui:projectTree.allGitStatuses')}</option>
@@ -468,14 +387,14 @@
       {$i18n.t('ui:projectTree.clearFilters')}
     </button>
   {/if}
-  {#if folderIds.length}
+  {#if result?.canCollapse || result?.canExpand}
     <div class="tree-actions">
-      <button class="tree-toggle" type="button" onclick={() => setClosedFolders(new Set())}
-        disabled={busy || !hasCollapsedFolders}>
+      <button class="tree-toggle" type="button" onclick={() => setClosedFolders(new Set(), false)}
+        disabled={busy || !result?.canExpand}>
         {$i18n.t('ui:projectTree.expandAll')}
       </button>
-      <button class="tree-toggle" type="button" onclick={() => setClosedFolders(new Set(folderIds))}
-        disabled={busy || !hasExpandedFolders}>
+      <button class="tree-toggle" type="button" onclick={() => setClosedFolders(new Set(), true)}
+        disabled={busy || !result?.canCollapse}>
         {$i18n.t('ui:projectTree.collapseAll')}
       </button>
     </div>
@@ -498,7 +417,7 @@
   </div>
 {/if}
 
-<Pagination {page} {pageCount} label={$i18n.t('ui:projectTree.pages')} onpage={value => page = value} disabled={busy} />
+<Pagination page={currentPage} {pageCount} label={$i18n.t('ui:projectTree.pages')} onpage={value => page = value} disabled={busy} />
 <!-- svelte-ignore a11y_no_redundant_roles (Preserve table semantics when the rows stack on narrow screens.) -->
 <table role="table" bind:this={tree} aria-label={$i18n.t('ui:projectTree.hierarchy')}>
   <colgroup>
@@ -583,7 +502,7 @@
         </td>
         <th scope="row" role="rowheader" class="row-name">
           {#if row.kind === 'category' && row.hasChildren}
-            {@const expanded = !closed.has(item.id)}
+            {@const expanded = closedByDefault === closed.has(item.id)}
             <button type="button" class="project-name folder-toggle" style:--depth={Math.min(row.depth, 5)}
               aria-expanded={expanded} aria-label={$i18n.t(expanded ? 'ui:projectTree.collapse' : 'ui:projectTree.expand', { name: row.item.name })}
               onclick={() => toggleFolder(item.id)} disabled={busy}>
@@ -695,13 +614,14 @@
     {/each}
   </tbody>
 </table>
-<Pagination {page} {pageCount} label={$i18n.t('ui:projectTree.pages')} onpage={value => page = value} disabled={busy} />
-{#if !rows.length}
-  <p class="empty-projects">{categories.length || repositories.length
+<Pagination page={currentPage} {pageCount} label={$i18n.t('ui:projectTree.pages')} onpage={value => page = value} disabled={busy} />
+{#if loadError}<p class="error" role="alert">{renderFeedback($i18n, loadError)}</p>{/if}
+{#if result && !pageRows.length}
+  <p class="empty-projects">{hasActiveFilters
     ? $i18n.t('ui:projectTree.noMatches')
     : $i18n.t('ui:projectTree.noProjects')}</p>
 {/if}
-{#if categories.some(item => item.unapplied) || repositories.some(item => item.unapplied)}
+{#if pageRows.some(row => row.item.unapplied)}
   <p class="directory-note"><a href="#/catalog-sync">{$i18n.t('ui:projectTree.reviewPlacement')}</a></p>
 {/if}
 

@@ -26,7 +26,8 @@
   }
   let {
     workspaceId, workspaceRoot, repositories, categories, cloning, paused, onlink, busy = $bindable(false),
-    statuses = $bindable([]), visibleGitIds, onclose, actions, refreshPaths, children
+    statuses = $bindable([]), selected: selection = $bindable([]), visibleGitIds, selectedLinked, repositoryCount, linkedCount,
+    onclose, actions, refreshPaths, children
   }: {
     workspaceId: string;
     workspaceRoot: string | null;
@@ -38,6 +39,10 @@
     busy?: boolean;
     statuses?: GitStatus[];
     visibleGitIds: string[];
+    selected?: string[];
+    selectedLinked: string[];
+    repositoryCount: number;
+    linkedCount: number;
     onclose: () => void;
     actions: Snippet;
     refreshPaths: Snippet;
@@ -46,24 +51,20 @@
   const toasts = useToasts();
 
   let statusBusy = $state(false);
-  let selected = $state<string[]>([]);
-  const ids = $derived(new Set(repositories.map(repo => repo.id)));
-  const selection = $derived(selected.filter(id => ids.has(id)));
   let error = $state<Feedback>('');
   let statusError = $state<Feedback>('');
   const totals = $derived.by(() => {
     let incomingKnown = 0;
     let outgoingKnown = 0;
     let known = 0;
-    const linked = new Set(clonedIds);
     for (const status of statuses) {
-      if (linked.has(status.repositoryId) && status.incoming !== null && status.outgoing !== null) {
+      if (status.incoming !== null && status.outgoing !== null) {
         incomingKnown += status.incoming;
         outgoingKnown += status.outgoing;
         known++;
       }
     }
-    return { repositoryCount: repositories.length, incomingKnown, outgoingKnown, unknownCount: repositories.length - known };
+    return { repositoryCount, incomingKnown, outgoingKnown, unknownCount: Math.max(0, repositoryCount - known) };
   });
   const latestGitObservation = $derived(statuses.reduce((latest, status) => {
     const at = status.observedAt ?? '';
@@ -118,12 +119,7 @@
   let reviewTrigger: HTMLElement | null = null;
 
   const batchLimit = 128;
-  const clonedIds = $derived(repositories.filter(repo => repo.actualPath !== null).map(repo => repo.id));
-  const scopedIds = $derived.by(() => {
-    const linked = new Set(clonedIds);
-    return [...new Set([...visibleGitIds, ...selection])].filter(id => linked.has(id)).slice(0, batchLimit);
-  });
-  const quickFetchTargets = $derived(selection.length > 0 ? selection : clonedIds);
+  const scopedIds = $derived([...new Set([...visibleGitIds, ...selectedLinked])].slice(0, batchLimit));
   const canPreview = $derived(
     selection.length > 0 && selection.length <= batchLimit &&
     concurrency !== undefined && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16
@@ -140,12 +136,17 @@
   });
 
   function mergeStatuses(next: GitStatus[]) {
-    const merged = new Map(statuses.filter(status => ids.has(status.repositoryId)).map(status => [status.repositoryId, status]));
-    for (const status of next) merged.set(status.repositoryId, status);
+    const merged = new Map(statuses.map(status => [status.repositoryId, status]));
+    for (const status of next) {
+      const before = merged.get(status.repositoryId);
+      // An unchanged cache sample must not relabel an observation made here.
+      if (status.state === 'stale' && before?.state === 'fresh' && before.observedAt === status.observedAt) continue;
+      merged.set(status.repositoryId, status);
+    }
     statuses = [...merged.values()];
   }
 
-  async function refreshStatus(repositoryIds: string[] | null, showCache = false) {
+  async function refreshStatus(repositoryIds: string[] | null, mode: 'live' | 'initial' | 'cached' = 'live') {
     if (repositoryIds?.length === 0) return;
     for (const id of repositoryIds ?? []) inspected.add(id);
     const current = ++request;
@@ -155,10 +156,11 @@
     statusBusy = true;
     const args = repositoryIds === null ? { all: true } : { repositoryIds };
     try {
-      if (showCache) {
+      if (mode !== 'live') {
         const cached = await command<{ repositories: GitStatus[] }>('repo.status', { ...args, cached: true }, workspaceId, 'execute', controller.signal).catch(() => null);
         if (current !== request) return;
         if (cached) mergeStatuses(cached.repositories);
+        if (mode === 'cached') return;
       }
       const next = await command<{ repositories: GitStatus[] }>('repo.status', args, workspaceId, 'execute', controller.signal);
       if (current === request) {
@@ -175,7 +177,6 @@
   }
 
   function refreshVisible() {
-    for (const id of inspected) if (!ids.has(id)) inspected.delete(id);
     for (const id of scopedIds) inspected.delete(id);
     return refreshStatus(scopedIds);
   }
@@ -184,22 +185,30 @@
     const scope = scopedIds;
     if (statusBusy || busy || paused) return;
     const missing = scope.filter(id => !inspected.has(id));
-    if (missing.length) untrack(() => { void refreshStatus(missing, true); });
+    if (missing.length) untrack(() => { void refreshStatus(missing, 'initial'); });
   });
 
-  async function quickFetch(targetIds: string[]) {
-    if (busy || paused || !targetIds.length) return;
+  async function quickFetch(selectedTargets: string[] | null) {
+    if (busy || paused) return;
     busy = true;
     error = '';
     preview = null;
     batch = null;
-    const bulk = targetIds.length > batchLimit;
-    fetchSummary = bulk ? { total: targetIds.length, completed: 0, succeeded: 0, failed: 0, cancelled: 0 } : null;
+    fetchSummary = null;
     const finish = toasts.start('repo.fetch');
     const controller = new AbortController();
     abort = controller;
     try {
       const workspace = workspaceId;
+      const targetIds = selectedTargets ?? (await command<{ repositoryIds: string[] }>(
+        'workspace.project-tree', { view: 'linked' }, workspace, 'execute', controller.signal
+      )).repositoryIds;
+      if (targetIds.length === 0) {
+        finish('completed');
+        return;
+      }
+      const bulk = targetIds.length > batchLimit;
+      if (bulk) fetchSummary = { total: targetIds.length, completed: 0, succeeded: 0, failed: 0, cancelled: 0 };
       const parallel = concurrency ?? 4;
       for (let start = 0; start < targetIds.length; start += batchLimit) {
         controller.signal.throwIfAborted();
@@ -245,7 +254,7 @@
   }
 
   function select(ids: string[]) {
-    selected = ids;
+    selection = ids;
     preview = null;
   }
 
@@ -395,7 +404,10 @@
   }
 
   onMount(() => {
-    const stop = watchChanges(refreshVisible, () => busy || statusBusy || paused, undefined, ['state', 'git']);
+    const stop = watchChanges(scopes => {
+      if (!scopes || scopes.includes('placements')) return refreshVisible();
+      if (scopes.includes('gitStatus')) return refreshStatus(scopedIds, 'cached');
+    }, () => busy || statusBusy || paused, undefined, ['placements', 'gitStatus']);
     return () => {
       stop();
       abort?.abort();
@@ -578,12 +590,12 @@
       <button class:primary-button={canPreview} disabled={busy || paused || !canPreview}>{$i18n.t('ui:git.previewSelected')}</button>
     </form>
     <div class="project-actions">
-      {#if quickFetchTargets.length}
-        <button type="button" onclick={() => quickFetch(quickFetchTargets)} disabled={busy || paused}>
+      {#if selection.length || linkedCount}
+        <button type="button" onclick={() => quickFetch(selection.length ? selection : null)} disabled={busy || paused}>
           {$i18n.t(selection.length > 0 ? 'ui:git.fetchNow' : 'ui:git.fetchAll')}
         </button>
       {/if}
-      {#if repositories.length}
+      {#if repositoryCount}
         <button onclick={() => { preview = null; void refreshStatus(null); }} disabled={busy || statusBusy || paused} title={$i18n.t('ui:git.refreshStatusHint')}>{$i18n.t('ui:git.refreshStatus')}</button>
       {/if}
       {@render actions()}

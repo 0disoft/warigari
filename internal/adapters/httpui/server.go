@@ -361,7 +361,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeCommandResult(w, s.app.AccessRepositoryFolder(r.Context(), body.WorkspaceID, body.RepositoryID, open))
-	case "/api/v1/commands":
+	case "/api/v1/commands", "/api/v1/project-tree":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST for command requests.")
 			return
@@ -375,16 +375,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	return s.decodeLimited(w, r, value, 64<<10)
+}
+
+func (s *Server) decodeLimited(w http.ResponseWriter, r *http.Request, value any, maxBytes int64) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		s.fail(w, 400, "INVALID_ARGUMENT", "Use application/json for this request.")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	data, err := io.ReadAll(r.Body)
 	defer clear(data)
 	if err != nil {
-		s.fail(w, 400, "SCHEMA_INVALID", "The request is unreadable or exceeds 64 KiB.")
+		s.fail(w, 400, "SCHEMA_INVALID", "The request is unreadable or exceeds its size limit.")
 		return false
 	}
 	if _, err := domain.Parse(data); err != nil {
@@ -448,7 +452,12 @@ func (s *Server) openSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	var raw json.RawMessage
-	if !s.decode(w, r, &raw) {
+	treeOnly := r.URL.Path == "/api/v1/project-tree"
+	limit := int64(64 << 10)
+	if treeOnly {
+		limit = 2 << 20
+	}
+	if !s.decodeLimited(w, r, &raw, limit) {
 		return
 	}
 	body, err := application.DecodeRequest(raw)
@@ -459,6 +468,10 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 			code = fault.Code
 		}
 		s.fail(w, 400, code, "The request does not match the command contract.")
+		return
+	}
+	if treeOnly && body.Command != "workspace.project-tree" {
+		s.fail(w, 400, "INVALID_ARGUMENT", "Use this resource to read project tree pages.")
 		return
 	}
 	// Git work can outlive the shell's short response deadline. Authentication,

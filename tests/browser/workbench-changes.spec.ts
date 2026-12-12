@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
+import { fixture } from '../support/git-fixture.mjs';
 
 function observed(page: Page) {
   return page.waitForResponse(async response =>
@@ -54,6 +55,46 @@ test('CLI and other tabs refresh the workbench while keeping a workspace draft',
     await expect(name).toHaveValue('Keep my draft');
   } finally {
     await viewer.close();
+    await runtime.stop();
+  }
+});
+
+test('a Git journal and cache update refresh status without reading the project tree', async ({ page }) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  let trees = 0;
+  let statuses = 0;
+  try {
+    const f = fixture(runtime);
+    page.on('request', request => {
+      if (!request.url().endsWith('/api/v1/commands')) return;
+      const body = request.postDataJSON();
+      if (body.command === 'workspace.project-tree') trees++;
+      if (body.command === 'repo.status') statuses++;
+    });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByLabel('Workspace to manage').selectOption(f.workspace);
+    const table = page.getByRole('table', { name: 'Project hierarchy' });
+    await expect(table.getByRole('cell', { name: 'main', exact: true })).toBeVisible();
+    const before = (await (await observed(page)).json()).data.revisions;
+    const originalTrees = trees;
+    const originalStatuses = statuses;
+    const newJournal = page.waitForResponse(async response =>
+      response.url().endsWith('/api/v1/auto-sync') && response.ok() &&
+      ((revisions) => revisions && revisions.git !== before.git)((await response.json()).data.revisions)
+    );
+    expect(f.cli(['repo', 'fetch', '--repo', f.repository, '--workspace', f.workspace, '--yes']).ok).toBe(true);
+    const after = (await (await newJournal).json()).data.revisions;
+    expect(after.catalog).toBe(before.catalog);
+    expect(after.placements).toBe(before.placements);
+    await expect.poll(() => statuses).toBeGreaterThan(originalStatuses);
+    await observed(page);
+    expect(trees).toBe(originalTrees);
+
+    expect(f.cli(['category', 'add', '--name', 'New category', '--workspace', f.workspace, '--yes']).ok).toBe(true);
+    await expect(table.getByText('New category', { exact: true })).toBeVisible({ timeout: 20_000 });
+    expect(trees).toBeGreaterThan(originalTrees);
+  } finally {
     await runtime.stop();
   }
 });

@@ -735,19 +735,23 @@ export async function commandOutcome<T>(
 ): Promise<Envelope<T>> {
   try {
     const requestId = `req_${crypto.randomUUID()}`;
-    const response = await fetch('/api/v1/commands', {
+    const body = JSON.stringify({
+      apiVersion: 1,
+      requestId,
+      command: name,
+      mode,
+      arguments: args,
+      ...(workspaceId ? { workspaceId } : {})
+    });
+    // Use the project-tree read limit only when a large set of IDs needs it.
+    const path = name === 'workspace.project-tree' && new TextEncoder().encode(body).length > 65536
+      ? '/api/v1/project-tree' : '/api/v1/commands';
+    const response = await fetch(path, {
       method: 'POST',
       credentials: 'same-origin',
       signal,
       headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
-      body: JSON.stringify({
-        apiVersion: 1,
-        requestId,
-        command: name,
-        mode,
-        arguments: args,
-        ...(workspaceId ? { workspaceId } : {})
-      })
+      body
     });
     const result = (await response.json()) as Envelope<T>;
     if (result.apiVersion !== 1) throw new Error('The command response is unavailable.');
@@ -757,6 +761,9 @@ export async function commandOutcome<T>(
     }
     return result;
   } finally {
-    if (invalidatesWorkbench(name, mode)) refreshWorkbench();
+    if (invalidatesWorkbench(name, mode)) {
+      const gitOnly = name === 'repo.fetch' || name === 'repo.pull' || name === 'repo.push';
+      refreshWorkbench(gitOnly ? ['git', 'gitStatus'] : undefined);
+    }
   }
 }

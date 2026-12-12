@@ -268,6 +268,7 @@
   let restoreSelectionError = $state<Feedback>('');
   let restoreSelectionSaved = $state(false);
   let selectionReload = $state(0);
+  let progressReload = $state(0);
   let selectionRequest = 0;
   let lastSelectionWorkspace = '';
   const selectionChanged = $derived(savedSelection !== null &&
@@ -376,6 +377,7 @@
   });
 
   $effect(() => {
+    void progressReload;
     const selection = savedSelection;
     if (!status || !restoreVisible || !selection?.revision) return;
     const controller = new AbortController();
@@ -613,6 +615,17 @@
     return visible.sort((a, b) => a.path.localeCompare(b.path));
   }
 
+  let historyRequest = 0;
+  async function refreshHistory() {
+    const request = ++historyRequest;
+    try {
+      const operations = await readSyncTransferHistory<Operation[]>();
+      if (request === historyRequest) history = operations;
+    } catch (cause) {
+      if (request === historyRequest && !error) error = feedback('ui:sync.statusError', cause);
+    }
+  }
+
   async function refresh(silent = false, includeHistory = true) {
     const request = ++refreshRequest;
     if (!silent) {
@@ -638,10 +651,7 @@
         });
       }
       placementRefresh++;
-      if (includeHistory) {
-        const operations = await readSyncTransferHistory<Operation[]>();
-        if (request === refreshRequest) history = operations;
-      }
+      if (includeHistory) await refreshHistory();
     } catch (cause) {
       if (request === refreshRequest) {
         if (!statusRead) status = null;
@@ -982,18 +992,23 @@
   }
 
   let focusedTarget = '';
+  let placementTarget = '';
   $effect(() => {
-    if (restoring || !targetWorkspaceId || !targetTask) {
+    if (!active || restoring || !targetWorkspaceId || !targetTask) {
       focusedTarget = '';
+      placementTarget = '';
       return;
     }
     const key = `${targetTask}:${targetWorkspaceId}`;
     if (busy || !status || focusedTarget === key) return;
 
-    if (targetTask === 'placement' && placementWorkspace !== targetWorkspaceId) {
+    if (targetTask === 'placement' && placementTarget !== key) {
+      placementTarget = key;
       clearPlacementFilters();
       placementRecorded = false;
       placementWorkspace = targetWorkspaceId;
+      placementData = null;
+      untrack(() => placementRefresh++);
       return;
     }
     if (targetTask === 'placement' && (placementLoading || placementData?.workspace !== targetWorkspaceId)) return;
@@ -1018,7 +1033,14 @@
   $effect(() => {
     if (active) untrack(() => { void refresh(true); });
   });
-  onMount(() => watchChanges(() => refresh(true, active), () => busy, undefined, ['state', 'sync', 'profile', 'selection', 'remotes', 'git', 'files']));
+  onMount(() => watchChanges(scopes => {
+    if (!scopes || scopes.includes('state') || scopes.includes('remotes')) {
+      return refresh(true, active && (!scopes || scopes.includes('sync')));
+    }
+    if (scopes.includes('selection')) selectionReload++;
+    if (scopes.includes('selection') || scopes.includes('git') || scopes.includes('files')) progressReload++;
+    if (active && scopes.includes('sync')) return refreshHistory();
+  }, () => busy, undefined, ['state', 'sync', 'remotes', 'selection', 'git', 'files']));
 </script>
 
 {#snippet reviewValue(data: unknown, title: string)}

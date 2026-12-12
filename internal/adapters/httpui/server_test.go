@@ -417,3 +417,41 @@ func TestOnlyAuthenticatedValidatedCommandsClearShortResponseDeadline(t *testing
 		})
 	}
 }
+
+func TestProjectTreeReadAcceptsLargeScopedSelection(t *testing.T) {
+	t.Setenv("WARIGARI_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	s := fixture(t)
+	cookie, csrf := login(t, s)
+	root := t.TempDir()
+	created := s.app.Dispatch(t.Context(), application.Request{
+		APIVersion: 1, RequestID: application.ID("req"), Command: "workspace.create", Mode: "execute",
+		Arguments: map[string]any{"name": "Project tree fixture", "root": root},
+	})
+	if !created.OK {
+		t.Fatalf("workspace could not be created: %+v", created)
+	}
+	raw, _ := json.Marshal(created.Data)
+	var data struct {
+		Receipt struct {
+			WorkspaceID string `json:"workspaceId"`
+		} `json:"receipt"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil || data.Receipt.WorkspaceID == "" {
+		t.Fatalf("missing workspace ID: %s", raw)
+	}
+	selected := make([]string, 1600)
+	for i := range selected {
+		selected[i] = application.ID("repo")
+	}
+	body, _ := json.Marshal(application.Request{
+		APIVersion: 1, RequestID: application.ID("req"), Command: "workspace.project-tree", Mode: "execute",
+		WorkspaceID: data.Receipt.WorkspaceID, Arguments: map[string]any{"selected": selected},
+	})
+	if len(body) <= 64<<10 {
+		t.Fatal("fixture did not exceed the ordinary command budget")
+	}
+	response := request(s, "POST", "/api/v1/project-tree", string(body), testOrigin, cookie, csrf)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), `"selected":[]`) {
+		t.Fatalf("large tree read returned %d: %s", response.Code, response.Body.String())
+	}
+}

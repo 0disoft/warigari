@@ -355,6 +355,22 @@ works. A connection interruption triggers a fresh read when the service returns.
 The UI stores no domain catalog and starts no background Git or sync work.
 Rootless shared workspaces require attachment before local management mounts.
 
+The Projects table queries a snapshot-indexed Go tree. Search, sibling sorting,
+folder expansion and page boundaries are calculated before producing rows.
+The ordinary query checks native directory identities for up to 40 visible
+rows and their distinct ancestors. Explicit attention filtering or placement
+status sorting can check additional candidates when their live identity changes
+the result. Git filters use the existing private status observations. Opening
+an edit or clone form loads its category and repository choices on demand.
+The original catalog listing commands still return the full workspace.
+
+The activity observer separates catalog contents, local placements, Git status
+cache publications, and operation journals. It reads a snapshot only when its
+file stamp changes and never inspects project folders. Project rows refresh on
+catalog or placement changes. A Git status publication can update the visible
+status without refreshing the unfiltered tree. Journals refresh the relevant
+history and restore progress.
+
 Saylo loads the English base catalog and Korean translation from
 `frontend/locales/`. Both are embedded with the UI. The Svelte store changes the
 locale without remounting the workbench. Browser preferences stay on loopback.

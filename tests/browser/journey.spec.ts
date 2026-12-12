@@ -480,7 +480,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await expect(localPlacement.getByRole('button', { name: 'Preview folder placement' })).toHaveCount(0);
     await placementSearch.fill('missing repository');
     await placementSearch.press('Enter');
-    await expect(localPlacement.getByText('No pending items match the current search and filter.')).toBeVisible();
+    await expect(localPlacement.getByText('No placements match the current search and filter.')).toBeVisible();
     await openView(second, 'Overview');
     await overview.getByRole('link', { name: 'Review placement' }).click();
     await expect(firstPlacement).toBeFocused();
