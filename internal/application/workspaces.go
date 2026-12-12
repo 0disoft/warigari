@@ -92,7 +92,7 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 	}
 	digest := domain.Hash(map[string]any{"command": request.Command, "workspaceId": request.WorkspaceID, "mode": request.Mode, "arguments": request.Arguments})
 	switch request.Command {
-	case "profile.list", "profile.save", "profile.review", "profile.restore-overview", "profile.apply", "profile.progress":
+	case "session.list", "session.save", "profile.list", "profile.save", "profile.review", "profile.restore-overview", "profile.apply", "profile.progress":
 		return dispatchRestoreProfile(ctx, request, store)
 	case "catalog.migrate":
 		review, _ := request.Arguments["review"].(string)

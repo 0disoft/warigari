@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:work-session:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "profileId": {
+      "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+    },
+    "revision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "name": {
+      "$ref": "urn:warigari:schema:restore-profile:1#/$defs/name"
+    },
+    "createdAt": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
+    },
+    "branches": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 128,
+      "propertyNames": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024,
+        "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+      }
+    }
+  },
+  "required": [
+    "profileId",
+    "revision",
+    "name",
+    "createdAt",
+    "branches"
+  ],
+  "$defs": {
+    "list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#"
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
+    "edit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "review": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+        },
+        "profile": {
+          "$ref": "urn:warigari:schema:restore-profile:1"
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "branches": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          }
+        }
+      },
+      "required": [
+        "review",
+        "profile",
+        "applied",
+        "branches"
+      ]
+    }
+  }
+}

@@ -69,6 +69,10 @@ func (s *Store) RestoreProfiles(ctx context.Context) (RestoreProfileList, error)
 // EditRestoreProfile appends a revision after comparing an exact preview.
 // A rollback creates a new revision with the selected historical content.
 func (s *Store) EditRestoreProfile(ctx context.Context, id, name, rollback, expected string, entries []domain.RestoreProfileEntry, appendPins bool) (RestoreProfileEdit, error) {
+	return s.editRestoreProfile(ctx, id, name, rollback, expected, entries, appendPins, nil)
+}
+
+func (s *Store) editRestoreProfile(ctx context.Context, id, name, rollback, expected string, entries []domain.RestoreProfileEntry, appendPins bool, session *WorkSession) (RestoreProfileEdit, error) {
 	var result RestoreProfileEdit
 	err := s.locked(ctx, expected != "", func(root *os.Root) error {
 		view, err := s.loadBase(root, false)
@@ -128,6 +132,10 @@ func (s *Store) EditRestoreProfile(ctx context.Context, id, name, rollback, expe
 			return err
 		}
 		result = RestoreProfileEdit{Profile: profile, Review: domain.Hash([]any{*view.Digest, profile})}
+		if session != nil {
+			session.ProfileID, session.Revision = profile.ID, profile.Current().Revision
+			result.Review = domain.Hash([]any{"session.save", result.Review, session.Branches})
+		}
 		if expected == "" {
 			return nil
 		}
@@ -136,6 +144,11 @@ func (s *Store) EditRestoreProfile(ctx context.Context, id, name, rollback, expe
 		}
 		if err := s.guardOperations(root); err != nil {
 			return err
+		}
+		if session != nil {
+			if err := s.writeWorkSession(root, *session); err != nil {
+				return err
+			}
 		}
 		if err := s.commit(root, view, next); err != nil {
 			return err

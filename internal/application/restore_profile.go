@@ -15,6 +15,27 @@ func dispatchRestoreProfile(ctx context.Context, request Request, store *storage
 	}
 	id, profile := request.RequestID, arg("profileId")
 	switch request.Command {
+	case "session.list":
+		sessions, err := store.Sessions(ctx)
+		if err != nil {
+			return failResult(id, err)
+		}
+		return Success(id, map[string]any{"sessions": sessions})
+	case "session.save":
+		expected := arg("review")
+		if (request.Mode == "execute") != (expected != "") {
+			return Failure(id, "USER_SELECTION_REQUIRED", "Preview the session and confirm the exact review.")
+		}
+		ids, transport := handoffArguments(request)
+		edit, err := store.SaveSession(ctx, request.WorkspaceID, arg("name"), profile, expected, transport, ids)
+		if err != nil {
+			return failResult(id, err)
+		}
+		result := Success(id, edit)
+		if !edit.Applied {
+			result.Status = "planned"
+		}
+		return result
 	case "profile.list":
 		list, err := store.RestoreProfiles(ctx)
 		if err != nil {

@@ -679,6 +679,9 @@ func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op Syn
 	if err := s.indexSyncFile(ctx, cache, op.ID, "catalog.json", raw); err != nil {
 		return "", err
 	}
+	if err := s.indexSessions(ctx, cache, head, op); err != nil {
+		return "", err
+	}
 	if err := s.indexCatalogProfiles(ctx, cache, head, op); err != nil {
 		return "", err
 	}

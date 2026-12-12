@@ -1,0 +1,9 @@
+{
+  "profileId": "prf_00000000-0000-4000-8000-000000000001",
+  "revision": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "name": "Development",
+  "createdAt": "2026-12-12T12:00:00Z",
+  "branches": {
+    "repo_00000000-0000-4000-8000-000000000001": "main"
+  }
+}

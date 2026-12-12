@@ -107,6 +107,47 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 	}
 	group.AddCommand(save)
 	root.AddCommand(group)
+	sessions := &cobra.Command{Use: "session", Short: "Share verified work sessions across devices"}
+	sessions.AddCommand(&cobra.Command{Use: "list", Short: "Show saved sessions and branch labels", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		dispatch.run(cmd, "session.list", "execute", map[string]any{})
+	}})
+	sessions.AddCommand(&cobra.Command{Use: "review PROFILE_ID", Short: "Review session checkouts before resuming", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
+		dispatch.run(cmd, "profile.restore-overview", "execute", map[string]any{"profileId": args[0]})
+	}})
+	resume := &cobra.Command{Use: "resume PROFILE_ID", Short: "Restore the reviewed session as a pinned profile", Args: cobra.ExactArgs(1), Run: apply.Run}
+	resume.Flags().StringVar(&approved, "review", "", "Digest from session review")
+	resume.Flags().BoolVar(&wait, "wait", false, "Run the approved job and wait")
+	_ = resume.MarkFlagRequired("review")
+	sessions.AddCommand(resume)
+	var selected []string
+	var transport string
+	capture := &cobra.Command{Use: "save", Short: "Preview or confirm a session for linked projects", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		if (expected != "") != *yes {
+			dispatch.write(application.Failure(dispatch.effectiveRequestID(), "USER_SELECTION_REQUIRED", "Confirm with --expect-review and --yes together."))
+			return
+		}
+		args := map[string]any{"name": name, "transport": transport}
+		if id != "" {
+			args["profileId"] = id
+		}
+		if len(selected) > 0 {
+			args["repositoryIds"] = selected
+		}
+		mode := "plan"
+		if expected != "" {
+			args["review"] = expected
+			mode = "execute"
+		}
+		dispatch.run(cmd, "session.save", mode, args)
+	}}
+	capture.Flags().StringVar(&name, "name", "", "Session name")
+	_ = capture.MarkFlagRequired("name")
+	capture.Flags().StringVar(&id, "profile", "", "Append a revision to this profile")
+	capture.Flags().StringVar(&expected, "expect-review", "", "Confirm the exact session preview")
+	capture.Flags().StringArrayVar(&selected, "repo", nil, "Select a repository ID (repeatable)")
+	capture.Flags().StringVar(&transport, "transport", "https", "Git transport (https or ssh)")
+	sessions.AddCommand(capture)
+	root.AddCommand(sessions)
 }
 
 func writeProfileCommand(cmd *cobra.Command, dispatch commandDispatcher, command, mode string, args map[string]any) {
