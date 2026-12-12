@@ -2,6 +2,12 @@
   "format": "warigari.contract-cases",
   "version": 1,
   "cases": [
+    {
+      "name": "sync-automatic-status",
+      "file": "sync-automatic-status.json",
+      "schema": "sync-automatic-status",
+      "valid": true
+    },
     { "name": "catalog-v2", "file": "catalog-v2.json", "schema": "catalog-v2", "valid": true },
     { "name": "catalog-migration", "file": "catalog-migration.json", "schema": "catalog-migration", "valid": true },
     { "name": "restore-manifest-v2", "file": "restore-manifest-v2.json", "schema": "restore-manifest", "valid": true },

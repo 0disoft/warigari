@@ -696,6 +696,8 @@
   "sync.autoUploadSending": "카탈로그 변경을 업로드하는 중…",
   "sync.autoUploadConflict": "자동 업로드에서 충돌을 발견했습니다. 업로드 미리 보기에서 해결하세요.",
   "sync.autoUploadFailed": "자동 업로드에 실패했습니다.",
+  "sync.nextUploadAttempt": "다음 업로드 시도",
+  "sync.autoUploadCurrent": "업로드를 기다리는 카탈로그 변경이 없습니다.",
   "sync.autoUploadSent": "자동으로 업로드한 카탈로그 커밋",
   "sync.autoUploadSaveFailed": "자동 업로드 설정을 저장하지 못했습니다.",
   "sync.lastCheck": "최근 자동 확인",

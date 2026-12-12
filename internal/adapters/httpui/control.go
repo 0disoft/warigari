@@ -88,6 +88,12 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case catalogStatusEndpoint:
+		if r.Method != http.MethodGet {
+			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for automatic catalog status.")
+			return
+		}
+		s.write(w, 200, application.Success(application.ID("req"), s.catalogAutomationStatus()))
 	case "/api/v1/control/status":
 		if r.Method != http.MethodGet {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for control status.")
@@ -149,7 +155,7 @@ func loadInstance(app *application.Service) (*os.Root, UIInstance, error) {
 	if err != nil {
 		return nil, UIInstance{}, err
 	}
-	cache, err := openSessionCache(cacheDir)
+	cache, err := openExistingSessionCache(cacheDir)
 	if err != nil {
 		return nil, UIInstance{}, err
 	}

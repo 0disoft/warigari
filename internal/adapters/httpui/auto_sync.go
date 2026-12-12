@@ -46,8 +46,12 @@ func (s *Server) triggerAutoSync() {
 }
 
 func (s *Server) runAutoSync(ctx context.Context, interval time.Duration, diagnostics io.Writer) {
-	saved, _ := s.app.ReadCheckHistory(ctx)
+	saved, err := s.app.ReadCheckHistory(ctx)
 	history := saved.Catalog
+	s.mu.Lock()
+	s.autoSync.Checks = history
+	s.autoSync.HistoryWriteFailed = err != nil
+	s.mu.Unlock()
 	tracedInterval := false
 	var uploadSchedule application.CatalogUploadSchedule
 	application.RunCatalogSchedule(ctx, interval, s.app.AutoSyncEnabled, s.autoSyncTrigger, s.catalogUploadChanged,

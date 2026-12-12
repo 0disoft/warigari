@@ -696,6 +696,8 @@
   "sync.autoUploadSending": "Envoi des modifications du catalogue…",
   "sync.autoUploadConflict": "L’envoi automatique a détecté un conflit. Ouvrez l’aperçu d’envoi pour le résoudre.",
   "sync.autoUploadFailed": "L’envoi automatique a échoué.",
+  "sync.nextUploadAttempt": "Prochaine tentative d’envoi",
+  "sync.autoUploadCurrent": "Aucune modification du catalogue en attente d’envoi.",
   "sync.autoUploadSent": "Commit du catalogue envoyé automatiquement",
   "sync.autoUploadSaveFailed": "Impossible d’enregistrer l’option d’envoi automatique.",
   "sync.lastCheck": "Dernier contrôle automatique",

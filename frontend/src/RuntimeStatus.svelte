@@ -1,6 +1,7 @@
 <script lang="ts">
   import { command, readArchiveUpdate, readLoginStartup, type ArchiveUpdateActivity, type AutoSyncActivity, type CheckHistory, type CheckRecord, type LoginStartupStatus } from './api';
   import { i18n } from './i18n';
+  import { catalogCheckLabel } from './ui-text';
 
   let { active, autoSync, runningVersion }: { active: boolean; autoSync: AutoSyncActivity | null; runningVersion: string } = $props();
   let archive = $state<ArchiveUpdateActivity | null>(null);
@@ -20,11 +21,6 @@
     manual: 'ui:runtime.checkManual',
     unknown: 'ui:runtime.checkUnknown',
   } as const;
-  const catalogResults: Record<string, 'ui:sync.checkUnconfigured' | 'ui:sync.checkNoCatalog' |
-    'ui:sync.checkCurrent' | 'ui:sync.checkApplied' | 'ui:sync.checkConflict' | 'ui:sync.checkFailed'> = {
-    unconfigured: 'ui:sync.checkUnconfigured', 'no-catalog': 'ui:sync.checkNoCatalog', current: 'ui:sync.checkCurrent',
-    applied: 'ui:sync.checkApplied', conflict: 'ui:sync.checkConflict', failed: 'ui:sync.checkFailed',
-  };
   const archiveResults = {
     current: 'ui:updates.current',
     ahead: 'ui:updates.ahead',
@@ -115,7 +111,7 @@
   {:else}
     <ul class="check-records">
       {#each records as check (check.instanceId + check.startedAt)}
-        {@const label = kind === 'catalog' ? catalogResults[check.state] : archiveResults[check.state as keyof typeof archiveResults]}
+        {@const label = kind === 'catalog' ? catalogCheckLabel(check.state) : archiveResults[check.state as keyof typeof archiveResults]}
         <li>
           <time datetime={check.startedAt}>{historyTime.format(new Date(check.startedAt))}</time>
           <span aria-hidden="true"> → </span>
@@ -221,7 +217,7 @@
               {#if stage.pid}<code>PID {stage.pid}</code>{/if}
               {#if stage.exitCode !== undefined}<code>{$i18n.t('ui:runtime.launchExitCode')} {stage.exitCode}</code>{/if}
               {#if stage.state}
-                {@const result = catalogResults[stage.state]}
+                {@const result = catalogCheckLabel(stage.state)}
                 · {result ? $i18n.t(result) : stage.state}
               {/if}
               {#if stage.commit}<code title={stage.commit}>{stage.commit.slice(0, 12)}</code>{/if}

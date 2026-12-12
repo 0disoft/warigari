@@ -696,6 +696,8 @@
   "sync.autoUploadSending": "कैटलॉग के बदलाव अपलोड हो रहे हैं…",
   "sync.autoUploadConflict": "स्वचालित अपलोड में टकराव मिला। समाधान के लिए अपलोड का पूर्वावलोकन खोलें।",
   "sync.autoUploadFailed": "स्वचालित अपलोड विफल रहा।",
+  "sync.nextUploadAttempt": "अपलोड का अगला प्रयास",
+  "sync.autoUploadCurrent": "कैटलॉग में अपलोड के लिए कोई बदलाव लंबित नहीं है।",
   "sync.autoUploadSent": "अपने आप अपलोड किया गया कैटलॉग कमिट",
   "sync.autoUploadSaveFailed": "स्वचालित अपलोड की सेटिंग सहेजी नहीं जा सकी।",
   "sync.lastCheck": "अंतिम स्वचालित चेक",

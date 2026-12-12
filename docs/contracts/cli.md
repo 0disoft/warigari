@@ -505,6 +505,16 @@ placements and orphan bindings. This command never fetches. `automaticSync`
 indicates whether the serving process is running automatic downloads for the
 connected catalog. A standalone CLI status command returns `false`.
 
+`wrgr sync automatic-status --json` reads the current device profile's
+automatic catalog worker over the authenticated local UI connection. It reports
+download and upload states separately, including the latest check, scheduled
+times, and any transfer evidence that requires recovery. `availability` is
+`live` when the worker can report status, `offline` when no UI process is
+listening, or `unsupported` when an older UI process is running. The latter two
+return saved evidence and consent without reporting a live schedule. This
+command neither starts the UI nor initiates a catalog transfer. See the
+[status schema](../../contracts/schemas/sync-automatic-status.schema.json).
+
 `sync placements --summary` returns catalog and placement counts from local metadata.
 Use `--search`, `--for-workspace`, `--kind`, and `--page` to browse pending
 placements. `--recorded` checks whether the folders on the returned page still match

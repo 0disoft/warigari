@@ -88,6 +88,12 @@ ID and the observed commit when available. The private UI cache retains the
 history across restarts on the same port. Reading activity does not start a
 check.
 
+Activity includes the upload state and next attempt, when scheduled. A deferred
+check is `waiting`, and an interrupted transfer that needs review is `blocked`.
+When local evidence is available, the response identifies the operation and its
+recovery phase. `wrgr sync automatic-status` reads a compact view of the same
+state through `GET /api/v1/control/catalog-status` with the local control token.
+
 With the `X-Warigari-Observe: 1` request header, the authenticated activity
 response can also include a `revisions` object. Its `state`, `files`, `git`,
 `sync`, `profile`, and `selection` values are opaque change signals scoped

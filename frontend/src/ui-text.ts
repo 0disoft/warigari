@@ -6,6 +6,21 @@ type Snapshot = StoreSnapshot<AppSchema>;
 type PlainCall = Extract<TypedCall<AppSchema>, [string]>;
 type PlainKey = PlainCall[0];
 
+export const catalogCheckLabels = {
+  unconfigured: 'ui:sync.checkUnconfigured',
+  'no-catalog': 'ui:sync.checkNoCatalog',
+  current: 'ui:sync.checkCurrent',
+  applied: 'ui:sync.checkApplied',
+  conflict: 'ui:sync.checkConflict',
+  waiting: 'ui:sync.checkDeferred',
+  blocked: 'ui:sync.checkBlocked',
+  failed: 'ui:sync.checkFailed',
+} as const;
+
+export function catalogCheckLabel(state: string) {
+  return Object.hasOwn(catalogCheckLabels, state) ? catalogCheckLabels[state as keyof typeof catalogCheckLabels] : undefined;
+}
+
 const baseMessages = initialCatalogs.find(outcome =>
   outcome.status === 'present' && outcome.key.locale === initialLocale && outcome.key.namespace === 'ui'
 );

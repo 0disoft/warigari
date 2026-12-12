@@ -1,9 +1,12 @@
 package cli
 
 import (
-	"github.com/spf13/cobra"
 	"strings"
+
+	"warigari/internal/adapters/httpui"
 	"warigari/internal/application"
+
+	"github.com/spf13/cobra"
 )
 
 func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonInteractive *bool) {
@@ -51,6 +54,16 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 		dispatch.run(cmd, "sync.recovery", "execute", map[string]any{"operationId": args[0]})
 	}})
 	sync.AddCommand(&cobra.Command{Use: "status", Short: "Inspect manual catalog connection, pending placements, and retained orphans", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "sync.status", "execute", map[string]any{}) }})
+	sync.AddCommand(&cobra.Command{Use: "automatic-status", Short: "Inspect live automatic catalog transfers and the latest check", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		*dispatch.lastCommand = "sync.automatic-status"
+		id := dispatch.effectiveRequestID()
+		status, err := httpui.QueryCatalogAutomation(cmd.Context(), dispatch.app)
+		if err != nil {
+			dispatch.write(application.Failure(id, "IO_FAILED", "Could not read automatic catalog status: "+err.Error()))
+			return
+		}
+		dispatch.write(application.Success(id, status))
+	}})
 	for _, verb := range []string{"connect", "create", "upload", "download"} {
 		var plan, dry bool
 		var migrateCatalog bool

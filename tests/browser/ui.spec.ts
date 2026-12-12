@@ -139,6 +139,16 @@ test('background diagnostics show the same saved checks as the CLI', async ({ pa
       encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory },
     }));
     expect(cli.data).toEqual(history);
+    await expect.poll(() => {
+      const status = JSON.parse(execFileSync(binary, ['sync', 'automatic-status', '--json'], {
+        encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory },
+      }));
+      return status.data;
+    }).toMatchObject({
+      availability: 'live',
+      download: { state: 'disabled', checking: false, lastCheck: history.catalog[0] },
+      upload: { state: 'off', enabled: false },
+    });
     await page.goto(runtime.launchURL);
     await openView(page, 'Diagnostics & updates');
     await page.getByText('Saved check history', { exact: true }).click();

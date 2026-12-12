@@ -52,9 +52,10 @@
     (syncStatus?.unconfiguredWorkspaces.length ?? 0) +
     (syncStatus?.orphanBindings.length ?? 0)
   );
-  const syncAlert = $derived(autoSync?.state === 'conflict' || autoSync?.state === 'failed');
+  const syncAlert = $derived(autoSync?.state === 'conflict' || autoSync?.state === 'failed' || autoSync?.state === 'blocked');
   const syncNavDescription = $derived(autoSync?.state === 'conflict' ? $i18n.t('ui:overview.autoSyncConflict')
     : autoSync?.state === 'failed' ? $i18n.t('ui:overview.autoSyncFailed')
+    : autoSync?.state === 'blocked' ? $i18n.t('ui:sync.checkBlocked')
     : syncBadgeCount > 0 ? $i18n.t('ui:app.catalogSyncReviewCount', { count: syncBadgeCount }) : undefined);
   const scrollPositions = new Map<View, number>();
   let connected = $state(false);

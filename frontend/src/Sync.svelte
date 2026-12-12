@@ -23,7 +23,7 @@
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
   import { command, commandOutcome, saveCatalogAutoUpload, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreNext, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
-  import type { RestoreOutcome } from './api';
+  import type { CatalogAutomationIssue, CatalogTransferRecovery, RestoreOutcome } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
@@ -98,11 +98,7 @@
     trigger: 'automatic' | 'manual';
     repository: { owner: string; name: string };
     error: Problem | null;
-    recovery: {
-      phase: 'before-remote' | 'awaiting-local-acceptance' | 'remote-unconfirmed' | 'remote-confirmed' | 'local-accepted';
-      nextAction: 'none' | 'wait-or-stop' | 'fresh-review' | 'verify-and-resume';
-      inspectionError?: Problem;
-    };
+    recovery: CatalogTransferRecovery;
   }
   interface Review {
     slot: string;
@@ -208,6 +204,7 @@
   let restoreOutcomeError = $state<Feedback>('');
   let error = $state<Feedback>('');
   let errorPanel = $state<HTMLElement>();
+  let transferHistoryHeading = $state<HTMLElement>();
   let message = $state<Feedback>('');
   let editing = $state(false);
   let owner = $state('');
@@ -1706,6 +1703,7 @@
               <p class="sync-notice success-message" role="status">{$i18n.t('ui:sync.autoApplied')}</p>
             {/if}
             <CatalogCheckHistory activity={autoSync} />
+            {@render automationRecovery(autoSync)}
           {/if}
           {#if autoUpload?.connection}
             <div class="sync-auto-upload">
@@ -1735,10 +1733,19 @@
                   {:else if autoUpload.state === 'blocked'}
                     <p class="error">{$i18n.t('ui:sync.checkBlocked')}</p>
                   {:else if autoUpload.state === 'failed'}
-                    <p class="error">{$i18n.t('ui:sync.autoUploadFailed')} {autoUpload.errorCode ?? ''}</p>
+                    <p class="error">{$i18n.t('ui:sync.autoUploadFailed')}</p>
                   {:else if autoUpload.state === 'uploaded' && autoUpload.commit}
                     <p>{$i18n.t('ui:sync.autoUploadSent')} <CommitReference revision={'git:' + autoUpload.commit} repository={connected.repository} /></p>
+                  {:else if autoUpload.state === 'current' || autoUpload.state === 'idle'}
+                    <p>{$i18n.t('ui:sync.autoUploadCurrent')}</p>
                   {/if}
+                  {#if autoUpload.errorCode}<p><code>{autoUpload.errorCode}</code></p>{/if}
+                  {#if autoUpload.nextAttemptAt}
+                    <p>{$i18n.t('ui:sync.nextUploadAttempt')} <time datetime={autoUpload.nextAttemptAt}>
+                      {transferTime.format(new Date(autoUpload.nextAttemptAt))}
+                    </time></p>
+                  {/if}
+                  {@render automationRecovery(autoUpload)}
                 </div>
               {/if}
             </div>
@@ -1980,7 +1987,7 @@
     </div>
 
     <section class="sync-history" aria-labelledby="sync-history-title">
-      <h2 id="sync-history-title">{$i18n.t('ui:sync.transferHistory')}</h2>
+      <h2 id="sync-history-title" tabindex="-1" bind:this={transferHistoryHeading}>{$i18n.t('ui:sync.transferHistory')}</h2>
       {#if history?.length}
         <ul class="sync-list">
           {#each history as item (item.id)}
@@ -2018,6 +2025,13 @@
     </section>
   {/if}
 </section>
+
+{#snippet automationRecovery(issue: CatalogAutomationIssue)}
+  {#if issue.operationId && issue.recovery}
+    <p class="sync-copy">{$i18n.t(issue.recovery.phase === 'local-accepted' ? 'ui:sync.metadataAccepted' : `ui:sync.recovery.${issue.recovery.phase}`)} <code>{issue.operationId}</code></p>
+    <button type="button" onclick={() => transferHistoryHeading?.focus()}>{$i18n.t('ui:sync.transferHistory')}</button>
+  {/if}
+{/snippet}
 
 <style>
   .restore-selection { border: 1px solid var(--line); border-radius: .5rem; padding: .75rem; margin-block: 1rem; }

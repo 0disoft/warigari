@@ -696,6 +696,8 @@
   "sync.autoUploadSending": "正在上传目录更改…",
   "sync.autoUploadConflict": "自动上传发现冲突。请打开上传预览解决冲突。",
   "sync.autoUploadFailed": "自动上传失败。",
+  "sync.nextUploadAttempt": "下次尝试上传",
+  "sync.autoUploadCurrent": "没有待上传的目录更改。",
   "sync.autoUploadSent": "自动上传的目录提交",
   "sync.autoUploadSaveFailed": "无法保存自动上传设置。",
   "sync.lastCheck": "上次自动检查",

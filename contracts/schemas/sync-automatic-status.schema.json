@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:sync-automatic-status:1",
+  "title": "Warigari automatic catalog status v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["availability", "download", "upload"],
+  "properties": {
+    "availability": { "enum": ["live", "offline", "unsupported"] },
+    "instanceId": { "type": "string", "minLength": 1 },
+    "historyUnavailable": { "type": "boolean" },
+    "download": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "checking"],
+      "properties": {
+        "state": { "enum": ["disabled", "waiting", "blocked", "unconfigured", "no-catalog", "current", "applied", "conflict", "failed", "unavailable"] },
+        "checking": { "type": "boolean" },
+        "nextCheckAt": { "$ref": "urn:warigari:schema:common:1#/$defs/timestamp" },
+        "lastCheck": { "$ref": "urn:warigari:schema:ui-check-history:1#/$defs/check" },
+        "errorCode": { "$ref": "urn:warigari:schema:common:1#/$defs/errorCode" },
+        "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" },
+        "recovery": { "$ref": "urn:warigari:schema:sync-recovery:1#/properties/recovery" }
+      }
+    },
+    "upload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "connection", "enabled", "hasBaseline"],
+      "properties": {
+        "state": { "enum": ["off", "paused", "baseline-required", "idle", "waiting", "uploading", "uploaded", "current", "conflict", "blocked", "failed", "unavailable"] },
+        "connection": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "hasBaseline": { "type": "boolean" },
+        "nextAttemptAt": { "$ref": "urn:warigari:schema:common:1#/$defs/timestamp" },
+        "commit": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+        "errorCode": { "$ref": "urn:warigari:schema:common:1#/$defs/errorCode" },
+        "operationId": { "$ref": "urn:warigari:schema:common:1#/$defs/operationId" },
+        "recovery": { "$ref": "urn:warigari:schema:sync-recovery:1#/properties/recovery" }
+      }
+    }
+  }
+}

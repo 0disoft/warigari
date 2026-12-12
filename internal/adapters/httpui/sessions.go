@@ -25,6 +25,10 @@ func openSessionCache(directory string) (*os.Root, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
 	}
+	return openExistingSessionCache(directory)
+}
+
+func openExistingSessionCache(directory string) (*os.Root, error) {
 	info, err := os.Lstat(directory)
 	if err != nil {
 		return nil, err

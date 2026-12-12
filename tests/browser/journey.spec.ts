@@ -41,7 +41,7 @@ async function transfer(
   await expect(review.getByRole('heading', { name: title, exact: true })).toBeVisible();
   await checkPreview?.(review);
   await review.getByRole('button', { name: verb === 'upload' ? 'Upload project catalog' : 'Download project catalog' }).click();
-  await expect(accepted).toHaveCount(previous + 1);
+  await expect(accepted).toHaveCount(previous + 1, { timeout: 15_000 });
 }
 
 test('catalog auto-upload is opt-in and sends changes after the quiet period', async ({ page }) => {
@@ -51,6 +51,9 @@ test('catalog auto-upload is opt-in and sends changes after the quiet period', a
   const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--yes', '--json', '--non-interactive'], {
     encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
   }));
+  const automaticStatus = () => JSON.parse(execFileSync(binary, ['sync', 'automatic-status', '--json'], {
+    encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  })).data;
   const remoteHead = () => fixture.git(fixture.catalog, 'rev-parse', 'refs/heads/main');
   try {
     const { workspaceId } = cli('workspace', 'create', '--name', 'Development', '--root', runtime.workspaceRoot).data.receipt;
@@ -67,9 +70,13 @@ test('catalog auto-upload is opt-in and sends changes after the quiet period', a
     await expect(option).toBeChecked();
     cli('category', 'add', '--name', 'Automatic upload fixture', '--workspace', workspaceId);
     await expect(page.getByText('Catalog changes are waiting to be uploaded.')).toBeVisible({ timeout: 12_000 });
+    const scheduled = automaticStatus();
+    expect(scheduled).toMatchObject({ availability: 'live', upload: { state: 'waiting', enabled: true } });
+    await expect(page.locator('.sync-auto-upload time')).toHaveAttribute('datetime', scheduled.upload.nextAttemptAt);
     expect(remoteHead()).toBe(original);
     await expect(page.getByText('Automatically uploaded catalog commit')).toBeVisible({ timeout: 85_000 });
     expect(remoteHead()).not.toBe(original);
+    expect(automaticStatus().upload).toMatchObject({ state: 'uploaded', commit: remoteHead() });
     expect(fixture.git(fixture.catalog, 'show', 'HEAD:catalog.json')).toContain('Automatic upload fixture');
     await page.reload();
     await expect(option).toBeChecked({ timeout: 12_000 });

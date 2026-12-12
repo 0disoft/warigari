@@ -14,7 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"warigari/internal/adapters/storage"
 	"warigari/internal/application"
+	"warigari/internal/domain"
 )
 
 func TestControlEndpointsRequireTokenAndMintFreshLaunchURL(t *testing.T) {
@@ -26,6 +28,9 @@ func TestControlEndpointsRequireTokenAndMintFreshLaunchURL(t *testing.T) {
 	// Browser/unauthenticated requests must be rejected.
 	if request(s, "GET", "/api/v1/control/status", "", "", nil, "").Code != 403 {
 		t.Fatal("control status accepted without control token")
+	}
+	if request(s, "GET", catalogStatusEndpoint, "", "", nil, "").Code != 403 {
+		t.Fatal("automatic catalog status accepted without control token")
 	}
 	if request(s, "POST", "/api/v1/control/launch", "", testOrigin, nil, "").Code != 403 {
 		t.Fatal("control launch accepted without control token")
@@ -43,6 +48,14 @@ func TestControlEndpointsRequireTokenAndMintFreshLaunchURL(t *testing.T) {
 	statusResp := call(http.MethodGet, "/api/v1/control/status")
 	if statusResp.Code != 200 || !strings.Contains(statusResp.Body.String(), `"running":true`) {
 		t.Fatalf("control status failed: %d %s", statusResp.Code, statusResp.Body)
+	}
+	statusResp = call(http.MethodGet, catalogStatusEndpoint)
+	status, err := decodeControlResponse[CatalogAutomationStatus](statusResp.Body)
+	if statusResp.Code != 200 || err != nil || status.Availability != "live" || status.Download.State != "disabled" || status.InstanceID != s.instance {
+		t.Fatalf("automatic catalog status failed: %d %+v %v", statusResp.Code, status, err)
+	}
+	if resp := call(http.MethodPost, catalogStatusEndpoint); resp.Code != 405 {
+		t.Fatalf("automatic status unexpectedly accepts a mutation: %d", resp.Code)
 	}
 
 	// Consume the initial bootstrap token first, then mint a fresh one via control/launch.
@@ -166,6 +179,45 @@ func isolatedControlProfile(t *testing.T) (*application.Service, *os.Root) {
 	}
 	t.Cleanup(func() { _ = cache.Close() })
 	return app, cache
+}
+
+func TestAutomaticCatalogStatusFallbackKeepsHistoryWithoutSchedule(t *testing.T) {
+	app, cache := isolatedControlProfile(t)
+	now := time.Now().UTC()
+	check := storage.CheckRecord{StartedAt: now, FinishedAt: now, Source: "startup", State: "current", InstanceID: "prior-instance"}
+	if _, err := app.AppendCheck(t.Context(), "catalog", check); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(want string) {
+		t.Helper()
+		status, err := QueryCatalogAutomation(t.Context(), app)
+		if err != nil || status.Availability != want || status.InstanceID != "" || status.Download.State != "unavailable" ||
+			status.Download.NextCheckAt != nil || status.Upload.NextAttemptAt != nil || status.Download.LastCheck == nil || status.Download.LastCheck.InstanceID != check.InstanceID {
+			t.Fatalf("expected %s status with saved evidence: %+v, %v", want, status, err)
+		}
+		validator, err := domain.DefaultValidator()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validator.CheckTyped("sync-automatic-status", status, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify("offline")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/control/status" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"data":{"running":true}}`)
+	}))
+	defer srv.Close()
+	if err := saveInstance(cache, UIInstance{Origin: srv.URL, ControlToken: secret()}); err != nil {
+		t.Fatal(err)
+	}
+	verify("unsupported")
+	srv.Close()
+	verify("offline")
 }
 
 func TestControlFailurePreservesInstanceAndAllowsRetry(t *testing.T) {

@@ -92,6 +92,7 @@ export interface AutoSyncCheck {
   commit?: string;
   instanceId: string;
   source?: CheckSource;
+  errorCode?: string;
 }
 
 export interface CatalogAutoUploadSetting {
@@ -100,14 +101,25 @@ export interface CatalogAutoUploadSetting {
   hasBaseline: boolean;
 }
 
-export interface CatalogAutoUploadActivity extends CatalogAutoUploadSetting {
+export interface CatalogTransferRecovery {
+  phase: 'before-remote' | 'awaiting-local-acceptance' | 'remote-unconfirmed' | 'remote-confirmed' | 'local-accepted';
+  nextAction: 'none' | 'wait-or-stop' | 'fresh-review' | 'verify-and-resume';
+  inspectionError?: { code?: string; message: string };
+}
+
+export interface CatalogAutomationIssue {
+  errorCode?: string;
+  operationId?: string;
+  recovery?: CatalogTransferRecovery;
+}
+
+export interface CatalogAutoUploadActivity extends CatalogAutoUploadSetting, CatalogAutomationIssue {
   state: 'off' | 'paused' | 'baseline-required' | 'idle' | 'waiting' | 'uploading' | 'uploaded' | 'current' | 'conflict' | 'failed' | 'blocked';
   nextAttemptAt?: string;
   commit?: string;
-  errorCode?: string;
 }
 
-export interface AutoSyncActivity {
+export interface AutoSyncActivity extends CatalogAutomationIssue {
   upload?: CatalogAutoUploadActivity;
   state: 'disabled' | 'waiting' | AutoSyncCheck['state'];
   appliedDownloads: number;

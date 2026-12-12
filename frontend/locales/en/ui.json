@@ -696,6 +696,8 @@
   "sync.autoUploadSending": "Uploading catalog changes…",
   "sync.autoUploadConflict": "Automatic upload found a conflict. Open the upload preview to resolve it.",
   "sync.autoUploadFailed": "Automatic upload failed.",
+  "sync.nextUploadAttempt": "Next upload attempt",
+  "sync.autoUploadCurrent": "No catalog changes waiting to upload.",
   "sync.autoUploadSent": "Automatically uploaded catalog commit",
   "sync.autoUploadSaveFailed": "Could not save the automatic upload setting.",
   "sync.lastCheck": "Last automatic check",

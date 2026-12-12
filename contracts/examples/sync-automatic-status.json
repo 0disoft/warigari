@@ -1,0 +1,23 @@
+{
+  "availability": "live",
+  "instanceId": "current-ui-instance",
+  "download": {
+    "state": "current",
+    "checking": false,
+    "nextCheckAt": "2026-12-12T10:05:00Z",
+    "lastCheck": {
+      "startedAt": "2026-12-12T10:00:00Z",
+      "finishedAt": "2026-12-12T10:00:01Z",
+      "state": "current",
+      "source": "startup",
+      "instanceId": "current-ui-instance"
+    }
+  },
+  "upload": {
+    "state": "waiting",
+    "connection": "sha256:843c6f16f88548b54417bc61ae764e6e37685f8ec1f587146031f7f18aa5dcd2d",
+    "enabled": true,
+    "hasBaseline": true,
+    "nextAttemptAt": "2026-12-12T10:01:05Z"
+  }
+}
