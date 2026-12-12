@@ -43,7 +43,7 @@
   let scanBusy = $state(false);
   let gitBusy = $state(false);
   const busy = $derived(fileBusy || scanBusy || gitBusy);
-  let panel = $state<'scan' | 'clone' | 'file' | null>(null);
+  let panel = $state<'scan' | 'clone' | 'gitlab' | 'file' | null>(null);
   let lastRequestedRepo = $state<string | null>(null);
   $effect(() => {
     if (requestedRepository && requestedRepository !== lastRequestedRepo) {
@@ -124,7 +124,7 @@
     if (next.selected.length !== selectedIds.length) selectedIds = next.selected;
   }
 
-  async function open(next: 'scan' | 'clone' | 'file', button: HTMLButtonElement) {
+  async function open(next: 'scan' | 'clone' | 'gitlab' | 'file', button: HTMLButtonElement) {
     trigger = button;
     preview = null;
     message = '';
@@ -143,7 +143,7 @@
     }
     panel = next;
     await tick();
-    document.getElementById(`project-${next}-title`)?.focus();
+    document.getElementById(`project-${next === "gitlab" ? "clone" : next}-title`)?.focus();
   }
 
   async function close() {
@@ -189,9 +189,8 @@
     void open('file', button);
   }
 
-  function linkExisting(id: string, button: HTMLButtonElement) {
-    const repository = catalog?.repositories.find(repo => repo.id === id && repo.actualPath === null);
-    if (!repository) return;
+  function linkExisting(repository: Repository, button: HTMLButtonElement) {
+    if (repository.actualPath !== null) return;
     selected = repository;
     configure('repo.bind');
     void open('file', button);
@@ -332,6 +331,10 @@
       <button onclick={event => open('clone', event.currentTarget)} disabled={busy || !treePage}>
         <GitBranch size={18} strokeWidth={1.7} aria-hidden="true" />
         {$i18n.t('ui:git.cloneGitHub')}
+      </button>
+      <button onclick={event => open('gitlab', event.currentTarget)} disabled={busy || !treePage}>
+        <GitBranch size={18} strokeWidth={1.7} aria-hidden="true" />
+        {$i18n.t('ui:gitlab.clone')}
       </button>
     </div>
   </div>
@@ -511,7 +514,7 @@
   {/if}
 
   <Git workspaceId={workspace.id} workspaceRoot={workspace.root} onlink={linkExisting} repositories={catalog?.repositories ?? []}
-    categories={catalog?.categories ?? []} cloning={panel === 'clone'} paused={panel !== null}
+    categories={catalog?.categories ?? []} cloning={panel === 'clone' || panel === 'gitlab'} gitLab={panel === 'gitlab'} paused={panel !== null}
     repositoryCount={treePage?.repositoryCount ?? 0} linkedCount={treePage?.linkedCount ?? 0}
     selectedLinked={treePage?.selectedLinked ?? []} bind:selected={selectedIds}
     onclose={close} bind:busy={gitBusy} bind:statuses {visibleGitIds}>

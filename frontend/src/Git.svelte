@@ -6,15 +6,17 @@
   import { command, commandOutcome, readGitProgress } from './api';
   import { useToasts } from './toasts';
   import CloneCompletion from './CloneCompletion.svelte';
-  import { githubCloneIdentity, localPath, type CloneResult } from './project-paths';
+  import GitLabProjectPicker from './GitLabProjectPicker.svelte';
+  import { gitLabCloneIdentity, githubCloneIdentity, localPath, type CloneResult } from './project-paths';
   import type { Category, Repository, GitStatus } from './ProjectTree.svelte';
 
   interface Plan {
     command: `repo.${'clone' | 'fetch' | 'pull' | 'push'}`;
     plan: { id: string };
+    arguments?: { branch?: string };
     retry?: true;
     targets: {
-      repository: { id: string; directoryName: string }; path: string; createParents?: string[]; error: { message: string } | null;
+      repository: { id: string; directoryName: string }; path: string; gitlab?: string; createParents?: string[]; error: { message: string } | null;
       checkoutRoute?: { readRepository: string; readRemote: string; pushRepository?: string; pushRemote?: string; pushRef?: string };
     }[];
   }
@@ -25,16 +27,17 @@
     plan?: NonNullable<CloneResult["plan"]> & { plan: { id: string }; targets: Plan["targets"] };
   }
   let {
-    workspaceId, workspaceRoot, repositories, categories, cloning, paused, onlink, busy = $bindable(false),
+    workspaceId, workspaceRoot, repositories, categories, cloning, gitLab, paused, onlink, busy = $bindable(false),
     statuses = $bindable([]), selected: selection = $bindable([]), visibleGitIds, selectedLinked, repositoryCount, linkedCount,
     onclose, actions, refreshPaths, children
   }: {
     workspaceId: string;
     workspaceRoot: string | null;
-    onlink: (id: string, trigger: HTMLButtonElement) => void;
+    onlink: (repository: Repository, trigger: HTMLButtonElement) => void;
     repositories: Repository[];
     categories: Category[];
     cloning: boolean;
+    gitLab: boolean;
     paused: boolean;
     busy?: boolean;
     statuses?: GitStatus[];
@@ -81,19 +84,76 @@
   const completedCount = $derived(progress?.items.filter(item => ended.has(item.status) || item.status === 'skipped').length ?? 0);
   let verb = $state('fetch');
   let source = $state('');
+  let gitLabInput = $state('');
+  let branch = $state('');
   let separateClone = $state(false);
   let existingId = $state('');
+  let placements = $state<{ project: string; matches: { repository: Repository; problem?: { message: string } }[] } | null>(null);
+  let placementsError = $state<Feedback>('');
   const githubSource = $derived(githubCloneIdentity(source));
-  const matchingRepositories = $derived(repositories.filter(repo => githubSource && repo.github?.host.toLowerCase() === 'github.com' &&
-    (repo.github.owner + '/' + repo.github.name).toLowerCase() === githubSource.identity.toLowerCase()));
-  const canCreateClone = $derived(!!githubSource && (!matchingRepositories.length || separateClone));
-  const reusable = $derived(matchingRepositories.filter(repo => repo.actualPath === null));
+  const gitLabSource = $derived(gitLabCloneIdentity(gitLabInput));
+  const cloneSource = $derived(gitLab ? gitLabSource : githubSource);
+  const currentPlacements = $derived(placements && placements.project === gitLabSource?.identity ? placements : null);
+  const placementProblems = $derived(new Map(currentPlacements?.matches.map(row => [row.repository.id, row.problem?.message])));
+  const matchingRepositories = $derived(gitLab
+    ? currentPlacements?.matches.map(row => row.repository) ?? []
+    : repositories.filter(repo => githubSource && repo.github?.host.toLowerCase() === 'github.com' &&
+      (repo.github.owner + '/' + repo.github.name).toLowerCase() === githubSource.identity.toLowerCase()));
+  const canCreateClone = $derived(!!cloneSource && (!gitLab || !!currentPlacements) && (!matchingRepositories.length || separateClone));
+  const reusable = $derived(matchingRepositories.filter(repo => repo.actualPath === null && (!gitLab || !placementProblems.get(repo.id))));
+
+  $effect(() => {
+    const project = gitLabSource?.identity;
+    if (!cloning || !gitLab || !project) return;
+    const workspace = workspaceId;
+    placements = null;
+    placementsError = '';
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await command<NonNullable<typeof placements>>('gitlab.placements', { project }, workspace, 'execute', controller.signal);
+        if (!controller.signal.aborted) placements = result;
+      } catch (cause) {
+        if (!controller.signal.aborted) placementsError = feedback('ui:gitlab.placementError', cause);
+      }
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  });
+
+  $effect(() => {
+    void gitLab;
+    separateClone = false;
+    existingId = '';
+  });
+
+  function changeSource() {
+    preview = null;
+    separateClone = false;
+    existingId = '';
+  }
+
+  function selectGitLab(value: string) {
+    if (gitLabInput === value) return;
+    gitLabInput = value;
+    branch = '';
+    placements = null;
+    placementsError = '';
+    changeSource();
+  }
+
+  function selectBranch(value: string) {
+    branch = value;
+    preview = null;
+  }
   const existing = $derived(reusable.find(repo => repo.id === existingId) ?? reusable[0]);
   const cloneDestination = $derived.by(() => {
-    if (!workspaceRoot || !githubSource) return '';
+    if (!workspaceRoot || !cloneSource) return '';
     if (!canCreateClone) return existing ? localPath(workspaceRoot, existing.desiredPath) : '';
     const parent = categories.find(item => item.id === category)?.desiredPath;
-    return localPath(workspaceRoot, [parent, cloneName.trim() || githubSource.name].filter(Boolean).join('/'));
+    return localPath(workspaceRoot, [parent, cloneName.trim() || cloneSource.name].filter(Boolean).join('/'));
   });
   let cloneName = $state('');
   let category = $state('root');
@@ -129,6 +189,7 @@
     // Plans belong to the action that opened them.
     void cloning;
     void paused;
+    void gitLab;
     preview = null;
     batch = null;
     fetchSummary = null;
@@ -261,7 +322,7 @@
   async function prepare(event: SubmitEvent, clone = false) {
     event.preventDefault();
     if (event.submitter instanceof HTMLElement) reviewTrigger = event.submitter;
-    if (busy || (clone ? !githubSource || (!canCreateClone && !existing) : !canPreview)) return;
+    if (busy || (clone ? !cloneSource || (!canCreateClone && !existing) : !canPreview)) return;
     busy = true;
     error = '';
     preview = null;
@@ -269,14 +330,20 @@
     try {
       const args = !clone
         ? { repositoryIds: selection, concurrency }
-        : canCreateClone
-          ? {
-              github: githubSource?.identity,
-              categoryId: category === 'root' ? null : category,
-              transport,
-              ...(cloneName.trim() ? { directoryName: cloneName.trim() } : {})
-            }
-          : { repositoryIds: [existing?.id], transport };
+        : {
+            transport,
+            ...(gitLab && branch.trim() ? { branch: branch.trim() } : {}),
+            ...(canCreateClone
+              ? {
+                  [gitLab ? 'gitlab' : 'github']: cloneSource?.identity,
+                  categoryId: category === 'root' ? null : category,
+                  ...(cloneName.trim() ? { directoryName: cloneName.trim() } : {})
+                }
+              : {
+                  repositoryIds: [existing?.id],
+                  ...(gitLab ? { expectedRemote: 'gitlab.com/' + cloneSource?.identity } : {})
+                })
+          };
       preview = await command<Plan>(`repo.${clone ? 'clone' : verb}`, args, workspaceId, 'plan');
       await focusReview();
     } catch (cause) {
@@ -438,6 +505,8 @@
         {#each preview.targets as target}
           <li>
             <span class="root-path">{target.path}</span>
+            {#if target.gitlab}<p>{$i18n.t('ui:gitlab.project')} <code>{target.gitlab}</code></p>{/if}
+            {#if preview.arguments?.branch}<p>{$i18n.t('ui:gitlab.branch')} <code>{preview.arguments.branch}</code></p>{/if}
             {#if target.error}
               <p class="error">{$i18n.t('ui:git.itemBlocked', { error_message: target.error.message })}</p>
             {:else if target.checkoutRoute}
@@ -508,30 +577,42 @@
 {#if cloning}
   <section class="project-tool-panel" id="project-clone" aria-labelledby="project-clone-title">
     <div class="section-heading">
-      <h2 id="project-clone-title" tabindex="-1">{$i18n.t('ui:git.cloneGitHub')}</h2>
+      <h2 id="project-clone-title" tabindex="-1">{$i18n.t(gitLab ? 'ui:gitlab.clone' : 'ui:git.cloneGitHub')}</h2>
       <button onclick={onclose} disabled={busy}>{$i18n.t('ui:projects.closePanel')}</button>
     </div>
     <form class="project-git-form" onsubmit={event => prepare(event, true)}>
-      <label class="form-field">
-        <span>{$i18n.t('ui:git.githubRepo')}</span>
-        <input bind:value={source} oninput={() => { preview = null; separateClone = false; existingId = ''; }}
-          required disabled={busy} placeholder="owner/repository" />
-      </label>
+      {#if gitLab}
+        <label class="form-field">
+          <span>{$i18n.t('ui:gitlab.project')}</span>
+          <input value={gitLabInput} oninput={event => selectGitLab(event.currentTarget.value)}
+            required disabled={busy} placeholder="group/subgroup/project" />
+        </label>
+        <GitLabProjectPicker project={gitLabSource?.identity ?? ''} onproject={selectGitLab}
+          {branch} onbranch={selectBranch} {transport} disabled={busy} />
+        {#if placementsError}<p class="error" role="alert">{renderFeedback($i18n, placementsError)}</p>{/if}
+      {:else}
+        <label class="form-field">
+          <span>{$i18n.t('ui:git.githubRepo')}</span>
+          <input bind:value={source} oninput={changeSource} required disabled={busy} placeholder="owner/repository" />
+        </label>
+      {/if}
       {#if matchingRepositories.length}
         <fieldset class="matching-repositories">
           <legend>{$i18n.t('ui:git.matchingRepositories')}</legend>
           <ul>
             {#each matchingRepositories as repo (repo.id)}
+              {@const placementProblem = gitLab ? placementProblems.get(repo.id) : undefined}
               <li>
-                {#if repo.actualPath === null && !separateClone}
+                {#if repo.actualPath === null && !separateClone && !placementProblem}
                   <label>
                     <input type="radio" name="existing-clone" value={repo.id} checked={existing?.id === repo.id}
                       disabled={busy} onchange={() => { existingId = repo.id; preview = null; }} />
                     <code>{repo.desiredPath}</code>
                   </label>
-                  <button type="button" disabled={busy} onclick={event => onlink(repo.id, event.currentTarget)}>{$i18n.t('ui:git.linkExistingFolder')}</button>
+                  <button type="button" disabled={busy} onclick={event => onlink(repo, event.currentTarget)}>{$i18n.t('ui:git.linkExistingFolder')}</button>
                 {:else}
                   <code>{repo.desiredPath}</code>
+                  {#if placementProblem}<p class="error">{placementProblem}</p>{/if}
                   {#if repo.actualPath !== null}
                     <a href={'#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: repo.id })}>{$i18n.t('ui:git.viewClonedProject')}</a>
                   {/if}

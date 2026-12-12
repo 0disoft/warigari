@@ -429,6 +429,15 @@ and last inspection or fetch time in its **Edit** panel. Fetch checks the remote
 **Refresh Git status** reads local tracking references. A dash indicates an
 unknown commit count.
 
+Use **Clone from GitLab** to browse projects and branches with the active
+GitLab.com account in `glab`. You can also enter a namespace/project path or
+GitLab.com URL and optionally a branch. Use **Check Git transport access** to
+check the selected HTTPS or SSH credentials separately. When the catalog
+already contains the same project, reuse its unlinked placement, link an
+existing folder, or explicitly choose a separate clone. Review the destination
+and branch before applying. If the shared source conflicts with a device
+mapping, review the mapping in the repository's edit panel before you restore.
+
 Independent batch items can succeed while others fail. Review each item and use
 history to select only unsuccessful items for a fresh retry plan. Retry selections
 belong to their individual operations; they never silently expand to all projects.

@@ -12,6 +12,19 @@ export function localPath(root: string, relative: string) {
   return root.replace(/[\\/]+$/, '') + separator + relative.replaceAll('/', separator);
 }
 
+export function gitLabCloneIdentity(value: string) {
+  const text = value.trim();
+  const remote = /^(?:https:\/\/gitlab\.com\/|ssh:\/\/git@gitlab\.com\/|git@gitlab\.com:)([^?#]+)$/i.exec(text);
+  const identity = (remote ? remote[1].replace(/\/$/, '').replace(/\.git$/i, '') : text).toLowerCase();
+  const parts = identity.split('/');
+  const name = parts[parts.length - 1];
+  if (identity.length > 1024 || parts.length < 2 || parts.length > 21 || name.endsWith('.git') ||
+    parts.some(part => !/^[a-z0-9_][a-z0-9_.-]{0,254}$/.test(part) || part.endsWith('.') || part.includes('..'))) {
+    return null;
+  }
+  return { identity, name };
+}
+
 export function githubCloneIdentity(value: string) {
   const text = value.trim();
   const remote = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^?#]+)$/i.exec(text);
