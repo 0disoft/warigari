@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
@@ -146,8 +145,8 @@ func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placemen
 	if err != nil {
 		return conflict(domain.Fail("BINDING_AMBIGUOUS", "The bound checkout could not be inspected."))
 	}
-	seen, err := discovery.Observe(ctx, root, row.Path)
-	if err != nil || seen.DirectoryIdentity == "" || !observedRemoteMatches(seen, placement.Repo, gitLabProject(source.Origin)) {
+	seen, verified := observeCheckout(ctx, root, row.Path, placement.Repo, gitLabProject(source.Origin), &s.restoreGitConfig)
+	if !verified {
 		return conflict(domain.Fail("PATH_CONFLICT", "The destination already contains a folder without the required Git origin."))
 	}
 	for _, other := range local.Bindings {

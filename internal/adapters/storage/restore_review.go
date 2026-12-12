@@ -22,12 +22,12 @@ type SavedRestoreCheckout struct {
 
 type SavedRestoreReviewRow struct {
 	RestoreSelectionEntry
-	Action        string             `json:"action"`
-	Reason        string             `json:"reason,omitempty"`
-	CheckoutGroup string             `json:"checkoutGroup,omitempty"`
-	Problem       *domain.Diagnostic `json:"problem,omitempty"`
-	remote        string
-	boundIdentity string
+	Action         string             `json:"action"`
+	Reason         string             `json:"reason,omitempty"`
+	CheckoutGroup  string             `json:"checkoutGroup,omitempty"`
+	Problem        *domain.Diagnostic `json:"problem,omitempty"`
+	remote         string
+	boundCandidate *discovery.Candidate
 }
 
 type SavedRestoreReview struct {
@@ -191,13 +191,13 @@ func (s *Store) inspectRestoreLayout(ctx context.Context, result SavedRestoreRev
 			gitlab := gitLabProject(source.Origin)
 			key := gitremote.ProjectKey(source.Origin)
 			row.remote = key
-			verified := repositoryBindingVerified(ctx, root, b, repo, gitlab, &s.restoreGitConfig)
+			candidate, verified := observeBoundCheckout(ctx, root, b, repo, gitlab, &s.restoreGitConfig)
 			row.State = savedProjectState(root, true, b, entry.DesiredPath, key != "", verified)
 			row.Reason = row.State
 			switch {
 			case verified:
 				row.Action, row.Reason = "connected", ""
-				row.boundIdentity = *b.DirectoryIdentity
+				row.boundCandidate = &candidate
 			case key != "":
 				row.CheckoutGroup = key
 				wanted[key] = GitTarget{Repository: repo, GitLab: gitlab}
@@ -266,8 +266,7 @@ func (s *Store) inspectRestoreLayout(ctx context.Context, result SavedRestoreRev
 
 func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candidates []discovery.Candidate, wanted map[string]GitTarget) map[string][]SavedRestoreCheckout {
 	result := map[string][]SavedRestoreCheckout{}
-	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+
 	for _, candidate := range candidates {
 		if candidate.Kind != "repository" || candidate.ExistingID != nil ||
 			candidate.DirectoryIdentity == "" {
@@ -288,7 +287,7 @@ func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candid
 			if !selected {
 				continue
 			}
-			result[key] = append(result[key], s.inspectRestoreCheckout(statusCtx, root, candidate, target))
+			result[key] = append(result[key], s.inspectRestoreCheckout(ctx, root, candidate, target))
 		}
 	}
 	return result
@@ -304,7 +303,9 @@ func (s *Store) inspectRestoreCheckout(ctx context.Context, root *os.Root, candi
 		return checkout
 	}
 	target.Path, target.Identity, target.Evidence = candidate.Path, identity, candidate.Evidence
-	status, _ := s.gitSafeWithConfigCache(ctx, root, target, &s.restoreGitConfig)
+	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	status, _ := s.gitSafeWithConfigCache(statusCtx, root, target, &s.restoreGitConfig)
 	if status.Head != "" {
 		checkout.Branch, checkout.Dirty, checkout.head = status.Branch, &status.Dirty, status.Head
 	}

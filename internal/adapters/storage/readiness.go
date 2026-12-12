@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"warigari/internal/adapters/discovery"
+
 	"warigari/internal/domain"
 )
 
@@ -113,14 +113,10 @@ func (s *Store) WorkspaceReadinessWithVersions(ctx context.Context, workspaceID 
 			row.State = "root-unavailable"
 		case tools["git"] != "available":
 			row.State = "tool-missing"
-		case b != nil && !b.Orphaned && placementIdentityVerified(root, b):
-			observed, err := discovery.Observe(ctx, root, b.ActualPath)
-			if err == nil && observedRemoteMatches(observed, repos[item.ID], remotes[item.ID]) &&
-				matchesDirectoryDigest(b, observed.DirectoryIdentity) {
-				row.Path, row.State = b.ActualPath, "ready"
-				if projectToolLookup != nil {
-					row.Environment = projectTools.inspect(ctx, root, b)
-				}
+		case repositoryBindingVerified(ctx, root, b, repos[item.ID], remotes[item.ID], &s.restoreGitConfig):
+			row.Path, row.State = b.ActualPath, "ready"
+			if projectToolLookup != nil {
+				row.Environment = projectTools.inspect(ctx, root, b)
 			}
 		}
 		report.Projects = append(report.Projects, row)

@@ -120,11 +120,21 @@ func matchesGitLabCheckout(ctx context.Context, local *domain.LocalWorkspace, re
 }
 
 func repositoryBindingVerified(ctx context.Context, root *os.Root, bound *domain.Binding, repo domain.Repository, gitlab string, cache *discovery.GitConfigCache) bool {
+	_, ok := observeBoundCheckout(ctx, root, bound, repo, gitlab, cache)
+	return ok
+}
+
+func observeBoundCheckout(ctx context.Context, root *os.Root, bound *domain.Binding, repo domain.Repository, gitlab string, cache *discovery.GitConfigCache) (discovery.Candidate, bool) {
 	if bound == nil || bound.Orphaned || !placementIdentityVerified(root, bound) {
-		return false
+		return discovery.Candidate{}, false
 	}
-	seen, err := cache.Observe(ctx, root, bound.ActualPath)
-	return err == nil && matchesDirectoryDigest(bound, seen.DirectoryIdentity) && observedRemoteMatches(seen, repo, gitlab)
+	seen, ok := observeCheckout(ctx, root, bound.ActualPath, repo, gitlab, cache)
+	return seen, ok && matchesDirectoryDigest(bound, seen.DirectoryIdentity)
+}
+
+func observeCheckout(ctx context.Context, root *os.Root, path string, repo domain.Repository, gitlab string, cache *discovery.GitConfigCache) (discovery.Candidate, bool) {
+	seen, err := cache.Observe(ctx, root, path)
+	return seen, err == nil && seen.DirectoryIdentity != "" && observedRemoteMatches(seen, repo, gitlab)
 }
 
 func writeGitLabMapping(data *os.Root, mapping GitLabMapping) error {

@@ -4,9 +4,7 @@ import (
 	"context"
 	"os"
 	"sync"
-	"time"
 
-	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
@@ -274,8 +272,7 @@ func (s *Store) describeRehearsal(ctx context.Context, canonical, evidence strin
 			return domain.Fail("PLAN_STALE", "The rehearsal root changed. Select the folder again.")
 		}
 	}
-	statusCtx, cancelStatus := context.WithTimeout(ctx, 10*time.Second)
-	defer cancelStatus()
+
 	check := projectToolCheck{lookup: lookup, found: map[string]string{}, probe: probe, versions: map[string]ToolVersionReadiness{}}
 	for _, row := range layout.Projects {
 		if ctx.Err() != nil {
@@ -305,12 +302,10 @@ func (s *Store) describeRehearsal(ctx context.Context, canonical, evidence strin
 			observed = layout.Checkouts[row.CheckoutGroup][0]
 			item.Action = "link"
 		case "connected":
-			candidate, err := discovery.Observe(ctx, root, row.ActualPath)
-			if err == nil && candidate.DirectoryIdentity == row.boundIdentity && observedRemoteMatches(candidate, target.Repository, target.GitLab) {
-				observed = s.inspectRestoreCheckout(statusCtx, root, candidate, target)
-				item.Action = "reuse"
-			} else {
-				item.Reason = "checkout-changed"
+			observed = s.inspectRestoreCheckout(ctx, root, *row.boundCandidate, target)
+			item.Action = "reuse"
+			if observed.head == "" {
+				item.Action, item.Reason = "review", "status-unavailable"
 			}
 		}
 		if observed.Path != "" {
