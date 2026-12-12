@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
@@ -49,6 +49,18 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await panel.getByRole('checkbox', { name: 'project' }).check();
     await panel.getByRole('button', { name: 'Refresh Git status' }).click();
     await expect(panel).toContainText('main', { timeout: 15000 });
+    const tools = panel.locator('.environment-panel');
+    await tools.locator('summary').click();
+    await tools.getByRole('button', { name: 'Verify environment' }).click();
+    await expect(tools).toContainText('Ready 1 / 1', { timeout: 15000 });
+    const saved = page.waitForEvent('download');
+    await tools.getByRole('button', { name: 'Save JSON' }).click();
+    const report = JSON.parse(readFileSync(await (await saved).path(), 'utf8'));
+    expect(report.checks[0]).toMatchObject({ head: git('rev-parse', 'HEAD'), dirty: false, issues: [] });
+    await tools.getByLabel('Optional vault entry names').fill('MISSING_TOKEN');
+    await tools.getByRole('button', { name: 'Preview installation' }).click();
+    await expect(tools).toContainText('Check vault entries', { timeout: 15000 });
+    expect(calls).not.toContain('environment.apply');
     await panel.getByRole('button', { name: 'Check handoff' }).click();
     await panel.getByLabel('Session name').fill('Laptop work', { timeout: 15000 });
     await panel.getByRole('button', { name: 'Preview session' }).click();

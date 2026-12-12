@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnvironmentPanel from './EnvironmentPanel.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -1161,6 +1162,7 @@
           <span>{$i18n.t('ui:restoreSelection.count', { count: selectedRestoreIDs.length })}</span>
         </div>
         {#key workspaceId}
+          {#key workspaceId}<EnvironmentPanel {workspaceId} disabled={busy || selectionChanged} />{/key}
           <WorkspaceReadiness {workspaceId} disabled={busy || selectionChanged} onreview={() => previewSavedProjects()} />
         {/key}
         {#if restoreProgress?.workspaceId === workspaceId && restoreProgress.selectionRevision === savedSelection.revision && restoreProgress.groups.length}

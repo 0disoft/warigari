@@ -160,6 +160,13 @@
       <button class="primary-button" disabled={!!active || !selected.length} onclick={check}>{$i18n.t('ui:handoff.check')}</button>
       {#if active}<button onclick={() => active?.abort()}>{$i18n.t('ui:sync.stopCurrent')}</button>{/if}
     </div>
+    {#if selected.length}
+      {#await import('./EnvironmentPanel.svelte') then { default: EnvironmentPanel }}
+        {#key selected}<EnvironmentPanel {workspaceId} repositoryIds={selected} disabled={!!active} />{/key}
+      {:catch cause}
+        <p role="alert" class="error">{String(cause)}</p>
+      {/await}
+    {/if}
     {#if error}<p role="alert" class="error">{error}</p>{/if}
     {#each checks as item}
       <p><strong>{item.path}</strong> · {item.branch ?? '—'} · {$i18n.t(`ui:handoff.${item.state}`)}

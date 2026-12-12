@@ -96,6 +96,12 @@ test('a shared restore profile binds a pinned checkout and records its approved 
     await page.getByRole('combobox', { name: 'Restore profile', exact: true }).selectOption(profile.id);
     await page.getByRole('button', { name: 'Recorded restore progress' }).click();
     await expect(progress).toContainText('Completed', { timeout: 20_000 });
+    const environmentPanel = progress.locator('.environment-panel');
+    await environmentPanel.locator('summary').click();
+    await environmentPanel.getByRole('button', { name: 'Verify environment' }).click();
+    await expect(environmentPanel).toContainText('Ready 1 / 1', { timeout: 15000 });
+    await expect(environmentPanel).toContainText('Pin ' + commit);
+    expect(readFileSync(uncommitted, 'utf8')).toBe('local-only');
     await progress.getByRole('button', { name: 'Review remaining projects' }).click();
     await expect(plan.getByRole('checkbox', { name: 'Show remaining placements only' })).toBeChecked();
     await plan.getByRole('checkbox', { name: 'Show remaining placements only' }).uncheck();

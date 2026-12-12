@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EnvironmentPanel from './EnvironmentPanel.svelte';
   import { onDestroy } from 'svelte';
   import { applyRestoreProfile, command, type ProfileRestoreOverview } from './api';
   import RestoreReviewSummary from './RestoreReviewSummary.svelte';
@@ -266,6 +267,9 @@
             </li>
           {/each}
         </ul>
+        {#each [...new Set(progress.items.map(item => item.workspaceId))] as id}
+          {#if id}<strong>{names.get(id)}</strong><EnvironmentPanel workspaceId={id} profileId={selection} disabled={busy} />{/if}
+        {/each}
       </section>
     {/if}
   {/if}
