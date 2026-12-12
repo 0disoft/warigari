@@ -37,7 +37,7 @@ type Server struct {
 	sessions               map[string]session
 	sessionCache           *os.Root
 	autoSync               autoSyncActivity
-	catalogUpload          catalogUploadActivity
+	catalogUpload          application.CatalogUploadActivity
 	catalogUploadChanged   chan struct{}
 	archiveAutoUpdate      bool
 	archiveUpdate          archiveUpdateActivity

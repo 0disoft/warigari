@@ -172,30 +172,15 @@ func Run(ctx context.Context, app *application.Service, port int, useRememberedP
 		case <-time.After(6 * time.Second):
 		}
 	}()
-	if app.AutoSyncEnabled {
-		syncCtx, cancelSync := context.WithCancel(runCtx)
-		syncDone := make(chan struct{})
-		go func() {
-			defer close(syncDone)
-			handler.runAutoSync(syncCtx, autoSyncInterval, diagnostics)
-		}()
-		defer func() {
-			cancelSync()
-			select {
-			case <-syncDone:
-			case <-time.After(6 * time.Second):
-			}
-		}()
-	}
-	uploadDone := make(chan struct{})
+	syncDone := make(chan struct{})
 	go func() {
-		defer close(uploadDone)
-		handler.runCatalogUploads(runCtx)
+		defer close(syncDone)
+		handler.runAutoSync(runCtx, autoSyncInterval, diagnostics)
 	}()
 	defer func() {
 		cancelRun()
 		select {
-		case <-uploadDone:
+		case <-syncDone:
 		case <-time.After(6 * time.Second):
 		}
 	}()

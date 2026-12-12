@@ -216,7 +216,7 @@ func parseLoginTraceLine(raw string) (loginTraceLine, bool) {
 			}
 		case "state":
 			switch value {
-			case "unconfigured", "no-catalog", "current", "applied", "conflict", "failed":
+			case "unconfigured", "no-catalog", "current", "applied", "conflict", "failed", "waiting", "blocked":
 				line.State = value
 			}
 		case "commit":

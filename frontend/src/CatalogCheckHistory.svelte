@@ -12,6 +12,8 @@
     current: 'ui:sync.checkCurrent',
     applied: 'ui:sync.checkApplied',
     conflict: 'ui:sync.checkConflict',
+    waiting: 'ui:sync.checkDeferred',
+    blocked: 'ui:sync.checkBlocked',
     failed: 'ui:sync.checkFailed'
   } as const;
 </script>

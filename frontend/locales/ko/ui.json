@@ -709,6 +709,8 @@
   "sync.checkCurrent": "자동 확인 실행·변경 없음",
   "sync.checkApplied": "변경 적용됨",
   "sync.checkConflict": "충돌 검토 필요",
+  "sync.checkDeferred": "확인 보류 · 재시도 예정",
+  "sync.checkBlocked": "카탈로그 전송 복구 필요",
   "sync.checkFailed": "확인 실패",
   "sync.catalogNoGitHubRemote": "GitHub 원격 없음",
   "sync.catalogOnly": "프로젝트 목록만 전송합니다.",

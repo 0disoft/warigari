@@ -3,6 +3,7 @@ package httpui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +16,8 @@ import (
 	"warigari/internal/adapters/storage"
 	"warigari/internal/application"
 	"warigari/internal/domain"
+
+	"github.com/gofrs/flock"
 )
 
 func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
@@ -206,5 +209,43 @@ func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 	status = call(domain.ID("req"), "sync.status", "execute", map[string]any{})
 	if status.Data.(map[string]any)["automaticSync"] != true {
 		t.Fatal(status)
+	}
+
+	lease := flock.New(filepath.Join(store.Directory, "sync-cache", ".lock"))
+	if locked, err := lease.TryLock(); err != nil || !locked {
+		t.Fatalf("own catalog cache for manual work: %t, %v", locked, err)
+	}
+	t.Cleanup(func() { _ = lease.Close() })
+	historyAfterLock, retry := server.checkCatalog(t.Context(), io.Discard, saved.Catalog, "manual", time.Now().Add(autoSyncInterval), false)
+	if retry.IsZero() || len(historyAfterLock) == 0 || historyAfterLock[0].State != "waiting" || historyAfterLock[0].ErrorCode != "STATE_LOCKED" {
+		t.Fatalf("cache contention should defer the check: %+v, retry %v", historyAfterLock, retry)
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	call(domain.ID("req"), "workspace.create", "execute", map[string]any{"name": "Local workspace", "root": t.TempDir()})
+	autoUpload, err := store.CatalogAutoUpload(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	autoUpload, err = store.SetCatalogAutoUpload(t.Context(), autoUpload.Connection, true)
+	if err != nil || autoUpload.Revision == "" {
+		t.Fatalf("expected a dirty automatic upload: %+v, %v", autoUpload, err)
+	}
+	store.Fault = func(point string) error {
+		if point == "after-sync-push" {
+			return errors.New("lost reply")
+		}
+		return nil
+	}
+	outcome, err := store.AutoUpload(t.Context(), autoUpload.Revision)
+	if err == nil || outcome.OperationID == "" {
+		t.Fatalf("expected interrupted automatic upload, got %+v, %v", outcome, err)
+	}
+	store.Fault = nil
+	_, retry = server.checkCatalog(t.Context(), io.Discard, historyAfterLock, "manual", time.Now().Add(autoSyncInterval), false)
+	blocked := server.autoSyncStatus()
+	if !retry.IsZero() || blocked.State != "blocked" || blocked.OperationID != outcome.OperationID || blocked.Recovery == nil || blocked.Recovery.Phase != "remote-unconfirmed" || blocked.Recovery.NextAction != "verify-and-resume" {
+		t.Fatalf("the worker lost interrupted upload evidence: %+v, retry %v", blocked, retry)
 	}
 }

@@ -88,7 +88,7 @@ export interface SyncPlacements {
 export interface AutoSyncCheck {
   startedAt: string;
   finishedAt: string;
-  state: 'unconfigured' | 'no-catalog' | 'current' | 'applied' | 'conflict' | 'failed';
+  state: 'unconfigured' | 'no-catalog' | 'current' | 'applied' | 'conflict' | 'failed' | 'waiting' | 'blocked';
   commit?: string;
   instanceId: string;
   source?: CheckSource;
@@ -101,7 +101,7 @@ export interface CatalogAutoUploadSetting {
 }
 
 export interface CatalogAutoUploadActivity extends CatalogAutoUploadSetting {
-  state: 'off' | 'paused' | 'baseline-required' | 'idle' | 'waiting' | 'uploading' | 'uploaded' | 'current' | 'conflict' | 'failed';
+  state: 'off' | 'paused' | 'baseline-required' | 'idle' | 'waiting' | 'uploading' | 'uploaded' | 'current' | 'conflict' | 'failed' | 'blocked';
   nextAttemptAt?: string;
   commit?: string;
   errorCode?: string;

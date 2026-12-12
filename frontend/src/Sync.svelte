@@ -1732,6 +1732,8 @@
                     <p>{$i18n.t('ui:sync.autoUploadSending')}</p>
                   {:else if autoUpload.state === 'conflict'}
                     <p class="error">{$i18n.t('ui:sync.autoUploadConflict')}</p>
+                  {:else if autoUpload.state === 'blocked'}
+                    <p class="error">{$i18n.t('ui:sync.checkBlocked')}</p>
                   {:else if autoUpload.state === 'failed'}
                     <p class="error">{$i18n.t('ui:sync.autoUploadFailed')} {autoUpload.errorCode ?? ''}</p>
                   {:else if autoUpload.state === 'uploaded' && autoUpload.commit}

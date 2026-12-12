@@ -709,6 +709,8 @@
   "sync.checkCurrent": "Checked · no changes",
   "sync.checkApplied": "Changes applied",
   "sync.checkConflict": "Conflicts need review",
+  "sync.checkDeferred": "Check deferred · retry scheduled",
+  "sync.checkBlocked": "Catalog transfer needs recovery",
   "sync.checkFailed": "Check failed",
   "sync.catalogNoGitHubRemote": "No GitHub remote",
   "sync.catalogOnly": "Transfers only the project catalog.",

@@ -147,6 +147,7 @@ func (s *Store) AutoUpload(ctx context.Context, revision string) (AutomaticCatal
 		return outcome, nil
 	}
 	op, err := s.syncApply(ctx, plan, change.RequestID, change.RequestDigest, revision)
+	outcome.OperationID = op.ID
 	if err != nil {
 		return outcome, err
 	}

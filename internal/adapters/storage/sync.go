@@ -378,8 +378,9 @@ func (s *Store) SyncPrepare(ctx context.Context, c Change, persist bool) (SyncPl
 }
 
 type AutomaticCatalogCheck struct {
-	State  string
-	Commit string
+	State       string
+	Commit      string
+	OperationID string
 }
 
 // AutoDownload accepts catalog metadata through the same guarded transfer as a manual download.
@@ -412,6 +413,7 @@ func (s *Store) AutoDownload(ctx context.Context) (AutomaticCatalogCheck, error)
 	}
 
 	op, err := s.SyncApply(ctx, plan, change.RequestID, change.RequestDigest)
+	outcome.OperationID = op.ID
 	if err != nil {
 		return outcome, err
 	}

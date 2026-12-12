@@ -709,6 +709,8 @@
   "sync.checkCurrent": "चेक · कोई परिवर्तन नहीं",
   "sync.checkApplied": "लागू परिवर्तन",
   "sync.checkConflict": "संघर्ष की समीक्षा की जरूरत",
+  "sync.checkDeferred": "जाँच स्थगित · पुनः प्रयास निर्धारित है",
+  "sync.checkBlocked": "कैटलॉग स्थानांतरण को पुनर्प्राप्त करना होगा",
   "sync.checkFailed": "जाँच विफल",
   "sync.catalogNoGitHubRemote": "No GitHub रिमोट",
   "sync.catalogOnly": "केवल परियोजना सूची में स्थानांतरित होता है।",

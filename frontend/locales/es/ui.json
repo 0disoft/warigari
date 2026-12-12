@@ -709,6 +709,8 @@
   "sync.checkCurrent": "Comprobados · no cambios",
   "sync.checkApplied": "Cambios aplicados",
   "sync.checkConflict": "Los conflictos necesitan un examen",
+  "sync.checkDeferred": "Comprobación aplazada · reintento programado",
+  "sync.checkBlocked": "La transferencia del catálogo requiere recuperación",
   "sync.checkFailed": "El cheque falló",
   "sync.catalogNoGitHubRemote": "No GitHub remoto",
   "sync.catalogOnly": "Transferencias sólo el catálogo del proyecto.",

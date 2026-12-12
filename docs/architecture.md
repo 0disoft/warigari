@@ -305,6 +305,13 @@ merge, revalidation, and journaled acceptance as manual download. Conflicts
 remain available for manual review. The browser reads worker activity from an
 authenticated loopback endpoint and refreshes the shared views after acceptance.
 
+One scheduler runs background downloads and uploads for the active local data
+profile. A scheduled check has priority when both transfers become due. The
+scheduler re-reads the pending upload after a download can change its baseline.
+Ordinary lock contention or a stale snapshot defers work for one minute without
+shifting the periodic check. Interrupted transfers still require reviewing the
+existing journal. A scheduler never replays a recorded push.
+
 Automatic catalog upload is off by default. A separate device-local setting
 records consent for the repository, branch, account, and transport. The local UI
 worker waits for the same dirty catalog revision for one minute against an

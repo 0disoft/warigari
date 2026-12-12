@@ -709,6 +709,8 @@
   "sync.checkCurrent": "检查中 ^ 没有更改",
   "sync.checkApplied": "适用的变动",
   "sync.checkConflict": "冲突需要审查",
+  "sync.checkDeferred": "检查已推迟 · 已安排重试",
+  "sync.checkBlocked": "目录传输需要恢复",
   "sync.checkFailed": "检查失败",
   "sync.catalogNoGitHubRemote": "GitHub号遥控器",
   "sync.catalogOnly": "只传送项目目录。",
