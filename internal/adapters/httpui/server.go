@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -391,9 +392,32 @@ func (s *Server) decodeLimited(w http.ResponseWriter, r *http.Request, value any
 		s.fail(w, 400, "SCHEMA_INVALID", "The request is unreadable or exceeds its size limit.")
 		return false
 	}
-	if _, err := domain.Parse(data); err != nil {
+	parsed, err := domain.Parse(data)
+	if err != nil {
 		s.fail(w, 400, "SCHEMA_INVALID", "The request must be strict JSON without duplicate members.")
 		return false
+	}
+	// DisallowUnknownFields still folds case. Check the exact top-level tags
+	// before binding typed requests. Raw command envelopes have their own schema.
+	if typ := reflect.TypeOf(value).Elem(); typ.Kind() == reflect.Struct {
+		fields := make(map[string]bool, typ.NumField())
+		for i := 0; i < typ.NumField(); i++ {
+			name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+			if name != "" && name != "-" {
+				fields[name] = true
+			}
+		}
+		object, ok := parsed.(map[string]any)
+		if !ok {
+			s.fail(w, 400, "SCHEMA_INVALID", "The request must be a JSON object.")
+			return false
+		}
+		for key := range object {
+			if !fields[key] {
+				s.fail(w, 400, "SCHEMA_INVALID", "Use the exact supported request field names.")
+				return false
+			}
+		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()

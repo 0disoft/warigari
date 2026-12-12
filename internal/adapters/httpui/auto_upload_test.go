@@ -21,6 +21,8 @@ func TestCatalogUploadConsentRequiresLocalSessionAndCurrentConnection(t *testing
 		{nil, "", body, http.StatusUnauthorized},
 		{cookie, "", body, http.StatusForbidden},
 		{cookie, csrf, `{"connection":"old-catalog"}`, http.StatusBadRequest},
+		{cookie, csrf, `{"connection":"old-catalog","Enabled":true}`, http.StatusBadRequest},
+		{cookie, csrf, `{"connection":"old-catalog","enabled":false,"Enabled":true}`, http.StatusBadRequest},
 		{cookie, csrf, body, http.StatusConflict},
 	} {
 		response := request(server, http.MethodPut, endpoint, tc.body, testOrigin, tc.cookie, tc.csrf)
