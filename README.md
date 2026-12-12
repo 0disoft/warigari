@@ -4,7 +4,11 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.11.0.**
+**Development version: v1.12.0.**
+
+Check runtime requirements across projects, review isolated mise installations
+and verify restored checkouts against a profile. Export the results locally
+from [Development environment](docs/ui-guide.md#verify-a-development-environment).
 
 Review cached Git activity in Overview, verify published work and save selected
 checkouts as a work session. On another device, sync the catalog and review

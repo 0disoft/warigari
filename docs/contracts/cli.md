@@ -714,3 +714,31 @@ include a `checkout` object with nullable branch and dirty fields. Check
 `repo bind REPO_ID --workspace WORKSPACE_ID --path RELATIVE_PATH --expect-directory-identity DIGEST --plan --json`,
 using the chosen candidate's `directoryIdentity`. Apply the reviewed plan to
 connect the folder in place. A replaced directory requires a fresh scan.
+
+## Development environment
+
+```sh
+wrgr environment inspect --workspace WS_ID --repo REPO_ID --json
+wrgr environment plan --workspace WS_ID --repo REPO_ID --tool node@22.14.0 --json
+wrgr environment apply --workspace WS_ID --repo REPO_ID --tool node@22.14.0 --review REVIEW --yes --json
+wrgr environment verify --workspace WS_ID --profile PROFILE_ID --credential OPENAI_API_KEY --json
+wrgr environment verify --workspace WS_ID --manifest restore.json --json
+```
+
+The four commands share the same selection. Repeat `--repo`, use the saved
+restore selection by omitting it, or choose a single profile or manifest.
+Profiles check the current revision within this workspace. Manifests require
+full commit IDs. Repeat `--credential` with vault entry names only. Each name
+applies to every selected checkout. No values are returned or installed.
+
+Inspect, plan and verify are read-only. A successful command can report
+projects requiring review. For an automated gate require `ok`, a nonempty
+`data.checks` and `data.ready === data.checks.length`. Check `dirty` separately
+if a clean tree is required. This checks local Git evidence, without network
+access to remotes. Reports contain local paths and any requested entry names.
+
+Review `data.actions`, the mise executable and destination before supplying
+`data.review` to apply. Repeat the same arguments. Only pending exact versions
+are installed. A changed plan needs new approval. For `PARTIAL_FAILURE` inspect
+the returned actions and plan again. Verified private installations are reused.
+Use the reported executable path directly. No shell configuration is changed.
