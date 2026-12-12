@@ -4,7 +4,7 @@ Warigari is MIT licensed. Prebuilt runtime/UI distributions also contain code
 from the components below, whose original license texts are preserved here.
 Build-only and test-only dependencies remain governed by their installed licenses.
 
-## Go standard library/runtime 1.27.4
+## Go standard library/runtime 1.27.5
 
 ```text
 Copyright 2009 The Go Authors.
@@ -454,10 +454,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-## Svelte 5.59.1
+## Svelte 5.60.2
 
 ```text
-Copyright (c) 2016-2025 [Svelte Contributors](https://github.com/sveltejs/svelte/graphs/contributors)
+Copyright (c) 2016-2026 [Svelte Contributors](https://github.com/sveltejs/svelte/graphs/contributors)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -466,7 +466,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## Lucide Svelte 1.78.0
+## Lucide Svelte 1.91.0
 
 ```text
 ISC License
@@ -514,7 +514,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Saylo 0.1.4 (Core and Svelte)
+## Saylo 1.52.0 (Core and Svelte)
 
 The Apache License, Version 2.0, is reproduced above.
 
@@ -525,7 +525,7 @@ Copyright 2026 Rodisoft and Saylo contributors
 Licensed under the Apache License, Version 2.0.
 ```
 
-## FormatJS fast-memoize 3.1.7, ICU message parser 3.5.23, and ICU skeleton parser 2.1.13
+## FormatJS fast-memoize 3.1.8, ICU message parser 3.5.23, and ICU skeleton parser 2.1.13
 
 ```text
 MIT License
@@ -539,7 +539,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## intl-messageformat 12.2.0
+## intl-messageformat 12.2.1
 
 ```text
 Copyright (c) 2023, Oath Inc.
@@ -577,7 +577,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## @noble/hashes 2.4.0
+## @noble/hashes 2.5.0
 
 ```text
 The MIT License (MIT)
@@ -968,7 +968,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
       of your accepting any such warranty or additional liability.
 ```
 
-## golang.org/x/sys@v0.50.0
+## golang.org/x/sys@v0.51.0 and golang.org/x/term@v0.49.0
 
 ```text
 Copyright 2009 The Go Authors.
@@ -1000,7 +1000,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## golang.org/x/text@v0.44.0
+## golang.org/x/text@v0.45.0
 
 ```text
 Copyright 2009 The Go Authors.

@@ -128,7 +128,7 @@ binary replacement.
 
 ## Build and run
 
-Development prerequisites: Go 1.27.4, Node.js 24 or later, and Bun 1.4.5.
+Development prerequisites: Go 1.27.5, Node.js 24 or later, and Bun 1.4.5.
 Installed packages use a prebuilt Go executable and need no Go compiler or Vite.
 Git and `gh` are detected by diagnostics but are not needed for version/help/UI.
 
