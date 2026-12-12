@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { applyRestoreProfile, command } from './api';
+  import { applyRestoreProfile, command, type ProfileRestoreOverview } from './api';
+  import RestoreReviewSummary from './RestoreReviewSummary.svelte';
+  import RestorePreviousAttempt from './RestorePreviousAttempt.svelte';
   import { i18n } from './i18n';
 
   type Pin = { placementId: string; role: 'origin' | 'upstream'; commit: string };
@@ -10,7 +12,6 @@
     workspaceId?: string; path?: string; remote?: string; action: 'reuse' | 'bind' | 'clone' | 'conflict';
     problem?: { message: string };
   };
-  type Review = { profileId: string; review: string; rows: Row[] };
   type Run = { jobId: string; items: (Row & { state: 'pending' | 'running' | 'reused' | 'succeeded' | 'blocked' | 'failed' | 'interrupted' })[] };
   type Change = { profile: Profile; review: string };
   let { workspaces }: { workspaces: { id: string; name: string }[] } = $props();
@@ -29,12 +30,20 @@
   let busy = $state(false);
   let error = $state('');
   let edit = $state<{ change: Change; args: Record<string, unknown> }>();
-  let review = $state<Review>();
+  let review = $state<ProfileRestoreOverview>();
+  let remainingOnly = $state(false);
   let progress = $state<Run>();
   let jobId = $state('');
   const active = $derived(profiles.find(profile => profile.id === selection));
   const names = $derived(new Map(workspaces.map(ws => [ws.id, ws.name])));
-  const ready = $derived(review?.rows.some(row => row.action === 'bind' || row.action === 'clone') ?? false);
+  const ready = $derived(review?.rows.some(row => row.state === 'bind' || row.state === 'clone') &&
+    !review.rows.some(row => row.next.kind === 'wait-for-restore' || row.next.kind === 'review-recovery'));
+  const stateLabels = {
+    connected: 'ui:restoreProfiles.action.reuse',
+    bind: 'ui:restoreProfiles.action.bind',
+    clone: 'ui:restoreProfiles.action.clone',
+    attention: 'ui:restoreProfiles.action.conflict',
+  } as const;
 
   async function perform(action: () => Promise<void>) {
     if (busy) return;
@@ -56,6 +65,7 @@
     selection = id;
     name = profiles.find(profile => profile.id === id)?.revisions.at(-1)?.name ?? '';
     review = edit = undefined;
+    remainingOnly = false;
     progress = undefined;
     jobId = '';
     rollback = '';
@@ -94,15 +104,16 @@
     });
   }
 
-  function inspect() {
+  function inspect(remaining = false) {
     return perform(async () => {
-      review = await command<Review>('profile.review', { profileId: selection }, undefined, 'execute', controller.signal);
+      remainingOnly = remaining;
+      review = await command<ProfileRestoreOverview>('profile.restore-overview', { profileId: selection }, undefined, 'execute', controller.signal);
     });
   }
 
   function restore() {
     const approved = review;
-    if (!approved) return;
+    if (!approved || !ready) return;
     review = undefined;
     return perform(async () => {
       const outcome = await applyRestoreProfile<Run>(approved.profileId, approved.review, id => jobId = id, controller.signal);
@@ -138,7 +149,7 @@
     </label>
     {#if active}
       <div class="profile-controls">
-        <button type="button" disabled={busy} onclick={inspect}>{$i18n.t('ui:restoreProfiles.reviewRestore')}</button>
+        <button type="button" disabled={busy} onclick={() => inspect()}>{$i18n.t('ui:restoreProfiles.reviewRestore')}</button>
         {#if active.revisions.length > 1}
           <label>
             {$i18n.t('ui:restoreProfiles.previousRevision')}
@@ -193,13 +204,18 @@
     {/if}
     {#if review}
       <section class="preview" aria-label={$i18n.t('ui:restoreProfiles.reviewRestore')}>
+        <RestoreReviewSummary rows={review.rows} bind:remainingOnly />
         <ul class="preview-list">
-          {#each review.rows as row (row.placementId)}
+          {#each review.rows.filter(row => !remainingOnly || row.state !== 'connected') as row (row.key)}
             <li>
-              <strong>{$i18n.t(`ui:restoreProfiles.action.${row.action}`)}</strong>
-              {names.get(row.workspaceId ?? '') ?? ''} <code>{row.path ?? row.placementId}</code>
-              · {row.remote ?? row.role} · <code title={row.commit}>{row.commit.slice(0, 12)}</code>
+              <strong>{$i18n.t(row.next.kind === 'wait-for-restore' ? 'ui:restoreBatch.waitInProgress'
+                : row.next.kind === 'review-recovery' ? 'ui:restoreBatch.reviewRecovery' : stateLabels[row.state])}</strong>
+              {names.get(row.workspaceId ?? '') ?? ''} <code>{row.path ?? row.key}</code>
+              · {row.remote ?? row.role}
+              {#if row.origin && row.origin !== row.remote}<code>{row.origin}</code>{/if}
+              {#if row.revision} · <code title={row.revision}>{row.revision.slice(0, 12)}</code>{/if}
               {#if row.problem}<p>{row.problem.message}</p>{/if}
+              <RestorePreviousAttempt {row} />
             </li>
           {/each}
         </ul>
@@ -214,6 +230,7 @@
     {/if}
     {#if progress}
       <section class="preview" aria-label={$i18n.t('ui:restoreProfiles.progress')}>
+        <button type="button" disabled={busy} onclick={() => inspect(true)}>{$i18n.t('ui:restoreProgress.review')}</button>
         <ul class="preview-list">
           {#each progress.items as item (item.placementId)}
             <li><strong>{$i18n.t(`ui:restoreProfiles.state.${item.state}`)}</strong> <code>{item.path ?? item.placementId}</code>

@@ -205,6 +205,7 @@ wrgr profile save --name Development --file pins.json --json
 wrgr profile save --name Development --file pins.json --expect-review REVIEW --yes --json
 wrgr profile list --json
 wrgr profile review PROFILE_ID --json
+wrgr profile restore-overview PROFILE_ID --json
 wrgr profile apply PROFILE_ID --review REVIEW --yes --wait --json
 wrgr profile progress PROFILE_ID --json
 ```
@@ -225,7 +226,19 @@ the selected commit from the registered upstream and retains the fork as
 `--wait` starts the job and returns the outcome. Without it, start the accepted
 job with `wrgr job run JOB_ID`. Pass the profile ID to `profile progress` to see
 its latest run on this device, or pass a job ID to inspect a specific run. Use a
-fresh `profile review` before approving the remaining work. Existing verified checkouts are reused.
+fresh `profile restore-overview` before approving the remaining work. Its
+`review` digest can be passed to `profile apply`. Existing verified checkouts
+are reused. A placement with an unresolved earlier operation must be reviewed
+in recovery before applying the rest of the profile.
+
+`workspace restore-overview` accepts the same saved selection revision,
+explicit repository IDs, or manifest as `workspace restore-next`. To review
+the pins from a workspace bundle, use `workspace bundle-import FILE --phase checkout-overview`.
+All three return the same [overview schema](../../contracts/schemas/restore-overview.schema.json).
+Each row reports its current state (`connected`, `bind`, `clone`, or
+`attention`), the evidence available for that placement, its next action,
+and its last recorded attempt when available. A completed attempt describes
+history. The current state is based on a fresh review of the checkout.
 
 During a single approved run, missing placements with the same repository
 source, HTTPS remotes, and Git authentication configuration can share one

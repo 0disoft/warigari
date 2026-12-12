@@ -1092,6 +1092,8 @@
   "restoreProgress.group.partial": "Partially completed group",
   "restoreProgress.group.running": "Group in progress",
   "restoreProgress.group.needs-review": "Group needs review",
+  "restoreProgress.remainingOnly": "Show remaining placements only",
+  "restoreProgress.lastAttempt": "Last attempt",
   "restoreProgress.item.complete": "Completed",
   "restoreProgress.item.remaining": "Remaining",
   "restoreProgress.item.needs-review": "Outcome needs review",

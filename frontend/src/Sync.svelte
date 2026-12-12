@@ -22,7 +22,7 @@
   import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, saveCatalogAutoUpload, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreNext, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, saveCatalogAutoUpload, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type WorkspaceRestoreOverview, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
   import type { CatalogAutomationIssue, CatalogTransferRecovery, RestoreOutcome } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
@@ -258,7 +258,7 @@
   let restoreInventoryError = $state<Feedback>('');
   let savedSelection = $state<RestoreSelection | null>(null);
   const restoreBatchSlot = 'restore-batch';
-  let savedReview = $state<RestoreNext | null>(null);
+  let savedReview = $state<WorkspaceRestoreOverview | null>(null);
   let savedPreferredOnly = $state(false);
   let savedReviewError = $state<Feedback>('');
   let restoreProgress = $state<RestoreProgress | null>(null);
@@ -438,7 +438,8 @@
     busy = true;
     abort = controller;
     try {
-      savedReview = await readRestoreNext(workspaceId, { selectionRevision: revision, ...(preferredOnly ? { preferredOnly } : {}) }, controller.signal);
+      savedReview = await command<WorkspaceRestoreOverview>('workspace.restore-overview',
+        { selectionRevision: revision, ...(preferredOnly ? { preferredOnly } : {}) }, workspaceId, 'execute', controller.signal);
       savedPreferredOnly = preferredOnly;
     } catch (cause) {
       if (!controller.signal.aborted) savedReviewError = feedback('ui:restoreBatch.error', cause);
@@ -723,7 +724,7 @@
     alternate = null;
     decisions = {};
     const batchReview = slot === restoreBatchSlot ? savedReview : null;
-    const expected = batchReview?.review ?? restoreEvidence;
+    const expected = batchReview ?? restoreEvidence;
     try {
       const preview = await command<Preview>(name, args, workspaceId, 'plan');
       if (slot === restoreBatchSlot && (!batchReview || batchReview !== savedReview)) return;
@@ -744,7 +745,7 @@
         : undefined;
       if (batchReview && batchReview !== savedReview) return;
       review = { slot, preview, workspaceId, clonePlacement, relatedPlacements,
-        restoreRevision: batchReview?.review.selectionRevision };
+        restoreRevision: batchReview?.selectionRevision };
       void focusReview();
     } catch (cause) {
       error = feedback('ui:sync.planError', cause);
@@ -1134,10 +1135,10 @@
           <span>{$i18n.t('ui:restoreSelection.count', { count: selectedRestoreIDs.length })}</span>
         </div>
         {#key workspaceId}
-          <WorkspaceReadiness {workspaceId} disabled={busy || selectionChanged} onreview={previewSavedProjects} />
+          <WorkspaceReadiness {workspaceId} disabled={busy || selectionChanged} onreview={() => previewSavedProjects()} />
         {/key}
         {#if restoreProgress?.workspaceId === workspaceId && restoreProgress.selectionRevision === savedSelection.revision && restoreProgress.groups.length}
-          <RestoreProgressPanel progress={restoreProgress} disabled={busy || selectionChanged} onreview={previewSavedProjects} />
+          <RestoreProgressPanel progress={restoreProgress} disabled={busy || selectionChanged} onreview={() => previewSavedProjects()} />
         {/if}
         {#if restoreProgressError}<p class="error" role="alert">{renderFeedback($i18n, restoreProgressError)}</p>{/if}
         {#each savedSelection.entries.filter(item => item.state === 'missing' && selectedRestoreIDs.includes(item.id)) as item (item.id)}
@@ -1149,7 +1150,7 @@
           </p>
         {/each}
         {#if savedReviewError}<p class="error" role="alert">{renderFeedback($i18n, savedReviewError)}</p>{/if}
-        {#if savedReview?.review.workspaceId === workspaceId && savedReview.review.selectionRevision === savedSelection.revision && !selectionChanged}
+        {#if savedReview?.workspaceId === workspaceId && savedReview.selectionRevision === savedSelection.revision && !selectionChanged}
           <SavedRestoreReview result={savedReview} preferredOnly={savedPreferredOnly} disabled={busy}
             onbind={(repositoryId, candidate) => plan('repo.bind', {
               repositoryId, relativePath: candidate.relativePath, expectedDirectoryIdentity: candidate.directoryIdentity,

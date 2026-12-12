@@ -199,7 +199,10 @@ wrgr workspace restore-review --workspace WORKSPACE_ID --repository REPOSITORY_I
 wrgr workspace restore-next --workspace WORKSPACE_ID --selection-revision REVISION --json
 ```
 
-The restore screen and `workspace restore-next` use the same review. Review
+The saved restore screen uses `workspace restore-overview`. It shares the
+placement states and previous-attempt summary with exact-commit manifests and
+shared profiles. Use **Show remaining placements only** to hide currently
+verified checkouts. Review
 an existing checkout to keep its branch and local changes, or preview a new
 clone if the destination is free. The saved review links to Recovery & history
 when a prior restore needs attention. If the workspace changes after review,
@@ -208,7 +211,8 @@ review the project again before approving its bind or clone plan.
 When you approve a saved-selection clone or checkout connection, the workbench
 records its plan under **Restore progress**. Reopen the restore view after a
 restart to see completed groups and those that need review. **Review remaining
-projects** opens a fresh preview. For interrupted work, follow the operation
+projects** opens a fresh preview from the saved selection or a shared profile.
+For interrupted work, follow the operation
 link to inspect or stop the old operation before approving a retry.
 
 ```text

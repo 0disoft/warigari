@@ -237,7 +237,7 @@ export async function exportWorkspaceBundle(options: {
   }));
 }
 
-export async function importWorkspaceBundle<T>(file: File, phase: 'structure' | 'mappings' | 'checkouts',
+export async function importWorkspaceBundle<T>(file: File, phase: 'structure' | 'mappings' | 'checkouts' | 'checkout-overview',
   review?: string, approved: string[] = [], signal?: AbortSignal): Promise<T> {
   const query = new URLSearchParams({ phase });
   for (const id of approved) query.append('approve', id);
@@ -381,6 +381,54 @@ export function readRestoreNext(
   workspaceId: string, selection: ({ selectionRevision: string } | { repositoryIds: string[] }) & { preferredOnly?: boolean }, signal?: AbortSignal
 ): Promise<RestoreNext> {
   return command<RestoreNext>('workspace.restore-next', selection, workspaceId, 'execute', signal);
+}
+
+export interface RestorePlacementAttempt {
+  state: 'complete' | 'remaining' | 'running' | 'needs-review';
+  path?: string;
+  planId?: string;
+  operationId?: string;
+  jobId?: string;
+}
+
+export interface RestorePlacement {
+  key: string;
+  repositoryId?: string;
+  workspaceId?: string;
+  path?: string;
+  actualPath?: string;
+  origin?: string;
+  remote?: string;
+  role?: 'origin' | 'upstream';
+  revision?: string;
+  currentHead?: string;
+  transport?: 'https' | 'ssh';
+  state: 'connected' | 'bind' | 'clone' | 'attention';
+  reason?: string;
+  problem?: { code: string; message: string };
+  checkouts?: SavedRestoreCheckout[];
+  canClone?: boolean;
+  next: Omit<RestoreNextAction, 'repositoryId'>;
+  previous?: RestorePlacementAttempt;
+}
+
+export interface RestoreOverview {
+  rows: RestorePlacement[];
+}
+
+export interface WorkspaceRestoreOverview extends RestoreOverview {
+  workspaceId: string;
+  selectionRevision?: string;
+  catalogRevision: string;
+  localStateRevision: string;
+  scanComplete?: boolean;
+  cloneGroups?: string[][];
+}
+
+export interface ProfileRestoreOverview extends RestoreOverview {
+  profileId: string;
+  profileRevision: string;
+  review: string;
 }
 
 export async function readVault(signal?: AbortSignal): Promise<VaultStatus> {
@@ -618,7 +666,7 @@ async function approvedCommand<T>(
   onAccepted?: (jobId: string) => void
 ): Promise<Envelope<T>> {
   async function job(action: 'submit' | 'run' | 'show') {
-    const response = await fetch('/api/v2/jobs', {
+    const request = {
       method: 'POST', credentials: 'same-origin', signal,
       headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
       body: JSON.stringify({
@@ -629,12 +677,18 @@ async function approvedCommand<T>(
           ? { intent: { command, arguments: args, ...(workspaceId ? { workspaceId } : {}) } }
           : { jobId: id })
       })
-    });
-    const result = (await response.json()) as Envelope<ApprovedJob<T>>;
-    if (!result.ok || result.apiVersion !== 2) {
-      throw new Error(result.errors?.[0]?.message ?? 'The approved job response is unavailable.');
+    } satisfies RequestInit;
+    for (let retries = 0; ; retries++) {
+      const response = await fetch('/api/v2/jobs', request);
+      const result = (await response.json()) as Envelope<ApprovedJob<T>>;
+      if (result.ok && result.apiVersion === 2) return result.data;
+      if (action !== 'show' || result.errors?.[0]?.code !== 'STATE_LOCKED' || retries >= 3) {
+        throw new Error(result.errors?.[0]?.message ?? 'The approved job response is unavailable.');
+      }
+      // Reading the accepted job is safe to retry when its worker owns the store.
+      await new Promise(resolve => setTimeout(resolve, 500));
+      signal?.throwIfAborted();
     }
-    return result.data;
   }
   try {
     const session = await fetch('/api/v1/session/jobs', {

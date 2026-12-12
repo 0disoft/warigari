@@ -1092,6 +1092,8 @@
   "restoreProgress.group.partial": "आंशिक रूप से पूरा समूह",
   "restoreProgress.group.running": "प्रगति में समूह",
   "restoreProgress.group.needs-review": "समूह की समीक्षा की जरूरत है",
+  "restoreProgress.remainingOnly": "केवल शेष स्थान दिखाएँ",
+  "restoreProgress.lastAttempt": "पिछला प्रयास",
   "restoreProgress.item.complete": "पूरा",
   "restoreProgress.item.remaining": "शेष",
   "restoreProgress.item.needs-review": "Outcome की जरूरत है समीक्षा",

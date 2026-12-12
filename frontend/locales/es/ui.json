@@ -1092,6 +1092,8 @@
   "restoreProgress.group.partial": "Grupo parcialmente terminado",
   "restoreProgress.group.running": "Grupo en curso",
   "restoreProgress.group.needs-review": "Examen de las necesidades de los grupos",
+  "restoreProgress.remainingOnly": "Mostrar solo las ubicaciones pendientes",
+  "restoreProgress.lastAttempt": "Último intento",
   "restoreProgress.item.complete": "Completado",
   "restoreProgress.item.remaining": "Permaneciendo",
   "restoreProgress.item.needs-review": "Examen de las necesidades",

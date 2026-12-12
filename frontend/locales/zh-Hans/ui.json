@@ -1092,6 +1092,8 @@
   "restoreProgress.group.partial": "部分完成的小组",
   "restoreProgress.group.running": "正在执行的小组",
   "restoreProgress.group.needs-review": "需要审查的集团",
+  "restoreProgress.remainingOnly": "仅显示剩余的放置项",
+  "restoreProgress.lastAttempt": "上次尝试",
   "restoreProgress.item.complete": "已完成",
   "restoreProgress.item.remaining": "剩余",
   "restoreProgress.item.needs-review": "B. 结果需要审查",

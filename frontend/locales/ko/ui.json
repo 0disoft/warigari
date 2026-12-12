@@ -1092,6 +1092,8 @@
   "restoreProgress.group.partial": "일부 완료된 그룹",
   "restoreProgress.group.running": "진행 중인 그룹",
   "restoreProgress.group.needs-review": "검토가 필요한 그룹",
+  "restoreProgress.remainingOnly": "남은 배치만 보기",
+  "restoreProgress.lastAttempt": "마지막 시도",
   "restoreProgress.item.complete": "완료",
   "restoreProgress.item.remaining": "남은 작업",
   "restoreProgress.item.needs-review": "결과 확인 필요",

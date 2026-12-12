@@ -61,12 +61,29 @@ test('a shared restore profile binds a pinned checkout and records its approved 
     await expect(plan).toContainText('Bind existing checkout');
     await expect(plan).toContainText('Profile fixture');
 
+    let skippedStatus = false;
+    let starts = 0;
+    await page.route('**/api/v2/jobs', async route => {
+      const request = route.request().postDataJSON();
+      if (request.action === 'run') starts++;
+      if (!skippedStatus && request.action === 'show') {
+        skippedStatus = true;
+        await route.fulfill({
+          status: 409,
+          json: { apiVersion: 2, ok: false, errors: [{ code: 'STATE_LOCKED', message: 'The store is busy.' }] }
+        });
+        return;
+      }
+      await route.continue();
+    });
     const accepted = page.waitForResponse(response => response.url().endsWith('/api/v2/jobs') &&
       response.request().postDataJSON().action === 'submit');
     await plan.getByRole('button', { name: 'Restore reviewed placements' }).click();
     const { data: job } = await (await accepted).json();
     const progress = page.getByRole('region', { name: 'Recorded restore progress' });
     await expect(progress).toContainText('Completed', { timeout: 20_000 });
+    expect(skippedStatus).toBe(true);
+    expect(starts).toBe(1);
     expect(cli('profile', 'progress', job.id)).toMatchObject({ items: [{ placementId: placement, action: 'bind', state: 'succeeded' }] });
     const profile = cli('profile', 'list').profiles[0];
     expect(profile.revisions[0].name).toBe('Pinned development');
@@ -79,6 +96,13 @@ test('a shared restore profile binds a pinned checkout and records its approved 
     await page.getByRole('combobox', { name: 'Restore profile', exact: true }).selectOption(profile.id);
     await page.getByRole('button', { name: 'Recorded restore progress' }).click();
     await expect(progress).toContainText('Completed', { timeout: 20_000 });
+    await progress.getByRole('button', { name: 'Review remaining projects' }).click();
+    await expect(plan.getByRole('checkbox', { name: 'Show remaining placements only' })).toBeChecked();
+    await plan.getByRole('checkbox', { name: 'Show remaining placements only' }).uncheck();
+    await expect(plan).toContainText('Reuse checkout');
+    expect(cli('profile', 'restore-overview', profile.id)).toMatchObject({
+      rows: [{ repositoryId: placement, state: 'connected', previous: { state: 'complete', jobId: job.id } }]
+    });
   } finally {
     await runtime.stop();
   }

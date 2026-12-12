@@ -275,12 +275,12 @@ test('saved restore selection previews and applies two clones in an empty worksp
     const clones: string[][] = [];
     let reviews = 0;
     const sharedReview = page.waitForResponse(response => response.url().endsWith('/api/v1/commands') &&
-      response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-next');
+      response.request().method() === 'POST' && response.request().postDataJSON().command === 'workspace.restore-overview');
     page.on('request', request => {
       if (request.method() !== 'POST') return;
       if (!request.url().endsWith('/api/v1/commands')) return;
       const body = request.postDataJSON();
-      if (body.command === 'workspace.restore-next') reviews++;
+      if (body.command === 'workspace.restore-overview') reviews++;
       if (body.command === 'repo.clone' && body.mode === 'plan') clones.push(body.arguments.repositoryIds);
     });
     const otherPath = 'company/blog-copy';
@@ -288,27 +288,27 @@ test('saved restore selection previews and applies two clones in an empty worksp
     await expect(batch.getByText('New clone', { exact: true })).toHaveCount(2);
     const response = await sharedReview;
     const guidance = (await response.json()).data;
-    const reviewData = guidance.review;
-    expect(validateContract('workspace-restore-next', guidance)).toEqual([]);
-    expect(guidance.actions).toEqual([
+    expect(validateContract('restore-overview', guidance)).toEqual([]);
+    expect(guidance.rows.map(row => row.next)).toEqual([
       { repositoryId: project.id, kind: 'preview-clone' },
       { repositoryId: otherProject.id, kind: 'preview-clone' }
     ]);
     const cliGuidance = JSON.parse(execFileSync(fixture.executable, [
-      'workspace', 'restore-next', '--workspace', workspaceId, '--selection-revision', reviewData.selectionRevision, '--json'
+      'workspace', 'restore-overview', '--workspace', workspaceId, '--selection-revision', guidance.selectionRevision, '--json'
     ], { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory } }));
     expect(cliGuidance.data).toEqual(guidance);
     const cliReview = JSON.parse(execFileSync(fixture.executable, [
-      'workspace', 'restore-review', '--workspace', workspaceId, '--selection-revision', reviewData.selectionRevision, '--json'
+      'workspace', 'restore-review', '--workspace', workspaceId, '--selection-revision', guidance.selectionRevision, '--json'
     ], { encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory } }));
-    expect(cliReview.data).toEqual(reviewData);
+    expect(validateContract('workspace-restore-review', cliReview.data)).toEqual([]);
+    expect(cliReview.data.projects.map(row => row.id)).toEqual(guidance.rows.map(row => row.repositoryId));
     const headers = await response.request().allHeaders();
     const legacy = await page.request.post(new URL('/api/v1/restore-review', response.url()).toString(), {
       headers: { origin: new URL(response.url()).origin, 'x-warigari-csrf': headers['x-warigari-csrf'] },
-      data: { workspaceId, selectionRevision: reviewData.selectionRevision }
+      data: { workspaceId, selectionRevision: guidance.selectionRevision }
     });
     expect(legacy.ok()).toBe(true);
-    expect((await legacy.json()).data).toEqual(reviewData);
+    expect((await legacy.json()).data).toEqual(cliReview.data);
     await page.getByText('Workspace readiness', { exact: true }).click();
     await page.getByLabel('Optional vault entry names').fill('PROJECT_TOKEN');
     await page.getByRole('button', { name: 'Check saved project readiness' }).click();
