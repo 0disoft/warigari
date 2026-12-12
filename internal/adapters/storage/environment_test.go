@@ -107,3 +107,26 @@ func TestEnvironmentManifestAndCredentials(t *testing.T) {
 		t.Fatalf("drift %+v %v", report, err)
 	}
 }
+
+func TestEnvironmentApplyRequiresReviewedInstallTargets(t *testing.T) {
+	s, root, ws, id := gitWorkspace(t)
+	file := filepath.Join(root, "project", ".node-version")
+	if err := os.WriteFile(file, []byte("22.14.0"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tools := environmentFixtureTools()
+	tools.Install = func(context.Context, string, string, string, string) error {
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	opts := EnvironmentOptions{IDs: []string{id}}
+	plan, err := s.Environment(t.Context(), ws, opts, tools)
+	if err != nil || len(plan.Actions) != 1 || plan.Actions[0].State != "install" {
+		t.Fatalf("expected one pending installation: %+v, %v", plan.Actions, err)
+	}
+	opts.Review = plan.Review
+	_, err = s.ApplyEnvironment(t.Context(), ws, opts, tools)
+	requireCode(t, err, "PLAN_STALE")
+}

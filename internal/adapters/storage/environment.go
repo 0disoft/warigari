@@ -346,11 +346,13 @@ func (s *Store) ApplyEnvironment(ctx context.Context, ws string, opts Environmen
 		if err := directory(root, "runtimes"); err != nil {
 			return err
 		}
+		pending := map[string]string{}
 		failed := map[string]bool{}
 		for _, a := range fresh.Actions {
 			if a.State != "install" {
 				continue
 			}
+			pending[a.Tool] = a.Version
 			if err := tools.Install(ctx, fresh.Manager, fresh.Destination, a.Tool, a.Version); err != nil {
 				failed[a.Tool] = true
 			}
@@ -363,12 +365,19 @@ func (s *Store) ApplyEnvironment(ctx context.Context, ws string, opts Environmen
 			return err
 		}
 		for i, a := range report.Actions {
-			if a.State == "install" || failed[a.Tool] {
+			version, approved := pending[a.Tool]
+			if approved && version == a.Version {
+				delete(pending, a.Tool)
+			}
+			if a.State == "install" || failed[a.Tool] || (approved && a.State != "managed" && a.State != "available") {
 				report.Actions[i].State = "failed"
 				failed[a.Tool] = true
 			}
 		}
 		report.Review = ""
+		if len(pending) != 0 {
+			return domain.Fail("PLAN_STALE", "Installation targets changed during verification. Review the environment again.")
+		}
 		if len(failed) > 0 {
 			return domain.Fail("PARTIAL_FAILURE", "Some installations failed verification. Inspect the report and review remaining tools.")
 		}
