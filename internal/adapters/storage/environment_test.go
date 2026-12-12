@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -71,6 +72,9 @@ func TestEnvironmentApprovalAndRetry(t *testing.T) {
 	plan()
 	partial, err := s.ApplyEnvironment(ctx, ws, opts, tools)
 	requireCode(t, err, "PARTIAL_FAILURE")
+	if !strings.Contains(err.Error(), "python@3.12.6") || strings.Contains(err.Error(), "node@") {
+		t.Fatalf("incorrect failed runtime: %v", err)
+	}
 	if partial.Actions[0].State != "managed" || partial.Actions[1].State != "failed" {
 		t.Fatalf("partial: %+v", partial)
 	}
@@ -152,5 +156,35 @@ func TestEnvironmentLockfileOrder(t *testing.T) {
 		if len(report.Actions) != 1 || report.Actions[0].State != want {
 			t.Errorf("first %s, count %d: got %+v, want %s", rows[0].ID, len(rows), report.Actions, want)
 		}
+	}
+}
+
+func TestEnvironmentInstallFailureReasons(t *testing.T) {
+	s, root, ws, id := gitWorkspace(t)
+	for file, content := range map[string]string{".node-version": "22.14.0", ".python-version": "3.12.6"} {
+		if err := os.WriteFile(filepath.Join(root, "project", file), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tools := environmentFixtureTools()
+	tools.Install = func(_ context.Context, _, _, name, _ string) error {
+		if name == "node" {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	opts := EnvironmentOptions{IDs: []string{id}}
+	plan, err := s.Environment(t.Context(), ws, opts, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Review = plan.Review
+	report, err := s.ApplyEnvironment(t.Context(), ws, opts, tools)
+	requireCode(t, err, "PARTIAL_FAILURE")
+	if !strings.Contains(err.Error(), "node@22.14.0: mise timed out") || !strings.Contains(err.Error(), "python@3.12.6: version verification failed") {
+		t.Fatalf("lost install or verification cause: %v", err)
+	}
+	if len(report.Actions) != 2 || report.Actions[0].State != "failed" || report.Actions[1].State != "failed" || report.Review != "" {
+		t.Fatalf("unexpected result: %+v", report)
 	}
 }

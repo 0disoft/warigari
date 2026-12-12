@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,5 +92,17 @@ func (s *Service) installRuntime(ctx context.Context, manager, destination, tool
 	if _, err := os.Stat(manager); err != nil {
 		return domain.Fail("DEPENDENCY_MISSING", "The reviewed mise installation is unavailable.")
 	}
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if state := cmd.ProcessState; state != nil {
+			if code := state.ExitCode(); code >= 0 {
+				return domain.Fail("IO_FAILED", fmt.Sprintf("mise exited with code %d", code))
+			}
+			return domain.Fail("IO_FAILED", "mise was terminated")
+		}
+		return domain.Fail("IO_FAILED", "mise could not start")
+	}
+	return nil
 }

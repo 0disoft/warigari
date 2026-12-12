@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -347,14 +348,22 @@ func (s *Store) ApplyEnvironment(ctx context.Context, ws string, opts Environmen
 			return err
 		}
 		pending := map[string]string{}
-		failed := map[string]bool{}
+		failed := map[string]string{}
 		for _, a := range fresh.Actions {
 			if a.State != "install" {
 				continue
 			}
 			pending[a.Tool] = a.Version
 			if err := tools.Install(ctx, fresh.Manager, fresh.Destination, a.Tool, a.Version); err != nil {
-				failed[a.Tool] = true
+				var fault *domain.Fault
+				switch {
+				case errors.Is(err, context.DeadlineExceeded):
+					failed[a.Tool] = "mise timed out"
+				case errors.As(err, &fault):
+					failed[a.Tool] = fault.Message
+				default:
+					failed[a.Tool] = "mise installation failed"
+				}
 			}
 			if ctx.Err() != nil {
 				return domain.Fail("CANCELLED", "Installation cancelled. Inspect installed versions before retrying.")
@@ -364,22 +373,27 @@ func (s *Store) ApplyEnvironment(ctx context.Context, ws string, opts Environmen
 		if err != nil {
 			return err
 		}
+		var reasons []string
 		for i, a := range report.Actions {
 			version, approved := pending[a.Tool]
 			if approved && version == a.Version {
 				delete(pending, a.Tool)
 			}
-			if a.State == "install" || failed[a.Tool] || (approved && a.State != "managed" && a.State != "available") {
+			reason := failed[a.Tool]
+			if a.State == "install" || reason != "" || (approved && a.State != "managed" && a.State != "available") {
 				report.Actions[i].State = "failed"
-				failed[a.Tool] = true
+				if reason == "" {
+					reason = "version verification failed"
+				}
+				reasons = append(reasons, a.Tool+"@"+a.Version+": "+reason)
 			}
 		}
 		report.Review = ""
 		if len(pending) != 0 {
 			return domain.Fail("PLAN_STALE", "Installation targets changed during verification. Review the environment again.")
 		}
-		if len(failed) > 0 {
-			return domain.Fail("PARTIAL_FAILURE", "Some installations failed verification. Inspect the report and review remaining tools.")
+		if len(reasons) > 0 {
+			return domain.Fail("PARTIAL_FAILURE", strings.Join(reasons, "; ")+". Inspect the report and review remaining tools.")
 		}
 		return nil
 	})
