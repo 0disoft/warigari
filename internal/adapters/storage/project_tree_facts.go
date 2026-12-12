@@ -1,0 +1,210 @@
+package storage
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+type projectGitFact struct {
+	branch   string
+	incoming *int
+	outgoing *int
+	dirty    bool
+}
+
+func (f projectGitFact) matches(filter string) bool {
+	switch filter {
+	case "dirty":
+		return f.dirty
+	case "incoming":
+		return f.incoming != nil && *f.incoming > 0
+	case "outgoing":
+		return f.outgoing != nil && *f.outgoing > 0
+	default:
+		return true
+	}
+}
+
+type indexedProjectGitFact struct {
+	projectGitFact
+	identity string
+}
+
+type projectGitFactsCache struct {
+	mu      sync.Mutex
+	stamp   string
+	checked time.Time
+	facts   map[string]indexedProjectGitFact
+}
+
+func (s *Store) projectGitFacts(ctx context.Context, index *projectTreeIndex, query ProjectTreeQuery) (map[string]projectGitFact, error) {
+	needsGit := strings.TrimSpace(query.Search) != "" || query.GitFilter != "" ||
+		(query.Sort != "" && query.Sort != "name")
+	if !needsGit || len(index.linked) == 0 {
+		return nil, nil
+	}
+	cached, err := s.readProjectGitFacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	facts := make(map[string]projectGitFact)
+	for _, id := range index.linked {
+		fact, ok := cached[id]
+		if ok && matchesNativeDirectoryIdentity(index.items[id].binding, fact.identity) {
+			facts[id] = fact.projectGitFact
+		}
+	}
+	return facts, nil
+}
+
+func (s *Store) readProjectGitFacts(ctx context.Context) (map[string]indexedProjectGitFact, error) {
+	cache := &s.projectFacts
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	root, err := os.OpenRoot(s.Directory)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := root.Lstat("git-status")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	stamp := workbenchStamp(info)
+	now := time.Now()
+	if stamp == cache.stamp && now.Sub(cache.checked) < workbenchDirectoryAudit {
+		return cache.facts, nil
+	}
+	entries, err := list(root, "git-status")
+	if err != nil {
+		return nil, err
+	}
+	facts := make(map[string]indexedProjectGitFact, len(entries))
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		id, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || !restoreRepositoryID.MatchString(id) {
+			continue
+		}
+		raw, err := readGitCache(root, id)
+		var recorded gitCache
+		// Missing or unreadable observations remain unknown in the project tree.
+		if err != nil || raw == nil || json.Unmarshal(raw, &recorded) != nil ||
+			recorded.Format != "warigari.git-cache" || recorded.Version != 1 || recorded.Status.RepositoryID != id {
+			continue
+		}
+		status, err := s.matchingGitStatus(raw, id, recorded.Identity)
+		if err != nil || status == nil {
+			continue
+		}
+		fact := projectGitFact{incoming: status.Incoming, outgoing: status.Outgoing, dirty: status.Dirty}
+		if status.Branch != nil {
+			fact.branch = *status.Branch
+		}
+		facts[id] = indexedProjectGitFact{fact, recorded.Identity}
+	}
+	cache.stamp, cache.checked, cache.facts = stamp, now, facts
+	return facts, nil
+}
+
+func compareProjectRepositories(a, b *indexedProject, query ProjectTreeQuery, facts map[string]projectGitFact,
+	observe func(*indexedProject) ProjectPlacement) int {
+	repoA, repoB := a.repository, b.repository
+	factA, factB := facts[repoA.ID], facts[repoB.ID]
+	count := func(value *int) int {
+		if value != nil {
+			return *value
+		}
+		return -1
+	}
+	rank := func(item *indexedProject, fact projectGitFact) int {
+		switch {
+		case item.repository.ActualPath == nil:
+			return 0
+		case item.repository.Unapplied || observe(item).Unapplied:
+			return 1
+		case fact.dirty:
+			return 2
+		case fact.matches("incoming") || fact.matches("outgoing"):
+			return 3
+		default:
+			return 4
+		}
+	}
+	var result int
+	switch query.Sort {
+	case "name":
+		result = strings.Compare(strings.ToLower(repoA.DirectoryName), strings.ToLower(repoB.DirectoryName))
+	case "branch":
+		result = strings.Compare(strings.ToLower(factA.branch), strings.ToLower(factB.branch))
+	case "incoming":
+		result = cmp.Compare(count(factA.incoming), count(factB.incoming))
+	case "outgoing":
+		result = cmp.Compare(count(factA.outgoing), count(factB.outgoing))
+	case "status":
+		result = cmp.Compare(rank(a, factA), rank(b, factB))
+	}
+	if query.Descending {
+		return -result
+	}
+	return result
+}
+
+func (index *projectTreeIndex) projectTags(archived map[string]bool, selected, search string) ([]ProjectTagCount, bool) {
+	counts := make(map[string]int)
+	for _, item := range index.repositories {
+		if !archived[item.repository.ID] {
+			for _, tag := range item.repository.Tags {
+				counts[tag]++
+			}
+		}
+	}
+	tags := make([]ProjectTagCount, 0, len(counts))
+	match := func(value string) int {
+		if search == "" {
+			return 0
+		}
+		value = strings.ToLower(value)
+		if value == search {
+			return 2
+		}
+		if strings.Contains(value, search) {
+			return 1
+		}
+		return 0
+	}
+	for tag, count := range counts {
+		if count > 1 || match(tag) > 0 {
+			tags = append(tags, ProjectTagCount{tag, count})
+		}
+	}
+	slices.SortFunc(tags, func(a, b ProjectTagCount) int {
+		if order := cmp.Compare(match(b.Value), match(a.Value)); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(b.Count, a.Count); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Value, b.Value)
+	})
+	tags = tags[:min(len(tags), 12)]
+	if count := counts[selected]; count != 0 && !slices.ContainsFunc(tags, func(tag ProjectTagCount) bool {
+		return tag.Value == selected
+	}) {
+		tags = append(tags, ProjectTagCount{selected, count})
+	}
+	return tags, len(counts) != 0
+}

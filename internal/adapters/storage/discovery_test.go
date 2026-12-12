@@ -25,7 +25,7 @@ func initRepository(t *testing.T, root string) {
 		t.Fatalf("fixture Git failed: %v: %s", err, output)
 	}
 }
-func registeredFixture(t *testing.T) (*Store, string, string) {
+func registeredFixture(t testing.TB) (*Store, string, string) {
 	s, root := fixtureStore(t)
 	r, err := s.Execute(context.Background(), change("workspace.create", "", map[string]any{"name": "Default", "root": root}))
 	if err != nil {

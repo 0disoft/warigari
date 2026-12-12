@@ -11,7 +11,7 @@ import (
 	"warigari/internal/domain"
 )
 
-func fixtureStore(t *testing.T) (*Store, string) {
+func fixtureStore(t testing.TB) (*Store, string) {
 	t.Helper()
 	v, err := domain.DefaultValidator()
 	if err != nil {

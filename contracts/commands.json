@@ -185,6 +185,105 @@
       "replayPolicy": "new-observation"
     },
     {
+      "id": "workspace.project-tree",
+      "words": "workspace project-tree",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "view": {
+            "enum": [
+              "tree",
+              "categories",
+              "clone",
+              "linked"
+            ]
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "attention": {
+            "type": "boolean"
+          },
+          "gitFilter": {
+            "enum": [
+              "dirty",
+              "incoming",
+              "outgoing"
+            ]
+          },
+          "sort": {
+            "enum": [
+              "name",
+              "branch",
+              "incoming",
+              "outgoing",
+              "status"
+            ]
+          },
+          "descending": {
+            "type": "boolean"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "collapsed": {
+            "type": "boolean"
+          },
+          "folded": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+            },
+            "maxItems": 4096,
+            "uniqueItems": true
+          },
+          "archived": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "maxItems": 20000,
+            "uniqueItems": true
+          },
+          "selected": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "maxItems": 20000,
+            "uniqueItems": true
+          },
+          "focus": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          }
+        },
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:project-tree:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:project-tree:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "workspace.restore-overview",
       "words": "workspace restore-overview",
       "scope": "workspace",

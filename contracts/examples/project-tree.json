@@ -1,0 +1,18 @@
+{
+  "page": 1,
+  "pageCount": 1,
+  "pageSize": 40,
+  "total": 0,
+  "repositoryCount": 0,
+  "linkedCount": 0,
+  "hasGitHub": false,
+  "hasTags": false,
+  "tags": [],
+  "rows": [],
+  "ancestors": [],
+  "selected": [],
+  "selectedLinked": [],
+  "canExpand": false,
+  "canCollapse": false,
+  "focusParents": []
+}

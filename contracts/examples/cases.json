@@ -2,6 +2,12 @@
   "format": "warigari.contract-cases",
   "version": 1,
   "cases": [
+    {
+      "name": "project-tree",
+      "schema": "project-tree",
+      "file": "project-tree.json",
+      "valid": true
+    },
     { "name": "restore-overview", "file": "restore-overview.json", "schema": "restore-overview", "valid": true },
     {
       "name": "sync-automatic-status",

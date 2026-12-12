@@ -40,6 +40,8 @@ type Store struct {
 	workbench         workbenchObserver
 	restoreGitConfig  discovery.GitConfigCache
 	syncPlacements    syncPlacementCache
+	projectTree       projectTreeCache
+	projectFacts      projectGitFactsCache
 	historyIndex      historyIndex
 }
 type Pending struct {

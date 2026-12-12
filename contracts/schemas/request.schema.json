@@ -18,6 +18,7 @@
         "workspace.restore-manifest",
         "workspace.restore-capture",
         "workspace.restore-pinned",
+        "workspace.project-tree",
         "workspace.restore-overview",
         "workspace.restore-next",
         "workspace.restore-review",
@@ -297,6 +298,103 @@
           "required": [
             "manifest"
           ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.project-tree"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "view": {
+              "enum": [
+                "tree",
+                "categories",
+                "clone",
+                "linked"
+              ]
+            },
+            "search": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "tag": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "attention": {
+              "type": "boolean"
+            },
+            "gitFilter": {
+              "enum": [
+                "dirty",
+                "incoming",
+                "outgoing"
+              ]
+            },
+            "sort": {
+              "enum": [
+                "name",
+                "branch",
+                "incoming",
+                "outgoing",
+                "status"
+              ]
+            },
+            "descending": {
+              "type": "boolean"
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            "collapsed": {
+              "type": "boolean"
+            },
+            "folded": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/categoryId"
+              },
+              "maxItems": 4096,
+              "uniqueItems": true
+            },
+            "archived": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "maxItems": 20000,
+              "uniqueItems": true
+            },
+            "selected": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "maxItems": 20000,
+              "uniqueItems": true
+            },
+            "focus": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            }
+          },
+          "required": []
         },
         "mode": {
           "enum": [

@@ -14,6 +14,7 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 		dispatch.run(cmd, command, mode, arguments)
 	}
 	group := &cobra.Command{Use: "workspace", Short: "Configure workspaces and their device-local roots"}
+	addProjectTreeCommand(group, dispatch)
 	group.AddCommand(&cobra.Command{Use: "list", Short: "List configured workspaces without initializing storage", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "workspace.list", "execute", map[string]any{}, false) }})
 	for _, name := range []string{"create", "select", "set-root"} {
 		var path, label string

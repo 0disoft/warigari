@@ -67,16 +67,10 @@ func (s *Store) Catalog(ctx context.Context, workspaceID string) (map[string]any
 	}
 	data := func(id string) map[string]any {
 		b := bindings[id]
-		var actual *string
+		p := recordedProjectPlacement(id, desired[id], b, local)
 		verified := placementIdentityVerified(workspaceRoot, b)
-		unapplied := true
-		if b != nil {
-			value := b.ActualPath
-			actual = &value
-			unapplied = !hasRecordedPlacement(b, desired[id]) || !verified ||
-				b.Orphaned || local.TargetRevision == nil || *b.AppliedRevision != *local.TargetRevision
-		}
-		return map[string]any{"id": id, "desiredPath": desired[id], "actualPath": actual, "identityVerified": verified, "unapplied": unapplied}
+		return map[string]any{"id": id, "desiredPath": p.DesiredPath, "actualPath": p.ActualPath,
+			"identityVerified": verified, "unapplied": p.Unapplied || !verified}
 	}
 	for _, c := range w.Categories {
 		row := data(c.ID)

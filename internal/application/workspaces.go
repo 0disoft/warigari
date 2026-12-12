@@ -185,6 +185,17 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 	}
 	getString := func(key string) string { value, _ := request.Arguments[key].(string); return value }
 	switch request.Command {
+	case "workspace.project-tree":
+		var query storage.ProjectTreeQuery
+		raw, _ := json.Marshal(request.Arguments)
+		if err := json.Unmarshal(raw, &query); err != nil {
+			return Failure(request.RequestID, "INVALID_ARGUMENT", "Invalid project tree query.")
+		}
+		data, err := store.ProjectTree(ctx, request.WorkspaceID, query)
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		return Success(request.RequestID, data)
 	case "category.list", "repo.list":
 		data, err := store.Catalog(ctx, request.WorkspaceID)
 		if err != nil {
