@@ -131,10 +131,8 @@ func (s *Store) captureRestore(ctx context.Context, workspaceID string, ids []st
 	}
 
 	s.probeRestoreRemotes(ctx, probes)
-	for _, check := range checks {
-		if ctx.Err() != nil {
-			return report, domain.Fail("CANCELLED", "Restore commit verification was cancelled.")
-		}
+	checkCheckoutBatch(ctx, len(checks), func(i int) {
+		check := checks[i]
 		probe := probes[check.remote]
 		err := probe.err
 		if err == nil {
@@ -146,10 +144,14 @@ func (s *Store) captureRestore(ctx context.Context, workspaceID string, ids []st
 		}
 		if err != nil {
 			row.Problem = gitProblem(err)
-			continue
+			return
 		}
-		report.Manifest.Entries = append(report.Manifest.Entries, check.pin)
 		row.State = "verified"
+	})
+	for _, check := range checks {
+		if report.Projects[check.index].State == "verified" {
+			report.Manifest.Entries = append(report.Manifest.Entries, check.pin)
+		}
 	}
 	if ctx.Err() != nil {
 		return report, domain.Fail("CANCELLED", "Restore commit verification was cancelled.")
@@ -164,6 +166,34 @@ func (s *Store) captureRestore(ctx context.Context, workspaceID string, ids []st
 		return report, domain.Fail("PLAN_STALE", "The workspace changed while capturing restore commits.")
 	}
 	return report, nil
+}
+
+// Check independent checkouts with bounded Git concurrency. Each worker owns
+// one output slot at a time. Callers aggregate in selection order after Wait.
+func checkCheckoutBatch(ctx context.Context, count int, check func(int)) {
+	if count <= 1 {
+		if count == 1 && ctx.Err() == nil {
+			check(0)
+		}
+		return
+	}
+	jobs := make(chan int, count)
+	for i := range count {
+		jobs <- i
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for range min(restoreProbeWorkers, count) {
+		workers.Go(func() {
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				check(i)
+			}
+		})
+	}
+	workers.Wait()
 }
 
 func (s *Store) prepareRestoreCapture(ctx context.Context, data, root *os.Root, repo domain.Repository, binding *domain.Binding, path, transport string) (restoreCaptureCheck, string, error) {
