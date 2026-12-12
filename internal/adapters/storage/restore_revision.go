@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"warigari/internal/adapters/fileops"
+	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
 )
 
@@ -20,7 +21,7 @@ func restoreCloneSourceMatches(repo *domain.Repository, args map[string]any) boo
 		return upstream == ""
 	}
 	return repo != nil && repo.Source != nil && repo.Source.ID == id &&
-		(upstream == "" || projectRemoteKey(repo.Source.Upstream) == upstream)
+		(upstream == "" || gitremote.ProjectKey(repo.Source.Upstream) == upstream)
 }
 
 var restoreCommit = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)

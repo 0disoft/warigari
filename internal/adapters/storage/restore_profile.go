@@ -52,16 +52,6 @@ func profileRemote(placement profilePlacement, pin domain.RestoreProfileEntry) (
 	}
 }
 
-func projectRemoteKey(project *domain.ProjectRemote) string {
-	if project == nil {
-		return ""
-	}
-	if project.Provider == "gitlab" {
-		return gitremote.Key(nil, project.Project)
-	}
-	return gitremote.Key(domain.GitHubProjection(domain.RepositorySource{Origin: project}), "")
-}
-
 func (s *Store) RestoreProfiles(ctx context.Context) (RestoreProfileList, error) {
 	result := RestoreProfileList{Profiles: []domain.RestoreProfile{}}
 	err := s.locked(ctx, false, func(root *os.Root) error {
@@ -208,7 +198,7 @@ func (s *Store) RestoreProfilePins(ctx context.Context, workspaceID string, mani
 	for _, entry := range manifest.Entries {
 		repo := repos[entry.Path]
 		if !restoreCommit.MatchString(entry.Revision) || repo.Source == nil ||
-			entry.Remote != projectRemoteKey(repo.Source.Origin) || !entry.matchesPlacement(repo) {
+			entry.Remote != gitremote.ProjectKey(repo.Source.Origin) || !entry.matchesPlacement(repo) {
 			return nil, domain.Fail("PLAN_STALE", "An imported pin must match a current placement, its origin, and a full commit.")
 		}
 		pins = append(pins, domain.RestoreProfileEntry{PlacementID: repo.ID, SourceID: repo.Source.ID, Role: "origin", Commit: entry.Revision})

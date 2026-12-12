@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitremote"
@@ -84,12 +83,12 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 		row := PinnedRestoreRow{RestorePin: entry, Action: "missing-entry"}
 		repo, ok := index[folded]
 		if ok {
-			gitlab, err := gitLabForRepository(data, repo)
-			if err != nil {
+			source, err := repositorySource(data, repo)
+			if err != nil && gitProblem(err).Code != "PLAN_BLOCKED" {
 				return nil, err
 			}
 			switch {
-			case entry.Remote != gitremote.Key(repo.GitHub, gitlab) || !entry.matchesPlacement(repo):
+			case err != nil || entry.Remote != gitremote.ProjectKey(source.Origin) || !entry.matchesPlacement(repo):
 				row.Action = "identity-conflict"
 			default:
 				row.RepositoryID = repo.ID
@@ -177,11 +176,5 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 }
 
 func canonicalRestoreRemote(remote string) string {
-	if strings.HasPrefix(remote, "github.com/") {
-		return gitremote.Key(gitremote.GitHubIdentity("https://"+remote), "")
-	}
-	if project, ok := strings.CutPrefix(remote, "gitlab.com/"); ok && gitremote.GitLabProject(project) {
-		return gitremote.Key(nil, strings.ToLower(project))
-	}
-	return ""
+	return gitremote.ProjectKey(gitremote.ParseKey(remote))
 }

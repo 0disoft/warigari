@@ -19,6 +19,7 @@
     repositoryId: string;
     state: 'readable' | 'authentication-required' | 'connection-failed' | 'no-remote' | 'tool-missing' | 'unknown';
     observedAt: string;
+    problem?: { message: string };
   };
   let { workspaceId, disabled = false, onreview }: {
     workspaceId: string;
@@ -162,6 +163,7 @@
                 <p>{$i18n.t(`ui:readiness.remote.${access.state}`)}
                   · <time datetime={access.observedAt}>{new Date(access.observedAt).toLocaleString($i18n.locale)}</time>
                 </p>
+                {#if access.problem}<p class="error">{access.problem.message}</p>{/if}
               {/if}
             </li>
           {/each}

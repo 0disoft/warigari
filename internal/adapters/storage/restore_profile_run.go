@@ -100,7 +100,7 @@ func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placemen
 	if !ok {
 		return conflict(domain.Fail("PLAN_STALE", "The placement or selected remote role no longer matches the profile."))
 	}
-	row.Origin, row.Remote = projectRemoteKey(placement.Repo.Source.Origin), projectRemoteKey(selected)
+	row.Origin, row.Remote = gitremote.ProjectKey(placement.Repo.Source.Origin), gitremote.ProjectKey(selected)
 	workspace, local := view.Snapshot.Find(placement.Workspace)
 	desired := domain.WorkspacePaths(*workspace)
 	row.Path = desired[pin.PlacementID]
@@ -125,12 +125,12 @@ func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placemen
 	if err != nil {
 		return conflict(err)
 	}
-	gitlab, err := gitLabForRepository(data, placement.Repo)
+	source, err := repositorySource(data, placement.Repo)
 	data.Close()
 	if err != nil {
 		return conflict(err)
 	}
-	if gitremote.Key(placement.Repo.GitHub, gitlab) != row.Origin {
+	if source.ID != pin.SourceID || gitremote.ProjectKey(source.Origin) != row.Origin {
 		return conflict(domain.Fail("BINDING_AMBIGUOUS", "The local repository mapping differs from the profile origin."))
 	}
 	_, err = root.Lstat(filepath.FromSlash(row.Path))
@@ -147,7 +147,7 @@ func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placemen
 		return conflict(domain.Fail("BINDING_AMBIGUOUS", "The bound checkout could not be inspected."))
 	}
 	seen, err := discovery.Observe(ctx, root, row.Path)
-	if err != nil || seen.DirectoryIdentity == "" || !observedRemoteMatches(seen, placement.Repo, gitlab) {
+	if err != nil || seen.DirectoryIdentity == "" || !observedRemoteMatches(seen, placement.Repo, gitLabProject(source.Origin)) {
 		return conflict(domain.Fail("PATH_CONFLICT", "The destination already contains a folder without the required Git origin."))
 	}
 	for _, other := range local.Bindings {

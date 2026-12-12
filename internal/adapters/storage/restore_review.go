@@ -131,14 +131,21 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 			row.Reason = "missing"
 		} else {
 			repo, b := repos[entry.ID], bindings[entry.ID]
-			gitlab, err := gitLabForRepository(data, repo)
+			source, err := repositorySource(data, repo)
 			if err != nil {
+				if problem := gitProblem(err); problem.Code == "PLAN_BLOCKED" {
+					row.Reason, row.Problem = "conflict", problem
+					row.remote = gitremote.ProjectKey(source.Origin)
+					result.Projects = append(result.Projects, row)
+					continue
+				}
 				return result, err
 			}
+			gitlab := gitLabProject(source.Origin)
 			if repo.GitHub == nil {
 				localRemotes[repo.ID] = gitlab
 			}
-			key := gitremote.Key(repo.GitHub, gitlab)
+			key := gitremote.ProjectKey(source.Origin)
 			row.remote = key
 			verified := repositoryBindingVerified(ctx, root, b, repo, gitlab, &s.restoreGitConfig)
 			row.State = savedProjectState(root, true, b, entry.DesiredPath, key != "", verified)

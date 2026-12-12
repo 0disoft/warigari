@@ -84,6 +84,10 @@ func (s *Store) GitLabProject(ctx context.Context, workspaceID, repositoryID str
 		if next == mapping.Project {
 			return nil
 		}
+		source := domain.RepositorySourceFor(*repo)
+		if shared := gitLabProject(source.Origin); shared != "" && next != "" && next != shared {
+			return domain.Fail("PLAN_BLOCKED", "Use the shared GitLab source or clear the device mapping.")
+		}
 		if *expected != mapping.Project {
 			return domain.Fail("PLAN_STALE", "The device's GitLab mapping changed. Read it again.")
 		}
@@ -134,19 +138,39 @@ func writeGitLabMapping(data *os.Root, mapping GitLabMapping) error {
 	return atomic(data, "git-remotes/"+mapping.RepositoryID+".json", raw)
 }
 
-func gitLabForRepository(root *os.Root, repo domain.Repository) (string, error) {
-	if repo.GitHub != nil {
-		return "", nil
+// repositorySource resolves the shared origin and the legacy device-local
+// mapping together. The shared source ID and upstream keep their own identity.
+func repositorySource(root *os.Root, repo domain.Repository) (domain.RepositorySource, error) {
+	source := domain.RepositorySourceFor(repo)
+	if source.Origin != nil && source.Origin.Provider == "github" {
+		return source, nil
 	}
 	mapping, err := readGitLabMapping(root, repo.ID)
-	if err == nil && repo.Source != nil && repo.Source.Origin != nil && repo.Source.Origin.Provider == "gitlab" {
-		shared := repo.Source.Origin.Project
-		if mapping.Project != "" && mapping.Project != shared {
-			return "", domain.Fail("PLAN_BLOCKED", "The local GitLab mapping conflicts with the shared repository source.")
-		}
-		return shared, nil
+	if err != nil {
+		return source, err
 	}
-	return mapping.Project, err
+	if source.Origin != nil && mapping.Project != "" && mapping.Project != source.Origin.Project {
+		return source, domain.Fail("PLAN_BLOCKED", "The local GitLab mapping conflicts with the shared repository source.")
+	}
+	if source.Origin == nil {
+		source.Origin = gitremote.Project(nil, mapping.Project)
+	}
+	return source, nil
+}
+
+func gitLabForRepository(root *os.Root, repo domain.Repository) (string, error) {
+	source, err := repositorySource(root, repo)
+	if err != nil {
+		return "", err
+	}
+	return gitLabProject(source.Origin), nil
+}
+
+func gitLabProject(project *domain.ProjectRemote) string {
+	if project != nil && project.Provider == "gitlab" {
+		return project.Project
+	}
+	return ""
 }
 
 func observedRemoteMatches(seen discovery.Candidate, repo domain.Repository, gitlab string) bool {

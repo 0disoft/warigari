@@ -163,8 +163,6 @@ func encodeRepos(manifest RestoreManifest) (string, error) {
 }
 
 func restoreRemoteParts(remote string) (*domain.GitHub, string) {
-	if project, ok := strings.CutPrefix(remote, "gitlab.com/"); ok {
-		return nil, project
-	}
-	return gitremote.GitHubIdentity("https://" + remote), ""
+	project := gitremote.ParseKey(remote)
+	return domain.GitHubProjection(domain.RepositorySource{Origin: project}), gitLabProject(project)
 }

@@ -85,28 +85,59 @@ func GitLabIdentity(remote string) string {
 	return strings.ToLower(project)
 }
 
-func CloneURL(github *domain.GitHub, gitlab, transport string) string {
-	host, project := "", ""
-	switch {
-	case github != nil:
-		host, project = "github.com", github.Owner+"/"+github.Name
-	case GitLabProject(gitlab):
-		host, project = "gitlab.com", gitlab
+// Project converts the two legacy identity fields to the shared source shape.
+func Project(github *domain.GitHub, gitlab string) *domain.ProjectRemote {
+	if github != nil {
+		return &domain.ProjectRemote{Provider: "github", Project: github.Owner + "/" + github.Name}
+	}
+	if GitLabProject(gitlab) {
+		return &domain.ProjectRemote{Provider: "gitlab", Project: strings.ToLower(gitlab)}
+	}
+	return nil
+}
+
+// ParseKey accepts a credential-free host/project key used in restore manifests.
+func ParseKey(key string) *domain.ProjectRemote {
+	host, project, ok := strings.Cut(key, "/")
+	if !ok {
+		return nil
+	}
+	switch host {
+	case "github.com":
+		owner, name, ok := strings.Cut(project, "/")
+		if ok && ownerName.MatchString(owner) && repositoryName.MatchString(name) && name != "." && name != ".." {
+			return &domain.ProjectRemote{Provider: "github", Project: project}
+		}
+		return nil
+	case "gitlab.com":
+		return Project(nil, project)
 	default:
+		return nil
+	}
+}
+
+func ProjectKey(project *domain.ProjectRemote) string {
+	if project == nil {
 		return ""
 	}
-	if transport == "ssh" {
-		return "git@" + host + ":" + project + ".git"
+	return strings.ToLower(project.Provider + ".com/" + project.Project)
+}
+
+func ProjectURL(project *domain.ProjectRemote, transport string) string {
+	if project == nil {
+		return ""
 	}
-	return "https://" + host + "/" + project + ".git"
+	host := project.Provider + ".com"
+	if transport == "ssh" {
+		return "git@" + host + ":" + project.Project + ".git"
+	}
+	return "https://" + host + "/" + project.Project + ".git"
+}
+
+func CloneURL(github *domain.GitHub, gitlab, transport string) string {
+	return ProjectURL(Project(github, gitlab), transport)
 }
 
 func Key(github *domain.GitHub, gitlab string) string {
-	if github != nil {
-		return strings.ToLower(github.Host + "/" + github.Owner + "/" + github.Name)
-	}
-	if gitlab != "" {
-		return "gitlab.com/" + gitlab
-	}
-	return ""
+	return ProjectKey(Project(github, gitlab))
 }

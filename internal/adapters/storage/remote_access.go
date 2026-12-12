@@ -14,10 +14,11 @@ import (
 const remoteAccessLimit = 32
 
 type RemoteAccessItem struct {
-	ID         string `json:"repositoryId"`
-	Path       string `json:"path"`
-	State      string `json:"state"`
-	ObservedAt string `json:"observedAt"`
+	ID         string             `json:"repositoryId"`
+	Path       string             `json:"path"`
+	State      string             `json:"state"`
+	ObservedAt string             `json:"observedAt"`
+	Problem    *domain.Diagnostic `json:"problem,omitempty"`
 }
 
 type RemoteAccess struct {
@@ -36,7 +37,7 @@ func (s *Store) CheckRemoteAccess(ctx context.Context, workspaceID, transport st
 	if len(ids) == 0 || len(ids) > remoteAccessLimit || (transport != "https" && transport != "ssh") {
 		return report, domain.Fail("INVALID_ARGUMENT", "Select up to 32 repositories and use HTTPS or SSH.")
 	}
-	urls := make([]string, len(ids))
+	remotes := make([]*domain.ProjectRemote, len(ids))
 	if err := s.locked(ctx, false, func(data *os.Root) error {
 		view, err := s.loadBase(data, false)
 		if err != nil {
@@ -61,39 +62,41 @@ func (s *Store) CheckRemoteAccess(ctx context.Context, workspaceID, transport st
 				return domain.Fail("INVALID_ARGUMENT", "Remote access checks cannot repeat a repository ID.")
 			}
 			seen[id] = true
-			gitlab, err := gitLabForRepository(data, repo)
+			item := RemoteAccessItem{ID: id, Path: paths[id]}
+			source, err := repositorySource(data, repo)
 			if err != nil {
-				return err
+				item.Problem = gitProblem(err)
+				if item.Problem.Code != "PLAN_BLOCKED" {
+					return err
+				}
+			} else {
+				remotes[i] = source.Origin
 			}
-			urls[i] = gitremote.CloneURL(repo.GitHub, gitlab, transport)
-			report.Projects = append(report.Projects, RemoteAccessItem{ID: id, Path: paths[id]})
+			report.Projects = append(report.Projects, item)
 		}
 		return nil
 	}); err != nil {
 		return report, err
 	}
-	client := s.gitClient()
-	tasks := make(chan int, len(urls))
-	for i := range urls {
+	tasks := make(chan int, len(remotes))
+	for i := range remotes {
 		tasks <- i
 	}
 	close(tasks)
 	var workers sync.WaitGroup
-	for range min(4, len(urls)) {
+	for range min(4, len(remotes)) {
 		workers.Go(func() {
 			for i := range tasks {
 				if ctx.Err() != nil {
 					return
 				}
-				status := "no-remote"
-				if urls[i] != "" {
-					probe, cancel := context.WithTimeout(ctx, 10*time.Second)
-					err := client.CheckRemoteRead(probe, s.Directory, urls[i])
-					status = remoteAccessState(err, probe.Err())
-					cancel()
+				item := &report.Projects[i]
+				if item.Problem != nil {
+					item.State = "unknown"
+				} else {
+					item.State = s.probeRemote(ctx, remotes[i], transport)
 				}
-				report.Projects[i].State = status
-				report.Projects[i].ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				item.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			}
 		})
 	}
@@ -102,6 +105,17 @@ func (s *Store) CheckRemoteAccess(ctx context.Context, workspaceID, transport st
 		return report, domain.Fail("CANCELLED", "The remote access check was cancelled.")
 	}
 	return report, nil
+}
+
+func (s *Store) probeRemote(ctx context.Context, remote *domain.ProjectRemote, transport string) string {
+	url := gitremote.ProjectURL(remote, transport)
+	if url == "" {
+		return "no-remote"
+	}
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err := s.gitClient().CheckRemoteRead(probe, s.Directory, url)
+	return remoteAccessState(err, probe.Err())
 }
 
 func remoteAccessState(err, contextErr error) string {

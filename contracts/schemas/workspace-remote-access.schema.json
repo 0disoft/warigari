@@ -37,6 +37,9 @@
               "unknown"
             ]
           },
+          "problem": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/error"
+          },
           "observedAt": {
             "$ref": "urn:warigari:schema:common:1#/$defs/timestamp"
           }
