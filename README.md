@@ -4,7 +4,11 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.10.0.**
+**Development version: v1.11.0.**
+
+Review cached Git activity in Overview, verify published work and save selected
+checkouts as a work session. On another device, sync the catalog and review
+the pinned commits in Shared restore profiles. See [device handoff](docs/ui-guide.md#hand-off-work-to-another-device).
 
 Migration rehearsal can now check remote access in resumable batches, retry
 failed routes, and open a fresh restore review for selected projects without

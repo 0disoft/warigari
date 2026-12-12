@@ -464,6 +464,29 @@ backup before restoring it. Metadata recovery does not undo physical folder move
 Unsupported or unknown data is preserved and blocks writes. See the phase records
 for tested guarantees and platform/integration checks still pending.
 
+### Hand off work to another device
+
+1. In **Overview**, expand **Git activity and device handoff** under a linked
+   workspace. Counts use recorded local Git observations. The 15-minute age
+   filter uses inspection time. Incoming and outgoing counts use the local
+   tracking ref, which may predate the inspection. Open a project link for
+   its Fetch, Pull and Push controls.
+2. Select up to 128 linked projects and choose **Refresh Git status** for
+   a local check. **Select visible** replaces the selection with the filtered
+   list. Choose HTTPS or SSH and **Check handoff** to verify remote publication.
+3. Resolve local edits, divergent histories and missing upstream or access
+   problems, or select a smaller set and check again. With a v2 catalog,
+   enter a unique session name and review the branches and exact commits.
+   **Save session** repeats verification and records the approved pins.
+4. Sync the catalog on both devices. On the destination, assign the local
+   workspace root and open **Catalog sync → Shared restore profiles → Work sessions**.
+   Select a session and inspect the proposed checkout actions and any local
+   edits before approval. A checkout at another commit needs manual review.
+
+Only committed, verified revisions travel through the profile. Branch names
+identify the source work. A new checkout uses the pinned commit and may have
+a detached HEAD. Existing branches and uncommitted files stay on their device.
+
 ### Rehearse a migration
 
 Open **Migration rehearsal** in **Catalog sync**. Choose a workspace already in

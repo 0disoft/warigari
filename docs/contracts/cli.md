@@ -232,6 +232,32 @@ and revision. Both IDs must match before a pinned checkout can be reused or
 cloned. Existing version 1 restore manifests and `.repos` files can still be
 reviewed by the new executable.
 
+## Device handoff and work sessions
+
+```sh
+wrgr workspace activity --workspace WS_ID --json
+wrgr workspace handoff-check --workspace WS_ID --repo REPO_ID --json
+wrgr session save --workspace WS_ID --name Laptop --repo REPO_ID --json
+wrgr session save --workspace WS_ID --name Laptop --repo REPO_ID --expect-review REVIEW --yes --json
+wrgr session list --json
+wrgr session review PROFILE_ID --json
+wrgr session resume PROFILE_ID --review REVIEW --yes --wait --json
+```
+
+Activity reads recorded observations only. Handoff and save default to all
+linked projects (up to 128). Repeat `--repo` for a subset and use
+`--transport ssh` to override HTTPS. A ready checkout is clean, has tracking
+information, has no observed divergence and has a verified remote commit.
+The unpublished label means outgoing work with unconfirmed publication.
+Unknown includes missing upstream or unavailable remote evidence. Check
+`verified` and `problem` separately from local changes.
+
+Use a v2 catalog for sessions. Pass `--profile PROFILE_ID` on both save calls to
+append a new revision replacing that profile's current selection. Session
+review and resume use the profile overview and approved profile job. After
+catalog sync, run a fresh review on the destination and pass its review digest
+to resume. Inspect progress using `wrgr profile progress PROFILE_ID`.
+
 ## Shared restore profiles
 
 Version 2 catalogs can share named profiles across workspaces. Each entry

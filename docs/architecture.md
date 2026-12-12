@@ -447,3 +447,18 @@ when a writer restores the ordinary modification time. It is rebuildable from
 the three original journal directories. The CLI reads summary pages, and the
 workbench loads original detail for the visible page and records needing
 attention. Reconciliation and other recovery actions verify original journals.
+
+## Work sessions
+
+The activity dashboard reads binding-matched Git observations from the existing
+project index. A handoff explicitly verifies the remote and checks local status
+against the captured HEAD. Saving runs the checks again and binds the approval
+digest to the pins, source branches and local snapshot.
+
+A session uses the existing v2 restore profile history. Creation time and
+branch labels live in a separate session-<digest>.json file keyed by profile
+ID and revision. The profile commit makes the prepared local metadata visible.
+The uploader adds the matching file to the same Git tree as the pins. Other
+clients preserve unrelated tree entries. Readers validate the optional metadata
+against the current revision using the accepted commit in the local sync cache.
+Only the approved restore profile controls filesystem changes.
