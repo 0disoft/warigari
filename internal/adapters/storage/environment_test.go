@@ -130,3 +130,27 @@ func TestEnvironmentApplyRequiresReviewedInstallTargets(t *testing.T) {
 	_, err = s.ApplyEnvironment(t.Context(), ws, opts, tools)
 	requireCode(t, err, "PLAN_STALE")
 }
+
+func TestEnvironmentLockfileOrder(t *testing.T) {
+	project := func(id string, tool ProjectTool) ProjectReadiness {
+		return ProjectReadiness{ID: id, Environment: &ProjectEnvironment{
+			State: "inspected", Sources: []ProjectToolSource{{Tools: []ProjectTool{tool}}},
+		}}
+	}
+	lock := project("lock", ProjectTool{Name: "bun", Directive: "lockfile", Command: "found", Versions: []string{"*"}})
+	pin := project("pin", ProjectTool{Name: "bun", Directive: "packageManager", Command: "found", Versions: []string{"1.2.3"},
+		VersionCheck: &ToolVersionReadiness{State: "match", Installed: "1.2.3"}})
+	for _, rows := range [][]ProjectReadiness{{lock, pin}, {pin, lock}, {lock}} {
+		report := EnvironmentReport{Readiness: Readiness{Projects: rows}, Groups: RuntimeGroups(rows), Manager: "mise"}
+		if err := report.planTools(t.Context(), "", []string{"bun@1.2.3"}, EnvironmentTools{}); err != nil {
+			t.Fatal(err)
+		}
+		want := "available"
+		if len(rows) == 1 {
+			want = "install"
+		}
+		if len(report.Actions) != 1 || report.Actions[0].State != want {
+			t.Errorf("first %s, count %d: got %+v, want %s", rows[0].ID, len(rows), report.Actions, want)
+		}
+	}
+}

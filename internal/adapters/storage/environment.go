@@ -313,11 +313,11 @@ func (r *EnvironmentReport) matchesInstalled(command, version string) bool {
 				if projectCommands[tool.Name] != command {
 					continue
 				}
-				if tool.Directive == "lockfile" && tool.Command == "found" && version == "" {
-					matched = true
-					continue
-				}
-				if tool.Directive == "lockfile" && tool.Command == "found" && matched {
+				if tool.Directive == "lockfile" && tool.Command == "found" {
+					// A lockfile proves presence only. An exact version needs a separate probe.
+					if version == "" {
+						matched = true
+					}
 					continue
 				}
 				if tool.VersionCheck == nil || tool.VersionCheck.State != "match" || version != "" && tool.VersionCheck.Installed != version {
