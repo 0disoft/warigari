@@ -64,47 +64,11 @@ func (s *Store) Environment(ctx context.Context, workspaceID string, opts Enviro
 		return report, err
 	}
 	workspace, local := view.Snapshot.Find(workspaceID)
-	paths := domain.WorkspacePaths(*workspace)
-	expected := map[string]string{}
-	if opts.Profile != "" || opts.Manifest != nil {
-		if len(opts.IDs) > 0 || opts.Profile != "" && opts.Manifest != nil {
-			return report, domain.Fail("INVALID_ARGUMENT", "Choose one profile, manifest or project selection.")
-		}
-		if opts.Manifest != nil {
-			rows, err := s.ReviewPinnedRestore(ctx, workspaceID, *opts.Manifest)
-			if err != nil {
-				return report, err
-			}
-			for _, row := range rows {
-				if row.RepositoryID == "" || row.Action == "identity-conflict" || row.Action == "missing-entry" || !restoreCommit.MatchString(row.Revision) {
-					return report, domain.Fail("PLAN_STALE", "Use a manifest with matching placements and full commits.")
-				}
-				expected[row.RepositoryID] = row.Revision
-				opts.IDs = append(opts.IDs, row.RepositoryID)
-			}
-		} else {
-			placements := profilePlacements(view.Snapshot.Catalog)
-			for _, p := range view.Snapshot.Catalog.Profiles {
-				if p.ID != opts.Profile {
-					continue
-				}
-				for _, pin := range p.Current().Entries {
-					placement := placements[pin.PlacementID]
-					if _, ok := profileRemote(placement, pin); !ok {
-						return report, domain.Fail("PLAN_STALE", "The profile source changed. Review the profile again.")
-					}
-					if placement.Workspace == workspaceID {
-						opts.IDs = append(opts.IDs, pin.PlacementID)
-						expected[pin.PlacementID] = pin.Commit
-					}
-				}
-			}
-		}
-		if len(opts.IDs) == 0 {
-			return report, domain.Fail("RESOURCE_NOT_FOUND", "No matching pins in this workspace.")
-		}
+	ids, expected, err := s.environmentSelection(ctx, workspaceID, view.Snapshot.Catalog, opts)
+	if err != nil {
+		return report, err
 	}
-	readiness, err := s.WorkspaceReadinessWithVersions(ctx, workspaceID, opts.IDs, opts.Names, tools.Available, tools.Lookup, tools.Probe)
+	readiness, err := s.WorkspaceReadinessWithVersions(ctx, workspaceID, ids, opts.Names, tools.Available, tools.Lookup, tools.Probe)
 	if err != nil {
 		return report, err
 	}
@@ -121,6 +85,67 @@ func (s *Store) Environment(ctx context.Context, workspaceID string, opts Enviro
 	if err := report.planTools(ctx, local.Root, opts.Versions, tools); err != nil {
 		return report, err
 	}
+	if err := s.checkEnvironmentProjects(ctx, workspace, local, expected, &report); err != nil {
+		return report, err
+	}
+	latest, _, err := s.loadRestoreReview(ctx, workspaceID, "")
+	if err != nil {
+		return report, err
+	}
+	if domain.Hash(view.Digest) != domain.Hash(latest.Digest) {
+		return report, domain.Fail("PLAN_STALE", "The workspace changed during verification.")
+	}
+	report.Review = domain.Hash([]any{view.Digest, report})
+	return report, nil
+}
+
+func (s *Store) environmentSelection(ctx context.Context, workspaceID string, catalog domain.Catalog, opts EnvironmentOptions) ([]string, map[string]string, error) {
+	expected := map[string]string{}
+	if opts.Profile == "" && opts.Manifest == nil {
+		return opts.IDs, expected, nil
+	}
+	if len(opts.IDs) > 0 || opts.Profile != "" && opts.Manifest != nil {
+		return nil, nil, domain.Fail("INVALID_ARGUMENT", "Choose one profile, manifest or project selection.")
+	}
+	if opts.Manifest != nil {
+		rows, err := s.ReviewPinnedRestore(ctx, workspaceID, *opts.Manifest)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, row := range rows {
+			if row.RepositoryID == "" || row.Action == "identity-conflict" || row.Action == "missing-entry" || !restoreCommit.MatchString(row.Revision) {
+				return nil, nil, domain.Fail("PLAN_STALE", "Use a manifest with matching placements and full commits.")
+			}
+			expected[row.RepositoryID] = row.Revision
+			opts.IDs = append(opts.IDs, row.RepositoryID)
+		}
+	} else {
+		placements := profilePlacements(catalog)
+		for _, p := range catalog.Profiles {
+			if p.ID != opts.Profile {
+				continue
+			}
+			for _, pin := range p.Current().Entries {
+				placement := placements[pin.PlacementID]
+				if _, ok := profileRemote(placement, pin); !ok {
+					return nil, nil, domain.Fail("PLAN_STALE", "The profile source changed. Review the profile again.")
+				}
+				if placement.Workspace == workspaceID {
+					opts.IDs = append(opts.IDs, pin.PlacementID)
+					expected[pin.PlacementID] = pin.Commit
+				}
+			}
+		}
+	}
+	if len(opts.IDs) == 0 {
+		return nil, nil, domain.Fail("RESOURCE_NOT_FOUND", "No matching pins in this workspace.")
+	}
+	return opts.IDs, expected, nil
+}
+
+func (s *Store) checkEnvironmentProjects(ctx context.Context, workspace *domain.Workspace, local *domain.LocalWorkspace, expected map[string]string, report *EnvironmentReport) error {
+	readiness := report.Readiness
+	paths := domain.WorkspacePaths(*workspace)
 	repos := map[string]domain.Repository{}
 	for _, repo := range workspace.Repositories {
 		repos[repo.ID] = repo
@@ -132,7 +157,7 @@ func (s *Store) Environment(ctx context.Context, workspaceID string, opts Enviro
 	}
 	data, err := os.OpenRoot(s.Directory)
 	if err != nil {
-		return report, err
+		return err
 	}
 	defer data.Close()
 	checks := make([]EnvironmentCheck, len(readiness.Projects))
@@ -180,22 +205,14 @@ func (s *Store) Environment(ctx context.Context, workspaceID string, opts Enviro
 	for i := range checks {
 		if checks[i].ID == "" {
 			report.Checks = checks[:i]
-			return report, domain.Fail("CANCELLED", "Environment checks cancelled.")
+			return domain.Fail("CANCELLED", "Environment checks cancelled.")
 		}
 		if checks[i].State == "ready" {
 			report.Ready++
 		}
 	}
 	report.Checks = checks
-	latest, _, err := s.loadRestoreReview(ctx, workspaceID, "")
-	if err != nil {
-		return report, err
-	}
-	if domain.Hash(view.Digest) != domain.Hash(latest.Digest) {
-		return report, domain.Fail("PLAN_STALE", "The workspace changed during verification.")
-	}
-	report.Review = domain.Hash([]any{view.Digest, report})
-	return report, nil
+	return nil
 }
 
 func (r *EnvironmentReport) toolsReady(row ProjectReadiness) bool {
