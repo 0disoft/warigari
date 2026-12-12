@@ -865,6 +865,15 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 		return domain.Receipt{}, operationError(*op, err)
 	}
 	defer workspace.Close()
+	recordFailure := func(fault *domain.Fault) (domain.Receipt, error) {
+		op.Operation.Errors = []domain.Diagnostic{{Code: fault.Code, Message: fault.Message}}
+		if saveErr := s.saveOperation(root, *op); saveErr != nil {
+			problem := gitProblem(saveErr)
+			message := fault.Message + " Could not save the failure to the operation journal (" + problem.Code + "). " + problem.Message
+			return domain.Receipt{}, operationError(*op, domain.Fail(fault.Code, message))
+		}
+		return domain.Receipt{}, operationError(*op, fault)
+	}
 	stop := func(cause error) (domain.Receipt, error) {
 		op.Operation.State = "interrupted"
 		now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -873,9 +882,7 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 		if !errors.As(cause, &fault) {
 			fault = &domain.Fault{Code: "IO_FAILED", Message: "File work stopped; inspect and resume the recorded operation."}
 		}
-		op.Operation.Errors = []domain.Diagnostic{{Code: fault.Code, Message: fault.Message}}
-		_ = s.saveOperation(root, *op)
-		return domain.Receipt{}, operationError(*op, cause)
+		return recordFailure(fault)
 	}
 	if err = s.inferStep(workspace, op); err != nil {
 		return stop(err)
@@ -988,10 +995,8 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 					if !errors.As(err, &fault) {
 						fault = &domain.Fault{Code: "IO_FAILED", Message: "File work failed before moving the folder."}
 					}
-					op.Operation.Errors = []domain.Diagnostic{{Code: fault.Code, Message: fault.Message}}
 					s.event(op, index, "failed", step.From)
-					_ = s.saveOperation(root, *op)
-					return domain.Receipt{}, operationError(*op, err)
+					return recordFailure(fault)
 				}
 			}
 			return stop(err)

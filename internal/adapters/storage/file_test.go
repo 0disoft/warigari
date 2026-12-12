@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/domain"
@@ -712,6 +713,49 @@ func TestInterruptedMoveReconcilesActualBindingsAndResumesOnce(t *testing.T) {
 			}
 			if raw, err := os.ReadFile(filepath.Join(root, "New", "keep")); err != nil || string(raw) != "keep" {
 				t.Fatal("recovery lost content", err)
+			}
+		})
+	}
+}
+
+func TestFileFailureReportsJournalWriteFailure(t *testing.T) {
+	for _, mode := range []string{"interrupted", "failed"} {
+		t.Run(mode, func(t *testing.T) {
+			s, root, workspace := registeredFixture(t)
+			id := addCategory(t, s, workspace, "Old", nil)
+			plan, err := s.Prepare(t.Context(), change("category.rename", workspace, map[string]any{"categoryId": id, "name": "New"}), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			journal := filepath.Join(s.Directory, "operations", plan.File.OperationID+".json")
+			s.Fault = func(stage string) error {
+				if stage != "before-file-move" {
+					return nil
+				}
+				if err := os.Rename(journal, journal+".saved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(journal, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "interrupted" {
+					return domain.Fail("CANCELLED", "Stopped by fixture.")
+				}
+				if err := os.Mkdir(filepath.Join(root, "New"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				return nil
+			}
+			_, err = s.Apply(t.Context(), plan.Plan.ID, domain.ID("req"), domain.Hash(mode))
+			var op *OperationError
+			if !errors.As(err, &op) || op.OperationID != plan.File.OperationID || !strings.Contains(op.Error(), "journal") || !strings.Contains(op.Error(), "IO_FAILED") {
+				t.Fatalf("missing operation or journal failure: %v", err)
+			}
+			if mode == "interrupted" && (op.Fault.Code != "CANCELLED" || !strings.Contains(op.Error(), "Stopped by fixture.")) {
+				t.Fatalf("lost original cause: %+v", op.Fault)
+			}
+			if _, err := os.Stat(filepath.Join(root, "Old")); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
