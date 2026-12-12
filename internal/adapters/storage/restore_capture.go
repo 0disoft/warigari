@@ -5,14 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitremote"
 	"warigari/internal/domain"
 )
-
-const restoreProbeWorkers = 4
 
 type RestoreCaptureItem struct {
 	RepositoryID string             `json:"repositoryId"`
@@ -131,7 +128,7 @@ func (s *Store) captureRestore(ctx context.Context, workspaceID string, ids []st
 	}
 
 	s.probeRestoreRemotes(ctx, probes)
-	checkCheckoutBatch(ctx, len(checks), func(i int) {
+	runProbeBatch(ctx, len(checks), func(i int) {
 		check := checks[i]
 		probe := probes[check.remote]
 		err := probe.err
@@ -168,34 +165,6 @@ func (s *Store) captureRestore(ctx context.Context, workspaceID string, ids []st
 	return report, nil
 }
 
-// Check independent checkouts with bounded Git concurrency. Each worker owns
-// one output slot at a time. Callers aggregate in selection order after Wait.
-func checkCheckoutBatch(ctx context.Context, count int, check func(int)) {
-	if count <= 1 {
-		if count == 1 && ctx.Err() == nil {
-			check(0)
-		}
-		return
-	}
-	jobs := make(chan int, count)
-	for i := range count {
-		jobs <- i
-	}
-	close(jobs)
-	var workers sync.WaitGroup
-	for range min(restoreProbeWorkers, count) {
-		workers.Go(func() {
-			for i := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				check(i)
-			}
-		})
-	}
-	workers.Wait()
-}
-
 func (s *Store) prepareRestoreCapture(ctx context.Context, data, root *os.Root, repo domain.Repository, binding *domain.Binding, path, transport string) (restoreCaptureCheck, string, error) {
 	check := restoreCaptureCheck{repo: repo, binding: binding}
 	if repo.ID == "" || binding == nil {
@@ -225,34 +194,20 @@ func (s *Store) prepareRestoreCapture(ctx context.Context, data, root *os.Root, 
 // Probes run outside the checkout and the store lock. Each distinct transport
 // URL is advertised once; each checkout proves its own commit reachability.
 func (s *Store) probeRestoreRemotes(ctx context.Context, probes []restoreRemoteProbe) {
-	tasks := make(chan int, len(probes))
-	for i := range probes {
-		tasks <- i
-	}
-	close(tasks)
 	git := s.gitClient()
-	var workers sync.WaitGroup
-	for range min(restoreProbeWorkers, len(probes)) {
-		workers.Go(func() {
-			for index := range tasks {
-				if ctx.Err() != nil {
-					return
-				}
-				probe := &probes[index]
-				output, err := git.Git(ctx, s.Directory, "ls-remote", "--heads", "--tags", "--", probe.url)
-				probe.err = err
-				if err == nil {
-					probe.tips = map[string]bool{}
-					for line := range strings.SplitSeq(string(output), "\n") {
-						if tip, _, ok := strings.Cut(line, "\t"); ok && restoreCommit.MatchString(tip) {
-							probe.tips[tip] = true
-						}
-					}
+	runProbeBatch(ctx, len(probes), func(index int) {
+		probe := &probes[index]
+		output, err := git.Git(ctx, s.Directory, "ls-remote", "--heads", "--tags", "--", probe.url)
+		probe.err = err
+		if err == nil {
+			probe.tips = map[string]bool{}
+			for line := range strings.SplitSeq(string(output), "\n") {
+				if tip, _, ok := strings.Cut(line, "\t"); ok && restoreCommit.MatchString(tip) {
+					probe.tips[tip] = true
 				}
 			}
-		})
-	}
-	workers.Wait()
+		}
+	})
 }
 
 func (s *Store) checkAdvertisedRestoreCommit(ctx context.Context, root *os.Root, check restoreCaptureCheck, tips map[string]bool) error {

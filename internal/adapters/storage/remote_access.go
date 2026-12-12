@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"warigari/internal/adapters/gitremote"
@@ -79,29 +78,15 @@ func (s *Store) CheckRemoteAccess(ctx context.Context, workspaceID, transport st
 	}); err != nil {
 		return report, err
 	}
-	tasks := make(chan int, len(remotes))
-	for i := range remotes {
-		tasks <- i
-	}
-	close(tasks)
-	var workers sync.WaitGroup
-	for range min(4, len(remotes)) {
-		workers.Go(func() {
-			for i := range tasks {
-				if ctx.Err() != nil {
-					return
-				}
-				item := &report.Projects[i]
-				if item.Problem != nil {
-					item.State = "unknown"
-				} else {
-					item.State = s.probeRemote(ctx, remotes[i], transport)
-				}
-				item.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			}
-		})
-	}
-	workers.Wait()
+	runProbeBatch(ctx, len(remotes), func(i int) {
+		item := &report.Projects[i]
+		if item.Problem != nil {
+			item.State = "unknown"
+		} else {
+			item.State = s.probeRemote(ctx, remotes[i], transport)
+		}
+		item.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
 	if ctx.Err() != nil {
 		return report, domain.Fail("CANCELLED", "The remote access check was cancelled.")
 	}

@@ -161,7 +161,7 @@ func (s *Store) checkEnvironmentProjects(ctx context.Context, workspace *domain.
 	}
 	defer data.Close()
 	checks := make([]EnvironmentCheck, len(readiness.Projects))
-	checkCheckoutBatch(ctx, len(checks), func(i int) {
+	runProbeBatch(ctx, len(checks), func(i int) {
 		row := readiness.Projects[i]
 		check := EnvironmentCheck{ID: row.ID, State: "review", Expected: expected[row.ID], Issues: []string{}}
 		b := bindings[row.ID]

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"strings"
-	"sync"
 
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitremote"
@@ -426,26 +425,13 @@ func groupsByRoute(ordered []rehearsalRoute, groups map[rehearsalRoute][]int) []
 }
 
 func (s *Store) probeRehearsalBatch(ctx context.Context, projects []RehearsalProject, origins map[string]rehearsalOrigin, groups map[rehearsalRoute][]int, ordered []rehearsalRoute) {
-	jobs := make(chan rehearsalRoute, len(ordered))
-	for _, key := range ordered {
-		jobs <- key
-	}
-	close(jobs)
-	var workers sync.WaitGroup
-	for range min(4, len(ordered)) {
-		workers.Go(func() {
-			for key := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				group := groups[key]
-				origin := origins[projects[group[0]].ID].source.Origin
-				state := s.probeRemote(ctx, origin, key.Transport)
-				for _, i := range group {
-					projects[i].RemoteAccess = state
-				}
-			}
-		})
-	}
-	workers.Wait()
+	runProbeBatch(ctx, len(ordered), func(index int) {
+		key := ordered[index]
+		group := groups[key]
+		origin := origins[projects[group[0]].ID].source.Origin
+		state := s.probeRemote(ctx, origin, key.Transport)
+		for _, i := range group {
+			projects[i].RemoteAccess = state
+		}
+	})
 }
