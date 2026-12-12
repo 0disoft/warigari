@@ -173,7 +173,7 @@ func requirementMatches(tool ProjectTool, installed string) (bool, bool) {
 	}
 	requirement := tool.Versions[0]
 	switch tool.Directive {
-	case "engines":
+	case "engines", "requires-python":
 		return engineMatches(installed, requirement)
 	case "packageManager":
 		return installed == requirement, engineVersion.MatchString(requirement) && strings.Count(requirement, ".") == 2

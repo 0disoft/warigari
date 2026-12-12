@@ -16,6 +16,8 @@ import (
 )
 
 var installedToolVersion = map[string]*regexp.Regexp{
+	"rustc":  regexp.MustCompile("(?m)^rustc ([0-9]+[.][0-9]+[.][0-9]+)(?: |$)"),
+	"java":   regexp.MustCompile("(?m)^(?:openjdk|java) ([0-9]+(?:[.][0-9]+){0,2})(?: |$)"),
 	"node":   regexp.MustCompile(`^v([0-9]+\.[0-9]+\.[0-9]+)$`),
 	"go":     regexp.MustCompile(`^go version go([0-9]+\.[0-9]+(?:\.[0-9]+)?) [a-z0-9]+/[a-z0-9]+$`),
 	"python": regexp.MustCompile(`^Python ([0-9]+\.[0-9]+\.[0-9]+)$`),

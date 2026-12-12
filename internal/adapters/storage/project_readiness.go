@@ -97,7 +97,7 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 		return result
 	}
 	result.State = "inspected"
-	for _, name := range []string{".tool-versions", "mise.toml", "package.json", "go.mod"} {
+	for _, name := range []string{".tool-versions", "mise.toml", "package.json", "go.mod", ".nvmrc", ".node-version", ".python-version", ".java-version", "pyproject.toml", "rust-toolchain.toml"} {
 		data, err := discovery.ReadFile(checkout, name, projectConfigLimit)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -121,7 +121,7 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 		}
 		result.Sources = append(result.Sources, source)
 	}
-	for _, name := range []string{".devcontainer.json", ".devcontainer/devcontainer.json"} {
+	for _, name := range []string{".devcontainer.json", ".devcontainer/devcontainer.json", "bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"} {
 		err := discovery.NoLinks(checkout, name, false)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -131,6 +131,9 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 			info, statErr := checkout.Lstat(filepath.FromSlash(name))
 			if statErr == nil && info.Mode().IsRegular() {
 				source.State = "present"
+				if manager := lockManagers[name]; manager != "" {
+					source.Tools = append(source.Tools, ProjectTool{Name: manager, Command: check.command(manager), Versions: []string{"*"}, Directive: "lockfile"})
+				}
 			}
 		}
 		result.Sources = append(result.Sources, source)
@@ -144,7 +147,7 @@ func (check projectToolCheck) version(ctx context.Context, root string, tool Pro
 	unknown := ToolVersionReadiness{State: "review"}
 	command := projectCommands[tool.Name]
 	if tool.Directive != "" {
-		if tool.Command == "missing" {
+		if tool.Command == "missing" && command != "python" {
 			return ToolVersionReadiness{State: "missing"}
 		}
 		if !complete || command == "" {
@@ -166,7 +169,7 @@ func (check projectToolCheck) version(ctx context.Context, root string, tool Pro
 		}
 		return ToolVersionReadiness{State: state, Installed: observation.Installed}
 	}
-	if !complete || (command != "node" && command != "go" && command != "python") {
+	if !complete || (command != "node" && command != "go" && command != "python" && command != "java" && command != "rustc" && command != "bun") {
 		return unknown
 	}
 	constraints := make([]string, 0, len(tool.Versions))
@@ -207,6 +210,9 @@ var staticToolVersion = regexp.MustCompile(`^(?:(?:prefix:)?v?[0-9][A-Za-z0-9._+
 func (check projectToolCheck) readDeclarations(source *ProjectToolSource, data []byte) {
 	source.State = "declared"
 	switch source.Path {
+	case ".nvmrc", ".node-version", ".python-version", ".java-version", "rust-toolchain.toml", "pyproject.toml":
+		check.runtimeDeclaration(source, data)
+		return
 	case "package.json":
 		check.packageDeclarations(source, data)
 		return
