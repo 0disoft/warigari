@@ -1,9 +1,13 @@
 package storage
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"warigari/internal/domain"
 )
 
 func TestWorkSessionTransferAndReview(t *testing.T) {
@@ -95,4 +99,54 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 			}
 		}
 	}
+
+	t.Run("conflicting session blocks publication", func(t *testing.T) {
+		ctx := t.Context()
+		session := sessions[0]
+		name := sessionFile(profile, session.Revision)
+		remote := func() string { return gitFixture(t, f.Catalog, "show", "main:"+name) }
+		original := remote()
+
+		// An unrelated edit must still publish when both copies agree.
+		add := func(name string) {
+			t.Helper()
+			job := context.WithValue(ctx, approvedJobContextKey{}, domain.ID("req"))
+			if _, err := source.Execute(job, change("category.add", ws, map[string]any{"name": name, "parentId": nil})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add("Shared")
+		pushes := f.Pushes
+		profileSync(t, source, "sync.upload", map[string]any{})
+		if f.Pushes != pushes+1 || remote() != original {
+			t.Fatal("matching session was not preserved across a catalog upload")
+		}
+		head := gitFixture(t, f.Catalog, "rev-parse", "main")
+		pushes = f.Pushes
+		session.Branches = map[string]string{id: "local-branch"}
+		local, err := domain.Encode(session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(source.Directory, "sessions", name)
+		if err := os.WriteFile(file, local, 0600); err != nil {
+			t.Fatal(err)
+		}
+		add("Local")
+		plan, err := source.SyncPrepare(ctx, change("sync.upload", "", map[string]any{}), true)
+		if err != nil || plan.State != "ready" {
+			t.Fatalf("expected a catalog edit ready for upload: %s, %v", plan.State, err)
+		}
+		approved := context.WithValue(ctx, approvedJobContextKey{}, domain.ID("req"))
+		op, err := source.SyncApply(approved, plan, domain.ID("req"), domain.Hash("session conflict"))
+		if err != nil || op.State != "failed" || op.Error == nil || op.Error.Code != "PATH_CONFLICT" || op.Commit != "" {
+			t.Fatalf("expected a recorded conflict before push: %s %+v %s %v", op.State, op.Error, op.Commit, err)
+		}
+		if f.Pushes != pushes || gitFixture(t, f.Catalog, "rev-parse", "main") != head || remote() != original {
+			t.Fatal("conflicting session reached the remote")
+		}
+		if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, local) {
+			t.Fatal("conflicting local session was lost", err)
+		}
+	})
 }
