@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-rehearsal:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "workspaceId",
+    "workspaceName",
+    "rootState",
+    "scanComplete",
+    "tools",
+    "projects",
+    "credentials"
+  ],
+  "properties": {
+    "source": {
+      "enum": [
+        "workspace",
+        "bundle"
+      ]
+    },
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "workspaceName": {
+      "type": "string"
+    },
+    "root": {
+      "type": "string"
+    },
+    "rootState": {
+      "enum": [
+        "unlinked",
+        "unavailable",
+        "available"
+      ]
+    },
+    "scanComplete": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "tools": {
+      "$ref": "urn:warigari:schema:workspace-readiness:1#/properties/tools"
+    },
+    "credentials": {
+      "$ref": "urn:warigari:schema:workspace-readiness:1#/properties/credentials"
+    },
+    "projects": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/project"
+      }
+    },
+    "import": {
+      "$ref": "#/$defs/bundleReview"
+    }
+  },
+  "$defs": {
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repositoryId",
+        "path",
+        "action",
+        "remoteAccess",
+        "transport"
+      ],
+      "properties": {
+        "repositoryId": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+        },
+        "path": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "review",
+            "link",
+            "reuse",
+            "clone"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "problem": {
+          "$ref": "urn:warigari:schema:workspace-remote-access:1#/properties/projects/items/properties/problem"
+        },
+        "checkout": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "requiredRevision": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "remote": {
+          "type": "string",
+          "pattern": "^(?:github|gitlab)[.]com/[a-z0-9_./-]+$"
+        },
+        "remoteAccess": {
+          "enum": [
+            "not-checked",
+            "no-remote",
+            "readable",
+            "authentication-required",
+            "connection-failed",
+            "tool-missing",
+            "unknown"
+          ]
+        },
+        "transport": {
+          "enum": [
+            "https",
+            "ssh"
+          ]
+        },
+        "environment": {
+          "$ref": "urn:warigari:schema:workspace-readiness:1#/$defs/projectEnvironment"
+        }
+      }
+    },
+    "bundleReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "review",
+        "workspaceId",
+        "workspaceName",
+        "created",
+        "categories",
+        "repositories",
+        "conflicts",
+        "applied",
+        "pins",
+        "mappings"
+      ],
+      "properties": {
+        "review": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "workspaceId": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+        },
+        "workspaceName": {
+          "type": "string"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "categories": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "repositories": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "entityId",
+              "path"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "entityId": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "existingId": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "applied": {
+          "const": false
+        },
+        "pins": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mappings": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

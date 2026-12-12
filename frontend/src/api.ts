@@ -247,6 +247,26 @@ export async function importWorkspaceBundle<T>(file: File, phase: 'structure' | 
   }));
 }
 
+export interface RehearsalOptions {
+  root?: string;
+  repositoryIds?: string[];
+  credentialNames?: string[];
+  checkRemotes: boolean;
+  transport?: 'https' | 'ssh';
+}
+
+export async function rehearseBundle<T>(file: File, options: RehearsalOptions, signal?: AbortSignal): Promise<T> {
+  const query = new URLSearchParams({ phase: 'rehearse', checkRemotes: String(options.checkRemotes) });
+  if (options.root) query.set('root', options.root);
+  if (options.transport) query.set('transport', options.transport);
+  for (const name of options.credentialNames ?? []) query.append('credentialName', name);
+  for (const id of options.repositoryIds ?? []) query.append('repositoryId', id);
+  return read(await fetch('/api/v1/workspace-bundle?' + query, {
+    method: 'POST', credentials: 'same-origin', signal, body: file,
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf }
+  }));
+}
+
 export interface RestoreSelectionEntry {
   id: string;
   previousPath: string;

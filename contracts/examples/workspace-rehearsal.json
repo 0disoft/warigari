@@ -1,0 +1,54 @@
+{
+  "source": "workspace",
+  "workspaceId": "ws_10000000-0000-4000-8000-000000000001",
+  "workspaceName": "Development",
+  "root": "/home/dev/projects",
+  "rootState": "available",
+  "scanComplete": true,
+  "tools": {
+    "git": "available",
+    "gh": "missing",
+    "ssh": "available"
+  },
+  "projects": [
+    {
+      "repositoryId": "repo_10000000-0000-4000-8000-000000000002",
+      "path": "library",
+      "action": "link",
+      "checkout": "local-library",
+      "dirty": true,
+      "remote": "gitlab.com/team/library",
+      "remoteAccess": "not-checked",
+      "transport": "https",
+      "environment": {
+        "state": "inspected",
+        "sources": [
+          {
+            "path": "package.json",
+            "state": "declared",
+            "tools": [
+              {
+                "name": "node",
+                "versions": [
+                  ">=24"
+                ],
+                "directive": "engines",
+                "command": "missing",
+                "action": "install-tool",
+                "versionCheck": {
+                  "state": "missing"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "credentials": [
+    {
+      "name": "CLOUDFLARE_API_TOKEN",
+      "state": "locked"
+    }
+  ]
+}

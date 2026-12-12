@@ -41,6 +41,9 @@ func (b *buffer) Write(p []byte) (int, error) {
 	b.data = append(b.data, p...)
 	return n, nil
 }
+
+type localStatusContextKey struct{}
+
 func Execute(ctx context.Context, tool, directory string, args ...string) ([]byte, error) {
 	executable, err := exec.LookPath(tool)
 	if err != nil {
@@ -69,6 +72,9 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 	cmd.Stdout = out
 	cmd.Stderr = diagnostic
 	cmd.Stdin = nil
+	if tool == "git" && ctx.Value(localStatusContextKey{}) == true {
+		cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
+	}
 	cmd.WaitDelay = 500 * time.Millisecond
 	configure(cmd)
 	err = cmd.Run()
@@ -144,6 +150,8 @@ func Unknown(id string, err error) Status {
 	return Status{APIVersion: 1, RepositoryID: id, State: "unavailable", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), Error: &domain.Diagnostic{Code: code, Message: message}}
 }
 func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *string) (Status, error) {
+	// Status is a local observation even in repositories with partial objects.
+	ctx = context.WithValue(ctx, localStatusContextKey{}, true)
 	st := Status{APIVersion: 1, RepositoryID: id, State: "stale", FetchedAt: fetchedAt, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	head, e := c.Git(ctx, directory, "rev-parse", "--verify", "HEAD")
 	if e != nil {

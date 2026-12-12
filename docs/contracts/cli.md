@@ -135,6 +135,22 @@ explicit rollback, restored-away requests require new review and a new request
 ID. Cancellation/recovery use plan identity or byte-digest confirmation rather
 than a full operation/request replay API in this phase.
 
+## Rehearse a migration
+
+```sh
+wrgr workspace rehearse --workspace WORKSPACE --root /path/to/projects --json
+wrgr workspace rehearse bundle.json --root /path/to/projects --check-remotes --credential OPENAI_API_KEY --json
+```
+
+Omit `--root` to inspect the locally connected root. Repeat `--repository` to
+limit a rehearsal to selected repository IDs and `--credential` to check exact
+vault entry names. `--check-remotes` explicitly requests Git read checks for
+up to 32 unique remote and transport combinations. Bundle pins use their
+recorded transport when `--transport` is omitted, with HTTPS as the fallback.
+The read-only result includes the bundle's import preview when applicable.
+Use `workspace bundle-import`, `workspace attach`, or the existing restore
+review commands for subsequent changes. The rehearsal creates no plans.
+
 ## Browse and clone from GitLab.com
 
 ```sh

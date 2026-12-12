@@ -3,6 +3,12 @@
   "version": 1,
   "cases": [
     {
+      "name": "workspace-rehearsal",
+      "file": "workspace-rehearsal.json",
+      "schema": "workspace-rehearsal",
+      "valid": true
+    },
+    {
       "name": "gitlab-project-page",
       "schema": "gitlab-browse",
       "file": "gitlab-project-page.json",

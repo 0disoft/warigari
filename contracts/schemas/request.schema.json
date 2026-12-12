@@ -30,6 +30,7 @@
         "workspace.restore-apply",
         "repo.gitlab",
         "repo.set-gitlab",
+        "workspace.rehearse",
         "workspace.readiness",
         "workspace.remote-access",
         "workspace.list",
@@ -867,6 +868,64 @@
             "project",
             "expectedProject"
           ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.rehearse"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 512,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+              }
+            },
+            "credentialNames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+              }
+            },
+            "root": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "checkRemotes": {
+              "type": "boolean"
+            },
+            "transport": {
+              "enum": [
+                "https",
+                "ssh"
+              ]
+            }
+          },
+          "required": []
         },
         "mode": {
           "enum": [

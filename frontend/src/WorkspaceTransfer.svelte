@@ -6,10 +6,11 @@
   import { feedback, renderFeedback, type Feedback } from './ui-text';
   import GitLabTransfer from './GitLabTransfer.svelte';
 
-  let { workspaces, onrestoreBundle, catalogMappings = false }: {
+  let { workspaces, onrestoreBundle, rehearsalImport = $bindable(), catalogMappings = false }: {
     workspaces: Workspace[];
     onrestoreBundle: (workspaceId: string, source: File) => void;
     catalogMappings?: boolean;
+    rehearsalImport?: { source: File };
   } = $props();
   let visible = $state(false);
   let chosen = $state('');
@@ -65,6 +66,17 @@
       if (!request.signal.aborted) error = feedback('ui:transfer.error', cause);
     });
     return () => request.abort();
+  });
+
+  $effect(() => {
+    const incoming = rehearsalImport;
+    if (!incoming || busy) return;
+    rehearsalImport = undefined;
+    visible = true;
+    file = incoming.source;
+    review = null;
+    bundleReview = null;
+    untrack(() => { void inspect(); });
   });
 
   function categoryOptions(value: WorkspaceTransferDocument) {

@@ -1,0 +1,59 @@
+import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { binary, root, startRuntime } from '../support/runtime.mjs';
+import { openView } from '../support/browser-navigation';
+
+test('rehearse a bundle in empty and dirty roots before handing it to import review', async ({ page }) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  const empty = path.join(runtime.workspaceRoot, 'empty');
+  const existing = path.join(runtime.workspaceRoot, 'existing');
+  const checkout = path.join(existing, 'project');
+  for (const target of [empty, checkout]) mkdirSync(target, { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' }).trim();
+  try {
+    git('init', '--template=', '--initial-branch=main');
+    git('remote', 'add', 'origin', 'https://github.com/example/project.git');
+    writeFileSync(path.join(checkout, 'tracked.txt'), 'committed');
+    git('add', 'tracked.txt');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'initial');
+    const bundle = JSON.parse(readFileSync(path.join(root, 'contracts/examples/workspace-bundle.json'), 'utf8'));
+    bundle.manifest.entries[0].revision = git('rev-parse', 'HEAD');
+    writeFileSync(path.join(checkout, 'tracked.txt'), 'keep the local edit');
+    writeFileSync(path.join(checkout, 'package.json'), JSON.stringify({ engines: { node: '>=24' } }));
+
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Catalog sync');
+    const rehearsal = page.locator('details.rehearsal');
+    await rehearsal.getByText('Migration rehearsal', { exact: true }).click();
+    await rehearsal.getByLabel('Workspace bundle', { exact: true }).setInputFiles({
+      name: 'workspace-bundle.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bundle))
+    });
+    const directory = rehearsal.getByLabel('Target folder (absolute path)');
+    const report = rehearsal.getByRole('region', { name: 'Migration rehearsal results' });
+    await directory.fill(empty);
+    await rehearsal.getByRole('button', { name: 'Run rehearsal' }).click();
+    await expect(report.getByText('Clone needed')).toBeVisible();
+    await expect(report.getByText('Remote access: unverified.')).toBeVisible();
+    expect(readdirSync(empty)).toEqual([]);
+
+    await directory.fill(existing);
+    await rehearsal.getByRole('button', { name: 'Run rehearsal' }).click();
+    await expect(report.getByText('Matching checkout can be linked')).toBeVisible();
+    await expect(report.getByText('Uncommitted changes')).toBeVisible();
+    await expect(report.getByText('package.json', { exact: true })).toBeVisible();
+    expect(readFileSync(path.join(checkout, 'tracked.txt'), 'utf8')).toBe('keep the local edit');
+
+    await rehearsal.getByRole('button', { name: 'Continue to bundle import review' }).click();
+    const transfer = page.locator('details.transfer');
+    await expect(transfer.getByRole('button', { name: 'Apply workspace import' })).toBeVisible();
+    const listing = JSON.parse(execFileSync(binary, ['workspace', 'list', '--json'], {
+      encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    })).data;
+    expect(listing.workspaces).toEqual([]);
+    expect(existsSync(path.join(empty, 'project'))).toBe(false);
+  } finally {
+    await runtime.stop();
+  }
+});

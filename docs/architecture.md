@@ -420,6 +420,17 @@ GitLab discovery uses `glab` for paged API reads, while Git HTTPS and SSH
 retain their own credentials and verification. A reviewed clone stores the
 source and optional branch in its plan and verifies them before binding.
 
+## Migration rehearsal
+
+The rehearsal reads a catalog workspace or validates an existing bundle and
+passes its placements to the same checkout and destination inspection as
+restore reviews. An alternate root uses only that folder's own evidence.
+Bundle import comparison, remote read probes, project tool declarations,
+and vault availability reuse the existing ownership boundaries. Network
+checks are explicitly requested after releasing the metadata lock. The
+report returns to the regular import or restore approval flow before any
+workspace or project state changes.
+
 ## Operation history index
 
 History queries reuse a versioned device-local index of validated journal

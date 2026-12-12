@@ -160,6 +160,8 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return dispatchPlan(ctx, request, store, digest)
 	case "repo.gitlab", "repo.set-gitlab":
 		return repositoryGitLab(ctx, request, store)
+	case "workspace.rehearse":
+		return s.workspaceRehearsal(ctx, request, store)
 	case "workspace.readiness":
 		return s.workspaceReadiness(ctx, request, store)
 	case "workspace.remote-access":

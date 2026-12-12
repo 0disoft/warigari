@@ -464,6 +464,25 @@ backup before restoring it. Metadata recovery does not undo physical folder move
 Unsupported or unknown data is preserved and blocks writes. See the phase records
 for tested guarantees and platform/integration checks still pending.
 
+### Rehearse a migration
+
+Open **Migration rehearsal** in **Catalog sync**. Choose a workspace already in
+the catalog or select a workspace bundle. Enter an existing target folder to
+inspect, or use the workspace's connected root. Optional vault entry names
+check availability on this device.
+
+The report identifies matching checkouts, repositories that need a clone, and
+placements that need review. Existing checkouts can show uncommitted changes
+and static tool requirements. A required commit in a bundle is checked
+against the available checkout. **Check Git read access** uses local Git
+credentials and checks up to 32 distinct remote and transport combinations.
+Rows without an observation show an unverified result. Git read access does
+not establish that every required commit is available remotely.
+
+Use **Continue to bundle import review** to open the same file in the existing
+import approval panel. For a catalog workspace, continue to the existing
+checkout review or open Workspaces to connect the selected root.
+
 ### Check saved project readiness
 
 In Catalog Sync, open **Workspace readiness** below the saved restore selection.
@@ -475,7 +494,9 @@ entry names. The report contains no credential values.
 
 Enable **Check project tool requirements** or pass `--project-tools` after
 restoring projects. For verified checkouts, Warigari lists recognizable versions
-from `.tool-versions` and the `[tools]` section of root `mise.toml`. It also flags
+from `.tool-versions`, `mise.toml`, `package.json`, and `go.mod`. Package JSON
+reports engines and the pinned package manager. A Go module reports its
+minimum Go version and any suggested toolchain. It also flags
 `.devcontainer.json` and `.devcontainer/devcontainer.json` if present. A PATH
 match confirms only the command name, including possible version-manager shims.
 Review actual versions and any flagged declarations or container settings before
@@ -483,9 +504,10 @@ using them. This report does not evaluate templates, start containers, install
 dependencies, or run project commands.
 
 Enable **Compare installed tool versions** or pass `--project-tool-versions`
-to compare declared Node.js, Go, and Python versions. Static versions may
-specify a major, major.minor, or full version. Checks report a match, mismatch,
-missing executable, or manual review. Dynamic declarations, version-manager
+to compare supported requirements with local executables. Checks report a
+match, mismatch, missing executable, or manual review. Basic numeric npm
+ranges are supported. Range unions and unfamiliar syntax require manual
+review. Dynamic declarations, version-manager
 shims and unrecognized launchers require manual review. Warigari queries
 recognized local executables from outside the checkout and does not run
 project scripts or install tools.

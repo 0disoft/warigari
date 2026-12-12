@@ -27,6 +27,7 @@ type SavedRestoreReviewRow struct {
 	CheckoutGroup string             `json:"checkoutGroup,omitempty"`
 	Problem       *domain.Diagnostic `json:"problem,omitempty"`
 	remote        string
+	boundIdentity string
 }
 
 type SavedRestoreReview struct {
@@ -96,6 +97,64 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 	if err != nil {
 		return result, err
 	}
+	if expected == "" {
+		repos := make(map[string]domain.Repository, len(w.Repositories))
+		for _, repo := range w.Repositories {
+			repos[repo.ID] = repo
+		}
+		saved.Projects, err = selectRestoreProjects(nil, repos, domain.WorkspacePaths(*w), ids)
+		if err != nil {
+			return result, err
+		}
+	}
+	data, err := os.OpenRoot(s.Directory)
+	if err != nil {
+		return result, err
+	}
+	defer data.Close()
+	localRemotes := map[string]struct {
+		repo   domain.Repository
+		gitlab string
+	}{}
+	result, err = s.inspectRestoreLayout(ctx, result, w, local, saved.Projects, canonical, evidence, preferredOnly,
+		func(repo domain.Repository) (domain.RepositorySource, error) {
+			source, err := repositorySource(data, repo)
+			if err == nil && repo.GitHub == nil {
+				localRemotes[repo.ID] = struct {
+					repo   domain.Repository
+					gitlab string
+				}{repo, gitLabProject(source.Origin)}
+			}
+			return source, err
+		})
+	if err != nil {
+		return result, err
+	}
+	current, _, err := s.loadRestoreReview(ctx, workspaceID, expected)
+	if err != nil {
+		return result, err
+	}
+	_, observed, err := VerifyRoot(local.Root, s.Directory, nil)
+	if err != nil || evidence != observed ||
+		result.LocalRevision != current.Snapshot.Local.Revision ||
+		result.CatalogRevision != current.Snapshot.CatalogRevision() {
+		return result, domain.Fail("PLAN_STALE", "The workspace changed during restore review. Review the selection again.")
+	}
+	for _, previous := range localRemotes {
+		remote, err := gitLabForRepository(data, previous.repo)
+		if err != nil {
+			return result, err
+		}
+		if remote != previous.gitlab {
+			return result, domain.Fail("PLAN_STALE", "A local remote mapping changed during restore review. Review the selection again.")
+		}
+	}
+	return result, nil
+}
+
+func (s *Store) inspectRestoreLayout(ctx context.Context, result SavedRestoreReview, w *domain.Workspace, local *domain.LocalWorkspace,
+	projects []savedRestoreProject, canonical, evidence string, preferredOnly bool,
+	resolve func(domain.Repository) (domain.RepositorySource, error)) (SavedRestoreReview, error) {
 	root, err := os.OpenRoot(canonical)
 	if err != nil {
 		return result, err
@@ -111,27 +170,15 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 	for _, repo := range w.Repositories {
 		repos[repo.ID] = repo
 	}
-	if expected == "" {
-		saved.Projects, err = selectRestoreProjects(nil, repos, paths, ids)
-		if err != nil {
-			return result, err
-		}
-	}
-	data, err := os.OpenRoot(s.Directory)
-	if err != nil {
-		return result, err
-	}
-	defer data.Close()
 	wanted := map[string]GitTarget{}
-	localRemotes := map[string]string{}
 	var preferred []string
-	for _, entry := range s.describeRestoreProjects(ctx, saved.Projects, local, repos, paths, nil, false) {
+	for _, entry := range s.describeRestoreProjects(ctx, projects, local, repos, paths, nil, false) {
 		row := SavedRestoreReviewRow{RestoreSelectionEntry: entry, Action: "attention"}
 		if entry.State == "missing" {
 			row.Reason = "missing"
 		} else {
 			repo, b := repos[entry.ID], bindings[entry.ID]
-			source, err := repositorySource(data, repo)
+			source, err := resolve(repo)
 			if err != nil {
 				if problem := gitProblem(err); problem.Code == "PLAN_BLOCKED" {
 					row.Reason, row.Problem = "conflict", problem
@@ -142,9 +189,6 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 				return result, err
 			}
 			gitlab := gitLabProject(source.Origin)
-			if repo.GitHub == nil {
-				localRemotes[repo.ID] = gitlab
-			}
 			key := gitremote.ProjectKey(source.Origin)
 			row.remote = key
 			verified := repositoryBindingVerified(ctx, root, b, repo, gitlab, &s.restoreGitConfig)
@@ -153,6 +197,7 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 			switch {
 			case verified:
 				row.Action, row.Reason = "connected", ""
+				row.boundIdentity = *b.DirectoryIdentity
 			case key != "":
 				row.CheckoutGroup = key
 				wanted[key] = GitTarget{Repository: repo, GitLab: gitlab}
@@ -213,25 +258,6 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 	if ctx.Err() != nil {
 		return result, domain.Fail("CANCELLED", "The saved restore review was cancelled.")
 	}
-	current, _, err := s.loadRestoreReview(ctx, workspaceID, expected)
-	if err != nil {
-		return result, err
-	}
-	_, observed, err := VerifyRoot(local.Root, s.Directory, nil)
-	if err != nil || evidence != observed ||
-		result.LocalRevision != current.Snapshot.Local.Revision ||
-		result.CatalogRevision != current.Snapshot.CatalogRevision() {
-		return result, domain.Fail("PLAN_STALE", "The workspace changed during restore review. Review the selection again.")
-	}
-	for id, previous := range localRemotes {
-		remote, err := gitLabForRepository(data, repos[id])
-		if err != nil {
-			return result, err
-		}
-		if remote != previous {
-			return result, domain.Fail("PLAN_STALE", "A local remote mapping changed during restore review. Review the selection again.")
-		}
-	}
 	for group := range slices.Chunk(clones, gitPlanTargetLimit) {
 		result.CloneGroups = append(result.CloneGroups, group)
 	}
@@ -262,19 +288,25 @@ func (s *Store) savedRestoreCheckouts(ctx context.Context, root *os.Root, candid
 			if !selected {
 				continue
 			}
-			checkout := SavedRestoreCheckout{Path: candidate.Path, DirectoryIdentity: candidate.DirectoryIdentity}
-			if statusCtx.Err() == nil {
-				identity, err := fileops.ID(root, candidate.Path)
-				if err == nil && domain.Digest([]byte(identity)) == candidate.DirectoryIdentity {
-					target.Path, target.Identity, target.Evidence = candidate.Path, identity, candidate.Evidence
-					status, _ := s.gitSafeWithConfigCache(statusCtx, root, target, &s.restoreGitConfig)
-					if status.Head != "" {
-						checkout.Branch, checkout.Dirty, checkout.head = status.Branch, &status.Dirty, status.Head
-					}
-				}
-			}
-			result[key] = append(result[key], checkout)
+			result[key] = append(result[key], s.inspectRestoreCheckout(statusCtx, root, candidate, target))
 		}
 	}
 	return result
+}
+
+func (s *Store) inspectRestoreCheckout(ctx context.Context, root *os.Root, candidate discovery.Candidate, target GitTarget) SavedRestoreCheckout {
+	checkout := SavedRestoreCheckout{Path: candidate.Path, DirectoryIdentity: candidate.DirectoryIdentity}
+	if ctx.Err() != nil {
+		return checkout
+	}
+	identity, err := fileops.ID(root, candidate.Path)
+	if err != nil || domain.Digest([]byte(identity)) != candidate.DirectoryIdentity {
+		return checkout
+	}
+	target.Path, target.Identity, target.Evidence = candidate.Path, identity, candidate.Evidence
+	status, _ := s.gitSafeWithConfigCache(ctx, root, target, &s.restoreGitConfig)
+	if status.Head != "" {
+		checkout.Branch, checkout.Dirty, checkout.head = status.Branch, &status.Dirty, status.Head
+	}
+	return checkout
 }

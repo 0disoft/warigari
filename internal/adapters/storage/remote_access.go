@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -114,7 +115,11 @@ func (s *Store) probeRemote(ctx context.Context, remote *domain.ProjectRemote, t
 	}
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := s.gitClient().CheckRemoteRead(probe, s.Directory, url)
+	directory := s.Directory
+	if _, err := os.Stat(directory); errors.Is(err, os.ErrNotExist) {
+		directory = filepath.VolumeName(directory) + string(os.PathSeparator)
+	}
+	err := s.gitClient().CheckRemoteRead(probe, directory, url)
 	return remoteAccessState(err, probe.Err())
 }
 

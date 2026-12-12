@@ -10,6 +10,7 @@
   import CatalogCheckHistory from './CatalogCheckHistory.svelte';
   import CloneCompletion from './CloneCompletion.svelte';
   import WorkspaceTransfer from './WorkspaceTransfer.svelte';
+  import MigrationRehearsal from './MigrationRehearsal.svelte';
   import RestoreProfiles from './RestoreProfiles.svelte';
   import PinnedRestore from './PinnedRestore.svelte';
   import { createRestoreFlow, offlineStages, restoreStages, restoreStageLabels } from './restore-flow.svelte';
@@ -162,6 +163,7 @@
     status.pending || status.recorded || status.unconfiguredWorkspaces.length || status.orphanBindings.length
   ));
   let pinnedReviewGeneration = $state(0);
+  let rehearsalImport = $state<{ source: File }>();
   let bundleRestore = $state<{ workspaceId: string; source: File }>();
   function openBundleRestore(workspaceId: string, source: File) {
     bundleRestore = { workspaceId, source };
@@ -1623,7 +1625,8 @@
         <a href="#/catalog-sync">{$i18n.t('ui:restore.exit')}</a>
       </div>
       {#if !offlineRestore}
-        <WorkspaceTransfer workspaces={listing?.workspaces ?? []} onrestoreBundle={openBundleRestore} />
+        <MigrationRehearsal workspaces={listing?.workspaces ?? []} onimport={source => rehearsalImport = { source }} />
+        <WorkspaceTransfer workspaces={listing?.workspaces ?? []} bind:rehearsalImport onrestoreBundle={openBundleRestore} />
       {/if}
       <ol class="restore-steps">
         {#each (offlineRestore ? offlineStages : restoreStages) as step (step)}
@@ -1679,7 +1682,8 @@
       </div>
     </section>
   {:else}
-    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} onrestoreBundle={openBundleRestore} catalogMappings={!!connected?.remoteRevision} />
+    <MigrationRehearsal workspaces={listing?.workspaces ?? []} onimport={source => rehearsalImport = { source }} />
+    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} bind:rehearsalImport onrestoreBundle={openBundleRestore} catalogMappings={!!connected?.remoteRevision} />
     <RestoreProfiles workspaces={listing?.workspaces ?? []} />
     <div class="sync-columns">
       <section aria-labelledby="sync-title">

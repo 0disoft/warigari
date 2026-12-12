@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"warigari/internal/adapters/storage"
 	"warigari/internal/application"
 	"warigari/internal/domain"
 )
@@ -16,13 +17,17 @@ func (s *Server) workspaceBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(query["phase"]) != 1 || (len(query) != 1 && !(len(query) == 2 && len(query["approve"]) > 0)) {
+	if err != nil || len(query["phase"]) != 1 {
 		s.fail(w, 400, "INVALID_ARGUMENT", "Select one workspace bundle phase.")
 		return
 	}
 	id := application.ID("req")
 	phase := query.Get("phase")
 	review := r.Header.Get("X-Warigari-Import-Review")
+	if phase != "rehearse" && len(query) != 1 && !(len(query) == 2 && len(query["approve"]) > 0) {
+		s.fail(w, 400, "INVALID_ARGUMENT", "Select one workspace bundle phase.")
+		return
+	}
 	if phase == "export" {
 		if len(query) != 1 || review != "" {
 			s.fail(w, 400, "INVALID_ARGUMENT", "Export uses a workspace and optional repository selections.")
@@ -44,5 +49,35 @@ func (s *Server) workspaceBundle(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, 400, "SCHEMA_INVALID", "The workspace bundle is unreadable or exceeds 8 MiB.")
 		return
 	}
+	if phase == "rehearse" {
+		options, ok := bundleRehearsalOptions(query)
+		if !ok || review != "" {
+			s.fail(w, 400, "INVALID_ARGUMENT", "Choose rehearsal options without import approval.")
+			return
+		}
+		s.writeCommandResult(w, s.app.RehearseBundle(r.Context(), id, raw, options))
+		return
+	}
 	s.writeCommandResult(w, s.app.ImportWorkspaceBundle(r.Context(), id, raw, phase, review, query["approve"]))
+}
+
+func bundleRehearsalOptions(query url.Values) (storage.RehearsalOptions, bool) {
+	options := storage.RehearsalOptions{
+		Root: query.Get("root"), Transport: query.Get("transport"),
+		RepositoryIDs: query["repositoryId"], CredentialNames: query["credentialName"],
+		CheckRemotes: query.Get("checkRemotes") == "true",
+	}
+	for name, values := range query {
+		switch name {
+		case "repositoryId", "credentialName":
+		case "phase", "root", "transport", "checkRemotes":
+			if len(values) != 1 {
+				return options, false
+			}
+		default:
+			return options, false
+		}
+	}
+	value := query.Get("checkRemotes")
+	return options, value == "" || value == "true" || value == "false"
 }

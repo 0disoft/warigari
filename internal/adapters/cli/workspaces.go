@@ -60,6 +60,7 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	addGitLabTransferCommands(group, dispatch, yes)
 	addRestoreSelectionCommand(group, dispatch, yes)
 	addReadinessCommand(group, dispatch)
+	addRehearsalCommand(group, dispatch)
 	addRestoreReviewCommand(group, dispatch)
 	addRestoreManifestCommands(group, dispatch)
 	addReposCommands(group, dispatch, yes)

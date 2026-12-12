@@ -373,6 +373,15 @@ remote with the existing Git credentials and returns per-project status and
 observation time. It creates no checkout and returns no refs or subprocess
 output. `workspace.readiness` stays offline with its existing result shape.
 
+`workspace.rehearse` inspects a catalog workspace at its linked root or the
+supplied existing absolute `root`. The bundle equivalent is
+`POST /api/v1/workspace-bundle?phase=rehearse` with the bundle JSON as the
+request body. It accepts optional `root`, `transport`, and `checkRemotes` query
+parameters and repeated `repositoryId` and `credentialName` values. Both
+return the workspace-rehearsal schema. Remote checks are opt-in. The bundle
+route uses the existing session, Origin, CSRF, and document-size checks.
+The result does not authorize an import, root change, or Git mutation.
+
 `workspace.gitlab-export` emits a version 1 GitLab transfer document for
 explicitly selected repository IDs. `workspace.gitlab-import` previews the
 document string in plan mode. Execution requires the exact previous review

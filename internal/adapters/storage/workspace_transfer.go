@@ -40,27 +40,11 @@ func (s *Store) importWorkspace(ctx context.Context, workspace domain.Workspace,
 		if err != nil {
 			return err
 		}
-		catalog := view.Snapshot.Catalog
-		base := ""
-		if view.Initialized {
-			base = *view.Digest
-		} else {
-			catalog = domain.EmptyCatalog()
+		next, proposed, err := s.previewWorkspaceImport(view, workspace, digest)
+		if err != nil {
+			return err
 		}
-		if slices.ContainsFunc(workspace.Repositories, func(repo domain.Repository) bool { return repo.Source != nil }) {
-			if catalog.Version == 1 && view.Initialized {
-				return domain.Fail("SCHEMA_UNSUPPORTED", "Migrate this catalog to version 2 before importing repository sources.")
-			}
-			catalog.Version = 2
-		}
-		next, proposed := domain.ReviewWorkspaceImport(catalog, workspace)
-		proposed.Review = domain.Hash([]string{base, digest})
 		review = proposed
-		if len(review.Conflicts) == 0 {
-			if err := s.Validator.CheckTyped("catalog", next, nil); err != nil {
-				return err
-			}
-		}
 		if expected == "" {
 			return nil
 		}
@@ -93,4 +77,28 @@ func (s *Store) importWorkspace(ctx context.Context, workspace domain.Workspace,
 		return nil
 	})
 	return review, err
+}
+
+func (s *Store) previewWorkspaceImport(view View, workspace domain.Workspace, digest string) (domain.Catalog, domain.WorkspaceImportReview, error) {
+	catalog := view.Snapshot.Catalog
+	base := ""
+	if view.Initialized {
+		base = *view.Digest
+	} else {
+		catalog = domain.EmptyCatalog()
+	}
+	if slices.ContainsFunc(workspace.Repositories, func(repo domain.Repository) bool { return repo.Source != nil }) {
+		if catalog.Version == 1 && view.Initialized {
+			return domain.Catalog{}, domain.WorkspaceImportReview{}, domain.Fail("SCHEMA_UNSUPPORTED", "Migrate this catalog to version 2 before importing repository sources.")
+		}
+		catalog.Version = 2
+	}
+	next, proposed := domain.ReviewWorkspaceImport(catalog, workspace)
+	proposed.Review = domain.Hash([]string{base, digest})
+	if len(proposed.Conflicts) == 0 {
+		if err := s.Validator.CheckTyped("catalog", next, nil); err != nil {
+			return domain.Catalog{}, proposed, err
+		}
+	}
+	return next, proposed, nil
 }
