@@ -82,6 +82,10 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 		if len(run.Items) != 1 || run.Items[0].State != "succeeded" {
 			t.Fatalf("restore: %+v", run)
 		}
+		verified, err := receiver.Environment(ctx, ws, EnvironmentOptions{Profile: profile}, environmentFixtureTools())
+		if err != nil || verified.Ready != 1 || verified.Checks[0].Expected != result.Profile.Current().Entries[0].Commit || verified.Checks[0].Dirty == nil || *verified.Checks[0].Dirty != existing {
+			t.Fatalf("post-restore verification: %+v %v", verified, err)
+		}
 		if gitFixture(t, project, "rev-parse", "HEAD") != result.Profile.Current().Entries[0].Commit {
 			t.Fatal("wrong HEAD")
 		}

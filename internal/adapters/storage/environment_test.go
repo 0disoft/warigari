@@ -1,0 +1,109 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func environmentFixtureTools() EnvironmentTools {
+	return EnvironmentTools{
+		Available: map[string]string{"git": "available", "gh": "missing", "ssh": "missing"},
+		Lookup:    func(string) (string, error) { return "", os.ErrNotExist },
+		Probe: func(context.Context, string, string) ToolVersionReadiness {
+			return ToolVersionReadiness{State: "missing"}
+		},
+		Manager: func(string) string { return "mise" },
+	}
+}
+
+func TestEnvironmentApprovalAndRetry(t *testing.T) {
+	ctx := t.Context()
+	s, root, ws, id := gitWorkspace(t)
+	dir := filepath.Join(root, "project")
+	write := func(file, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".node-version", "22.14.0")
+	write(".python-version", "3.12.6")
+	tools := environmentFixtureTools()
+	installed := map[string]string{}
+	var calls []string
+	tools.Managed = func(ctx context.Context, root, dest, name, v string) string {
+		return installed[name+"@"+v]
+	}
+	tools.Install = func(ctx context.Context, manager, dest, name, v string) error {
+		if manager != "mise" || dest != filepath.Join(s.Directory, "runtimes") {
+			t.Fatal("unexpected destination")
+		}
+		calls = append(calls, name)
+		if name == "python" && len(calls) == 2 {
+			return errors.New("offline")
+		}
+		installed[name+"@"+v] = "managed/" + name
+		return nil
+	}
+	opts := EnvironmentOptions{IDs: []string{id}}
+	plan := func() EnvironmentReport {
+		t.Helper()
+		report, err := s.Environment(ctx, ws, opts, tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Validator.CheckTyped("environment", report, nil); err != nil {
+			t.Fatal(err)
+		}
+		opts.Review = report.Review
+		return report
+	}
+	if p := plan(); len(p.Actions) != 2 || p.Ready != 0 || len(calls) != 0 {
+		t.Fatalf("plan %+v", p)
+	}
+	write(".node-version", "22.15.0")
+	_, err := s.ApplyEnvironment(ctx, ws, opts, tools)
+	requireCode(t, err, "PLAN_STALE")
+	plan()
+	partial, err := s.ApplyEnvironment(ctx, ws, opts, tools)
+	requireCode(t, err, "PARTIAL_FAILURE")
+	if partial.Actions[0].State != "managed" || partial.Actions[1].State != "failed" {
+		t.Fatalf("partial: %+v", partial)
+	}
+	plan()
+	done, err := s.ApplyEnvironment(ctx, ws, opts, tools)
+	if err != nil || done.Ready != 1 || !slices.Equal(calls, []string{"node", "python", "python"}) {
+		t.Fatalf("retry %+v calls %v %v", done, calls, err)
+	}
+	plan()
+	_, err = s.ApplyEnvironment(ctx, ws, opts, tools)
+	requireCode(t, err, "PLAN_BLOCKED")
+	opts.Versions = []string{"node@18.0.0"}
+	_, err = s.Environment(ctx, ws, opts, tools)
+	requireCode(t, err, "INVALID_ARGUMENT")
+}
+
+func TestEnvironmentManifestAndCredentials(t *testing.T) {
+	s, dir, ws, id, _ := handoffFixture(t)
+	ctx := t.Context()
+	manifest, err := s.CaptureRestoreManifest(ctx, ws, []string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := environmentFixtureTools()
+	opts := EnvironmentOptions{Manifest: &manifest}
+	report, err := s.Environment(ctx, ws, opts, tools)
+	if err != nil || report.Ready != 1 || report.Checks[0].Expected == "" {
+		t.Fatalf("verify %+v %v", report, err)
+	}
+	gitFixture(t, dir, "commit", "--allow-empty", "-m", "drift")
+	opts.Names = []string{"REQUIRED_ENTRY"}
+	report, err = s.Environment(ctx, ws, opts, tools)
+	if err != nil || report.Ready != 0 || !slices.Equal(report.Checks[0].Issues, []string{"commit", "credential"}) {
+		t.Fatalf("drift %+v %v", report, err)
+	}
+}

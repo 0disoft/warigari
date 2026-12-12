@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:environment:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "readiness": {
+      "$ref": "urn:warigari:schema:workspace-readiness:1"
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            }
+          },
+          "requirements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "enum": [
+              "compatible",
+              "conflict",
+              "review"
+            ]
+          }
+        },
+        "required": [
+          "tool",
+          "projects",
+          "requirements",
+          "state"
+        ]
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "review"
+            ]
+          },
+          "head": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "dirty": {
+            "type": "boolean"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "checkout",
+                "path",
+                "identity",
+                "git",
+                "commit",
+                "runtime",
+                "credential"
+              ]
+            }
+          }
+        },
+        "required": [
+          "repositoryId",
+          "state",
+          "issues"
+        ]
+      }
+    },
+    "ready": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "managed",
+              "install",
+              "manual",
+              "conflict",
+              "failed"
+            ]
+          },
+          "executable": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "tool"
+        ]
+      }
+    },
+    "review": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "destination": {
+      "type": "string"
+    },
+    "manager": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "readiness",
+    "groups",
+    "checks",
+    "ready",
+    "actions"
+  ]
+}

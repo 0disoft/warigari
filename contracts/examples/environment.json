@@ -1,0 +1,32 @@
+{
+  "readiness": {
+    "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+    "root": "available",
+    "tools": {
+      "git": "available",
+      "gh": "available",
+      "ssh": "available"
+    },
+    "projects": [
+      {
+        "id": "repo_00000000-0000-4000-8000-000000000001",
+        "path": "project",
+        "state": "ready",
+        "remoteAccess": "unverified"
+      }
+    ],
+    "credentials": []
+  },
+  "groups": [],
+  "checks": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "state": "ready",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "issues": [],
+      "dirty": false
+    }
+  ],
+  "ready": 1,
+  "actions": []
+}

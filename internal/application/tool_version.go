@@ -47,6 +47,15 @@ func (s *Service) projectToolVersion(ctx context.Context, root, tool string) sto
 	if !ok {
 		return review
 	}
+	return s.probeExecutable(ctx, path, tool)
+}
+
+func (s *Service) probeExecutable(ctx context.Context, path, tool string) storage.ToolVersionReadiness {
+	review := storage.ToolVersionReadiness{State: "review"}
+	pattern := installedToolVersion[tool]
+	if pattern == nil {
+		return review
+	}
 	args := []string{"--version"}
 	switch tool {
 	case "go":
