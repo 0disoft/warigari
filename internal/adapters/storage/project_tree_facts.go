@@ -244,10 +244,13 @@ func (s *Store) ProjectActivity(ctx context.Context, workspaceID string) ([]Acti
 		item := index.items[id]
 		row := ActivityRow{ID: id, Path: *item.repository.ActualPath}
 		if fact, ok := facts[id]; ok && matchesNativeDirectoryIdentity(item.binding, fact.identity) {
-			row.Branch, row.ObservedAt, row.FetchedAt, row.Problem = fact.branch, fact.observedAt, fact.fetchedAt, fact.problem
-			row.Dirty, row.Incoming, row.Outgoing = fact.dirty, fact.incoming, fact.outgoing
+			row = recordedActivity(id, row.Path, fact)
 		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func recordedActivity(id, path string, fact indexedProjectGitFact) ActivityRow {
+	return ActivityRow{ID: id, Path: path, Branch: fact.branch, ObservedAt: fact.observedAt, FetchedAt: fact.fetchedAt, Problem: fact.problem, Dirty: fact.dirty, Incoming: fact.incoming, Outgoing: fact.outgoing}
 }

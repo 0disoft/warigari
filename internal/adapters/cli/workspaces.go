@@ -15,6 +15,22 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	}
 	group := &cobra.Command{Use: "workspace", Short: "Configure workspaces and their device-local roots"}
 	addEnvironmentCommands(root, dispatch, yes)
+	var inspect bool
+	var ids, names []string
+	health := &cobra.Command{Use: "health", Short: "Summarize recorded workspace state or explicitly inspect selected checkouts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{"inspect": inspect}
+		if len(ids) > 0 {
+			args["repositoryIds"] = ids
+		}
+		if len(names) > 0 {
+			args["credentialNames"] = names
+		}
+		dispatch.run(cmd, "workspace.health", "execute", args)
+	}}
+	health.Flags().BoolVar(&inspect, "inspect", false, "Inspect local checkouts, restore options and tool versions")
+	health.Flags().StringArrayVar(&ids, "repo", nil, "Limit to a repository ID (repeatable)")
+	health.Flags().StringArrayVar(&names, "credential", nil, "Check a required vault entry name with --inspect (repeatable)")
+	group.AddCommand(health)
 	addProjectTreeCommand(group, dispatch)
 	group.AddCommand(&cobra.Command{Use: "list", Short: "List configured workspaces without initializing storage", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "workspace.list", "execute", map[string]any{}, false) }})
 	for _, name := range []string{"create", "select", "set-root"} {

@@ -19,6 +19,7 @@
         "workspace.handoff-check",
         "session.list",
         "session.save",
+        "workspace.health",
         "workspace.activity",
         "environment.inspect",
         "environment.verify",
@@ -362,6 +363,52 @@
         "mode": {
           "enum": [
             "plan",
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.health"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "inspect": {
+              "type": "boolean"
+            },
+            "repositoryIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 512,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+              }
+            },
+            "credentialNames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+              }
+            }
+          }
+        },
+        "mode": {
+          "enum": [
             "execute"
           ]
         },

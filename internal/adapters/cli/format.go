@@ -108,6 +108,30 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		}
 		return true, nil
 
+	case "workspace.health":
+		var report struct {
+			Catalog, CheckedAt string
+			Total, Linked      int
+			Counts             map[string]int
+			Projects           []struct{ Path, State, Next string }
+		}
+		if json.Unmarshal(raw, &report) != nil {
+			return false, nil
+		}
+		when := report.CheckedAt
+		if when == "" {
+			when = "recorded only"
+		}
+		if _, err = fmt.Fprintf(w, "Catalog %s · %s · %d/%d linked\nReady %d · Restore %d · Environment %d · Review %d · Unchecked %d\n", report.Catalog, when, report.Linked, report.Total, report.Counts["ready"], report.Counts["restore"], report.Counts["environment"], report.Counts["review"], report.Counts["unchecked"]); err != nil {
+			return true, err
+		}
+		for _, p := range report.Projects {
+			if _, err = fmt.Fprintf(w, "%s\t%s\t%s\n", p.Path, p.State, p.Next); err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+
 	case "workspace.list":
 		var l struct {
 			ActiveWorkspaceID *string `json:"activeWorkspaceId"`

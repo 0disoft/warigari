@@ -19,7 +19,7 @@ func (s *Service) environment(ctx context.Context, request Request, store *stora
 	if json.Unmarshal(raw, &opts) != nil {
 		return Failure(request.RequestID, "INVALID_ARGUMENT", "Invalid environment selection.")
 	}
-	tools := storage.EnvironmentTools{Available: s.localToolAvailability(), Lookup: s.Lookup, Probe: s.projectToolVersion, Manager: s.miseExecutable, Managed: s.managedExecutable, Install: s.installRuntime}
+	tools := s.environmentTools()
 	var report storage.EnvironmentReport
 	var err error
 	if request.Command == "environment.apply" {
@@ -105,4 +105,29 @@ func (s *Service) installRuntime(ctx context.Context, manager, destination, tool
 		return domain.Fail("IO_FAILED", "mise could not start")
 	}
 	return nil
+}
+
+func (s *Service) environmentTools() storage.EnvironmentTools {
+	return storage.EnvironmentTools{Available: s.localToolAvailability(), Lookup: s.Lookup, Probe: s.projectToolVersion, Manager: s.miseExecutable, Managed: s.managedExecutable, Install: s.installRuntime}
+}
+
+func (s *Service) workspaceHealth(ctx context.Context, r Request, store *storage.Store) Result {
+	var args struct {
+		Inspect bool     `json:"inspect"`
+		IDs     []string `json:"repositoryIds"`
+		Names   []string `json:"credentialNames"`
+	}
+	raw, _ := json.Marshal(r.Arguments)
+	if json.Unmarshal(raw, &args) != nil {
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Invalid workspace health selection.")
+	}
+	var tools storage.EnvironmentTools
+	if args.Inspect {
+		tools = s.environmentTools()
+	}
+	report, err := store.WorkspaceHealthReport(ctx, r.WorkspaceID, args.IDs, args.Names, args.Inspect, tools)
+	if err != nil {
+		return failResult(r.RequestID, err)
+	}
+	return Success(r.RequestID, report)
 }

@@ -1,0 +1,22 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "catalog": "disconnected",
+  "rootLinked": false,
+  "total": 1,
+  "linked": 0,
+  "counts": {
+    "ready": 0,
+    "restore": 1,
+    "environment": 0,
+    "review": 0,
+    "unchecked": 0
+  },
+  "projects": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "path": "app",
+      "state": "restore",
+      "next": "connect-folder"
+    }
+  ]
+}

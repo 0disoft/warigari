@@ -229,6 +229,18 @@ test('readiness reads only the selected projects and credential names through CL
     assert.equal((await api.command('plan.apply', { planId: listed.data.plan.id })).ok, true);
     const catalog = await api.command('repo.list', {}, workspaceId);
     const project = catalog.data.repositories[0].id;
+    const healthArgs = ['workspace', 'health', '--workspace', workspaceId, '--repo', project];
+    const recorded = await cli(runtime, healthArgs);
+    assert.equal(recorded.ok, true, JSON.stringify(recorded));
+    assert.deepEqual(validateContract('workspace-health', recorded.data), []);
+    assert.equal(recorded.data.counts.unchecked, 1);
+    assert.deepEqual((await api.command('workspace.health', { repositoryIds: [project] }, workspaceId)).data, recorded.data);
+    const live = await cli(runtime, [...healthArgs, '--inspect', '--credential', 'PROJECT_TOKEN']);
+    assert.equal(live.ok, true, JSON.stringify(live));
+    assert.deepEqual(validateContract('workspace-health', live.data), []);
+    assert.ok(live.data.checkedAt);
+    assert.ok(live.data.projects[0].check.issues.includes('credential'));
+    assert.equal(live.data.projects[0].next, 'review-git');
     const flags = ['--workspace', workspaceId, '--repository', project, '--credential', 'PROJECT_TOKEN'];
     const result = await cli(runtime, ['workspace', 'readiness', ...flags]);
     assert.equal(result.ok, true, JSON.stringify(result));
