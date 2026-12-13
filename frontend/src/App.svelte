@@ -79,6 +79,7 @@
   const iconSize = 18;
   const navigation = [
     { id: 'overview', label: 'ui:app.overview', icon: LayoutDashboard },
+    { id: 'setup', label: 'ui:setup.title', icon: Layers },
     { id: 'workspaces', label: 'ui:app.workspaces', icon: Layers },
     { id: 'projects', label: 'ui:app.projects', icon: FolderTree },
     { id: 'catalog-sync', label: 'ui:app.catalogSync', icon: ArrowLeftRight },
@@ -523,6 +524,13 @@
           <div class="notice" role="status">
             <a href="#/environment">{$i18n.t('ui:updates.availableBanner', { latestVersion: availableVersion })}</a>
           </div>
+        {/if}
+        {#if section === 'setup'}
+          {#await import('./Setup.svelte') then { default: Setup }}
+            <Setup {listing} />
+          {:catch}
+            <p role="alert">{$i18n.t('ui:health.failed')}</p>
+          {/await}
         {/if}
         <div id="overview" hidden={section !== 'overview'}><Overview visible={section === 'overview'} {listing} {syncStatus} {autoSync} /></div>
         <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing active={section === 'workspaces'} /></div>

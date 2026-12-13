@@ -737,6 +737,15 @@ async function approvedCommand<T>(
   }
 }
 
+export async function applySetup(review: string, onAccepted: (jobId: string) => void) {
+  try {
+    const result = await approvedCommand(`req_${crypto.randomUUID()}`, 'setup.apply', { review }, undefined, undefined, onAccepted);
+    if (!result.ok) throw new Error(result.errors?.[0]?.message ?? 'Setup failed.');
+  } finally {
+    refreshWorkbench();
+  }
+}
+
 export async function applyRestoreProfile<T>(
   profileId: string, review: string, onAccepted: (jobId: string) => void, signal?: AbortSignal
 ): Promise<Envelope<T>> {

@@ -589,3 +589,30 @@ test('a Git .repos preview preserves existing IDs and separates metadata import 
     fixture.stop();
   }
 });
+
+test('device setup restores a selected project only after approval and verifies it after reload', async ({ page }) => {
+  const { fixture, runtime } = await restoreFixture();
+  try {
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', { name: 'Set up this computer', exact: true }).click();
+    const setup = page.locator('#setup');
+    await setup.getByLabel('Setup mode').selectOption('selected');
+    await setup.getByRole('checkbox', { name: projectPath, exact: true }).check();
+    await setup.getByRole('button', { name: 'Review setup' }).click();
+    const apply = setup.getByRole('button', { name: 'Apply reviewed step' });
+    await expect(apply).toBeDisabled();
+    const checkout = path.join(runtime.workspaceRoot, projectPath, '.git');
+    expect(existsSync(checkout)).toBe(false);
+    await setup.getByLabel('I reviewed this step').check();
+    await apply.click();
+    await expect(setup.getByRole('status')).toContainText('Ready', { timeout: 20000 });
+    expect(existsSync(checkout)).toBe(true);
+    await page.reload();
+    await setup.getByRole('button', { name: 'Resume setup' }).click();
+    await expect(setup.getByRole('status')).toContainText('Ready');
+    await expect(apply).toHaveCount(0);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
