@@ -10,9 +10,6 @@ import addFormats from 'ajv-formats';
 import { binary, root } from './support/runtime.mjs';
 import { syncFixture } from './support/sync-fixture.mjs';
 
-rmSync(path.join(root, `dist/e2e-ui${process.platform === 'win32' ? '.exe' : ''}`), {
-  force: true
-});
 const evidence = { phase: 9, externalProcesses: true, checks: [], calls: [] };
 let checkResult;
 function invoke(executable, profile, args, input) {

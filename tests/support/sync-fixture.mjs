@@ -1,20 +1,21 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { root } from './runtime.mjs';
 
+let fixtureBinary;
+function buildFixture() {
+  const buildDir = mkdtempSync(path.join(tmpdir(), 'warigari-test-bin-'));
+  process.once('exit', () => rmSync(buildDir, { recursive: true, force: true }));
+  const target = path.join(buildDir, process.platform === 'win32' ? 'ui.exe' : 'ui');
+  execFileSync('go', ['build', '-tags', 'warigari_e2e', '-o', target, './tests/support/uiserver'], { cwd: root });
+  return target;
+}
+
 export function syncFixture() {
+  const executable = fixtureBinary ??= buildFixture();
   const directory = mkdtempSync(path.join(tmpdir(), 'warigari-ui-sync-'));
-  const executable = path.join(root, 'dist', `e2e-ui${process.platform === 'win32' ? '.exe' : ''}`);
-  mkdirSync(path.dirname(executable), { recursive: true });
-  // The build-tagged fixture injects only external adapters. UI/HTTP/core stay real.
-  if (!existsSync(executable))
-    execFileSync(
-      'go',
-      ['build', '-tags', 'warigari_e2e', '-o', executable, './tests/support/uiserver'],
-      { cwd: root }
-    );
   const environment = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_'))
   );

@@ -4,14 +4,14 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 
-function pauseRefresh(page: Page, command: string, mock?: object) {
+function pauseRefresh(page: Page, command: "history" | "auth.status", mock?: object) {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   let paused = false;
   return {
     async trigger() {
-      await page.route('**/api/v1/commands', async route => {
-        if (paused || route.request().postDataJSON().command !== command) {
+      await page.route(command === 'history' ? '**/api/v1/operation-history?*' : '**/api/v1/commands', async route => {
+        if (paused || (command !== 'history' && route.request().postDataJSON().command !== command)) {
           await route.fallback();
           return;
         }
@@ -31,7 +31,7 @@ function pauseRefresh(page: Page, command: string, mock?: object) {
 
 test('a background history refresh does not block a reviewed folder restore', async ({ page }) => {
   const runtime = await startRuntime();
-  const refresh = pauseRefresh(page, 'operation.list');
+  const refresh = pauseRefresh(page, 'history');
   const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--yes', '--json'], {
     encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
   }));
@@ -55,8 +55,7 @@ test('a background history refresh does not block a reviewed folder restore', as
     await apply.click();
     const restored = page.getByText(/^Restored(?: to Portfolio)?$/);
     await expect(restored).toBeVisible();
-    const delayed = page.waitForResponse(response => response.url().endsWith('/commands') &&
-      response.request().postDataJSON().command === 'operation.list');
+    const delayed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/operation-history');
     refresh.release();
     await (await delayed).finished();
     await expect(restored).toBeVisible();

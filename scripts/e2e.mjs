@@ -1,7 +1,4 @@
-import { rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import path from 'node:path';
-rmSync(path.resolve(`dist/e2e-ui${process.platform === 'win32' ? '.exe' : ''}`), { force: true });
 const child = spawn(
   process.execPath,
   ['node_modules/@playwright/test/cli.js', 'test', ...process.argv.slice(2)],

@@ -310,7 +310,7 @@ test('saved restore selection previews and applies two clones in an empty worksp
     expect(legacy.ok()).toBe(true);
     expect((await legacy.json()).data).toEqual(cliReview.data);
     await page.getByText('Workspace readiness', { exact: true }).click();
-    await page.getByLabel('Optional vault entry names').fill('PROJECT_TOKEN');
+    await page.getByRole('textbox', { name: 'Optional vault entry names', exact: true }).fill('PROJECT_TOKEN');
     await page.getByRole('button', { name: 'Check saved project readiness' }).click();
     await expect(page.getByText('Remote access: unverified.')).toBeVisible();
     await expect(page.getByText('Checkout needs review')).toHaveCount(2);
