@@ -182,10 +182,13 @@ test('a direct visit requires a session and the connected UI fits a narrow scree
     await expect(menu).toHaveValue('environment');
     await expect.poll(() => menu.locator('option').evaluateAll(options =>
       options.map(option => option.getAttribute('value'))
-    )).toEqual(['overview', 'workspaces', 'projects', 'catalog-sync', 'vault', 'history', 'github', 'environment']);
+    )).toEqual(['overview', 'setup', 'workspaces', 'projects', 'catalog-sync', 'vault', 'history', 'github', 'environment']);
     await expect(page.getByRole('region', { name: 'Application directory locations' }).getByText(runtime.dataDirectory, { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: 'test-results/phase-3-mobile.png', fullPage: true });
+    await openView(page, 'Set up this computer');
+    await expect(page.locator('#setup').getByLabel('Setup mode')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally {
     await runtime.stop();
   }
