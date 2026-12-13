@@ -120,15 +120,16 @@
       "required": ["state", "sources"],
       "properties": {
         "state": { "enum": ["inspected", "unavailable"] },
+        "requiredCredentials": {"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^[A-Z_][A-Z0-9_]{0,63}$"}},
         "sources": {
           "type": "array",
-          "maxItems": 17,
+          "maxItems": 18,
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["path", "state", "tools"],
             "properties": {
-              "path": { "enum": [".tool-versions", "mise.toml", "package.json", "go.mod", ".nvmrc", ".node-version", ".python-version", ".java-version", "pyproject.toml", "rust-toolchain.toml", "bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".devcontainer.json", ".devcontainer/devcontainer.json"] },
+              "path": { "enum": [".warigari-environment.json", ".tool-versions", "mise.toml", "package.json", "go.mod", ".nvmrc", ".node-version", ".python-version", ".java-version", "pyproject.toml", "rust-toolchain.toml", "bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".devcontainer.json", ".devcontainer/devcontainer.json"] },
               "state": { "enum": ["declared", "empty", "review", "present", "unavailable"] },
               "tools": {
                 "type": "array",

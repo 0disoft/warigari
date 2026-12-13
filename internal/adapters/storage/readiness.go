@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"warigari/internal/domain"
 )
@@ -120,6 +121,16 @@ func (s *Store) WorkspaceReadinessWithVersions(ctx context.Context, workspaceID 
 			}
 		}
 		report.Projects = append(report.Projects, row)
+	}
+	names = slices.Clone(names)
+	for _, row := range report.Projects {
+		if row.Environment != nil {
+			for _, name := range row.Environment.Names {
+				if !slices.Contains(names, name) {
+					names = append(names, name)
+				}
+			}
+		}
 	}
 	if len(names) != 0 {
 		report.Credentials = s.credentialReadiness(ctx, snapshot.Local.Sync, names)

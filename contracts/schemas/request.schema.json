@@ -13,6 +13,7 @@
     },
     "command": {
       "enum": [
+        "environment.save",
         "setup.inspect",
         "setup.plan",
         "setup.resume",
@@ -150,6 +151,56 @@
     "arguments"
   ],
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "environment.save"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "type": "string",
+              "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "versions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true
+            },
+            "credentialNames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+              }
+            }
+          },
+          "required": [
+            "repositoryId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
     {
       "type": "object",
       "properties": {

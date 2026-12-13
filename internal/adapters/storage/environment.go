@@ -85,7 +85,7 @@ func (s *Store) Environment(ctx context.Context, workspaceID string, opts Enviro
 	if err := report.planTools(ctx, local.Root, opts.Versions, tools); err != nil {
 		return report, err
 	}
-	if err := s.checkEnvironmentProjects(ctx, workspace, local, expected, &report); err != nil {
+	if err := s.checkEnvironmentProjects(ctx, workspace, local, expected, opts.Names, &report); err != nil {
 		return report, err
 	}
 	latest, _, err := s.loadRestoreReview(ctx, workspaceID, "")
@@ -143,7 +143,7 @@ func (s *Store) environmentSelection(ctx context.Context, workspaceID string, ca
 	return opts.IDs, expected, nil
 }
 
-func (s *Store) checkEnvironmentProjects(ctx context.Context, workspace *domain.Workspace, local *domain.LocalWorkspace, expected map[string]string, report *EnvironmentReport) error {
+func (s *Store) checkEnvironmentProjects(ctx context.Context, workspace *domain.Workspace, local *domain.LocalWorkspace, expected map[string]string, required []string, report *EnvironmentReport) error {
 	readiness := report.Readiness
 	paths := domain.WorkspacePaths(*workspace)
 	repos := map[string]domain.Repository{}
@@ -192,7 +192,7 @@ func (s *Store) checkEnvironmentProjects(ctx context.Context, workspace *domain.
 			check.Issues = append(check.Issues, "runtime")
 		}
 		for _, credential := range readiness.Credentials {
-			if credential.State != "available" {
+			if credential.State != "available" && (slices.Contains(required, credential.Name) || row.Environment != nil && slices.Contains(row.Environment.Names, credential.Name)) {
 				check.Issues = append(check.Issues, "credential")
 				break
 			}

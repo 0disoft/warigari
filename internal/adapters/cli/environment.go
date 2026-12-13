@@ -61,5 +61,26 @@ func addEnvironmentCommands(root *cobra.Command, dispatch commandDispatcher, yes
 		}
 		group.AddCommand(cmd)
 	}
+	var repo string
+	var pins, credentials []string
+	save := &cobra.Command{Use: "save", Short: "Create .warigari-environment.json without overwriting existing files", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		if !*yes {
+			dispatch.write(application.Failure(dispatch.effectiveRequestID(), "USER_SELECTION_REQUIRED", "Review your exact tool versions and credential names and pass --yes to create the project file."))
+			return
+		}
+		args := map[string]any{"repositoryId": repo}
+		if len(pins) > 0 {
+			args["versions"] = pins
+		}
+		if len(credentials) > 0 {
+			args["credentialNames"] = credentials
+		}
+		dispatch.run(cmd, "environment.save", "execute", args)
+	}}
+	save.Flags().StringVar(&repo, "repo", "", "Repository ID")
+	_ = save.MarkFlagRequired("repo")
+	save.Flags().StringArrayVar(&pins, "tool", nil, "Exact runtime, e.g. node@22.14.0 (repeatable)")
+	save.Flags().StringArrayVar(&credentials, "credential", nil, "Required vault entry name, never its value (repeatable)")
+	group.AddCommand(save)
 	root.AddCommand(group)
 }

@@ -22,6 +22,7 @@ const (
 )
 
 type ProjectEnvironment struct {
+	Names   []string            `json:"requiredCredentials,omitempty"`
 	State   string              `json:"state"`
 	Sources []ProjectToolSource `json:"sources"`
 }
@@ -97,14 +98,18 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 		return result
 	}
 	result.State = "inspected"
-	for _, name := range []string{".tool-versions", "mise.toml", "package.json", "go.mod", ".nvmrc", ".node-version", ".python-version", ".java-version", "pyproject.toml", "rust-toolchain.toml"} {
+	for _, name := range []string{".tool-versions", "mise.toml", "package.json", "go.mod", ".nvmrc", ".node-version", ".python-version", ".java-version", "pyproject.toml", "rust-toolchain.toml", environmentFile} {
 		data, err := discovery.ReadFile(checkout, name, projectConfigLimit)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		source := ProjectToolSource{Path: name, State: "unavailable", Tools: []ProjectTool{}}
 		if err == nil {
-			check.readDeclarations(&source, data)
+			if name == environmentFile {
+				check.spec(&source, data, result)
+			} else {
+				check.readDeclarations(&source, data)
+			}
 			for i := range source.Tools {
 				tool := &source.Tools[i]
 				if check.probe != nil {
@@ -115,7 +120,7 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 					tool.Action = requirementAction(*tool)
 				}
 			}
-			if source.State == "declared" && len(source.Tools) == 0 {
+			if source.State == "declared" && len(source.Tools) == 0 && (name != environmentFile || len(result.Names) == 0) {
 				source.State = "empty"
 			}
 		}
