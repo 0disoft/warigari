@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { binary, startRuntime } from './support/runtime.mjs';
@@ -284,6 +284,46 @@ test('readiness reads only the selected projects and credential names through CL
     assert.equal(selection.ok, true, JSON.stringify(selection));
     const saved = await api.command('workspace.readiness', {}, workspaceId);
     assert.deepEqual(saved.data.projects, result.data.projects);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('environment exec resolves managed Node in the checkout, preserves argv and leaves the parent untouched', async () => {
+  const runtime = await startRuntime();
+  try {
+    const created = await cli(runtime, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes']);
+    const workspace = created.data.receipt.workspaceId;
+    const dir = path.join(runtime.workspaceRoot, 'app');
+    mkdirSync(dir);
+    const git = (...args) => execFileSync('git', args, { cwd: dir });
+    git('init', '--quiet');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'init');
+    const add = await cli(runtime, ['repo', 'add', '--workspace', workspace, '--path', 'app', '--category', 'root', '--yes']);
+    assert.equal(add.ok, true, JSON.stringify(add));
+    const repo = (await cli(runtime, ['repo', 'list', '--workspace', workspace])).data.repositories[0].id;
+    const flags = ['--workspace', workspace, '--repo', repo];
+    const version = process.versions.node;
+    const bin = path.join(runtime.dataDirectory, 'runtimes', 'installs', 'node', version, 'bin');
+    mkdirSync(bin, { recursive: true });
+    const node = path.join(bin, process.platform === 'win32' ? 'node.exe' : 'node');
+    copyFileSync(process.execPath, node);
+    const save = await cli(runtime, ['environment', 'save', ...flags, '--tool', 'node@' + version, '--yes']);
+    assert.equal(save.ok, true, JSON.stringify(save));
+    const shown = await cli(runtime, ['environment', 'show', ...flags]);
+    assert.equal(shown.data?.canLaunch, true, JSON.stringify(shown));
+    assert.deepEqual(validateContract('activation', shown.data), []);
+    assert.deepEqual(shown.data.pathEntries, [bin]);
+    const env = { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory };
+    const parent = process.env.PATH;
+    const run = (...args) => execFileSync(binary, ['environment', 'exec', ...flags, '--', 'node', ...args], { env, encoding: 'utf8' });
+    const output = JSON.parse(run('-e', 'console.log(JSON.stringify([process.execPath, process.cwd(), process.argv[1],process.env.PATH]))', 'a b & c'));
+    assert.deepEqual(output.slice(0, 3), [node, dir, 'a b & c']);
+    assert.equal(output[3].split(path.delimiter)[0], bin);
+    assert.equal(process.env.PATH, parent);
+    assert.throws(() => run('-e', 'process.exit(17)'), { status: 17 });
+    writeFileSync(path.join(dir, '.nvmrc'), '10.0.0');
+    assert.equal((await cli(runtime, ['environment', 'show', ...flags])).data.canLaunch, false);
   } finally {
     await runtime.stop();
   }

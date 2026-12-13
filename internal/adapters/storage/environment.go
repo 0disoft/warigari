@@ -315,7 +315,7 @@ func (r *EnvironmentReport) planTools(ctx context.Context, root string, versions
 		if group.State == "conflict" {
 			action.State = "conflict"
 		}
-		if group.State == "compatible" && r.matchesInstalled(group, action.Version) {
+		if action.State != "managed" && group.State == "compatible" && r.matchesInstalled(group, action.Version) {
 			action.State = "available"
 		}
 		r.Actions = append(r.Actions, action)

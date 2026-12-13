@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:activation:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "directory",
+    "pathEntries",
+    "report",
+    "canLaunch"
+  ],
+  "properties": {
+    "directory": {
+      "type": "string"
+    },
+    "pathEntries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "report": {
+      "$ref": "urn:warigari:schema:environment:1"
+    },
+    "canLaunch": {
+      "type": "boolean"
+    }
+  }
+}

@@ -82,5 +82,6 @@ func addEnvironmentCommands(root *cobra.Command, dispatch commandDispatcher, yes
 	save.Flags().StringArrayVar(&pins, "tool", nil, "Exact runtime, e.g. node@22.14.0 (repeatable)")
 	save.Flags().StringArrayVar(&credentials, "credential", nil, "Required vault entry name, never its value (repeatable)")
 	group.AddCommand(save)
+	addActivation(group, dispatch)
 	root.AddCommand(group)
 }

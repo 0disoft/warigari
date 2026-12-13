@@ -24,6 +24,7 @@ type commandDispatcher struct {
 	requestID   *string
 	interactive func() bool
 	lastCommand *string
+	childExit   func(int)
 }
 
 func (d commandDispatcher) effectiveRequestID() string {
@@ -185,7 +186,7 @@ func execute(ctx context.Context, args []string, input io.Reader, output, diagno
 	addRequestCommand(root, app, write, &yes)
 	addUpgradeCommands(root, app, write, &yes)
 	addVaultCommands(root, app, write, interactive, &yes)
-	dispatch := commandDispatcher{app: app, write: write, workspace: &workspace, requestID: &requestID, interactive: interactive, lastCommand: &lastCommand}
+	dispatch := commandDispatcher{app: app, write: write, workspace: &workspace, requestID: &requestID, interactive: interactive, lastCommand: &lastCommand, childExit: func(code int) { emitted = true; status = code }}
 	addWorkspaceCommands(root, dispatch, &yes)
 	addDiscoveryCommands(root, dispatch, &yes)
 	addFileCommands(root, dispatch, &yes, &nonInteractive)

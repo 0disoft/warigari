@@ -3,6 +3,35 @@
   "apiVersion": 1,
   "commands": [
     {
+      "id": "environment.show",
+      "words": "environment show",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "type": "string",
+            "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+          }
+        },
+        "required": [
+          "repositoryId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:activation:1",
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "environment.save",
       "words": "environment save",
       "scope": "workspace",
