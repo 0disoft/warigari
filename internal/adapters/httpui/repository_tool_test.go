@@ -3,9 +3,12 @@ package httpui
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
+	"time"
 )
 
 func TestToolPreferencesEndpointAndPersistence(t *testing.T) {
@@ -110,5 +113,41 @@ func TestSupportedToolPreferencesByPlatform(t *testing.T) {
 	}
 	if isSupportedToolPreference("windows", "editor", "rm -rf /") {
 		t.Fatal("arbitrary command string must not be supported")
+	}
+}
+
+func TestPreparedLauncher(t *testing.T) {
+	if file := os.Getenv("WARIGARI_TEST_PREPARED_CHILD"); file != "" {
+		if !slices.Contains(os.Args, "--new-window") || os.Getenv("PATH") != "test-child-path" {
+			t.Fatal("wrong child environment")
+		}
+		if err := os.WriteFile(file, []byte("started"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "started")
+	cmd := exec.Command(binary, "-test.run=^TestPreparedLauncher$", "--", "--reuse-window")
+	parent := os.Getenv("PATH")
+	_, err = startPreparedTool(t.Context(), cmd, []string{"PATH=test-child-path", "WARIGARI_TEST_PREPARED_CHILD=" + file, "SystemRoot=" + os.Getenv("SystemRoot")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if data, err := os.ReadFile(file); err == nil && string(data) == "started" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("prepared process did not receive its PATH")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if os.Getenv("PATH") != parent {
+		t.Fatal("changed parent PATH")
 	}
 }

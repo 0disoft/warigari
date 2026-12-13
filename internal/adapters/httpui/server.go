@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -337,6 +338,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var body struct {
+			Review       string `json:"review,omitempty"`
 			WorkspaceID  string `json:"workspaceId"`
 			RepositoryID string `json:"repositoryId"`
 			Action       string `json:"action,omitempty"`
@@ -352,6 +354,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch body.Action {
 		case "", "folder":
 			open = s.openFolder
+		case "prepared-terminal", "prepared-editor":
+			a, err := s.app.Activation(r.Context(), body.WorkspaceID, body.RepositoryID)
+			if err != nil || !a.CanLaunch || body.Review == "" || body.Review != a.Report.Review {
+				s.fail(w, 409, "PLAN_STALE", "Recheck the project environment before opening it.")
+				return
+			}
+			prefs := s.currentToolPreferences()
+			tool, preferred := "terminal", prefs.Terminal
+			if body.Action == "prepared-editor" {
+				tool, preferred = "editor", prefs.Editor
+			}
+			cmd := repositoryToolCommandWithPreference(runtime.GOOS, tool, preferred, a.Directory)
+			handedOff, err := startPreparedTool(r.Context(), cmd, a.ChildEnvironment(os.Environ()))
+			if err != nil {
+				s.fail(w, 400, "IO_FAILED", "The selected desktop application could not open this project.")
+				return
+			}
+			s.write(w, 200, application.Success(application.ID("req"), map[string]bool{"opened": true, "launcherExited": handedOff}))
+			return
 		case "terminal", "editor":
 			open = func(ctx context.Context, path string) error {
 				return s.openRepositoryTool(ctx, body.Action, path)

@@ -103,6 +103,21 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await page.getByText('Shared restore profiles', { exact: true }).click();
     await page.getByRole('button', { name: /Laptop work/ }).click();
     await expect(page.getByRole('region', { name: 'Review profile restore' })).toContainText('main');
+    await openView(page, 'Projects');
+    await page.getByRole('button', { name: 'More actions for project', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Preview project environment' }).click();
+    const preview = page.getByRole('dialog', { name: 'Preview project environment' });
+    await expect(preview).toContainText(checkout);
+    await expect(preview.getByRole('button', { name: 'Open terminal here' })).toBeEnabled();
+    await preview.getByRole('button', { name: 'Inspect managed runtimes' }).click();
+    await expect(preview).toContainText('Estimated unreferenced bytes');
+    await preview.locator('summary').filter({hasText: 'Create .warigari-environment.json'}).click();
+    await preview.getByLabel('Vault names to check').fill('EXAMPLE_TOKEN');
+    await preview.getByRole('button', {name: 'Create .warigari-environment.json'}).click();
+    await expect(preview).toContainText('EXAMPLE_TOKEN');
+    await expect(preview.getByRole('button', { name: 'Open terminal here' })).toBeDisabled();
+    const spec = JSON.parse(readFileSync(path.join(checkout, '.warigari-environment.json'), 'utf8'));
+    expect(spec).toEqual({schemaVersion: 1, tools: {}, requiredCredentials: ['EXAMPLE_TOKEN']});
   } finally {
     await runtime.stop();
   }

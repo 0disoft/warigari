@@ -511,14 +511,14 @@ export async function openRepositoryFolder(workspaceId: string, repositoryId: st
   await accessRepositoryFolder(workspaceId, repositoryId);
 }
 
-export async function accessRepositoryFolder(workspaceId: string, repositoryId: string, action?: 'terminal' | 'editor' | 'path') {
+export async function accessRepositoryFolder(workspaceId: string, repositoryId: string, action?: 'terminal' | 'editor' | 'path' | 'prepared-terminal' | 'prepared-editor', review?: string) {
   const response = await fetch('/api/v1/repository-folder', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
-    body: JSON.stringify({ workspaceId, repositoryId, ...(action ? { action } : {}) })
+    body: JSON.stringify({ workspaceId, repositoryId, review, ...(action ? { action } : {}) })
   });
-  return read<{ opened?: boolean; path?: string }>(response);
+  return read<{ opened?: boolean; path?: string; launcherExited?: boolean }>(response);
 }
 
 export interface WorkspaceFolder {

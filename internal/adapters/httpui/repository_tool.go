@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 type ToolOption struct {
@@ -401,5 +402,33 @@ func linuxEditorCommand(binary string, prefixArgs ...string) func(string) *exec.
 		}
 		args := append(append([]string{}, prefixArgs...), directory)
 		return exec.Command(program, args...)
+	}
+}
+
+// A short-lived launcher can delegate to an existing process. Report the
+// observation without claiming that the receiving process inherited PATH.
+func startPreparedTool(ctx context.Context, cmd *exec.Cmd, env []string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if cmd == nil {
+		return false, errors.New("desktop application unavailable")
+	}
+	for i, arg := range cmd.Args {
+		if arg == "--reuse-window" {
+			cmd.Args[i] = "--new-window"
+		}
+	}
+	cmd.Env = env
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return true, err
+	case <-time.After(500 * time.Millisecond):
+		return false, nil
 	}
 }

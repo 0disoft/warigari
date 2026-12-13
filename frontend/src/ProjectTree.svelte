@@ -114,6 +114,7 @@
   let archiveState = $state<'loading' | 'ready' | 'partial' | 'failed'>('ready');
   let archivedIds = $state(new Set<string>());
   let archiveRetry = $state(0);
+  let preview = $state<string>();
   let openingFolder = $state<string | null>(null);
   let folderError = $state<{ repositoryId: string; message: Feedback } | null>(null);
   let folderNotice = $state<{ repositoryId: string; path?: string } | null>(null);
@@ -330,6 +331,15 @@
     }
   }
 </script>
+
+{#if preview}
+  {@const id = preview}
+  {#await import('./PreparedEnvironment.svelte') then { default: PreparedEnvironment }}
+    {#key workspaceId + id}<PreparedEnvironment {workspaceId} repositoryId={id} close={() => preview = undefined} />{/key}
+  {:catch}
+    <p role="alert">{$i18n.t('ui:health.failed')}</p>
+  {/await}
+{/if}
 
 {#snippet projectLabel(row: Row)}
   <span class="project-icon" class:row-leading={row.kind === 'repo'}>
@@ -593,6 +603,7 @@
                       {#if onquickfetch}
                         <button type="button" role="menuitem" onclick={() => { openMenuId = null; onquickfetch(repo.id); }} disabled={busy}>{$i18n.t('ui:projectTree.quickFetch')}</button>
                       {/if}
+                      <button type="button" role="menuitem" onclick={() => { openMenuId = null; preview = repo.id; }} disabled={busy || !!openingFolder}>{$i18n.t('ui:activation.preview')}</button>
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'terminal')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openTerminal')}</button>
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'editor')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.openEditor')}</button>
                       <button type="button" role="menuitem" onclick={() => openFolder(repo, 'path')} disabled={busy || !!openingFolder}>{$i18n.t('ui:projectTree.copyPath')}</button>

@@ -200,6 +200,10 @@ func TestOpenRepositoryFolderUsesTheVerifiedLocalBinding(t *testing.T) {
 	if response := request(s, "POST", endpoint, body, testOrigin, cookie, csrf); response.Code != 200 {
 		t.Fatalf("opening the registered repository: %d %s", response.Code, response.Body)
 	}
+	stale := strings.TrimSuffix(body, "}") + `,"action":"prepared-terminal","review":"stale"}`
+	if response := request(s, "POST", endpoint, stale, testOrigin, cookie, csrf); response.Code != 409 || toolCalls != 0 {
+		t.Fatalf("unreviewed launch: %d %s", response.Code, response.Body)
+	}
 	terminal := strings.TrimSuffix(body, "}") + `,"action":"terminal"}`
 	copyPath := strings.TrimSuffix(body, "}") + `,"action":"path"}`
 	if response := request(s, "POST", endpoint, terminal, testOrigin, cookie, csrf); response.Code != 200 {
