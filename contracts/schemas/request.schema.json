@@ -13,6 +13,12 @@
     },
     "command": {
       "enum": [
+        "setup.inspect",
+        "setup.plan",
+        "setup.resume",
+        "setup.verify",
+        "setup.cancel",
+        "setup.apply",
         "workspace.repos-export",
         "workspace.repos-import",
         "workspace.restore-manifest",
@@ -144,6 +150,231 @@
     "arguments"
   ],
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "setup.inspect"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "setup.plan"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "enum": [
+                "all",
+                "selected",
+                "session",
+                "reconnect",
+                "catalog"
+              ]
+            },
+            "repositoryIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 512,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+              }
+            },
+            "credentialNames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+              }
+            },
+            "profileId": {
+              "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+            }
+          },
+          "required": [
+            "mode"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "setup.resume"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "setupId": {
+              "type": "string",
+              "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+            }
+          },
+          "required": [
+            "setupId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "setup.verify"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "setupId": {
+              "type": "string",
+              "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+            }
+          },
+          "required": [
+            "setupId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "setup.cancel"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "setupId": {
+              "type": "string",
+              "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+            }
+          },
+          "required": [
+            "setupId"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "setup.apply"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "review": {
+              "type": "string",
+              "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:sha256:[a-f0-9]{64}$"
+            }
+          },
+          "required": [
+            "review"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
     {
       "type": "object",
       "properties": {

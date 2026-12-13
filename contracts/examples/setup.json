@@ -1,0 +1,23 @@
+{
+  "workspaceId": "ws_12345678-1234-4123-8123-123456789abc",
+  "setupId": "setup_12345678-1234-4123-8123-123456789abc",
+  "mode": "all",
+  "schemaVersion": 1,
+  "stage": "root",
+  "completed": [
+    "workspace"
+  ],
+  "pending": [
+    "root",
+    "discovery",
+    "checkout",
+    "runtime",
+    "credentials",
+    "verification"
+  ],
+  "manual": [
+    "root"
+  ],
+  "retryable": true,
+  "ready": false
+}

@@ -3,6 +3,200 @@
   "apiVersion": 1,
   "commands": [
     {
+      "id": "setup.inspect",
+      "words": "setup inspect",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "resultDataSchema": "urn:warigari:schema:setup:1#/$defs/inspection",
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "read-only"
+    },
+    {
+      "id": "setup.plan",
+      "words": "setup plan",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "all",
+              "selected",
+              "session",
+              "reconnect",
+              "catalog"
+            ]
+          },
+          "repositoryIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 512,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            }
+          },
+          "credentialNames": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+            }
+          },
+          "profileId": {
+            "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:setup:1",
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-review-plan"
+    },
+    {
+      "id": "setup.resume",
+      "words": "setup resume",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "setupId": {
+            "type": "string",
+            "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+          }
+        },
+        "required": [
+          "setupId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:setup:1",
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-review-plan"
+    },
+    {
+      "id": "setup.verify",
+      "words": "setup verify",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "setupId": {
+            "type": "string",
+            "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+          }
+        },
+        "required": [
+          "setupId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:setup:1",
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "read-only"
+    },
+    {
+      "id": "setup.cancel",
+      "words": "setup cancel",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "setupId": {
+            "type": "string",
+            "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+          }
+        },
+        "required": [
+          "setupId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:setup:1",
+      "executionConfirmation": "required",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "setup.apply",
+      "words": "setup apply",
+      "scope": "global",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "review": {
+            "type": "string",
+            "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:sha256:[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "review"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:setup:1",
+      "executionConfirmation": "required",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
       "id": "workspace.repos-export",
       "words": "workspace repos-export",
       "scope": "workspace",

@@ -229,6 +229,18 @@ test('readiness reads only the selected projects and credential names through CL
     assert.equal((await api.command('plan.apply', { planId: listed.data.plan.id })).ok, true);
     const catalog = await api.command('repo.list', {}, workspaceId);
     const project = catalog.data.repositories[0].id;
+    const planned = await cli(runtime, ['setup', 'plan', '--workspace', workspaceId, '--repo', project, '--credential', 'PROJECT_TOKEN']);
+    assert.equal(planned.ok, true, JSON.stringify(planned));
+    assert.deepEqual(validateContract('setup', planned.data), []);
+    assert.equal(planned.data.ready, false);
+    assert.equal(planned.data.mode, 'selected');
+    const { setupId } = planned.data;
+    const inspection = await api.command('setup.inspect', {});
+    assert.ok(inspection.data.setups.some(row => row.setupId === setupId));
+    const verified = await api.command('setup.verify', { setupId });
+    assert.equal(verified.data.stage, planned.data.stage);
+    assert.equal((await cli(runtime, ['setup', 'cancel', setupId, '--yes'])).data.cancelled, true);
+    assert.equal((await api.command('setup.resume', { setupId })).data.stage, 'cancelled');
     const healthArgs = ['workspace', 'health', '--workspace', workspaceId, '--repo', project];
     const recorded = await cli(runtime, healthArgs);
     assert.equal(recorded.ok, true, JSON.stringify(recorded));

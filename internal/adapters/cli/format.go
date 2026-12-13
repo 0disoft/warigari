@@ -108,6 +108,30 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		}
 		return true, nil
 
+	case "setup.plan", "setup.resume", "setup.verify", "setup.cancel":
+		var r struct {
+			SetupID, Stage, Approval, Review string
+			Ready                            bool
+			Manual, Pending                  []string
+			Items                            []struct{ Action, Path, Remote, Commit string }
+			Tools                            []struct{ Tool, Version, State string }
+		}
+		if json.Unmarshal(raw, &r) != nil {
+			return false, nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s · %s · ready: %t\nPending: %s\nManual: %s\n", r.SetupID, r.Stage, r.Ready, strings.Join(r.Pending, ", "), strings.Join(r.Manual, ", "))
+		for _, row := range r.Items {
+			fmt.Fprintf(&b, "%s %q %q %s\n", row.Action, row.Path, row.Remote, row.Commit)
+		}
+		for _, tool := range r.Tools {
+			fmt.Fprintf(&b, "%s %s %s\n", tool.State, tool.Tool, tool.Version)
+		}
+		if r.Review != "" {
+			fmt.Fprintf(&b, "Approval (%s): %s\n", r.Approval, r.Review)
+		}
+		_, err = io.WriteString(w, b.String())
+		return true, err
 	case "workspace.health":
 		var report struct {
 			Catalog, CheckedAt string

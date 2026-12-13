@@ -2,6 +2,7 @@
   "format": "warigari.contract-cases",
   "version": 1,
   "cases": [
+    {"name":"setup","schema":"setup","file":"setup.json","valid":true},
     {"name":"workspace-health","schema":"workspace-health","file":"workspace-health.json","valid":true},
     {"name":"environment","schema":"environment","file":"environment.json","valid":true},
     {"name":"workspace-activity","schema":"workspace-activity","file":"workspace-activity.json","valid":true},
