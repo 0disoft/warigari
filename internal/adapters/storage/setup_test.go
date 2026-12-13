@@ -92,3 +92,80 @@ func TestSetupEmptyRoot(t *testing.T) {
 		t.Fatal("missing cloned contents", err)
 	}
 }
+
+func TestSetupSessionAndRuntime(t *testing.T) {
+	ctx := t.Context()
+	f := syncRemotes(t)
+	source, root := syncDevice(t, f)
+	ws, _, id := sourceCatalog(t, source, root, f)
+	migration, err := source.MigrateLocalCatalog(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.MigrateLocalCatalog(ctx, migration.Review); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "Work", "project", "local.txt")); err != nil {
+		t.Fatal(err)
+	}
+	save := func(review string) SessionEdit {
+		edit, err := source.SaveSession(ctx, ws, "Laptop", "", review, "https", []string{id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return edit
+	}
+	session := save(save("").Review)
+	connectSync(t, source)
+	profileSync(t, source, "sync.upload", map[string]any{})
+	s, dest := syncDevice(t, f)
+	connectSync(t, s)
+	profileSync(t, s, "sync.download", map[string]any{"migrateCatalog": true})
+	tools := environmentFixtureTools()
+	catalog, err := s.PlanSetup(ctx, SetupInput{Workspace: ws, Mode: "catalog"}, tools)
+	if err != nil || catalog.Stage != "complete" || catalog.Ready {
+		t.Fatalf("%+v %v", catalog, err)
+	}
+	r, err := s.PlanSetup(ctx, SetupInput{Workspace: ws, Mode: "session", Profile: session.Profile.ID}, tools)
+	if err != nil || r.Stage != "root" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := s.Execute(ctx, change("workspace.attach", ws, map[string]any{"root": dest})); err != nil {
+		t.Fatal(err)
+	}
+	step := func(action, review string) SetupReport {
+		job := context.WithValue(ctx, approvedJobContextKey{}, domain.ID("req"))
+		result, err := s.ContinueSetup(job, r.ID, action, review, tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	preview := step("resume", "")
+	if preview.Approval != "profile" {
+		t.Fatalf("%+v", preview)
+	}
+	restored := step("apply", preview.Review)
+	if !restored.Ready || restored.Checks[0].Expected != session.Profile.Current().Entries[0].Commit {
+		t.Fatalf("%+v", restored)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "Work", "project", ".node-version"), []byte("22.14.0"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	installed := ""
+	tools.Managed = func(context.Context, string, string, string, string) string { return installed }
+	tools.Install = func(_ context.Context, manager, dest, name, version string) error {
+		if installed != "" || name != "node" || version != "22.14.0" {
+			t.Fatalf("unexpected install %s@%s", name, version)
+		}
+		installed = "managed/node"
+		return nil
+	}
+	runtime := step("resume", "")
+	if runtime.Approval != "runtime" || installed != "" {
+		t.Fatalf("%+v", runtime)
+	}
+	if !step("apply", runtime.Review).Ready || installed == "" || !step("verify", "").Ready {
+		t.Fatal("runtime was not reverified")
+	}
+}
