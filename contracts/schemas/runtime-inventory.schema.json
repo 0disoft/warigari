@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:runtime-inventory:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "entries",
+    "complete",
+    "unusedBytes"
+  ],
+  "properties": {
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tool",
+          "version",
+          "bytes",
+          "state"
+        ],
+        "properties": {
+          "tool": {
+            "enum": [
+              "node",
+              "python",
+              "go",
+              "bun"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "enum": [
+              "referenced",
+              "unknown",
+              "unused"
+            ]
+          }
+        }
+      }
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "unusedBytes": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

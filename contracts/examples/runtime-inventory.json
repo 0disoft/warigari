@@ -1,0 +1,12 @@
+{
+  "entries": [
+    {
+      "tool": "node",
+      "version": "20.19.0",
+      "bytes": 123,
+      "state": "unused"
+    }
+  ],
+  "complete": true,
+  "unusedBytes": 123
+}

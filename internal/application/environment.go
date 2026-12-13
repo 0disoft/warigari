@@ -19,6 +19,13 @@ func (s *Service) environment(ctx context.Context, request Request, store *stora
 	if json.Unmarshal(raw, &opts) != nil {
 		return Failure(request.RequestID, "INVALID_ARGUMENT", "Invalid environment selection.")
 	}
+	if request.Command == "environment.inventory" {
+		inventory, err := store.RuntimeInventory(ctx, s.environmentTools())
+		if err != nil {
+			return failResult(request.RequestID, err)
+		}
+		return Success(request.RequestID, inventory)
+	}
 	if request.Command == "environment.show" {
 		id, _ := request.Arguments["repositoryId"].(string)
 		activation, err := s.Activation(ctx, request.WorkspaceID, id)

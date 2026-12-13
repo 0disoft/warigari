@@ -3,6 +3,27 @@
   "apiVersion": 1,
   "commands": [
     {
+      "id": "environment.inventory",
+      "words": "environment inventory",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "resultDataSchema": "urn:warigari:schema:runtime-inventory:1",
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "environment.show",
       "words": "environment show",
       "scope": "workspace",

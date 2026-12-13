@@ -68,3 +68,30 @@ func TestProjectRuntimeGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeInventory(t *testing.T) {
+	s, dir, _, _, _ := handoffFixture(t)
+	for _, version := range []string{"18.20.0", "22.14.0"} {
+		path := filepath.Join(s.Directory, "runtimes", "installs", "node", version)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "node"), []byte("abc"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".node-version"), []byte("22"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.RuntimeInventory(t.Context(), environmentFixtureTools())
+	if err != nil || !r.Complete || r.UnusedBytes != 3 || len(r.Entries) != 2 || r.Entries[0].State != "unused" || r.Entries[1].State != "referenced" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, environmentFile), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err = s.RuntimeInventory(t.Context(), environmentFixtureTools())
+	if err != nil || r.Complete || r.UnusedBytes != 0 || r.Entries[0].State != "unknown" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}

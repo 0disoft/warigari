@@ -13,6 +13,7 @@
     },
     "command": {
       "enum": [
+        "environment.inventory",
         "environment.show",
         "environment.save",
         "setup.inspect",
@@ -152,6 +153,33 @@
     "arguments"
   ],
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "environment.inventory"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
     {
       "type": "object",
       "properties": {

@@ -2,6 +2,7 @@
   "format": "warigari.contract-cases",
   "version": 1,
   "cases": [
+    {"name":"runtime-inventory","schema":"runtime-inventory","file":"runtime-inventory.json","valid":true},
     {"name":"activation","schema":"activation","file":"activation.json","valid":true},
     {"name":"environment-spec","schema":"environment-spec","file":"environment-spec.json","valid":true},
     {"name":"setup","schema":"setup","file":"setup.json","valid":true},

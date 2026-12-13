@@ -82,6 +82,9 @@ func addEnvironmentCommands(root *cobra.Command, dispatch commandDispatcher, yes
 	save.Flags().StringArrayVar(&pins, "tool", nil, "Exact runtime, e.g. node@22.14.0 (repeatable)")
 	save.Flags().StringArrayVar(&credentials, "credential", nil, "Required vault entry name, never its value (repeatable)")
 	group.AddCommand(save)
+	group.AddCommand(&cobra.Command{Use: "inventory", Short: "Estimate unreferenced managed runtime sizes across linked projects", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		dispatch.run(cmd, "environment.inventory", "execute", map[string]any{})
+	}})
 	addActivation(group, dispatch)
 	root.AddCommand(group)
 }
