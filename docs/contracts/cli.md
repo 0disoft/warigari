@@ -232,6 +232,20 @@ and revision. Both IDs must match before a pinned checkout can be reused or
 cloned. Existing version 1 restore manifests and `.repos` files can still be
 reviewed by the new executable.
 
+## Workspace health
+
+`wrgr workspace health --workspace WS_ID --json` reads the catalog baseline,
+bindings and recorded Git observations. An accepted baseline does not assert
+that the remote is current. Without inspection, an unchecked project has no
+verified readiness result. No checkout scan or network refresh runs by default.
+
+Use `wrgr workspace health --workspace WS_ID --inspect --repo REPO_ID --credential NAME --json`
+for local verification. Repeat --repo to select projects (default all, at most
+512 per inspection). Repeat --credential for optional vault entry names, never
+values. With no linked root the report recommends connecting a folder instead.
+The read-only workspace.health command returns workspace-health.schema.json.
+Each next action is advice only and grants no approval for follow-up operations.
+
 ## Device handoff and work sessions
 
 ```sh

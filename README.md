@@ -4,7 +4,11 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.12.0.**
+**Development version: v1.13.0.**
+
+Open Overview to see workspace health and recommended next steps from recorded
+data. Inspect selected projects on demand with no automatic installations,
+clones or pushes. The CLI exposes the same report via `wrgr workspace health`.
 
 Check runtime requirements across projects, review isolated mise installations
 and verify restored checkouts against a profile. Export the results locally
@@ -291,6 +295,9 @@ bun run test
 bunx playwright install chromium
 bun run test:e2e
 ```
+
+After installing Chromium, `bun run verify` runs build, checks, tests and browser
+tests in order and records their output in `dist/verify-*.log`.
 
 Package-manager smoke tests use temporary prefixes and locally served tarballs:
 

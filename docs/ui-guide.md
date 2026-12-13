@@ -420,6 +420,18 @@ restarts the wait. If a conflict is detected, open **Preview upload** to review 
 The option is stored for the current private catalog connection, and the
 transfer history labels completed uploads as automatic.
 
+## Workspace health
+
+On Overview, the primary linked workspace shows recorded status first. Compare
+the accepted catalog with the last automatic check and note the observation
+time next to each recorded Git branch. Filter by a count or expand Recommended
+next steps. Inspect a project or the workspace for a fresh checkout and runtime
+check. For more than 512 projects, inspect one page at a time. Enter optional
+vault entry names separated by commas or spaces to check availability.
+Ready applies only to the checks requested and can include a dirty checkout.
+Select Recorded data only to return from an inspection to all saved projects.
+Review the suggested action separately before making changes.
+
 ## Git work and fresh views
 
 Select repository checkboxes in the project table, choose a Git operation, and
