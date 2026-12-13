@@ -213,8 +213,8 @@ func (s *Store) inspectHealth(ctx context.Context, out *WorkspaceHealth, ids, na
 	}
 	locked := slices.ContainsFunc(env.Readiness.Credentials, func(c CredentialReadiness) bool { return c.State == "locked" })
 	installable := map[string]bool{}
-	for _, group := range env.Groups {
-		if slices.ContainsFunc(env.Actions, func(a EnvironmentAction) bool { return a.Tool == group.Tool && a.State == "install" }) {
+	for i, group := range env.Groups {
+		if env.Actions[i].State == "install" {
 			for _, id := range group.Projects {
 				installable[id] = true
 			}

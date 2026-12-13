@@ -42,3 +42,29 @@ func TestRuntimeFilesAndConflicts(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectRuntimeGroups(t *testing.T) {
+	row := func(id, version string) ProjectReadiness {
+		return ProjectReadiness{ID: id, Environment: &ProjectEnvironment{State: "inspected", Sources: []ProjectToolSource{{State: "declared", Tools: []ProjectTool{{Name: "node", Versions: []string{version}, Command: "missing"}}}}}}
+	}
+	rows := []ProjectReadiness{row("legacy", "18.20.0"), row("web", "22.14.0"), row("dashboard", "22"), row("api", "22.14.0")}
+	r := EnvironmentReport{Readiness: Readiness{Projects: rows}, Groups: RuntimeGroups(rows), Manager: "mise"}
+	tools := environmentFixtureTools()
+	tools.Managed = func(_ context.Context, _, _, _, v string) string {
+		if v == "22.14.0" {
+			return "/managed/bin/node"
+		}
+		return ""
+	}
+	if err := r.planTools(t.Context(), "", nil, tools); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Actions) != 2 || r.Actions[0].State != "install" || r.Actions[1].State != "managed" || len(r.Groups[1].Projects) != 3 {
+		t.Fatalf("%+v", r)
+	}
+	for i, p := range rows {
+		if r.toolsReady(p) != (i != 0) {
+			t.Fatalf("wrong project readiness %s", p.ID)
+		}
+	}
+}

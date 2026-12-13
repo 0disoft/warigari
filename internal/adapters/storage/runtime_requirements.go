@@ -77,7 +77,42 @@ type RuntimeGroup struct {
 	State        string   `json:"state"`
 }
 
+// Resolve a project's constraints together before sharing a compatible install.
 func RuntimeGroups(rows []ProjectReadiness) []RuntimeGroup {
+	var groups = []RuntimeGroup{}
+	for _, row := range rows {
+		for _, next := range projectGroups([]ProjectReadiness{row}) {
+			merged := false
+			if next.State == "compatible" {
+				for i, g := range groups {
+					if g.Tool != next.Tool || g.State != "compatible" {
+						continue
+					}
+					specs := slices.Clone(g.Requirements)
+					for _, spec := range next.Requirements {
+						if !slices.Contains(specs, spec) {
+							specs = append(specs, spec)
+						}
+					}
+					if !compatibleRanges(specs) {
+						continue
+					}
+					groups[i].Requirements = specs
+					groups[i].Projects = append(groups[i].Projects, row.ID)
+					merged = true
+					break
+				}
+			}
+			if !merged {
+				groups = append(groups, next)
+			}
+		}
+	}
+	slices.SortStableFunc(groups, func(a, b RuntimeGroup) int { return strings.Compare(a.Tool, b.Tool) })
+	return groups
+}
+
+func projectGroups(rows []ProjectReadiness) []RuntimeGroup {
 	groups := map[string]*RuntimeGroup{}
 	for _, row := range rows {
 		if row.Environment == nil {

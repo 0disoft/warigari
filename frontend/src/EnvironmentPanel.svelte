@@ -86,9 +86,9 @@
     {#each report.readiness.credentials as entry}
       <p><code>{entry.name}</code> · {$i18n.t(`ui:readiness.credential.${entry.state}`)}</p>
     {/each}
-    {#each report.actions as action}
-      {@const group = report.groups.find(g => g.tool === action.tool)}
-      <p><strong>{action.tool}</strong> {group?.requirements.join(', ')} · {$i18n.t(`ui:environment.${action.state}`)}
+    {#each report.actions as action, index}
+      {@const group = report.groups[index]}
+      <p><strong>{action.tool}</strong> {group?.requirements.join(', ')} · {group?.projects.map(id => projects.get(id)?.path ?? id).join(', ')} · {$i18n.t(`ui:environment.${action.state}`)}
         <code>{action.version ?? ''} {action.executable ?? ''}</code></p>
     {/each}
     {#if report.actions.some(a => a.state === 'install' || a.state === 'manual')}

@@ -215,6 +215,15 @@ func (s *Store) checkEnvironmentProjects(ctx context.Context, workspace *domain.
 	return nil
 }
 
+func (r *EnvironmentReport) projectAction(id, tool string) EnvironmentAction {
+	for i, g := range r.Groups {
+		if g.Tool == tool && slices.Contains(g.Projects, id) {
+			return r.Actions[i]
+		}
+	}
+	return EnvironmentAction{}
+}
+
 func (r *EnvironmentReport) toolsReady(row ProjectReadiness) bool {
 	if row.Environment == nil || row.Environment.State != "inspected" {
 		return false
@@ -224,9 +233,8 @@ func (r *EnvironmentReport) toolsReady(row ProjectReadiness) bool {
 			return false
 		}
 		for _, tool := range source.Tools {
-			if slices.ContainsFunc(r.Actions, func(a EnvironmentAction) bool {
-				return a.Tool == projectCommands[tool.Name] && a.Version != "" && a.State != "managed" && a.State != "available"
-			}) {
+			action := r.projectAction(row.ID, projectCommands[tool.Name])
+			if action.State == "conflict" || action.Version != "" && action.State != "managed" && action.State != "available" {
 				return false
 			}
 			if tool.Directive == "lockfile" && tool.Command == "found" {
@@ -235,7 +243,7 @@ func (r *EnvironmentReport) toolsReady(row ProjectReadiness) bool {
 			if tool.VersionCheck != nil && tool.VersionCheck.State == "match" {
 				continue
 			}
-			if !slices.ContainsFunc(r.Actions, func(a EnvironmentAction) bool { return a.State == "managed" && a.Tool == projectCommands[tool.Name] }) {
+			if action.State != "managed" {
 				return false
 			}
 		}
@@ -252,10 +260,13 @@ func (r *EnvironmentReport) planTools(ctx context.Context, root string, versions
 		}
 		choices[name] = version
 	}
+	used := map[string]bool{}
 	for _, group := range r.Groups {
 		action := EnvironmentAction{Tool: group.Tool, State: "manual"}
 		version := choices[group.Tool]
-		delete(choices, group.Tool)
+		if version != "" {
+			used[group.Tool] = true
+		}
 		if group.State != "compatible" || !slices.Contains([]string{"node", "python", "go", "bun"}, group.Tool) {
 			if version != "" {
 				return domain.Fail("INVALID_ARGUMENT", "Choose a compatible supported runtime.")
@@ -269,7 +280,7 @@ func (r *EnvironmentReport) planTools(ctx context.Context, root string, versions
 					}
 				}
 			}
-			if version == "" && tools.Managed != nil && !r.matchesInstalled(group.Tool, "") {
+			if version == "" && tools.Managed != nil && !r.matchesInstalled(group, "") {
 				// Find a previously approved runtime for range-only requirements.
 				entries, _ := os.ReadDir(filepath.Join(r.Destination, "installs", group.Tool))
 				var best [3]int
@@ -304,12 +315,12 @@ func (r *EnvironmentReport) planTools(ctx context.Context, root string, versions
 		if group.State == "conflict" {
 			action.State = "conflict"
 		}
-		if group.State == "compatible" && r.matchesInstalled(group.Tool, action.Version) {
+		if group.State == "compatible" && r.matchesInstalled(group, action.Version) {
 			action.State = "available"
 		}
 		r.Actions = append(r.Actions, action)
 	}
-	if len(choices) > 0 {
+	if len(choices) != len(used) {
 		return domain.Fail("INVALID_ARGUMENT", "Choose only tools declared by the selection.")
 	}
 	return nil
@@ -328,10 +339,11 @@ func exactVersion(value string) bool {
 	return engineVersion.MatchString(value) && strings.Count(value, ".") == 2
 }
 
-func (r *EnvironmentReport) matchesInstalled(command, version string) bool {
+func (r *EnvironmentReport) matchesInstalled(group RuntimeGroup, version string) bool {
+	command := group.Tool
 	matched := false
 	for _, row := range r.Readiness.Projects {
-		if row.Environment == nil {
+		if row.Environment == nil || !slices.Contains(group.Projects, row.ID) {
 			continue
 		}
 		for _, source := range row.Environment.Sources {
@@ -378,16 +390,20 @@ func (s *Store) ApplyEnvironment(ctx context.Context, ws string, opts Environmen
 			if a.State != "install" {
 				continue
 			}
-			pending[a.Tool] = a.Version
+			key := a.Tool + "@" + a.Version
+			if _, ok := pending[key]; ok {
+				continue
+			}
+			pending[key] = a.Version
 			if err := tools.Install(ctx, fresh.Manager, fresh.Destination, a.Tool, a.Version); err != nil {
 				var fault *domain.Fault
 				switch {
 				case errors.Is(err, context.DeadlineExceeded):
-					failed[a.Tool] = "mise timed out"
+					failed[key] = "mise timed out"
 				case errors.As(err, &fault):
-					failed[a.Tool] = fault.Message
+					failed[key] = fault.Message
 				default:
-					failed[a.Tool] = "mise installation failed"
+					failed[key] = "mise installation failed"
 				}
 			}
 			if ctx.Err() != nil {
@@ -400,11 +416,12 @@ func (s *Store) ApplyEnvironment(ctx context.Context, ws string, opts Environmen
 		}
 		var reasons []string
 		for i, a := range report.Actions {
-			version, approved := pending[a.Tool]
+			key := a.Tool + "@" + a.Version
+			version, approved := pending[key]
 			if approved && version == a.Version {
-				delete(pending, a.Tool)
+				delete(pending, key)
 			}
-			reason := failed[a.Tool]
+			reason := failed[key]
 			if a.State == "install" || reason != "" || (approved && a.State != "managed" && a.State != "available") {
 				report.Actions[i].State = "failed"
 				if reason == "" {
