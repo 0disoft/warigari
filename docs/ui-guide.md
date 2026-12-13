@@ -420,6 +420,20 @@ restarts the wait. If a conflict is detected, open **Preview upload** to review 
 The option is stored for the current private catalog connection, and the
 transfer history labels completed uploads as automatic.
 
+## Set up this computer
+
+Use the navigation entry on a new or existing computer. Follow the GitHub
+account and catalog links for sign-in and download. Choose a workspace and
+connect its local folder. Select all projects, individual projects, a saved
+session, existing folders only or catalog only. Optionally specify vault
+entry names. Review setup creates a local checkpoint.
+
+Read the paths, actions and tool versions before confirming a step. For
+ambiguous checkouts, use the project and placement views to resolve the
+choice. Return to Saved setups and resume after each manual change or a
+restart. Verify setup checks current evidence. Stopping a setup keeps all
+existing and already restored projects.
+
 ## Workspace health
 
 On Overview, the primary linked workspace shows recorded status first. Compare

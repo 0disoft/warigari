@@ -232,6 +232,37 @@ and revision. Both IDs must match before a pinned checkout can be reused or
 cloned. Existing version 1 restore manifests and `.repos` files can still be
 reviewed by the new executable.
 
+## Device setup
+
+```sh
+wrgr setup inspect --json
+wrgr setup plan --workspace WS_ID --json
+wrgr setup plan --workspace WS_ID --repo REPO_ID --credential API_KEY --json
+wrgr setup plan --workspace WS_ID --profile PROFILE_ID --json
+wrgr setup apply --review REVIEW --yes --json
+wrgr setup resume SETUP_ID --json
+wrgr setup verify SETUP_ID --json
+wrgr setup cancel SETUP_ID --yes --json
+```
+
+Inspect reports Git availability, authenticated GitHub access, an accepted
+catalog baseline and local setup records. These checks do not fetch the remote
+catalog or prove access to every repository. Complete sign-in, download and
+root association using the existing reviewed workflows. Offline workspaces
+can proceed without a GitHub login.
+
+Plan saves a device-local selection. Modes are all (default), selected
+(repeat --repo), session (--profile, one workspace), reconnect (never clone)
+and catalog (baseline only). Choose at most 512 projects per restore selection.
+Use --credential for names only. Review items, tools, manual steps and approval
+before submitting the exact review token. One approval runs one binding,
+clone group, pinned profile or runtime installation using the approved job
+service. Inspect the job result and resume for the next step. Do not retry a
+failed job blindly. Check jobIds and planIds and resolve interrupted operations
+in History first. Resume rechecks evidence and saves progress. Verify rechecks
+without advancing the record. A completed catalog-only setup does not assert
+development readiness. Cancel stops future setup steps and retains files.
+
 ## Workspace health
 
 `wrgr workspace health --workspace WS_ID --json` reads the catalog baseline,

@@ -4,7 +4,12 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.13.0.**
+**Development version: v1.14.0.**
+
+Start with **Set up this computer** or `wrgr setup inspect --json`. Review
+a workspace, selected projects or a saved session and resume from local
+checkpoints. Reconnect-only mode never approves a clone. See the
+[setup commands](docs/contracts/cli.md#device-setup).
 
 Open Overview to see workspace health and recommended next steps from recorded
 data. Inspect selected projects on demand with no automatic installations,
