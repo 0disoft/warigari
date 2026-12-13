@@ -5,7 +5,8 @@
   import type { AutoSyncActivity, SyncStatus, WorkspaceListing } from './api';
   import { i18n } from './i18n';
 
-  let { listing, syncStatus, autoSync = null }: {
+  let { visible, listing, syncStatus, autoSync = null }: {
+    visible: boolean;
     listing: WorkspaceListing | null;
     syncStatus: SyncStatus | null;
     autoSync?: AutoSyncActivity | null;
@@ -74,6 +75,13 @@
             <a class="button-link" href="#/workspaces">{$i18n.t('ui:overview.manageWorkspaces')}</a>
           </div>
         </div>
+        {#if visible}
+          {#await import('./WorkspaceHealth.svelte') then { default: WorkspaceHealth }}
+            {#key workspace.id}<WorkspaceHealth workspaceId={workspace.id} {autoSync} />{/key}
+          {:catch}
+            <p role="alert">{$i18n.t('ui:health.failed')}</p>
+          {/await}
+        {/if}
         {@render activity(workspace.id)}
       </section>
     {:else if !listing}
