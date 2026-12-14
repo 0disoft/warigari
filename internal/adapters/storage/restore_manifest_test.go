@@ -130,13 +130,37 @@ func TestPinnedRestoreReusesExactHeadAndStagesAlternateAndMissingCheckouts(t *te
 	if err != nil || retry.Arguments["checkoutRevision"] != missing {
 		t.Fatalf("retry lost the pin: %+v: %v", retry.Arguments, err)
 	}
-	if batch := restore(old, ""); batch.State != "succeeded" {
-		t.Fatalf("blank restore = %+v", batch.Items)
+	latest := restore(old, "")
+	if latest.State != "succeeded" {
+		t.Fatalf("blank restore = %+v", latest.Items)
 	}
 	if gitFixture(t, project, "rev-parse", "HEAD") != old || gitFixture(t, project, "branch", "--show-current") != "" {
 		t.Fatal("the blank project is not a detached checkout of the pinned commit")
 	}
 	assertAction("reuse", "connected")
+
+	// Both are valid RFC3339Nano values. The earlier timestamp has a shorter fraction.
+	if err := s.locked(ctx, true, func(data *os.Root) error {
+		prior, e := s.readGitBatchFile(data, overview.Rows[0].Previous.OperationID)
+		if e != nil {
+			return e
+		}
+		prior.Started = "2026-01-01T12:00:00.1Z"
+		latest.Started = "2026-01-01T12:00:00.11Z"
+		if e = s.saveGit(data, prior); e != nil {
+			return e
+		}
+		return s.saveGit(data, latest)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.NextPinnedRestoreActions(ctx, workspace, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt := next.progress["project"]; attempt == nil || attempt.OperationID != latest.ID {
+		t.Fatalf("latest operation %s, got %+v", latest.ID, attempt)
+	}
 }
 
 func setPinnedFixtureCatalog(t *testing.T, store *Store, workspace string, clear bool) error {

@@ -11,7 +11,7 @@ func (s *Store) orphanSource(root *os.Root, local domain.LocalWorkspace, id stri
 	if e != nil {
 		return nil, e
 	}
-	sort.Slice(ops, func(i, j int) bool { return ops[i].Started > ops[j].Started })
+	sort.Slice(ops, func(i, j int) bool { return domain.CompareTimestamps(ops[i].Started, ops[j].Started) > 0 })
 	current := binding(&local, id)
 	for _, op := range ops {
 		w, before := op.Plan.Before.Find(local.WorkspaceID)

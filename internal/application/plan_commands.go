@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"warigari/internal/adapters/storage"
+	"warigari/internal/domain"
 )
 
 func dispatchPlan(ctx context.Context, request Request, store *storage.Store, digest string) Result {
@@ -80,7 +81,9 @@ func dispatchPlan(ctx context.Context, request Request, store *storage.Store, di
 		if err != nil {
 			return failResult(request.RequestID, err)
 		}
-		sort.Slice(plans, func(i, j int) bool { return plans[i].Plan.CreatedAt > plans[j].Plan.CreatedAt })
+		sort.Slice(plans, func(i, j int) bool {
+			return domain.CompareTimestamps(plans[i].Plan.CreatedAt, plans[j].Plan.CreatedAt) > 0
+		})
 		if request.Command == "plan.show" {
 			for _, plan := range plans {
 				if plan.Plan.ID == planID {

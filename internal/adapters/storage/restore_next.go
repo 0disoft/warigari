@@ -5,7 +5,6 @@ import (
 	"os"
 	"path"
 	"slices"
-	"strings"
 
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/domain"
@@ -171,7 +170,7 @@ func (s *Store) NextPinnedRestoreActions(ctx context.Context, workspaceID string
 		return result, err
 	}
 
-	slices.SortFunc(batches, func(a, b GitBatch) int { return strings.Compare(b.Started, a.Started) })
+	slices.SortFunc(batches, func(a, b GitBatch) int { return domain.CompareTimestamps(b.Started, a.Started) })
 	_, local := view.Snapshot.Find(workspaceID)
 	result.Actions = make([]RestoreNextAction, 0, len(result.Entries))
 	result.progress = make(map[string]*RestorePlacementAttempt)

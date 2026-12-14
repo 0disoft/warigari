@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 type Fault struct {
@@ -152,6 +153,15 @@ func Encode(value any) ([]byte, error) {
 	}
 	return out.Bytes(), nil
 }
+
+// CompareTimestamps orders validated journal timestamps by instant. RFC3339Nano
+// trims trailing fractional zeros, so lexical order can reverse two events.
+func CompareTimestamps(a, b string) int {
+	left, _ := time.Parse(time.RFC3339Nano, a)
+	right, _ := time.Parse(time.RFC3339Nano, b)
+	return left.Compare(right)
+}
+
 func Digest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
