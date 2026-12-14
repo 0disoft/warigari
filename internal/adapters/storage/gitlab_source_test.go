@@ -56,4 +56,27 @@ func TestGitLabSharedSourceConflictRequiresReviewAndCanBeCleared(t *testing.T) {
 	if err != nil || len(review.Projects) != 1 || review.Projects[0].Problem != nil || len(review.CloneGroups) != 1 {
 		t.Fatalf("clearing the legacy mapping should restore the shared route: %+v, %v", review, err)
 	}
+	for _, project := range []string{recorded, shared} {
+		raw, err := domain.Encode(GitLabTransfer{Format: gitLabTransferFormat, Version: 1, Entries: []GitLabTransferEntry{{RepositoryID: repositoryID, Project: project}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview, err := s.ImportGitLabTransfer(ctx, workspaceID, raw, "", nil)
+		if err != nil || len(preview.Entries) != 1 {
+			t.Fatalf("preview: %+v %v", preview, err)
+		}
+		applied, err := s.ImportGitLabTransfer(ctx, workspaceID, raw, preview.Review, []string{repositoryID})
+		if project != shared {
+			if preview.Entries[0].State != "checkout-mismatch" || len(applied.Applied) != 0 {
+				t.Fatalf("conflicting transfer: %+v %+v %v", preview, applied, err)
+			}
+			requireCode(t, err, "PLAN_BLOCKED")
+		} else if err != nil || preview.Entries[0].State != "ready" || len(applied.Applied) != 1 {
+			t.Fatalf("matching transfer: %+v %+v %v", preview, applied, err)
+		}
+		mapping, err := s.GitLabProject(ctx, workspaceID, repositoryID, nil, nil)
+		if err != nil || (project != shared && mapping.Project != "") || (project == shared && mapping.Project != shared) {
+			t.Fatalf("mapping: %+v %v", mapping, err)
+		}
+	}
 }

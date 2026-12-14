@@ -1332,5 +1332,5 @@
   "gitlabTransfer.state.unchanged": "已经存在",
   "gitlabTransfer.state.missing": "在此工作空间中缺少仓库 ID",
   "gitlabTransfer.state.github": "仓库已使用 GitHub",
-  "gitlabTransfer.state.checkout-mismatch": "现有工作副本与导入的项目不符。"
+  "gitlabTransfer.state.checkout-mismatch": "导入的项目与共享源或现有工作副本不符。"
 }

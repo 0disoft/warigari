@@ -1332,5 +1332,5 @@
   "gitlabTransfer.state.unchanged": "이미 같은 매핑이 있음",
   "gitlabTransfer.state.missing": "이 작업공간에 저장소 ID가 없음",
   "gitlabTransfer.state.github": "이미 GitHub가 연결된 저장소",
-  "gitlabTransfer.state.checkout-mismatch": "기존 체크아웃과 가져올 프로젝트가 다름"
+  "gitlabTransfer.state.checkout-mismatch": "가져올 프로젝트가 공유 원본 또는 기존 체크아웃과 다름"
 }

@@ -1332,5 +1332,5 @@
   "gitlabTransfer.state.unchanged": "Ya está presente.",
   "gitlabTransfer.state.missing": "ID de repositorio que falta en este espacio de trabajo",
   "gitlabTransfer.state.github": "Repositorio ya utiliza GitHub",
-  "gitlabTransfer.state.checkout-mismatch": "La copia de trabajo existente no coincide con el proyecto importado."
+  "gitlabTransfer.state.checkout-mismatch": "El proyecto importado no coincide con el origen compartido o la copia de trabajo existente."
 }

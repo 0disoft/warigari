@@ -125,7 +125,10 @@ func (s *Store) reviewGitLabTransfer(ctx context.Context, workspaceID string, en
 						return err
 					}
 					row.Current = mapping.Project
+					shared := gitLabProject(domain.RepositorySourceFor(*repo).Origin)
 					switch {
+					case shared != "" && shared != row.Project:
+						row.State = "checkout-mismatch"
 					case catalogScope != "" && !matchesCatalogGitLabCheckout(ctx, local, *repo, row.Path, row.Project):
 						row.State = "checkout-mismatch"
 					case row.Current == row.Project:

@@ -1332,5 +1332,5 @@
   "gitlabTransfer.state.unchanged": "Already present",
   "gitlabTransfer.state.missing": "Repository ID missing from this workspace",
   "gitlabTransfer.state.github": "Repository already uses GitHub",
-  "gitlabTransfer.state.checkout-mismatch": "The existing checkout does not match the imported project"
+  "gitlabTransfer.state.checkout-mismatch": "The imported project does not match the shared origin or existing checkout"
 }

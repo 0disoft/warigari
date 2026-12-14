@@ -1332,5 +1332,5 @@
   "gitlabTransfer.state.unchanged": "पहले से मौजूद",
   "gitlabTransfer.state.missing": "इस कार्यस्थान से लापता रेपोजिटरी आईडी",
   "gitlabTransfer.state.github": "Repository पहले से ही GitHub का उपयोग करता है",
-  "gitlabTransfer.state.checkout-mismatch": "मौजूदा चेकआउट इंपोर्ट किए गए प्रोजेक्ट से मेल नहीं खाता।"
+  "gitlabTransfer.state.checkout-mismatch": "इंपोर्ट किया गया प्रोजेक्ट साझा स्रोत या मौजूदा चेकआउट से मेल नहीं खाता।"
 }
