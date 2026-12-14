@@ -116,9 +116,18 @@ func TestGitLabLocalMappingRestoreAndClone(t *testing.T) {
 	if err != nil || noMapping.Project != "" {
 		t.Fatal("device-local mapping transferred", err)
 	}
+	assertAction := func(want string) {
+		t.Helper()
+		page, e := fresh.SyncPlacements(ctx, SyncPlacementQuery{Page: 1})
+		if e != nil || len(page.Page.Rows) != 1 || page.Page.Rows[0].Action != want {
+			t.Fatalf("expected %s, got %+v %v", want, page.Page, e)
+		}
+	}
+	assertAction("local-binding")
 	if _, err := fresh.GitLabProject(ctx, freshWorkspace, repo, &project, &old); err != nil {
 		t.Fatal(err)
 	}
+	assertAction("repo.clone")
 	clones := 0
 	fresh.Git = &gitclient.Client{Run: func(ctx context.Context, command, dir string, args ...string) ([]byte, error) {
 		if !slices.Contains(args, "clone") {
@@ -250,5 +259,46 @@ func TestGitLabRootReconciliationRejectsChangedRemote(t *testing.T) {
 	_, local := view.Snapshot.Find(workspace)
 	if local == nil || local.Root != canonical || binding(local, repository) == nil {
 		t.Fatalf("the matching checkout was not preserved at the new root: %+v", local)
+	}
+}
+
+func TestGitLabCloneAvailabilityAcrossViews(t *testing.T) {
+	ctx := t.Context()
+	s, _, ws := registeredFixture(t)
+	id := domain.ID("repo")
+	project := "org/tools/project"
+	if err := s.locked(ctx, true, func(root *os.Root) error {
+		v, e := s.loadBase(root, false)
+		if e != nil {
+			return e
+		}
+		next := domain.Clone(v.Snapshot)
+		w, _ := next.Find(ws)
+		w.Repositories = []domain.Repository{{ID: id, DirectoryName: "project"}}
+		next.Catalog = domain.UpgradeCatalog(next.Catalog, map[string]string{id: project})
+		next.Refresh()
+		return s.commit(root, v, next)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.GitPrepare(ctx, change("repo.clone", ws, map[string]any{"repositoryIds": []string{id}}), false)
+	if err != nil || plan.Plan.State != "ready" || len(plan.Targets) != 1 || plan.Targets[0].GitLab != project {
+		t.Fatalf("plan: %+v %v", plan, err)
+	}
+	inventory, err := s.RestoreInventory(ctx, ws, "", 1, false, nil)
+	if err != nil || len(inventory.Repositories) != 1 || !inventory.Repositories[0].Clonable || inventory.Repositories[0].State != "pending" {
+		t.Errorf("inventory: %+v %v", inventory, err)
+	}
+	placements, err := s.SyncPlacements(ctx, SyncPlacementQuery{Kind: "repo.clone", Page: 1})
+	if err != nil || placements.Page == nil || len(placements.Page.Rows) != 1 || placements.Page.Rows[0].EntityID != id {
+		t.Errorf("placements: %+v %v", placements.Page, err)
+	}
+	status, err := s.SyncStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := status["pendingPlacements"].([]any)
+	if len(pending) != 1 || pending[0].(map[string]any)["clonable"] != true {
+		t.Errorf("status: %+v", pending)
 	}
 }

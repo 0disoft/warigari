@@ -61,17 +61,21 @@ func (s *Store) RestoreInventory(ctx context.Context, workspaceID, search string
 			return RestoreInventory{}, domain.Fail("CANCELLED", "The restore inventory request was cancelled.")
 		}
 		row := &result.Repositories[i]
+		repo := editRepo(workspace, row.ID)
 		var gitlab string
 		if row.CanSetGitLab {
-			mapping, err := readGitLabMapping(data, row.ID)
+			gitlab, err = gitLabForRepository(data, *repo)
+			if gitProblemCode(err) == "PLAN_BLOCKED" {
+				row.State = "conflict"
+				continue
+			}
 			if err != nil {
 				return result, err
 			}
-			gitlab = mapping.Project
 			row.Clonable = gitlab != ""
 		}
 		b := bindings[row.ID]
-		row.IdentityVerified = b != nil && repositoryBindingVerified(ctx, root, b, *editRepo(workspace, row.ID), gitlab, &s.restoreGitConfig)
+		row.IdentityVerified = b != nil && repositoryBindingVerified(ctx, root, b, *repo, gitlab, &s.restoreGitConfig)
 		row.State = savedProjectState(root, true, b, row.DesiredPath, row.Clonable, row.IdentityVerified)
 	}
 	return result, nil

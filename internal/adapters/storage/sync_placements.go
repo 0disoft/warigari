@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -93,23 +94,55 @@ type syncPlacementIndex struct {
 type syncPlacementCache struct {
 	mu     sync.Mutex
 	digest string
+	gitlab map[string]bool
 	index  *syncPlacementIndex
 }
 
-func (c *syncPlacementCache) describe(view View) *syncPlacementIndex {
+func (c *syncPlacementCache) describe(view View, gitlab map[string]bool) *syncPlacementIndex {
 	if view.Digest == nil {
-		return indexSyncPlacements(view.Snapshot)
+		return indexSyncPlacements(view.Snapshot, gitlab)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.index == nil || c.digest != *view.Digest {
-		c.index = indexSyncPlacements(view.Snapshot)
+	if c.index == nil || c.digest != *view.Digest || !maps.Equal(c.gitlab, gitlab) {
+		c.gitlab = gitlab
+		c.index = indexSyncPlacements(view.Snapshot, gitlab)
 		c.digest = *view.Digest
 	}
 	return c.index
 }
 
-func indexSyncPlacements(snapshot domain.Snapshot) *syncPlacementIndex {
+// Device mappings can change without changing the catalog or local revision.
+func (s *Store) placementGitLabOrigins(view View) (map[string]bool, error) {
+	if !view.Initialized {
+		return nil, nil
+	}
+	data, err := os.OpenRoot(s.Directory)
+	if err != nil {
+		return nil, err
+	}
+	defer data.Close()
+	available := map[string]bool{}
+	for _, w := range view.Snapshot.Catalog.Workspaces {
+		for _, repo := range w.Repositories {
+			if repo.GitHub != nil {
+				continue
+			}
+			project, err := gitLabForRepository(data, repo)
+			if err != nil {
+				if gitProblemCode(err) == "PLAN_BLOCKED" {
+					continue
+				}
+				return nil, err
+			}
+			if project != "" {
+				available[repo.ID] = true
+			}
+		}
+	}
+	return available, nil
+}
+func indexSyncPlacements(snapshot domain.Snapshot, gitlab map[string]bool) *syncPlacementIndex {
 	index := &syncPlacementIndex{
 		summary: SyncPlacementSummary{
 			Connected: snapshot.Local.Sync != nil, Configuration: snapshot.Local.Sync,
@@ -169,7 +202,7 @@ func indexSyncPlacements(snapshot domain.Snapshot) *syncPlacementIndex {
 			add(category.ID, "category", false)
 		}
 		for _, repo := range w.Repositories {
-			add(repo.ID, "repository", repo.GitHub != nil)
+			add(repo.ID, "repository", repo.GitHub != nil || gitlab[repo.ID])
 		}
 		index.summary.Workspaces = append(index.summary.Workspaces, counts)
 		index.summary.Pending += counts.Pending
@@ -195,7 +228,11 @@ func (s *Store) SyncPlacements(ctx context.Context, query SyncPlacementQuery) (S
 	if err != nil {
 		return SyncPlacementResult{}, err
 	}
-	return s.syncPlacements.describe(view).page(ctx, query, placementIdentityVerified)
+	gitlab, err := s.placementGitLabOrigins(view)
+	if err != nil {
+		return SyncPlacementResult{}, err
+	}
+	return s.syncPlacements.describe(view, gitlab).page(ctx, query, placementIdentityVerified)
 }
 
 func (index *syncPlacementIndex) page(ctx context.Context, query SyncPlacementQuery, verify func(*os.Root, *domain.Binding) bool) (SyncPlacementResult, error) {

@@ -684,6 +684,10 @@ func (s *Store) SyncStatus(ctx context.Context) (map[string]any, error) {
 	if e != nil {
 		return nil, e
 	}
+	gitlab, e := s.placementGitLabOrigins(view)
+	if e != nil {
+		return nil, e
+	}
 	pending := []any{}
 	unconfigured := []domain.Workspace{}
 	locals := make(map[string]*domain.LocalWorkspace, len(view.Snapshot.Local.Workspaces))
@@ -712,7 +716,7 @@ func (s *Store) SyncStatus(ctx context.Context) (map[string]any, error) {
 		for _, r := range w.Repositories {
 			b := bindings[r.ID]
 			if isPending(b, paths[r.ID]) {
-				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": r.ID, "kind": "repository", "desiredPath": paths[r.ID], "clonable": r.GitHub != nil, "hasBinding": b != nil})
+				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": r.ID, "kind": "repository", "desiredPath": paths[r.ID], "clonable": r.GitHub != nil || gitlab[r.ID], "hasBinding": b != nil})
 			}
 		}
 		if rootErr == nil {

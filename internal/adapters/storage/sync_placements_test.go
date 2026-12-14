@@ -26,7 +26,7 @@ func TestSyncPlacementPageBoundsFilesystemChecks(t *testing.T) {
 			index := indexSyncPlacements(domain.Snapshot{
 				Catalog: domain.Catalog{Workspaces: []domain.Workspace{workspace}},
 				Local:   domain.LocalState{Workspaces: []domain.LocalWorkspace{local}},
-			})
+			}, nil)
 			checks := 0
 			verify := func(root *os.Root, binding *domain.Binding) bool {
 				if root == nil || binding == nil {
