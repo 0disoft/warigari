@@ -5,6 +5,8 @@ import (
 	"context"
 	"html/template"
 	"slices"
+
+	"warigari/internal/domain"
 )
 
 type TransferComparison struct {
@@ -56,6 +58,18 @@ func (s *Store) CompareOffline(ctx context.Context, p OfflinePackage, tools Envi
 		if err != nil {
 			return c, err
 		}
+	} else if len(names) > 0 {
+		// Credential availability belongs to the device even when no placement matches.
+		for _, name := range names {
+			if !vaultEntryNamePattern.MatchString(name) {
+				return c, domain.Fail("INVALID_ARGUMENT", "Use the exact credential entry name, never its value.")
+			}
+		}
+		view, _, err := s.loadRestoreReview(ctx, p.WorkspaceID, "")
+		if err != nil {
+			return c, err
+		}
+		report.Readiness.Credentials = s.credentialReadiness(ctx, view.Snapshot.Local.Sync, names)
 	}
 	env := offlineEnvironment(report)
 	credentials := map[string]string{}

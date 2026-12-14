@@ -267,6 +267,12 @@ func TestOfflineCompareVerificationNeedsMatchingPlacement(t *testing.T) {
 	s, dir, ws, id, _ := handoffFixture(t)
 	ctx := t.Context()
 	tools := environmentFixtureTools()
+	const name = "REQUIRED_ENTRY"
+	if _, err := s.SaveEnvironment(ctx, ws, id, nil, []string{name}); err != nil {
+		t.Fatal(err)
+	}
+	gitFixture(t, dir, "add", environmentFile)
+	gitFixture(t, dir, "commit", "-m", "Declare required credential")
 	p, err := s.ExportOffline(ctx, ws, []string{id}, "", "", "", tools)
 	if err != nil {
 		t.Fatal(err)
@@ -279,6 +285,9 @@ func TestOfflineCompareVerificationNeedsMatchingPlacement(t *testing.T) {
 		r, err := s.CompareOffline(ctx, p, tools, true, "")
 		if err != nil || len(r.Rows) != 1 || r.Rows[0].Action != action || r.Rows[0].Next != next || len(r.Rows[0].Issues) == 0 {
 			t.Fatalf("expected %s with next %q, got %+v (%v)", action, next, r.Rows, err)
+		}
+		if r.Required != 1 || r.Available != 0 || r.Rows[0].Credentials[name] != "unavailable" {
+			t.Errorf("%s: expected unavailable credential on an unconnected device, got %+v", action, r)
 		}
 	}
 	check("reuse", "wrgr environment verify --workspace "+ws+" --repo "+id+" --json")
