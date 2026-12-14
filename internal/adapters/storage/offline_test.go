@@ -262,3 +262,45 @@ func TestOfflineCompareUsesTargetPathAmongUnboundCandidates(t *testing.T) {
 	}
 	compare("unknown", 0)
 }
+
+func TestOfflineCompareVerificationNeedsMatchingPlacement(t *testing.T) {
+	s, dir, ws, id, _ := handoffFixture(t)
+	ctx := t.Context()
+	tools := environmentFixtureTools()
+	p, err := s.ExportOffline(ctx, ws, []string{id}, "", "", "", tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "local.txt"), []byte("dirty"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(action, next string) {
+		t.Helper()
+		r, err := s.CompareOffline(ctx, p, tools, true, "")
+		if err != nil || len(r.Rows) != 1 || r.Rows[0].Action != action || r.Rows[0].Next != next || len(r.Rows[0].Issues) == 0 {
+			t.Fatalf("expected %s with next %q, got %+v (%v)", action, next, r.Rows, err)
+		}
+	}
+	check("reuse", "wrgr environment verify --workspace "+ws+" --repo "+id+" --json")
+	for _, action := range []string{"identity-conflict", "missing-entry"} {
+		err := s.locked(ctx, true, func(root *os.Root) error {
+			view, err := s.loadBase(root, false)
+			if err != nil {
+				return err
+			}
+			target := domain.Clone(view.Snapshot)
+			w, local := target.Find(ws)
+			local.Bindings = []domain.Binding{}
+			if action == "identity-conflict" {
+				w.Repositories[0].GitHub.Name = "different"
+			} else {
+				w.Repositories = []domain.Repository{}
+			}
+			return s.commit(root, view, target)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(action, "")
+	}
+}

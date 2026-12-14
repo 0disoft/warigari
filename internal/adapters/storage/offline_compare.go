@@ -119,7 +119,9 @@ func (s *Store) CompareOffline(ctx context.Context, p OfflinePackage, tools Envi
 		}
 		if len(d.Issues) > 0 {
 			slices.Sort(d.Issues)
-			d.Next = "wrgr environment verify --workspace " + p.WorkspaceID + " --repo " + id + " --json"
+			if _, reviewed := env[id]; reviewed {
+				d.Next = "wrgr environment verify --workspace " + p.WorkspaceID + " --repo " + id + " --json"
+			}
 		} else if mismatches {
 			continue
 		}
