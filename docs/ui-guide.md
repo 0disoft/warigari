@@ -497,7 +497,7 @@ for tested guarantees and platform/integration checks still pending.
    filter uses inspection time. Incoming and outgoing counts use the local
    tracking ref, which may predate the inspection. Open a project link for
    its Fetch, Pull and Push controls.
-2. Select up to 128 linked projects and choose **Refresh Git status** for
+2. Select up to 512 linked projects and choose **Refresh Git status** for
    a local check. **Select visible** replaces the selection with the filtered
    list. Choose HTTPS or SSH and **Check handoff** to verify remote publication.
 3. Resolve local edits, divergent histories and missing upstream or access
@@ -676,3 +676,20 @@ Use **Create .warigari-environment.json** to record exact versions and required
 vault names in a new project file. This creates a local Git change. Review
 and commit it separately to share with other checkouts. Use **Inspect managed
 runtimes** to estimate sizes across linked projects without deleting files.
+
+## Large restores
+
+Use **Set up this computer** for selections up to 2,048 projects. Review
+all listed clone destinations before applying. The saved setup records
+completed, failed and waiting counts per group. Resume after resolving a
+failure to review only outstanding changes. Existing directories are preserved.
+
+To share several saved sessions, select them together and choose **Save
+profile bundle**. Transfer the JSON file separately and use setup plan with
+--bundle on a device with the same catalog. Each referenced profile retains
+its own approval and 128-project limit.
+
+Choose Economy (1), Standard (2), Fast (4) or Custom (1–8) for concurrent
+downloads. The limit is a ceiling. Shared origins, authentication scope
+and dependent placements can reduce parallelism. The byte estimate covers
+Git packs on disk, so it can differ from actual network traffic.

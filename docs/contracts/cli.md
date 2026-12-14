@@ -240,6 +240,8 @@ wrgr setup plan --workspace WS_ID --json
 wrgr setup plan --workspace WS_ID --repo REPO_ID --credential API_KEY --json
 wrgr setup plan --workspace WS_ID --profile PROFILE_ID --json
 wrgr setup apply --review REVIEW --yes --json
+wrgr setup plan --workspace WS_ID --bundle warigari-profiles.json --network-limit 2 --json
+wrgr setup progress SETUP_ID --json
 wrgr setup resume SETUP_ID --json
 wrgr setup verify SETUP_ID --json
 wrgr setup cancel SETUP_ID --yes --json
@@ -253,15 +255,38 @@ can proceed without a GitHub login.
 
 Plan saves a device-local selection. Modes are all (default), selected
 (repeat --repo), session (--profile, one workspace), reconnect (never clone)
-and catalog (baseline only). Choose at most 512 projects per restore selection.
+and catalog (baseline only). Setup accepts up to 2,048 projects. Its internal review pages remain
+bounded to 512. Ordinary saved restore selections still accept 512 projects.
+For JSON requests larger than 64 KiB, the CLI request bridge and local
+POST /api/v1/selection allow up to 128 KiB for setup.plan and
+workspace.handoff-check only.
 Use --credential for names only. Review items, tools, manual steps and approval
 before submitting the exact review token. One approval runs one binding,
-clone group, pinned profile or runtime installation using the approved job
+ordered series of clone batches, pinned profile or runtime installation using the approved job
 service. Inspect the job result and resume for the next step. Do not retry a
 failed job blindly. Check jobIds and planIds and resolve interrupted operations
 in History first. Resume rechecks evidence and saves progress. Verify rechecks
 without advancing the record. A completed catalog-only setup does not assert
 development readiness. Cancel stops future setup steps and retains files.
+
+Setup groups at most 128 projects at a time. Progress reads the local
+checkpoint without repeating discovery. Inspect batches, jobIds and planIds.
+A failure stops subsequent groups. Resume rechecks current bindings and
+builds a new approval for the remaining work, excluding connected projects.
+Retry only eligible projects after resolving any interrupted work.
+
+Repeat --profile or use --bundle with a [profile bundle](../../contracts/examples/profile-bundle.json)
+to reference up to 16 distinct shared profiles in one workspace. Only IDs are
+portable. Import the underlying catalog first. The current revisions must
+have disjoint placements. The next profile needing work is marked review.
+Each profile keeps its own approval, job and progress record.
+
+Setup plan, profile apply and session resume accept --network-limit 1..8
+(default 2). Independent HTTPS sources may be prepared concurrently.
+Placement and journal updates for profiles still run in order. The profile
+progress and setup progress packBytes fields estimate retained Git pack
+bytes, excluding loose objects, wire overhead and incomplete transfers.
+Changing the network limit requires a new setup plan.
 
 ## Workspace health
 
@@ -289,8 +314,9 @@ wrgr session review PROFILE_ID --json
 wrgr session resume PROFILE_ID --review REVIEW --yes --wait --json
 ```
 
-Activity reads recorded observations only. Handoff and save default to all
-linked projects (up to 128). Repeat `--repo` for a subset and use
+Activity reads recorded observations only. Handoff checks default to all
+linked projects (up to 2,048) and process groups of 128. Session save still
+requires at most 128 projects. Repeat `--repo` for a subset and use
 `--transport ssh` to override HTTPS. A ready checkout is clean, has tracking
 information, has no observed divergence and has a verified remote commit.
 The unpublished label means outgoing work with unconfirmed publication.

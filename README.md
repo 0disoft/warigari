@@ -4,7 +4,13 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.15.0.**
+**Development version: v1.16.0.**
+
+Plan up to 2,048 projects in device setup. Warigari reviews ordered clone
+groups of at most 128 and checkpoints each result. Combine shared profiles,
+choose the download limit, and check [setup progress](docs/contracts/cli.md#device-setup).
+Repeated local inspections reuse parsed declarations after checking the file
+identity and content again.
 
 Use **Projects → More actions → Preview project environment** to check
 runtime versions, open a prepared terminal or editor, and save optional
