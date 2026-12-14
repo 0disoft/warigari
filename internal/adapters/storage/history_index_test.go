@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -253,5 +254,49 @@ func BenchmarkHistoryIndexPages(b *testing.B) {
 				})
 			}
 		})
+	}
+}
+
+func TestOfflineCloneHistoryDoesNotOfferNetworkRetry(t *testing.T) {
+	s, dir, ws, id, _ := handoffFixture(t)
+	ctx := t.Context()
+	head := gitFixture(t, dir, "rev-parse", "HEAD")
+	if err := os.Rename(dir, filepath.Join(t.TempDir(), "original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := setPinnedFixtureCatalog(t, s, ws, true); err != nil {
+		t.Fatal(err)
+	}
+	missingSeed := context.WithValue(ctx, offlineSeedKey{}, filepath.Join(t.TempDir(), "absent"))
+	args := map[string]any{"repositoryIds": []string{id}, "checkoutRevision": head, "expectedRemote": "github.com/fixture/project"}
+	plan, err := s.GitPrepare(missingSeed, change("repo.clone", ws, args), true)
+	if err != nil || !plan.Offline || plan.Plan.State != "ready" {
+		t.Fatalf("offline plan: %+v %v", plan, err)
+	}
+	batch, err := s.GitApply(missingSeed, plan, domain.ID("req"), domain.Hash(args))
+	if err != nil || batch.State != "failed" {
+		t.Fatalf("expected failed offline clone: %+v %v", batch, err)
+	}
+	_, err = s.GitRetry(ctx, batch.ID, []string{id}, domain.ID("req"), domain.Hash("retry"), false)
+	requireCode(t, err, "PLAN_BLOCKED")
+	page, err := s.HistoryPage(ctx, HistoryQuery{})
+	if err != nil || len(page.GitOperations) != 1 || page.GitOperations[0].ID != batch.ID {
+		t.Fatalf("missing offline failure: %+v %v", page, err)
+	}
+	if actions := page.Actions[batch.ID]; len(actions) != 0 {
+		t.Errorf("recovery offered %v", actions)
+	}
+	history, err := s.OperationHistory(ctx, HistoryQuery{OperationID: batch.ID})
+	if err != nil || len(history.Entries) != 1 || len(history.Entries[0].Actions) != 0 {
+		t.Errorf("CLI history: %+v %v", history, err)
+	}
+	batch.State = "interrupted"
+	if !slices.Equal(gitHistoryActions(batch), []string{"operation.cancel"}) {
+		t.Fatal("lost stop action")
+	}
+	batch.State = "failed"
+	batch.Plan.Offline = false
+	if !slices.Equal(gitHistoryActions(batch), []string{"operation.retry"}) {
+		t.Fatal("lost online retry")
 	}
 }

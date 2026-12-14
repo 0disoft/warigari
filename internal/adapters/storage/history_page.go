@@ -131,7 +131,7 @@ func gitHistoryActions(batch GitBatch) []string {
 	if batch.State == "running" || batch.State == "interrupted" {
 		return []string{"operation.cancel"}
 	}
-	if batch.State != "succeeded" && slices.ContainsFunc(batch.Items, func(item GitItem) bool { return item.State != "succeeded" }) {
+	if !batch.Plan.Offline && batch.State != "succeeded" && slices.ContainsFunc(batch.Items, func(item GitItem) bool { return item.State != "succeeded" }) {
 		return []string{"operation.retry"}
 	}
 	return []string{}

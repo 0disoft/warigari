@@ -163,6 +163,9 @@ func dispatchOperation(ctx context.Context, request Request, store *storage.Stor
 		}
 		if len(batches) != 0 {
 			if request.Command == "operation.resume" {
+				if batches[0].Plan.Offline {
+					return Failure(request.RequestID, "USER_SELECTION_REQUIRED", "Stop any outstanding offline operation, then use transfer resume with the original package.")
+				}
 				return Failure(request.RequestID, "USER_SELECTION_REQUIRED", "Git outcomes are not replayed automatically. Stop the old operation, inspect status, and plan operation retry with explicit failed item IDs.")
 			}
 			if request.Command == "operation.cancel" {

@@ -12,6 +12,7 @@ import (
 )
 
 const historyIndexFile = "history-index.json"
+const historyIndexVersion = 3
 
 var historySources = []struct{ directory, kind string }{
 	{"operations", "file"}, {"git-operations", "git"}, {"sync-operations", "sync"},
@@ -60,7 +61,7 @@ func (index *historyIndex) load(root *os.Root) {
 		return
 	}
 	var document historyIndexDocument
-	if json.Unmarshal(raw, &document) == nil && document.Version == 2 &&
+	if json.Unmarshal(raw, &document) == nil && document.Version == historyIndexVersion &&
 		document.Entries != nil && domain.Hash(document.Entries) == document.Digest {
 		index.entries = document.Entries
 		index.diskStamp = historyIndexDiskStamp(root)
@@ -123,7 +124,7 @@ func (s *Store) refreshHistoryIndex(ctx context.Context, root *os.Root) (map[str
 	changed := reads > 0 || len(next) != len(index.entries)
 	index.entries = next
 	if changed || index.diskStamp != historyIndexDiskStamp(root) {
-		if raw, err := domain.Encode(historyIndexDocument{Version: 2, Digest: domain.Hash(next), Entries: next}); err == nil {
+		if raw, err := domain.Encode(historyIndexDocument{Version: historyIndexVersion, Digest: domain.Hash(next), Entries: next}); err == nil {
 			if err := atomic(root, historyIndexFile, raw); err == nil {
 				index.diskStamp = historyIndexDiskStamp(root)
 			}
