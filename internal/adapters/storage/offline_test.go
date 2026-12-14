@@ -2,9 +2,11 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"warigari/internal/domain"
 )
 
 func TestOfflineArchive(t *testing.T) {
@@ -51,7 +53,7 @@ func TestOfflineArchive(t *testing.T) {
 	if err := s.OpenOffline(ctx, delta, "", unexpected); err == nil {
 		t.Fatal("missing prerequisite")
 	}
-	target, _ := fixtureStore(t)
+	target, root := fixtureStore(t)
 	err := target.OpenOffline(ctx, delta, full, func(ctx context.Context, p OfflinePackage) error {
 		preview, err := target.ImportOffline(ctx, p, "")
 		if err != nil {
@@ -63,6 +65,68 @@ func TestOfflineArchive(t *testing.T) {
 		}
 		if !applied.Applied || applied.Repositories != 1 {
 			t.Fatal(applied)
+		}
+		if _, err = target.Execute(ctx, change("workspace.attach", ws, map[string]any{"root": root})); err != nil {
+			return err
+		}
+		check, err := target.RestoreOffline(ctx, p, "", nil)
+		if err != nil {
+			return err
+		}
+		if check.Projects[0].Action != "clone" {
+			t.Fatal(check)
+		}
+		run := func(ctx context.Context, ws, plan string) (string, error) {
+			gp, e := target.GitPlan(ctx, plan)
+			if e != nil {
+				return "", e
+			}
+			job := domain.ID("req")
+			intent, _ := json.Marshal(map[string]any{"command": "plan.apply", "workspaceId": ws, "arguments": map[string]any{"planId": plan}})
+			if _, e = target.SubmitApprovedJob(ctx, job, intent); e != nil {
+				return job, e
+			}
+			_, e = target.RunApprovedJob(ctx, job, func(ctx context.Context, j ApprovedJob) (json.RawMessage, error) {
+				batch, e := target.GitApply(ctx, *gp, job, domain.Hash(intent))
+				if e != nil {
+					return nil, e
+				}
+				if batch.State != "succeeded" {
+					t.Fatalf("batch %+v %+v", batch.Items, batch.Items[0].Error)
+				}
+				return json.Marshal(map[string]any{"apiVersion": 1, "requestId": job, "ok": true, "status": "succeeded", "data": map[string]any{}, "errors": []string{}})
+			})
+			return job, e
+		}
+		restored, err := target.RestoreOffline(ctx, p, check.Review, run)
+		if err != nil {
+			return err
+		}
+		if restored.Projects[0].Action != "restored" {
+			t.Fatalf("%+v %+v", restored, restored.Projects[0].Problem)
+		}
+		dst := filepath.Join(root, "project")
+		if gitFixture(t, dst, "rev-parse", "HEAD") != next.Objects[0].Commit {
+			t.Fatal("wrong HEAD")
+		}
+		if _, e := os.Stat(filepath.Join(dst, "private.txt")); !os.IsNotExist(e) {
+			t.Fatal("untracked data transferred")
+		}
+		if e := os.WriteFile(filepath.Join(dst, "file"), []byte("local"), 0600); e != nil {
+			return e
+		}
+		resume, err := target.RestoreOffline(ctx, p, "", nil)
+		if err != nil {
+			return err
+		}
+		if resume.Projects[0].Action != "reuse" {
+			t.Fatal(resume)
+		}
+		if _, err = target.RestoreOffline(ctx, p, resume.Review, nil); err != nil {
+			return err
+		}
+		if raw, e := os.ReadFile(filepath.Join(dst, "file")); e != nil || string(raw) != "local" {
+			t.Fatal("lost work")
 		}
 		return nil
 	})

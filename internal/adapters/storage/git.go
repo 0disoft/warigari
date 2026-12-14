@@ -37,6 +37,7 @@ type GitTarget struct {
 	Error          *domain.Diagnostic       `json:"error"`
 }
 type GitPlan struct {
+	Offline      bool            `json:"offline,omitempty"`
 	Format       string          `json:"format"`
 	Version      int             `json:"schemaVersion"`
 	Plan         Plan            `json:"plan"`
@@ -342,6 +343,7 @@ const gitPlanTargetLimit = 128
 
 func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed *GitPlan) (GitPlan, error) {
 	p := GitPlan{Format: "warigari.git-plan", Version: 1, Command: change.Command, Arguments: change.Arguments, RequestID: change.RequestID, Digest: change.RequestDigest, Targets: []GitTarget{}, Draft: snapshotForPlan(view.Snapshot)}
+	p.Offline = ctx.Value(offlineSeedKey{}) != nil
 	w, local := p.Draft.Find(change.WorkspaceID)
 	if w == nil || local == nil {
 		return p, domain.Fail("RESOURCE_NOT_FOUND", "Select an explicitly configured workspace.")
@@ -657,6 +659,9 @@ func gitFingerprint(p GitPlan) string {
 	return domain.Hash(p)
 }
 func (s *Store) GitApply(ctx context.Context, p GitPlan, requestID, digest string) (GitBatch, error) {
+	if p.Offline && ctx.Value(offlineSeedKey{}) == nil {
+		return GitBatch{}, domain.Fail("PLAN_BLOCKED", "Resume with the verified offline package.")
+	}
 	var batch GitBatch
 	created := false
 	e := s.locked(ctx, true, func(root *os.Root) error {
@@ -1168,7 +1173,19 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 			return fail(domain.Fail("PLAN_STALE", "The reviewed upstream or commit cannot be fetched."))
 		}
 	}
-	shared, e := s.stageSharedProfileObjects(ctx, root, stage, identity, b, t, url, upstreamURL, revision)
+	var shared bool
+	if b.Plan.Offline {
+		seed, ok := ctx.Value(offlineSeedKey{}).(string)
+		if !ok || seed == "" {
+			return fail(offlineInvalid())
+		}
+		shared, e = s.copyProfileObjects(ctx, root, stage, identity, seed, url, revision)
+		if e == nil && !shared {
+			return fail(domain.Fail("GIT_FAILED", "Could not stage verified offline objects."))
+		}
+	} else {
+		shared, e = s.stageSharedProfileObjects(ctx, root, stage, identity, b, t, url, upstreamURL, revision)
+	}
 	if e != nil {
 		return fail(e)
 	}
@@ -1796,6 +1813,9 @@ func (s *Store) GitRetry(ctx context.Context, id string, ids []string, request, 
 		return GitPlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The Git operation was not found.")
 	}
 	b := batches[0]
+	if b.Plan.Offline {
+		return GitPlan{}, domain.Fail("PLAN_BLOCKED", "Use transfer resume with the original package.")
+	}
 	if b.State == "running" || b.State == "interrupted" {
 		return GitPlan{}, domain.Fail("STATE_LOCKED", "Stop the original operation before planning an explicit retry.")
 	}

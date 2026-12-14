@@ -54,6 +54,7 @@
     "root": {
       "type": "string"
     },
+    "offline": { "type": "boolean" },
     "rootIdentity": {
       "type": "string"
     },
