@@ -125,6 +125,12 @@ func TestOfflineArchive(t *testing.T) {
 		if gitFixture(t, dst, "rev-parse", "HEAD") != next.Objects[0].Commit {
 			t.Fatal("wrong HEAD")
 		}
+		if refs := gitFixture(t, dst, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"); refs != "" {
+			t.Fatalf("temporary branches leaked into restored checkout: %s", refs)
+		}
+		if origin := gitFixture(t, dst, "config", "--get", "remote.origin.url"); origin != "https://github.com/fixture/project.git" {
+			t.Fatalf("wrong origin: %s", origin)
+		}
 		if _, e := os.Stat(filepath.Join(dst, "private.txt")); !os.IsNotExist(e) {
 			t.Fatal("untracked data transferred")
 		}

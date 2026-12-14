@@ -248,7 +248,7 @@ func (s *Store) readOffline(ctx context.Context, scratch, path string, base *Off
 		if len(o.Commit) == 64 {
 			format = "sha256"
 		}
-		if _, err = git(ctx, seed, "init", "--bare", "--template=", "--initial-branch=offline", "--object-format="+format); err != nil {
+		if _, err = git(ctx, seed, "init", "--bare", "--template=", "--object-format="+format); err != nil {
 			return p, err
 		}
 		if o.Parent != "" {
@@ -264,7 +264,7 @@ func (s *Store) readOffline(ctx context.Context, scratch, path string, base *Off
 				p.seeds[o.key()] = parent
 				continue
 			}
-			if _, err = git(ctx, seed, "fetch", "--no-tags", "--no-recurse-submodules", "--", parent, "HEAD:refs/heads/base"); err != nil {
+			if _, err = git(ctx, seed, "fetch", "--no-tags", "--no-recurse-submodules", "--", parent, "HEAD:refs/warigari/base"); err != nil {
 				return p, err
 			}
 		}
@@ -272,8 +272,13 @@ func (s *Store) readOffline(ctx context.Context, scratch, path string, base *Off
 		if _, err = git(ctx, seed, "bundle", "verify", bundle); err != nil {
 			return p, offlineInvalid()
 		}
-		if _, err = git(ctx, seed, "fetch", "--no-tags", "--no-recurse-submodules", "--", bundle, "HEAD:refs/heads/offline"); err != nil {
+		if _, err = git(ctx, seed, "fetch", "--no-tags", "--no-recurse-submodules", "--", bundle, "HEAD"); err != nil {
 			return p, offlineInvalid()
+		}
+		// A local clone copies every seed branch as an origin tracking ref.
+		// Keep prerequisites outside refs/heads and expose only the detached pin.
+		if _, err = git(ctx, seed, "update-ref", "--no-deref", "HEAD", "FETCH_HEAD"); err != nil {
+			return p, err
 		}
 		head, err := git(ctx, seed, "rev-parse", "--verify", "HEAD^{commit}")
 		if err != nil || strings.TrimSpace(string(head)) != o.Commit {
