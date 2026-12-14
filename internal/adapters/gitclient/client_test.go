@@ -155,3 +155,22 @@ func TestFetchFreshnessWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusPreservesUnicodeBranchSuffix(t *testing.T) {
+	const branch = "topic\u3000"
+	if !ValidBranchName(branch) {
+		t.Fatal("expected literal branch name")
+	}
+	base := t.TempDir()
+	remote := filepath.Join(base, "remote.git")
+	dir := filepath.Join(base, "checkout")
+	fixtureGit(t, base, "init", "--bare", "--initial-branch=main", remote)
+	fixtureGit(t, base, "clone", remote, dir)
+	fixtureGit(t, dir, "checkout", "-b", branch)
+	fixtureGit(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial")
+	fixtureGit(t, dir, "push", "-u", "origin", branch)
+	status, err := New().Status(t.Context(), dir, "repo_fixture", nil)
+	if err != nil || status.Branch == nil || *status.Branch != branch || status.Upstream == nil || *status.Upstream != "origin/"+branch || status.MergeRef != "refs/heads/"+branch {
+		t.Fatalf("expected exact tracking names for %q, got %+v: %v", branch, status, err)
+	}
+}

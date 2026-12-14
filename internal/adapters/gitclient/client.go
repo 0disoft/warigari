@@ -120,6 +120,10 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 	if len(out.data) > 0 && out.data[len(out.data)-1] == 0 {
 		return out.data, nil
 	}
+	if tool == "git" {
+		// Unicode whitespace can be part of a literal Git ref.
+		return bytes.Trim(out.data, " \t\r\n\v\f"), nil
+	}
 	return bytes.TrimSpace(out.data), nil
 }
 func (c *Client) Git(ctx context.Context, directory string, args ...string) ([]byte, error) {
