@@ -64,7 +64,9 @@ func offlineEnvironment(r EnvironmentReport) map[string]OfflineEnvironment {
 					if tool.VersionCheck != nil && exactVersion(tool.VersionCheck.Installed) {
 						v = tool.VersionCheck.Installed
 					}
-					e.Tools[tool.Name] = v
+					if v != "" || e.Tools[tool.Name] == "" {
+						e.Tools[tool.Name] = v
+					}
 				}
 			}
 		}

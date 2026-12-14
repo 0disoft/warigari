@@ -168,3 +168,31 @@ func TestOfflineArchive(t *testing.T) {
 		t.Fatal("accepted corruption")
 	}
 }
+
+func TestOfflineLockfileKeepsObservedVersion(t *testing.T) {
+	s, dir, ws, id, _ := handoffFixture(t)
+	ctx := t.Context()
+	for name, data := range map[string]string{"package.json": "{\"packageManager\":\"bun@1.4.5\"}", "bun.lock": "{}"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitFixture(t, dir, "add", "package.json", "bun.lock")
+	gitFixture(t, dir, "commit", "-m", "Pin package manager")
+	tools := environmentFixtureTools()
+	tools.Lookup = func(name string) (string, error) { return name, nil }
+	tools.Probe = func(context.Context, string, string) ToolVersionReadiness {
+		return ToolVersionReadiness{State: "installed", Installed: "1.4.5"}
+	}
+	p, err := s.ExportOffline(ctx, ws, []string{id}, "", "", "", tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Environments[id].Tools["bun"]; got != "1.4.5" {
+		t.Fatalf("observed bun version lost: %q", got)
+	}
+	comparison, err := s.CompareOffline(ctx, p, tools, true, "")
+	if err != nil || comparison.RuntimeCount != 1 || comparison.RuntimeMatches != 1 || len(comparison.Rows) != 0 {
+		t.Fatalf("same runtime reported as different: %+v %v", comparison, err)
+	}
+}
