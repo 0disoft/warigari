@@ -70,7 +70,7 @@ func (s *Store) CompareOffline(ctx context.Context, p OfflinePackage, tools Envi
 	}
 	for _, row := range rows {
 		id := pinID(row.RestorePin)
-		d := TransferDifference{ID: id, Action: row.Action, Path: row.Path, Source: row.Revision, Target: row.CurrentHead, Original: p.Environments[id].normalizedRuntimes(), Current: env[id], Issues: []string{}, Credentials: map[string]string{}}
+		d := TransferDifference{ID: id, Action: row.Action, Path: row.Path, Source: row.Revision, Target: row.targetHead, Original: p.Environments[id].normalizedRuntimes(), Current: env[id], Issues: []string{}, Credentials: map[string]string{}}
 		c.Total++
 		if (row.Action == "reuse" || row.Action == "revision-conflict") && row.ActualPath == row.Path && env[id].Dirty != nil {
 			c.Placed++
@@ -80,7 +80,7 @@ func (s *Store) CompareOffline(ctx context.Context, p OfflinePackage, tools Envi
 		if d.Target == "" {
 			d.Target = "unknown"
 		}
-		if d.Target == d.Source && row.Action == "reuse" {
+		if d.Target == d.Source {
 			c.Matched++
 		} else {
 			d.Issues = append(d.Issues, "commit: "+d.Target)

@@ -231,3 +231,34 @@ func TestOfflineManagedAliasesCountOnce(t *testing.T) {
 		t.Fatalf("alias comparison: %+v %v", comparison, err)
 	}
 }
+
+func TestOfflineCompareUsesTargetPathAmongUnboundCandidates(t *testing.T) {
+	s, dir, ws, id, _ := handoffFixture(t)
+	ctx := t.Context()
+	tools := environmentFixtureTools()
+	p, err := s.ExportOffline(ctx, ws, []string{id}, "", "", "", tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = setPinnedFixtureCatalog(t, s, ws, true); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(dir), "another")
+	gitFixture(t, dir, "clone", "--no-hardlinks", dir, other)
+	gitFixture(t, other, "remote", "set-url", "origin", "https://github.com/fixture/project.git")
+	gitFixture(t, other, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "Other history")
+	compare := func(want string, matches int) {
+		t.Helper()
+		r, e := s.CompareOffline(ctx, p, tools, true, "")
+		if e != nil || len(r.Rows) != 1 || r.Rows[0].Target != want || r.Matched != matches || r.Placed != 0 {
+			t.Fatalf("expected target %s and %d matches: %+v %v", want, matches, r, e)
+		}
+	}
+	compare(gitFixture(t, dir, "rev-parse", "HEAD"), 1)
+	gitFixture(t, dir, "commit", "--allow-empty", "-m", "Changed target")
+	compare(gitFixture(t, dir, "rev-parse", "HEAD"), 0)
+	if err = os.Rename(dir, filepath.Join(filepath.Dir(dir), "moved")); err != nil {
+		t.Fatal(err)
+	}
+	compare("unknown", 0)
+}

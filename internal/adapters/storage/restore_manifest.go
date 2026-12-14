@@ -36,6 +36,8 @@ type RestoreManifest struct {
 
 type PinnedRestoreRow struct {
 	RestorePin
+	// CurrentHead may describe an alternative checkout offered for review.
+	targetHead  string
 	Action      string                 `json:"action"`
 	CurrentHead string                 `json:"currentHead,omitempty"`
 	ActualPath  string                 `json:"actualPath,omitempty"`
@@ -143,6 +145,7 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 				return nil, err
 			}
 			row.CurrentHead = string(head)
+			row.targetHead = row.CurrentHead
 			if row.CurrentHead == row.Revision {
 				row.Action = "reuse"
 			} else {
@@ -151,7 +154,11 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 			continue
 		}
 		for _, candidate := range review.Checkouts[project.CheckoutGroup] {
-			if candidate.head == row.Revision && verifiedRestoreDirectory(ctx, root, candidate.Path, candidate.DirectoryIdentity) {
+			verified := (candidate.head == row.Revision || candidate.Path == row.Path) && verifiedRestoreDirectory(ctx, root, candidate.Path, candidate.DirectoryIdentity)
+			if verified && candidate.Path == row.Path {
+				row.targetHead = candidate.head
+			}
+			if candidate.head == row.Revision && verified {
 				row.Checkouts = append(row.Checkouts, candidate)
 			} else if row.CurrentHead == "" {
 				row.CurrentHead, row.ActualPath = candidate.head, candidate.Path
