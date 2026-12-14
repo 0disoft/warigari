@@ -45,7 +45,7 @@
   }
   const visible = $derived(rows.filter(row => matches(row, filter)));
   const counts = $derived(filters.map(mode => ({ mode, count: rows.filter(row => matches(row, mode)).length })));
-  const canSave = $derived(checks.length > 0 && checks.every(item => item.state === 'ready' && item.verified));
+  const canSave = $derived(checks.length > 0 && checks.length <= 128 && checks.every(item => item.state === 'ready' && item.verified));
   const paths = $derived(new Map(rows.map(row => [row.repositoryId, row.path])));
 
   function resetReview() {
@@ -88,7 +88,9 @@
   function refresh() {
     resetReview();
     void run(async signal => {
-      await command('repo.status', { repositoryIds: selected }, workspaceId, 'execute', signal);
+      for (let start = 0; start < selected.length; start += 128) {
+        await command('repo.status', { repositoryIds: selected.slice(start, start + 128) }, workspaceId, 'execute', signal);
+      }
       await read(signal);
     });
   }
@@ -128,7 +130,7 @@
     <div class="list">
       {#each visible as row (row.repositoryId)}
         <div class="row">
-          <input type="checkbox" aria-label={row.path} disabled={!!active || (selected.length >= 128 && !selected.includes(row.repositoryId))}
+          <input type="checkbox" aria-label={row.path} disabled={!!active || (selected.length >= 512 && !selected.includes(row.repositoryId))}
             checked={selected.includes(row.repositoryId)} onchange={event => {
               resetReview();
               selected = event.currentTarget.checked ? [...selected, row.repositoryId] : selected.filter(id => id !== row.repositoryId);
@@ -149,10 +151,10 @@
       {/each}
     </div>
     <div class="controls">
-      <button disabled={!!active || !visible.length || visible.length > 128}
+      <button disabled={!!active || !visible.length || visible.length > 512}
         onclick={() => { resetReview(); selected = visible.map(row => row.repositoryId); }}>{$i18n.t('ui:handoff.select')}</button>
       <button disabled={!!active || !selected.length} onclick={() => { resetReview(); selected = []; }}>{$i18n.t('ui:handoff.clear')}</button>
-      <span>{$i18n.t('ui:restoreSelection.count', { count: selected.length })} / 128</span>
+      <span>{$i18n.t('ui:restoreSelection.count', { count: selected.length })} / 512</span>
       <button disabled={!!active || !selected.length} onclick={refresh}>{$i18n.t('ui:git.refreshStatus')}</button>
       <select aria-label={$i18n.t('ui:readiness.remoteTransport')} disabled={!!active} bind:value={transport} onchange={resetReview}>
         <option value="https">HTTPS</option><option value="ssh">SSH</option>
@@ -172,6 +174,7 @@
       <p><strong>{item.path}</strong> · {item.branch ?? '—'} · {$i18n.t(`ui:handoff.${item.state}`)}
         {#if item.problem} · {item.problem.message}{/if}</p>
     {/each}
+    {#if checks.length > 128}<p>{$i18n.t('ui:batch.limit')}</p>{/if}
     {#if canSave}
       <div class="controls">
         <label>{$i18n.t('ui:handoff.name')} <input bind:value={name} maxlength="160" disabled={!!active} oninput={() => preview = undefined} /></label>

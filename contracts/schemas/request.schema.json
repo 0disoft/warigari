@@ -309,7 +309,7 @@
             "repositoryIds": {
               "type": "array",
               "minItems": 1,
-              "maxItems": 512,
+              "maxItems": 2048,
               "uniqueItems": true,
               "items": {
                 "type": "string",
@@ -328,6 +328,15 @@
             },
             "profileId": {
               "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+            },
+            "profileIds": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+              }
             }
           },
           "required": [
@@ -618,7 +627,7 @@
                 "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
               },
               "minItems": 1,
-              "maxItems": 128,
+              "maxItems": 2048,
               "uniqueItems": true
             }
           },

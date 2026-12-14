@@ -8,7 +8,7 @@
   const stages = ['workspace', 'root', 'discovery', 'checkout', 'runtime', 'credentials', 'verification'] as const;
   type Mode = typeof modes[number];
   type Stage = typeof stages[number] | 'complete' | 'cancelled' | 'catalog' | 'git';
-  type Saved = { setupId: string; workspaceId: string; mode: Mode; stage: Stage; cancelled?: boolean; jobIds?: string[] };
+  type Saved = { batches?: {profileId?: string; state: string; done: number; failed: number; waiting: number}[]; setupId: string; workspaceId: string; mode: Mode; stage: Stage; cancelled?: boolean; jobIds?: string[] };
   type Inspection = { git: boolean; github: boolean; catalog: boolean; setups: Saved[] };
   type Report = Saved & {
     ready: boolean; completed: string[]; pending: string[]; review?: string;
@@ -28,7 +28,7 @@
   const current = $derived(listing?.workspaces.find(w => w.id === workspace));
   let mode = $state<Mode>('all');
   let selected = $state<string[]>([]);
-  let profile = $state('');
+  let profiles = $state<string[]>([]);
   let names = $state('');
   let approved = $state(false);
   let busy = $state(false);
@@ -56,25 +56,33 @@
     const controller = new AbortController();
     projects = [];
     selected = [];
-    profile = '';
+    profiles = [];
     if (mode === 'selected' && id) {
       command<{ projects: Project[] }>('workspace.health', {}, id, 'execute', controller.signal)
         .then(data => { if (!controller.signal.aborted) projects = data.projects; })
         .catch(() => { if (!controller.signal.aborted) error = $i18n.t('ui:health.failed'); });
     } else if (mode === 'session') {
-      command<{ sessions: typeof sessions }>('session.list', {}, undefined, 'execute', controller.signal)
-        .then(data => { if (!controller.signal.aborted) sessions = data.sessions; })
+      command<{ profiles: { id: string; revisions: { name: string }[] }[] }>('profile.list', {}, undefined, 'execute', controller.signal)
+        .then(data => { if (!controller.signal.aborted) sessions = data.profiles.map(p => ({ profileId: p.id, name: p.revisions.at(-1)?.name ?? p.id })); })
         .catch(() => { if (!controller.signal.aborted) error = $i18n.t('ui:health.failed'); });
     }
     return () => controller.abort();
   });
+
+  function exportBundle() {
+    const link = document.createElement('a');
+    link.download = 'warigari-profiles.json';
+    link.href = URL.createObjectURL(new Blob([JSON.stringify({ schemaVersion: 1, profileIds: profiles })], { type: 'application/json' }));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
 
   function plan() {
     void run(async () => {
       const keys = names.trim().split(/[\s,]+/).filter(Boolean);
       report = await command<Report>('setup.plan', {
         mode, repositoryIds: mode === 'selected' ? selected : undefined,
-        profileId: mode === 'session' ? profile : undefined,
+        profileIds: mode === 'session' ? profiles : undefined,
         credentialNames: mode !== 'catalog' && keys.length ? keys : undefined
       }, workspace);
       await inspect();
@@ -84,7 +92,13 @@
     void run(async () => {
       if (action === 'apply') {
         if (!report?.review) return;
-        await applySetup(report.review, job => accepted = job);
+        try {
+          await applySetup(report.review, job => accepted = job);
+        } catch (cause) {
+          report = undefined;
+          await inspect();
+          throw cause;
+        }
       }
       report = await command<Report>('setup.' + (action === 'apply' ? 'verify' : action), { setupId: id });
       chosen = report.workspaceId;
@@ -127,12 +141,14 @@
       </select>
     </label>
     {#if mode === 'session'}
-      <label>{$i18n.t('ui:setup.session')}
-        <select bind:value={profile} onchange={reset}>
-          <option value="">—</option>
-          {#each sessions as s}<option value={s.profileId}>{s.name}</option>{/each}
-        </select>
-      </label>
+      <strong>{$i18n.t('ui:batch.profiles')}</strong>
+      <div class="scroll">
+        {#each sessions as s}
+          <label><input type="checkbox" value={s.profileId} bind:group={profiles} onchange={reset}
+            disabled={profiles.length >= 16 && !profiles.includes(s.profileId)} />{s.name}</label>
+        {/each}
+      </div>
+      <button disabled={!profiles.length} onclick={exportBundle}>{$i18n.t('ui:batch.bundle')}</button>
     {:else if mode === 'selected'}
       <div class="scroll">
         {#each projects as p}
@@ -144,7 +160,7 @@
       <label>{$i18n.t('ui:health.names')} <input bind:value={names} oninput={reset} placeholder="API_KEY, TOKEN" /></label>
     {/if}
     <div class="actions">
-      <button disabled={!current || (mode === 'session' && !profile) || (mode === 'selected' && !selected.length)} onclick={plan}>{$i18n.t('ui:setup.plan')}</button>
+      <button disabled={!current || (mode === 'session' && !profiles.length) || (mode === 'selected' && !selected.length)} onclick={plan}>{$i18n.t('ui:setup.plan')}</button>
       <button onclick={() => run(inspect)}>{$i18n.t('ui:app.refresh')}</button>
     </div>
   </fieldset>
@@ -154,6 +170,10 @@
     {@const result = report}
     <h2>{$i18n.t(`ui:setup.${result.stage}`)} · {$i18n.t(`ui:setup.${result.mode}`)}</h2>
     <p>{$i18n.t('ui:setup.saved')} · <code>{result.setupId}</code></p>
+    {#each result.batches ?? [] as batch, i}
+      <p><strong>{$i18n.t('ui:batch.group')} {i + 1}</strong> · {batch.profileId ?? ''} {batch.state}
+        · {$i18n.t('ui:batch.done')} {batch.done} · {$i18n.t('ui:batch.failed')} {batch.failed} · {$i18n.t('ui:batch.waiting')} {batch.waiting}</p>
+    {/each}
     {#if result.ready}<p role="status">✓ {$i18n.t('ui:health.ready')}</p>{/if}
     <div class="scroll">
       {#each result.items ?? [] as p}

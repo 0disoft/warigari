@@ -1,27 +1,49 @@
 package cli
 
 import (
+	"encoding/json"
 	"github.com/spf13/cobra"
 	"warigari/internal/application"
+	"warigari/internal/domain"
 )
 
 func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 	group := &cobra.Command{Use: "setup", Short: "Review and resume local device setup"}
 	group.AddCommand(&cobra.Command{Use: "inspect", Short: "Check prerequisites and list local setup records", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { d.run(cmd, "setup.inspect", "execute", map[string]any{}) }})
-	var mode, profile, review string
+	var mode, review, bundle string
+	var profiles []string
 	var ids, names []string
 	plan := &cobra.Command{Use: "plan", Short: "Save a local selection and review the next setup step", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		if bundle != "" {
+			data, err := readWorkspaceTransferFile(bundle)
+			var group struct {
+				Profiles []string `json:"profileIds"`
+			}
+			v, vErr := domain.DefaultValidator()
+			if err == nil && vErr == nil {
+				_, err = v.CheckBytes("profile-bundle", data, nil)
+			}
+			if vErr != nil || err != nil || json.Unmarshal(data, &group) != nil {
+				d.write(application.Failure(d.effectiveRequestID(), "INVALID_ARGUMENT", "Choose a valid version 1 profile bundle."))
+				return
+			}
+			profiles = group.Profiles
+		}
 		if mode == "" {
 			mode = "all"
-			if profile != "" {
+			if len(profiles) > 0 {
 				mode = "session"
 			} else if len(ids) > 0 {
 				mode = "selected"
 			}
 		}
 		args := map[string]any{"mode": mode}
-		if profile != "" {
-			args["profileId"] = profile
+		if len(profiles) > 0 {
+			if len(profiles) == 1 {
+				args["profileId"] = profiles[0]
+			} else {
+				args["profileIds"] = profiles
+			}
 		}
 		if len(ids) > 0 {
 			args["repositoryIds"] = ids
@@ -32,9 +54,11 @@ func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 		d.run(cmd, "setup.plan", "execute", args)
 	}}
 	plan.Flags().StringVar(&mode, "mode", "", "all, selected, session, reconnect or catalog")
-	plan.Flags().StringVar(&profile, "profile", "", "Restore a saved session by profile ID")
+	plan.Flags().StringArrayVar(&profiles, "profile", nil, "Restore a shared profile (repeat for an ordered bundle)")
 	plan.Flags().StringArrayVar(&ids, "repo", nil, "Select a repository ID (repeatable)")
 	plan.Flags().StringArrayVar(&names, "credential", nil, "Verify a vault name (repeatable, never supply a value)")
+	plan.Flags().StringVar(&bundle, "bundle", "", "Read an ordered profile bundle file")
+	plan.MarkFlagsMutuallyExclusive("bundle", "profile", "repo")
 	group.AddCommand(plan)
 	for _, action := range []string{"verify", "resume", "cancel"} {
 		group.AddCommand(&cobra.Command{Use: action + " SETUP_ID", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {

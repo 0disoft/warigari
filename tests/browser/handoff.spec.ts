@@ -103,6 +103,17 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await page.getByText('Shared restore profiles', { exact: true }).click();
     await page.getByRole('button', { name: /Laptop work/ }).click();
     await expect(page.getByRole('region', { name: 'Review profile restore' })).toContainText('main');
+    await openView(page, 'Set up this computer');
+    await setup.getByLabel('Setup mode').selectOption('session');
+    await setup.getByRole('checkbox', { name: /Laptop work/ }).check();
+    const bundleDownload = page.waitForEvent('download');
+    await setup.getByRole('button', { name: 'Save profile bundle' }).click();
+    const bundlePath = await (await bundleDownload).path();
+    expect(JSON.parse(readFileSync(bundlePath, 'utf8'))).toEqual({ schemaVersion: 1, profileIds: [session.profileId] });
+    expect(cli('setup', 'plan', '--workspace', workspaceId, '--bundle', bundlePath).ready).toBe(true);
+    await setup.getByRole('button', { name: 'Review setup' }).click();
+    await expect(setup.getByRole('status')).toContainText('Ready');
+    await expect(setup).toContainText('Batch 1');
     await openView(page, 'Projects');
     await page.getByRole('button', { name: 'More actions for project', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Preview project environment' }).click();

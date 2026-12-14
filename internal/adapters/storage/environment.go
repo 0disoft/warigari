@@ -13,6 +13,7 @@ import (
 )
 
 type EnvironmentOptions struct {
+	Profiles []string         `json:"-"`
 	IDs      []string         `json:"repositoryIds"`
 	Names    []string         `json:"credentialNames"`
 	Profile  string           `json:"profileId"`
@@ -101,6 +102,19 @@ func (s *Store) Environment(ctx context.Context, workspaceID string, opts Enviro
 
 func (s *Store) environmentSelection(ctx context.Context, workspaceID string, catalog domain.Catalog, opts EnvironmentOptions) ([]string, map[string]string, error) {
 	expected := map[string]string{}
+	if len(opts.Profiles) > 0 {
+		for _, profile := range opts.Profiles {
+			ids, pins, err := s.environmentSelection(ctx, workspaceID, catalog, EnvironmentOptions{Profile: profile})
+			if err != nil {
+				return nil, nil, err
+			}
+			opts.IDs = append(opts.IDs, ids...)
+			for id, pin := range pins {
+				expected[id] = pin
+			}
+		}
+		return opts.IDs, expected, nil
+	}
 	if opts.Profile == "" && opts.Manifest == nil {
 		return opts.IDs, expected, nil
 	}

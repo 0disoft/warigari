@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"os"
+	"slices"
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/domain"
 )
@@ -44,8 +45,30 @@ func (s *Store) CheckHandoff(ctx context.Context, workspace string, ids []string
 			return result, nil
 		}
 	}
+	if len(ids) > setupProjectLimit {
+		return result, domain.Fail("INVALID_ARGUMENT", "Select up to 2048 linked projects for handoff.")
+	}
 	if len(ids) > gitPlanTargetLimit {
-		return result, domain.Fail("INVALID_ARGUMENT", "Select up to 128 linked projects for handoff.")
+		before, err := s.healthView(ctx)
+		if err != nil {
+			return result, err
+		}
+		for chunk := range slices.Chunk(ids, gitPlanTargetLimit) {
+			part, err := s.CheckHandoff(ctx, workspace, chunk, transport)
+			if err != nil {
+				return result, err
+			}
+			result.Projects = append(result.Projects, part.Projects...)
+			result.pins = append(result.pins, part.pins...)
+		}
+		after, err := s.healthView(ctx)
+		if err != nil {
+			return result, err
+		}
+		if domain.Hash(before.Digest) != domain.Hash(after.Digest) {
+			return Handoff{}, domain.Fail("PLAN_STALE", "Workspace changed between handoff checks.")
+		}
+		return result, nil
 	}
 	result.Projects = make([]HandoffProject, len(ids))
 	report, err := s.captureRestore(ctx, workspace, ids, transport, &result)

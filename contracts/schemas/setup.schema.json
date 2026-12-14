@@ -16,7 +16,7 @@
     "repositoryIds": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 512,
+      "maxItems": 2048,
       "uniqueItems": true,
       "items": {
         "type": "string",
@@ -206,6 +206,69 @@
           "issues"
         ]
       }
+    },
+    "profileIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+      }
+    },
+    "batches": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            }
+          },
+          "profileId": {
+            "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "review",
+              "running",
+              "complete",
+              "failed"
+            ]
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "planId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repositoryIds",
+          "state",
+          "done",
+          "failed",
+          "waiting"
+        ]
+      }
     }
   },
   "required": [
@@ -252,7 +315,7 @@
               "repositoryIds": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": 512,
+                "maxItems": 2048,
                 "uniqueItems": true,
                 "items": {
                   "type": "string",
@@ -299,6 +362,69 @@
               },
               "cancelled": {
                 "type": "boolean"
+              },
+              "profileIds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+                }
+              },
+              "batches": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "repositoryIds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 128,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+                      }
+                    },
+                    "profileId": {
+                      "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+                    },
+                    "state": {
+                      "enum": [
+                        "waiting",
+                        "review",
+                        "running",
+                        "complete",
+                        "failed"
+                      ]
+                    },
+                    "done": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "failed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "waiting": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "planId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "repositoryIds",
+                    "state",
+                    "done",
+                    "failed",
+                    "waiting"
+                  ]
+                }
               }
             },
             "required": [

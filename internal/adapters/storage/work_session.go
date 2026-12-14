@@ -31,6 +31,9 @@ func (s *Store) SaveSession(ctx context.Context, workspace, name, id, expected, 
 	if err != nil {
 		return result, err
 	}
+	if len(handoff.Projects) > gitPlanTargetLimit {
+		return result, domain.Fail("INVALID_ARGUMENT", "Save up to 128 projects per session and combine sessions in setup.")
+	}
 	if len(handoff.Projects) == 0 {
 		return result, domain.Fail("INVALID_ARGUMENT", "Select linked repositories to save.")
 	}

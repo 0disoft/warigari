@@ -14,6 +14,7 @@ import (
 )
 
 type SetupInput struct {
+	Profiles  []string `json:"profileIds,omitempty"`
 	Workspace string   `json:"workspaceId"`
 	Mode      string   `json:"mode"`
 	IDs       []string `json:"repositoryIds,omitempty"`
@@ -21,6 +22,7 @@ type SetupInput struct {
 	Names     []string `json:"credentialNames,omitempty"`
 }
 type SetupRecord struct {
+	Batches []SetupBatch `json:"batches,omitempty"`
 	SetupInput
 	ID        string   `json:"setupId"`
 	Version   int      `json:"schemaVersion"`
@@ -37,6 +39,8 @@ type SetupItem struct {
 	Commit string `json:"commit,omitempty"`
 }
 type SetupReport struct {
+	clones          []setupClone
+	selectedProfile string
 	SetupRecord
 	Completed   []string              `json:"completed"`
 	Pending     []string              `json:"pending"`
@@ -139,7 +143,7 @@ func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools Environmen
 		out.Stage = "cancelled"
 		return out, nil
 	}
-	if (r.Mode == "session") != (r.Profile != "") || (r.Mode == "selected") != (len(r.IDs) > 0) ||
+	if (r.Mode == "session") != (r.Profile != "" || len(r.Profiles) > 0) || (r.Profile != "" && len(r.Profiles) > 0) || (r.Mode == "selected") != (len(r.IDs) > 0) ||
 		!slices.Contains([]string{"all", "selected", "session", "reconnect", "catalog"}, r.Mode) {
 		return out, domain.Fail("INVALID_ARGUMENT", "Choose a setup mode with its matching project or session selection.")
 	}
@@ -197,31 +201,61 @@ func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools Environmen
 		return out, nil
 	}
 	if r.Mode == "session" {
-		review, err := s.ReviewRestoreProfile(ctx, r.Profile)
-		if err != nil {
-			return out, err
+		profiles := r.Profiles
+		if r.Profile != "" {
+			profiles = []string{r.Profile}
 		}
-		needs, conflict := false, false
-		for _, row := range review.Rows {
-			if row.WorkspaceID != r.Workspace {
-				return out, domain.Fail("INVALID_ARGUMENT", "Choose a session confined to this workspace.")
+		seen := map[string]bool{}
+		var active string
+		conflict := false
+		out.Batches = nil
+		for _, profile := range profiles {
+			review, err := s.ReviewRestoreProfile(ctx, profile)
+			if err != nil {
+				return out, err
 			}
-			out.Items = append(out.Items, SetupItem{row.PlacementID, row.Path, row.Action, row.Origin, row.Commit})
-			needs = needs || row.Action != "reuse"
-			conflict = conflict || row.Action == "conflict"
+			b := SetupBatch{State: "complete", Profile: profile}
+			for _, row := range review.Rows {
+				if row.WorkspaceID != r.Workspace || seen[row.PlacementID] {
+					return out, domain.Fail("INVALID_ARGUMENT", "Choose profiles with distinct placements within one workspace.")
+				}
+				seen[row.PlacementID] = true
+				b.IDs = append(b.IDs, row.PlacementID)
+				out.Items = append(out.Items, SetupItem{row.PlacementID, row.Path, row.Action, row.Origin, row.Commit})
+				switch row.Action {
+				case "reuse":
+					b.Done++
+				case "conflict":
+					conflict = true
+					b.Failed++
+				default:
+					b.Waiting++
+				}
+			}
+			if b.Failed > 0 {
+				b.State = "failed"
+			} else if b.Waiting > 0 {
+				b.State = "waiting"
+				if active == "" {
+					active = review.Review
+					out.selectedProfile = profile
+					b.State = "review"
+				}
+			}
+			out.Batches = append(out.Batches, b)
 		}
 		advance()
 		if conflict {
 			return block("checkout")
 		}
-		if needs {
-			return approve("profile", review.Review)
+		if active != "" {
+			return approve("profile", active)
 		}
 	} else {
-		if len(ids) == 0 || len(ids) > restoreSelectionLimit {
-			return out, domain.Fail("INVALID_ARGUMENT", "Choose 1 to 512 projects for setup.")
+		if len(ids) == 0 || len(ids) > setupProjectLimit {
+			return out, domain.Fail("INVALID_ARGUMENT", "Choose 1 to 2048 projects for setup.")
 		}
-		next, err := s.NextRestoreActions(ctx, r.Workspace, "", ids)
+		next, err := s.setupNext(ctx, r.Workspace, ids)
 		if err != nil {
 			return out, err
 		}
@@ -251,21 +285,22 @@ func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools Environmen
 			}
 			out.Items = append(out.Items, item)
 		}
+		out.Batches = setupBatches(out.Items, r.Batches)
 		if pending {
 			out.change = Change{WorkspaceID: r.Workspace, RequestID: domain.ID("req")}
 			switch {
 			case bind != nil:
 				out.change.Command = "repo.bind"
 				out.change.Arguments = bind
-			case r.Mode != "reconnect" && len(next.CloneGroups) > 0:
-				group := next.CloneGroups[0]
-				for i, item := range out.Items {
-					if slices.Contains(group, item.ID) {
-						out.Items[i].Action = "clone"
-					}
+			case r.Mode != "reconnect":
+				evidence, err := s.reviewSetupClones(ctx, &out)
+				if err != nil {
+					return out, err
 				}
-				out.change.Command = "repo.clone"
-				out.change.Arguments = map[string]any{"repositoryIds": group}
+				if evidence == "" {
+					return block("checkout")
+				}
+				return approve("clone", evidence)
 			default:
 				return block("checkout")
 			}
@@ -280,18 +315,11 @@ func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools Environmen
 				}
 				return approve("bind", domain.Hash([]any{bind, plan.File.RootIdentity, plan.Plan.CatalogRevision, plan.Plan.LocalRevision}))
 			}
-			plan, err := s.GitPrepare(ctx, out.change, false)
-			if err != nil {
-				return out, err
-			}
-			if plan.Plan.State != "ready" {
-				return block("checkout")
-			}
-			return approve("clone", setupTargets(plan))
+			return block("checkout")
 		}
 	}
 	advance()
-	opts := EnvironmentOptions{IDs: ids, Names: r.Names, Profile: r.Profile}
+	opts := EnvironmentOptions{IDs: ids, Names: r.Names, Profiles: r.Profiles, Profile: r.Profile}
 	env, err := s.Environment(ctx, r.Workspace, opts, tools)
 	if err != nil {
 		return out, err
@@ -398,27 +426,9 @@ func (s *Store) applySetupStep(ctx context.Context, r *SetupReport, tools Enviro
 		_, err = s.Apply(ctx, p.Plan.ID, c.RequestID, c.RequestDigest, c.WorkspaceID)
 		return err
 	case "clone":
-		p, err := s.GitPrepare(ctx, c, true)
-		if err != nil {
-			return err
-		}
-		if p.Plan.State != "ready" || setupTargets(p) != r.evidence {
-			return domain.Fail("PLAN_STALE", "Clone targets changed.")
-		}
-		if err := record(p.Plan.ID); err != nil {
-			return err
-		}
-		batch, err := s.GitApply(ctx, p, c.RequestID, c.RequestDigest)
-		if err != nil {
-			return err
-		}
-		for _, item := range batch.Items {
-			if item.State != "succeeded" {
-				return domain.Fail("PARTIAL_FAILURE", "Inspect the recorded clone batch before resuming setup.")
-			}
-		}
+		return s.applySetupClones(ctx, r)
 	case "profile":
-		run, err := s.RunRestoreProfile(ctx, r.Profile, r.evidence)
+		run, err := s.RunRestoreProfile(ctx, r.selectedProfile, r.evidence)
 		if err != nil {
 			return err
 		}
@@ -428,8 +438,8 @@ func (s *Store) applySetupStep(ctx context.Context, r *SetupReport, tools Enviro
 			}
 		}
 	case "runtime":
-		opts := EnvironmentOptions{Profile: r.Profile, Names: r.Names, Review: r.evidence}
-		if r.Profile == "" {
+		opts := EnvironmentOptions{Profiles: r.Profiles, Profile: r.Profile, Names: r.Names, Review: r.evidence}
+		if r.Profile == "" && len(r.Profiles) == 0 {
 			for _, item := range r.Items {
 				opts.IDs = append(opts.IDs, item.ID)
 			}

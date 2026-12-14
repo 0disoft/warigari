@@ -110,6 +110,10 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 
 	case "setup.plan", "setup.resume", "setup.verify", "setup.cancel":
 		var r struct {
+			Batches []struct {
+				State, ProfileID      string
+				Done, Failed, Waiting int
+			}
 			SetupID, Stage, Approval, Review string
 			Ready                            bool
 			Manual, Pending                  []string
@@ -121,6 +125,9 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "%s · %s · ready: %t\nPending: %s\nManual: %s\n", r.SetupID, r.Stage, r.Ready, strings.Join(r.Pending, ", "), strings.Join(r.Manual, ", "))
+		for i, batch := range r.Batches {
+			fmt.Fprintf(&b, "Batch %d %s %s · %d complete · %d failed · %d waiting\n", i+1, batch.ProfileID, batch.State, batch.Done, batch.Failed, batch.Waiting)
+		}
 		for _, row := range r.Items {
 			fmt.Fprintf(&b, "%s %q %q %s\n", row.Action, row.Path, row.Remote, row.Commit)
 		}
