@@ -43,7 +43,7 @@ type OfflinePackage struct {
 	Profiles     []domain.RestoreProfileRevision `json:"profiles"`
 	Environments map[string]OfflineEnvironment   `json:"environments"`
 	Review       string                          `json:"review"`
-	Estimated    int64                           `json:"estimatedObjectBytes,omitempty"`
+	Estimated    int64                           `json:"estimatedObjectBytes"`
 	Written      bool                            `json:"written,omitempty"`
 	workspace    domain.Workspace
 	seeds        map[string]string
@@ -115,15 +115,35 @@ func (s *Store) ExportOffline(ctx context.Context, ws string, ids []string, out,
 	if err != nil {
 		return p, err
 	}
-	w, _ := view.Snapshot.Find(ws)
+	w, local := view.Snapshot.Find(ws)
 	if w == nil {
 		return p, domain.Fail("RESOURCE_NOT_FOUND", "Select an existing workspace.")
 	}
+	if local == nil || local.Root == "" {
+		return p, domain.Fail("PLAN_BLOCKED", "Attach the workspace before exporting.")
+	}
+	root, err := restoreRoot(local, s.Directory)
+	if err != nil {
+		return p, err
+	}
+	defer root.Close()
+	bindings := bindingsByID(local)
 	selected := *w
 	selected.Repositories = slices.DeleteFunc(slices.Clone(w.Repositories), func(r domain.Repository) bool { return !slices.Contains(ids, r.ID) })
 	if len(selected.Repositories) != len(ids) {
 		return p, domain.Fail("INVALID_ARGUMENT", "Select unique workspace repositories.")
 	}
+	parents := map[string]*string{}
+	for _, category := range w.Categories {
+		parents[category.ID] = category.ParentID
+	}
+	needed := map[string]bool{}
+	for _, repo := range selected.Repositories {
+		for id := repo.CategoryID; id != nil && !needed[*id]; id = parents[*id] {
+			needed[*id] = true
+		}
+	}
+	selected.Categories = slices.DeleteFunc(slices.Clone(w.Categories), func(c domain.Category) bool { return !needed[c.ID] })
 	transfer, err := domain.ExportWorkspace(selected, "")
 	if err != nil {
 		return p, err
@@ -146,13 +166,18 @@ func (s *Store) ExportOffline(ctx context.Context, ws string, ids []string, out,
 			p.Profiles = append(p.Profiles, rev)
 		}
 	}
+	history := map[string][]string{}
+	for _, o := range prior.Objects {
+		history[o.Remote] = append(history[o.Remote], o.Commit)
+	}
 	dirs := map[string]string{}
 	git := s.gitClient().Git
 	for _, repo := range selected.Repositories {
-		dir, err := s.RepositoryDirectory(ctx, ws, repo.ID)
-		if err != nil {
-			return p, err
+		b := bindings[repo.ID]
+		if b == nil || b.Orphaned || b.Kind != "repository" || !placementIdentityVerified(root, b) {
+			return p, domain.Fail("BINDING_AMBIGUOUS", "Verify the selected project folder before export.")
 		}
+		dir := filepath.Join(root.Name(), filepath.FromSlash(b.ActualPath))
 		o := OfflineObject{Remote: offlineRemote(repo), Commit: heads[repo.ID]}
 		origin, err := git(ctx, dir, "config", "--local", "--get", "remote.origin.url")
 		if err != nil || o.Remote == "" || !restoreCommit.MatchString(o.Commit) || gitremote.Key(gitremote.GitHubIdentity(string(origin)), gitremote.GitLabIdentity(string(origin))) != o.Remote {
@@ -169,16 +194,14 @@ func (s *Store) ExportOffline(ctx context.Context, ws string, ids []string, out,
 			continue
 		}
 		dirs[o.key()] = dir
-		candidates := slices.Concat(prior.Objects, p.Objects)
+
 		if prior.seeds[o.key()] != "" {
 			o.Parent = o.Commit
 		} else {
-			for _, old := range candidates {
-				if old.Remote == o.Remote {
-					if _, e := git(ctx, dir, "merge-base", "--is-ancestor", old.Commit, o.Commit); e == nil {
-						o.Parent = old.Commit
-						break
-					}
+			for _, old := range history[o.Remote] {
+				if _, e := git(ctx, dir, "merge-base", "--is-ancestor", old, o.Commit); e == nil {
+					o.Parent = old
+					break
 				}
 			}
 			args := []string{"rev-list", "--objects", "--disk-usage", o.Commit}
@@ -195,6 +218,7 @@ func (s *Store) ExportOffline(ctx context.Context, ws string, ids []string, out,
 			}
 			p.Estimated += size
 		}
+		history[o.Remote] = append(history[o.Remote], o.Commit)
 		p.Objects = append(p.Objects, o)
 	}
 	docs := map[string][]byte{}
@@ -207,6 +231,11 @@ func (s *Store) ExportOffline(ctx context.Context, ws string, ids []string, out,
 	}
 	if _, err = s.decodeOffline(docs); err != nil {
 		return p, err
+	}
+	if latest, e := s.bundleRevision(ctx); e != nil {
+		return p, e
+	} else if view.Digest == nil || *view.Digest != latest {
+		return p, domain.Fail("PLAN_STALE", "Workspace changed during export.")
 	}
 	p.Review = domain.Hash(docs)
 	if review == "" {

@@ -98,6 +98,22 @@ func TestOfflineArchive(t *testing.T) {
 			})
 			return job, e
 		}
+		interrupted, err := target.RestoreOffline(ctx, p, check.Review, func(ctx context.Context, ws, plan string) (string, error) {
+			gp, e := target.GitPlan(ctx, plan)
+			if e != nil {
+				return "", e
+			}
+			_, e = target.GitApply(t.Context(), *gp, domain.ID("req"), domain.Hash(plan))
+			requireCode(t, e, "PLAN_BLOCKED")
+			return "", domain.Fail("CANCELLED", "Stopped before job submission.")
+		})
+		if err != nil || interrupted.Projects[0].Action != "failed" {
+			t.Fatal(interrupted, err)
+		}
+		check, err = target.RestoreOffline(ctx, p, "", nil)
+		if err != nil {
+			return err
+		}
 		restored, err := target.RestoreOffline(ctx, p, check.Review, run)
 		if err != nil {
 			return err

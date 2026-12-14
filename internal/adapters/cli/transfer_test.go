@@ -79,6 +79,11 @@ func TestOfflineCLI(t *testing.T) {
 		t.Fatal("expected one registered project", err)
 	}
 
+	var migration storage.CatalogMigration
+	if err = json.Unmarshal(run("", "catalog", "migrate"), &migration); err != nil || migration.Review == "" {
+		t.Fatal("missing migration review", err)
+	}
+	run("", "catalog", "migrate", "--expect-review", migration.Review, "--yes")
 	file := filepath.Join(base, "move.warigari")
 	reviewed := func(args ...string) {
 		t.Helper()

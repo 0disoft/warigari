@@ -244,7 +244,11 @@ func (s *Store) readOffline(ctx context.Context, scratch, path string, base *Off
 		if err != nil {
 			return p, err
 		}
-		if _, err = git(ctx, seed, "init", "--bare", "--template=", "--initial-branch=offline"); err != nil {
+		format := "sha1"
+		if len(o.Commit) == 64 {
+			format = "sha256"
+		}
+		if _, err = git(ctx, seed, "init", "--bare", "--template=", "--initial-branch=offline", "--object-format="+format); err != nil {
 			return p, err
 		}
 		if o.Parent != "" {

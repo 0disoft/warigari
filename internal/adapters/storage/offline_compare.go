@@ -72,7 +72,7 @@ func (s *Store) CompareOffline(ctx context.Context, p OfflinePackage, tools Envi
 		id := pinID(row.RestorePin)
 		d := TransferDifference{ID: id, Action: row.Action, Path: row.Path, Source: row.Revision, Target: row.CurrentHead, Original: p.Environments[id], Current: env[id], Issues: []string{}, Credentials: map[string]string{}}
 		c.Total++
-		if row.Action == "reuse" || row.Action == "revision-conflict" && env[id].Dirty != nil {
+		if (row.Action == "reuse" || row.Action == "revision-conflict") && row.ActualPath == row.Path && env[id].Dirty != nil {
 			c.Placed++
 		} else {
 			d.Issues = append(d.Issues, "placement: "+row.Action)
