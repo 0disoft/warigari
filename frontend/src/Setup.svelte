@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NetworkLimit from './NetworkLimit.svelte';
   import { onMount } from 'svelte';
   import { command, applySetup, type WorkspaceListing } from './api';
   import { i18n } from './i18n';
@@ -8,7 +9,7 @@
   const stages = ['workspace', 'root', 'discovery', 'checkout', 'runtime', 'credentials', 'verification'] as const;
   type Mode = typeof modes[number];
   type Stage = typeof stages[number] | 'complete' | 'cancelled' | 'catalog' | 'git';
-  type Saved = { batches?: {profileId?: string; state: string; done: number; failed: number; waiting: number}[]; setupId: string; workspaceId: string; mode: Mode; stage: Stage; cancelled?: boolean; jobIds?: string[] };
+  type Saved = { packBytes?: number; networkLimit?: number; batches?: {profileId?: string; state: string; done: number; failed: number; waiting: number}[]; setupId: string; workspaceId: string; mode: Mode; stage: Stage; cancelled?: boolean; jobIds?: string[] };
   type Inspection = { git: boolean; github: boolean; catalog: boolean; setups: Saved[] };
   type Report = Saved & {
     ready: boolean; completed: string[]; pending: string[]; review?: string;
@@ -28,6 +29,7 @@
   const current = $derived(listing?.workspaces.find(w => w.id === workspace));
   let mode = $state<Mode>('all');
   let selected = $state<string[]>([]);
+  let networkLimit = $state(2);
   let profiles = $state<string[]>([]);
   let names = $state('');
   let approved = $state(false);
@@ -83,6 +85,7 @@
       report = await command<Report>('setup.plan', {
         mode, repositoryIds: mode === 'selected' ? selected : undefined,
         profileIds: mode === 'session' ? profiles : undefined,
+        networkLimit: mode !== 'catalog' ? networkLimit : undefined,
         credentialNames: mode !== 'catalog' && keys.length ? keys : undefined
       }, workspace);
       await inspect();
@@ -93,7 +96,15 @@
       if (action === 'apply') {
         if (!report?.review) return;
         try {
-          await applySetup(report.review, job => accepted = job);
+          const poll = new AbortController();
+          const timer = setInterval(async () => {
+            try {
+              const state = await command<Saved>('setup.progress', { setupId: id }, undefined, 'execute', poll.signal);
+              if (report && !poll.signal.aborted) report = { ...report, ...state };
+            } catch { /* A job can hold the store lock. The final read remains authoritative. */ }
+          }, 2500);
+          try { await applySetup(report.review, job => accepted = job); }
+          finally { clearInterval(timer); poll.abort(); }
         } catch (cause) {
           report = undefined;
           await inspect();
@@ -141,6 +152,7 @@
       </select>
     </label>
     {#if mode === 'session'}
+
       <strong>{$i18n.t('ui:batch.profiles')}</strong>
       <div class="scroll">
         {#each sessions as s}
@@ -157,6 +169,7 @@
       </div>
     {/if}
     {#if mode !== 'catalog'}
+      <NetworkLimit bind:limit={networkLimit} />
       <label>{$i18n.t('ui:health.names')} <input bind:value={names} oninput={reset} placeholder="API_KEY, TOKEN" /></label>
     {/if}
     <div class="actions">
@@ -170,6 +183,7 @@
     {@const result = report}
     <h2>{$i18n.t(`ui:setup.${result.stage}`)} · {$i18n.t(`ui:setup.${result.mode}`)}</h2>
     <p>{$i18n.t('ui:setup.saved')} · <code>{result.setupId}</code></p>
+    {#if result.networkLimit}<p>{$i18n.t('ui:batch.network')} {result.networkLimit} · {$i18n.t('ui:batch.bytes')} {result.packBytes ?? 0}</p>{/if}
     {#each result.batches ?? [] as batch, i}
       <p><strong>{$i18n.t('ui:batch.group')} {i + 1}</strong> · {batch.profileId ?? ''} {batch.state}
         · {$i18n.t('ui:batch.done')} {batch.done} · {$i18n.t('ui:batch.failed')} {batch.failed} · {$i18n.t('ui:batch.waiting')} {batch.waiting}</p>

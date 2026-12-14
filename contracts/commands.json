@@ -3,6 +3,35 @@
   "apiVersion": 1,
   "commands": [
     {
+      "id": "setup.progress",
+      "words": "setup progress",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "setupId": {
+            "type": "string",
+            "pattern": "^setup_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+          }
+        },
+        "required": [
+          "setupId"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:setup:1#/$defs/inspection/properties/setups/items",
+      "executionConfirmation": "none",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "read-only"
+    },
+    {
       "id": "environment.inventory",
       "words": "environment inventory",
       "scope": "global",
@@ -135,6 +164,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "networkLimit": {"type":"integer","minimum":1,"maximum":8},
           "mode": {
             "enum": [
               "all",
@@ -3478,6 +3508,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "networkLimit": {"type":"integer","minimum":1,"maximum":8},
           "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" },
           "review": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" }
         },

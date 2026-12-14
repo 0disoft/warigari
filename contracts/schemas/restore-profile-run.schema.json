@@ -5,6 +5,9 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": { "const": 1 },
+    "networkLimit": { "type": "integer", "minimum": 1, "maximum": 8 },
+    "packBytes": { "type": "integer", "minimum": 0 },
+    "preparedSources": { "type": "integer", "minimum": 0 },
     "jobId": { "$ref": "urn:warigari:schema:common:1#/$defs/requestId" },
     "profileId": { "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id" },
     "revision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },

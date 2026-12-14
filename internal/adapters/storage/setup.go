@@ -14,15 +14,17 @@ import (
 )
 
 type SetupInput struct {
-	Profiles  []string `json:"profileIds,omitempty"`
-	Workspace string   `json:"workspaceId"`
-	Mode      string   `json:"mode"`
-	IDs       []string `json:"repositoryIds,omitempty"`
-	Profile   string   `json:"profileId,omitempty"`
-	Names     []string `json:"credentialNames,omitempty"`
+	NetworkLimit int      `json:"networkLimit,omitempty"`
+	Profiles     []string `json:"profileIds,omitempty"`
+	Workspace    string   `json:"workspaceId"`
+	Mode         string   `json:"mode"`
+	IDs          []string `json:"repositoryIds,omitempty"`
+	Profile      string   `json:"profileId,omitempty"`
+	Names        []string `json:"credentialNames,omitempty"`
 }
 type SetupRecord struct {
-	Batches []SetupBatch `json:"batches,omitempty"`
+	PackBytes int64        `json:"packBytes,omitempty"`
+	Batches   []SetupBatch `json:"batches,omitempty"`
 	SetupInput
 	ID        string   `json:"setupId"`
 	Version   int      `json:"schemaVersion"`
@@ -129,6 +131,9 @@ func (s *Store) saveSetup(ctx context.Context, r SetupRecord) error {
 	})
 }
 func (s *Store) PlanSetup(ctx context.Context, in SetupInput, tools EnvironmentTools) (SetupReport, error) {
+	if _, err := networkLimit(in.NetworkLimit); err != nil {
+		return SetupReport{}, err
+	}
 	r := SetupRecord{SetupInput: in, ID: domain.ID("setup"), Version: 1}
 	report, err := s.assessSetup(ctx, r, tools)
 	if err != nil {
@@ -428,7 +433,11 @@ func (s *Store) applySetupStep(ctx context.Context, r *SetupReport, tools Enviro
 	case "clone":
 		return s.applySetupClones(ctx, r)
 	case "profile":
-		run, err := s.RunRestoreProfile(ctx, r.selectedProfile, r.evidence)
+		run, err := s.RunRestoreProfileWithLimit(ctx, r.selectedProfile, r.evidence, r.NetworkLimit)
+		r.PackBytes += run.PackBytes
+		if saveErr := s.saveSetup(ctx, r.SetupRecord); saveErr != nil {
+			return saveErr
+		}
 		if err != nil {
 			return err
 		}
@@ -450,4 +459,14 @@ func (s *Store) applySetupStep(ctx context.Context, r *SetupReport, tools Enviro
 		return domain.Fail("PLAN_BLOCKED", "No setup action is pending.")
 	}
 	return nil
+}
+
+func (s *Store) SetupProgress(ctx context.Context, id string) (SetupRecord, error) {
+	var state SetupRecord
+	err := s.locked(ctx, false, func(root *os.Root) error {
+		var err error
+		state, err = readSetup(root, id)
+		return err
+	})
+	return state, err
 }

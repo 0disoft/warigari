@@ -108,7 +108,7 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		}
 		return true, nil
 
-	case "setup.plan", "setup.resume", "setup.verify", "setup.cancel":
+	case "setup.progress", "setup.plan", "setup.resume", "setup.verify", "setup.cancel":
 		var r struct {
 			Batches []struct {
 				State, ProfileID      string

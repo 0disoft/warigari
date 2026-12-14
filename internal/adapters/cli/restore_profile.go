@@ -30,8 +30,10 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 			dispatch.run(cmd, "profile.progress", "execute", map[string]any{key: ids[0]})
 		}})
 	var approved string
+	var networkLimit int
 	var wait bool
 	apply := &cobra.Command{Use: "apply PROFILE_ID", Short: "Submit a reviewed profile as an approved job", Args: cobra.ExactArgs(1)}
+	apply.Flags().IntVar(&networkLimit, "network-limit", 2, "Maximum simultaneous source downloads (1-8)")
 	apply.Flags().StringVar(&approved, "review", "", "Digest from profile review")
 	apply.Flags().BoolVar(&wait, "wait", false, "Start the accepted job and return its result")
 	_ = apply.MarkFlagRequired("review")
@@ -41,7 +43,7 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 			return
 		}
 		dispatch.submitJob(cmd.Context(), application.JobIntent{Command: "profile.apply",
-			Arguments: map[string]any{"profileId": ids[0], "review": approved}}, wait)
+			Arguments: map[string]any{"profileId": ids[0], "review": approved, "networkLimit": networkLimit}}, wait)
 	}
 	group.AddCommand(apply)
 
@@ -115,6 +117,7 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 		dispatch.run(cmd, "profile.restore-overview", "execute", map[string]any{"profileId": args[0]})
 	}})
 	resume := &cobra.Command{Use: "resume PROFILE_ID", Short: "Restore the reviewed session as a pinned profile", Args: cobra.ExactArgs(1), Run: apply.Run}
+	resume.Flags().IntVar(&networkLimit, "network-limit", 2, "Maximum simultaneous source downloads (1-8)")
 	resume.Flags().StringVar(&approved, "review", "", "Digest from session review")
 	resume.Flags().BoolVar(&wait, "wait", false, "Run the approved job and wait")
 	_ = resume.MarkFlagRequired("review")

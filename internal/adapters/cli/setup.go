@@ -12,6 +12,7 @@ func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 	group.AddCommand(&cobra.Command{Use: "inspect", Short: "Check prerequisites and list local setup records", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { d.run(cmd, "setup.inspect", "execute", map[string]any{}) }})
 	var mode, review, bundle string
 	var profiles []string
+	var networkLimit int
 	var ids, names []string
 	plan := &cobra.Command{Use: "plan", Short: "Save a local selection and review the next setup step", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		if bundle != "" {
@@ -38,6 +39,9 @@ func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 			}
 		}
 		args := map[string]any{"mode": mode}
+		if cmd.Flags().Changed("network-limit") {
+			args["networkLimit"] = networkLimit
+		}
 		if len(profiles) > 0 {
 			if len(profiles) == 1 {
 				args["profileId"] = profiles[0]
@@ -53,6 +57,7 @@ func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 		}
 		d.run(cmd, "setup.plan", "execute", args)
 	}}
+	plan.Flags().IntVar(&networkLimit, "network-limit", 2, "Restore download concurrency (1-8)")
 	plan.Flags().StringVar(&mode, "mode", "", "all, selected, session, reconnect or catalog")
 	plan.Flags().StringArrayVar(&profiles, "profile", nil, "Restore a shared profile (repeat for an ordered bundle)")
 	plan.Flags().StringArrayVar(&ids, "repo", nil, "Select a repository ID (repeatable)")
@@ -60,7 +65,7 @@ func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 	plan.Flags().StringVar(&bundle, "bundle", "", "Read an ordered profile bundle file")
 	plan.MarkFlagsMutuallyExclusive("bundle", "profile", "repo")
 	group.AddCommand(plan)
-	for _, action := range []string{"verify", "resume", "cancel"} {
+	for _, action := range []string{"verify", "resume", "cancel", "progress"} {
 		group.AddCommand(&cobra.Command{Use: action + " SETUP_ID", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
 			if action == "cancel" && !*yes {
 				d.write(application.Failure(d.effectiveRequestID(), "USER_SELECTION_REQUIRED", "Pass --yes to stop setup without deleting projects."))

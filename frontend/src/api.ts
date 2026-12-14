@@ -747,10 +747,10 @@ export async function applySetup(review: string, onAccepted: (jobId: string) => 
 }
 
 export async function applyRestoreProfile<T>(
-  profileId: string, review: string, onAccepted: (jobId: string) => void, signal?: AbortSignal
+  profileId: string, review: string, onAccepted: (jobId: string) => void, signal?: AbortSignal, networkLimit = 2
 ): Promise<Envelope<T>> {
   try {
-    return await approvedCommand<T>(`req_${crypto.randomUUID()}`, 'profile.apply', { profileId, review }, undefined, signal, onAccepted);
+    return await approvedCommand<T>(`req_${crypto.randomUUID()}`, 'profile.apply', { profileId, review, networkLimit }, undefined, signal, onAccepted);
   } finally {
     refreshWorkbench();
   }

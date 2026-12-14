@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	syncatomic "sync/atomic"
 	"syscall"
 	"time"
 	"warigari/internal/adapters/discovery"
@@ -1190,6 +1191,12 @@ func (s *Store) cloneGitItem(ctx context.Context, root *os.Root, b GitBatch, ind
 			if _, e = s.gitClient().Git(ctx, directory, "fetch", "--no-tags", "--no-recurse-submodules", "--", upstreamURL, revision); e != nil {
 				return fail(e)
 			}
+		}
+		if total, ok := ctx.Value(setupPackKey{}).(*syncatomic.Int64); ok {
+			total.Add(measurePacks(filepath.Join(directory, ".git", "objects", "pack")))
+		}
+		if traffic, ok := ctx.Value(profileTrafficKey{}).(*profileTraffic); ok {
+			traffic.PackBytes += measurePacks(filepath.Join(directory, ".git", "objects", "pack"))
 		}
 	}
 	if revision != "" {

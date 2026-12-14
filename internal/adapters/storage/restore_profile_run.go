@@ -40,11 +40,13 @@ type RestoreProfileItem struct {
 }
 
 type RestoreProfileRun struct {
-	Version   int                  `json:"schemaVersion"`
-	JobID     string               `json:"jobId"`
-	ProfileID string               `json:"profileId"`
-	Revision  string               `json:"revision"`
-	Items     []RestoreProfileItem `json:"items"`
+	profileTraffic
+	NetworkLimit int                  `json:"networkLimit,omitempty"`
+	Version      int                  `json:"schemaVersion"`
+	JobID        string               `json:"jobId"`
+	ProfileID    string               `json:"profileId"`
+	Revision     string               `json:"revision"`
+	Items        []RestoreProfileItem `json:"items"`
 }
 
 func (s *Store) ReviewRestoreProfile(ctx context.Context, id string) (RestoreProfileReview, error) {
@@ -281,7 +283,11 @@ func (s *Store) saveRestoreProfileRun(ctx context.Context, run RestoreProfileRun
 	})
 }
 
-func (s *Store) RunRestoreProfile(ctx context.Context, id, approved string) (RestoreProfileRun, error) {
+func (s *Store) RunRestoreProfileWithLimit(ctx context.Context, id, approved string, limit int) (RestoreProfileRun, error) {
+	limit, err := networkLimit(limit)
+	if err != nil {
+		return RestoreProfileRun{}, err
+	}
 	var run RestoreProfileRun
 	if err := requireApprovedJob(ctx, true); err != nil {
 		return run, domain.Fail("JOB_REQUIRED", "Submit the reviewed restore profile as an approved job.")
@@ -304,7 +310,7 @@ func (s *Store) RunRestoreProfile(ctx context.Context, id, approved string) (Res
 			return run, domain.Fail("PLAN_BLOCKED", "Inspect the earlier restore operation before approving the remaining placements.")
 		}
 	}
-	run = RestoreProfileRun{Version: 1, JobID: jobID, ProfileID: id, Revision: review.Revision, Items: make([]RestoreProfileItem, len(review.Rows))}
+	run = RestoreProfileRun{NetworkLimit: limit, Version: 1, JobID: jobID, ProfileID: id, Revision: review.Revision, Items: make([]RestoreProfileItem, len(review.Rows))}
 	for i, row := range review.Rows {
 		run.Items[i] = RestoreProfileItem{RestoreProfileRow: row, State: "pending"}
 		if row.Action == "conflict" {
@@ -319,7 +325,9 @@ func (s *Store) RunRestoreProfile(ctx context.Context, id, approved string) (Res
 	}); err != nil {
 		return run, err
 	}
-	if objects := newProfileObjectPool(review.Rows); objects != nil && os.Getenv("WARIGARI_RESTORE_SHARE_OBJECTS") != "0" {
+	ctx = context.WithValue(ctx, profileTrafficKey{}, &run.profileTraffic)
+	objects := networkPool(review.Rows, limit)
+	if objects != nil {
 		defer objects.close()
 		ctx = context.WithValue(ctx, profileObjectPoolKey{}, objects)
 	}
@@ -330,6 +338,10 @@ func (s *Store) RunRestoreProfile(ctx context.Context, id, approved string) (Res
 		}
 		if err := ctx.Err(); err != nil {
 			return run, domain.Fail("CANCELLED", "Restore stopped. Review recorded items before approving the remainder.")
+		}
+		s.prepareProfileWindow(ctx, objects, review.Rows[i:], limit, &run.profileTraffic)
+		if ctx.Err() != nil {
+			return run, domain.Fail("CANCELLED", "Restore stopped during network preparation.")
 		}
 		workErr := s.restoreProfileItem(ctx, run, item)
 		if workErr != nil && item.PlanID != "" && item.State == "pending" {

@@ -3,10 +3,13 @@ package storage
 import (
 	"context"
 	"slices"
+	syncatomic "sync/atomic"
 	"warigari/internal/domain"
 )
 
 const setupProjectLimit = 2048
+
+type setupPackKey struct{}
 
 type SetupBatch struct {
 	Profile string   `json:"profileId,omitempty"`
@@ -105,6 +108,10 @@ func setupBatches(items []SetupItem, previous []SetupBatch) []SetupBatch {
 }
 
 func (s *Store) reviewSetupClones(ctx context.Context, r *SetupReport) (string, error) {
+	limit, err := networkLimit(r.NetworkLimit)
+	if err != nil {
+		return "", err
+	}
 	var evidence []string
 	for i, group := range r.Batches {
 		var ids []string
@@ -118,7 +125,7 @@ func (s *Store) reviewSetupClones(ctx context.Context, r *SetupReport) (string, 
 		if len(ids) == 0 {
 			continue
 		}
-		c := Change{Command: "repo.clone", WorkspaceID: r.Workspace, RequestID: domain.ID("req"), Arguments: map[string]any{"repositoryIds": ids}}
+		c := Change{Command: "repo.clone", WorkspaceID: r.Workspace, RequestID: domain.ID("req"), Arguments: map[string]any{"repositoryIds": ids, "concurrency": limit}}
 		c.RequestDigest = domain.Hash(c.Arguments)
 		plan, err := s.GitPrepare(ctx, c, false)
 		if err != nil {
@@ -185,7 +192,9 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 		if err := s.saveSetup(ctx, r.SetupRecord); err != nil {
 			return err
 		}
-		batch, workErr := s.GitApply(ctx, p, c.RequestID, c.RequestDigest)
+		var transferred syncatomic.Int64
+		batch, workErr := s.GitApply(context.WithValue(ctx, setupPackKey{}, &transferred), p, c.RequestID, c.RequestDigest)
+		r.PackBytes += transferred.Load()
 		succeeded := 0
 		for _, item := range batch.Items {
 			if item.State == "succeeded" {

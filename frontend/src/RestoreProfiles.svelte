@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NetworkLimit from './NetworkLimit.svelte';
   import EnvironmentPanel from './EnvironmentPanel.svelte';
   import { onDestroy } from 'svelte';
   import { applyRestoreProfile, command, type ProfileRestoreOverview } from './api';
@@ -13,7 +14,7 @@
     workspaceId?: string; path?: string; remote?: string; action: 'reuse' | 'bind' | 'clone' | 'conflict';
     problem?: { message: string };
   };
-  type Run = { jobId: string; items: (Row & { state: 'pending' | 'running' | 'reused' | 'succeeded' | 'blocked' | 'failed' | 'interrupted' })[] };
+  type Run = { networkLimit?: number; preparedSources?: number; packBytes?: number; jobId: string; items: (Row & { state: 'pending' | 'running' | 'reused' | 'succeeded' | 'blocked' | 'failed' | 'interrupted' })[] };
   type Change = { profile: Profile; review: string };
   let { workspaces }: { workspaces: { id: string; name: string }[] } = $props();
 
@@ -37,6 +38,7 @@
   let remainingOnly = $state(false);
   let progress = $state<Run>();
   let jobId = $state('');
+  let networkLimit = $state(2);
   const active = $derived(profiles.find(profile => profile.id === selection));
   const session = $derived(sessions.find(item => item.profileId === active?.id && item.revision === active?.revisions.at(-1)?.revision));
   const names = $derived(new Map(workspaces.map(ws => [ws.id, ws.name])));
@@ -128,9 +130,21 @@
     if (!approved || !ready) return;
     review = undefined;
     return perform(async () => {
-      const outcome = await applyRestoreProfile<Run>(approved.profileId, approved.review, id => jobId = id, controller.signal);
-      if (outcome.data?.jobId) progress = outcome.data;
-      if (!outcome.ok) error = outcome.errors.map(problem => problem.message).join(' ');
+      const poll = new AbortController();
+      let timer: ReturnType<typeof setInterval> | undefined;
+      try {
+        const outcome = await applyRestoreProfile<Run>(approved.profileId, approved.review, id => {
+          jobId = id;
+          timer = setInterval(async () => {
+            try {
+              const state = await command<Run>('profile.progress', { jobId: id }, undefined, 'execute', poll.signal);
+              if (!poll.signal.aborted) progress = state;
+            } catch { /* Progress may not be recorded yet. */ }
+          }, 2500);
+        }, controller.signal, networkLimit);
+        if (outcome.data?.jobId) progress = outcome.data;
+        if (!outcome.ok) error = outcome.errors.map(problem => problem.message).join(' ');
+      } finally { clearInterval(timer); poll.abort(); }
     });
   }
 
@@ -248,6 +262,7 @@
             </li>
           {/each}
         </ul>
+        <NetworkLimit bind:limit={networkLimit} disabled={busy} />
         <button class="primary-button" type="button" disabled={busy || !ready} onclick={restore}>{$i18n.t('ui:restoreProfiles.apply')}</button>
       </section>
     {/if}
@@ -259,6 +274,12 @@
     {/if}
     {#if progress}
       <section class="preview" aria-label={$i18n.t('ui:restoreProfiles.progress')}>
+        <p>{$i18n.t('ui:batch.done')} {progress.items.filter(i => i.state === 'succeeded' || i.state === 'reused').length} / {progress.items.length}
+          {#if progress.networkLimit} · {$i18n.t('ui:batch.network')} {progress.networkLimit}
+            · {$i18n.t('ui:batch.prepared')} {progress.preparedSources ?? 0}
+            · {$i18n.t('ui:batch.bytes')} {progress.packBytes ?? 0}
+          {/if}
+        </p>
         <button type="button" disabled={busy} onclick={() => inspect(true)}>{$i18n.t('ui:restoreProgress.review')}</button>
         <ul class="preview-list">
           {#each progress.items as item (item.placementId)}

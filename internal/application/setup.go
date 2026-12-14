@@ -10,6 +10,14 @@ import (
 
 func (s *Service) dispatchSetup(ctx context.Context, r Request, store *storage.Store) Result {
 	id := r.RequestID
+	if r.Command == "setup.progress" {
+		setup, _ := r.Arguments["setupId"].(string)
+		state, err := store.SetupProgress(ctx, setup)
+		if err != nil {
+			return failResult(id, err)
+		}
+		return Success(id, state)
+	}
 	if r.Command == "setup.inspect" {
 		records, err := store.SetupHistory(ctx)
 		if err != nil {

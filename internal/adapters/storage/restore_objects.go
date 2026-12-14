@@ -37,6 +37,9 @@ type profileObjectPool struct {
 }
 
 func newProfileObjectPool(rows []RestoreProfileRow) *profileObjectPool {
+	return profileGroups(rows, false)
+}
+func profileGroups(rows []RestoreProfileRow, includeSingles bool) *profileObjectPool {
 	pool := &profileObjectPool{groups: map[string]*profileObjectGroup{}}
 	sources := map[profileObjectSource]*profileObjectGroup{}
 	for _, row := range rows {
@@ -56,7 +59,7 @@ func newProfileObjectPool(rows []RestoreProfileRow) *profileObjectPool {
 		group.remaining++
 	}
 	for _, group := range sources {
-		if group.remaining > 1 {
+		if group.remaining > 1 || includeSingles && len(sources) > 1 {
 			for id := range group.pins {
 				pool.groups[id] = group
 			}
@@ -214,7 +217,16 @@ func (s *Store) stageSharedProfileObjects(ctx context.Context, root *os.Root, st
 		return false, nil
 	}
 	seeded := group.seed != ""
+	if !group.attempted && group.remaining == 1 {
+		return false, nil
+	}
 	s.seedProfileObjects(ctx, pool, group, scope, origin, upstream)
+	if !seeded && group.seed != "" {
+		if traffic, ok := ctx.Value(profileTrafficKey{}).(*profileTraffic); ok {
+			traffic.Prepared++
+			traffic.PackBytes += measurePacks(filepath.Join(group.seed, "objects", "pack"))
+		}
+	}
 	if group.seed == "" || group.scope != scope || group.originURL != origin || group.upstreamURL != upstream {
 		return false, nil
 	}
@@ -256,6 +268,10 @@ func (s *Store) installProfileObjects(ctx context.Context, root *os.Root, stage,
 		return false, nil
 	}
 	if _, err := git(ctx, dir, "remote", "set-url", "origin", origin); err != nil {
+		return false, nil
+	}
+	observed, err := git(ctx, dir, "config", "--local", "--get", "remote.origin.url")
+	if err != nil || string(observed) != origin {
 		return false, nil
 	}
 	if _, err := s.resolveRestoreRevision(ctx, dir, revision); err != nil {

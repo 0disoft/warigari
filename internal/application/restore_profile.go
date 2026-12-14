@@ -67,7 +67,14 @@ func dispatchRestoreProfile(ctx context.Context, request Request, store *storage
 		}
 		return Success(id, review)
 	case "profile.apply":
-		run, err := store.RunRestoreProfile(ctx, profile, arg("review"))
+		var opts struct {
+			NetworkLimit int `json:"networkLimit"`
+		}
+		raw, _ := json.Marshal(request.Arguments)
+		if json.Unmarshal(raw, &opts) != nil {
+			return Failure(id, "INVALID_ARGUMENT", "Choose a network limit from 1 to 8.")
+		}
+		run, err := store.RunRestoreProfileWithLimit(ctx, profile, arg("review"), opts.NetworkLimit)
 		if err != nil {
 			result := failResult(id, err)
 			if run.JobID != "" {
