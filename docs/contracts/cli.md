@@ -787,3 +787,36 @@ Review `data.actions`, the mise executable and destination before supplying
 are installed. A changed plan needs new approval. For `PARTIAL_FAILURE` inspect
 the returned actions and plan again. Verified private installations are reused.
 Use the reported executable path directly. No shell configuration is changed.
+
+## Project activation
+
+```sh
+wrgr environment show --workspace WS_ID --repo REPO_ID --json
+wrgr environment shell --workspace WS_ID --repo REPO_ID
+wrgr environment exec --workspace WS_ID --repo REPO_ID -- node --version
+wrgr environment save --workspace WS_ID --repo REPO_ID --tool node@22.14.0 --credential OPENAI_API_KEY --yes
+wrgr environment inventory --json
+```
+
+Show checks a single bound checkout and returns canLaunch, directory,
+pathEntries and the environment report. Shell and exec are CLI-only wrappers
+with raw standard streams. Pass an explicit program after the separator.
+Exec preserves argument boundaries and the child exit code. The child
+inherits the calling process environment with reviewed runtime directories
+prepended to PATH. Existing environment variables remain visible. Warigari
+does not unlock or inject vault values. Shell startup files can change PATH.
+
+Save creates .warigari-environment.json in the verified checkout only if
+absent. Review changes in Git before sharing. The version 1 file permits
+exact node, python, bun and go releases and requiredCredentials names only.
+Edit the file in the project for subsequent changes. See the
+[example](../../contracts/examples/environment-spec.json). Setup checks the
+file after checkout. A project pin must agree with its other declarations.
+Compatible projects share an installation. Each action corresponds to the
+group at the same index. A tool can have multiple groups. Explicit --tool
+overrides for a selection must satisfy every affected group.
+
+Inventory checks linked projects across workspaces and sums logical bytes
+for unreferenced private releases. Matching ranges retain all candidates.
+An incomplete inspection marks uncertain entries unknown. External consumers
+and physical block sharing are outside this estimate. No files are deleted.

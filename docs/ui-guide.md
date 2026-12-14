@@ -651,8 +651,8 @@ before sharing it.
 Warigari reads version files such as `.nvmrc`, `.node-version`,
 `.python-version`, `.java-version`, `rust-toolchain.toml` and supported
 `requires-python` comparisons in `pyproject.toml`. JavaScript lockfiles
-identify package managers. Conflicting requirements can be reviewed in
-smaller selections. Unsupported declarations require manual review.
+identify package managers. Different projects can use separate versions. Conflicts inside one project
+require a declaration change. Unsupported declarations require manual review.
 
 For compatible Node.js, Python, Go and Bun requirements, install mise on
 PATH and choose **Preview installation**. For ranges supply a compatible
@@ -662,3 +662,17 @@ checks the private executables separately from the tools visible on PATH.
 It does not run project setup scripts or inject vault values. If a Dev
 Container definition is present, open the checkout in the configured editor,
 review the configuration and reopen in a container from the editor.
+
+## Launch a prepared project
+
+Open **Projects**, choose **More actions** for a linked project and select
+**Preview project environment**. Inspect the executable versions and PATH
+entries before choosing the terminal or editor. Resolve missing tools or vault
+entries and verify again. A desktop launcher may forward the request to an
+existing process. Check versions in the resulting window. Use the CLI exec
+command when the process must inherit the prepared PATH directly.
+
+Use **Create .warigari-environment.json** to record exact versions and required
+vault names in a new project file. This creates a local Git change. Review
+and commit it separately to share with other checkouts. Use **Inspect managed
+runtimes** to estimate sizes across linked projects without deleting files.
