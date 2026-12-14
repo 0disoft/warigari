@@ -1242,3 +1242,26 @@ func TestUnknownSyncJournalIsPreservedAndBlocksLocalMutation(t *testing.T) {
 		t.Fatal("unknown evidence was rewritten")
 	}
 }
+
+func TestAcceptPlacementsGitLabOrigin(t *testing.T) {
+	ws, id := domain.ID("ws"), domain.ID("repo")
+	catalog := func(project string) domain.Catalog {
+		c := domain.EmptyCatalog()
+		c.Workspaces = []domain.Workspace{{ID: ws, Name: "Test", Repositories: []domain.Repository{{ID: id, DirectoryName: "project"}}}}
+		mappings := map[string]string{}
+		if project != "" {
+			mappings[id] = project
+		}
+		return domain.UpgradeCatalog(c, mappings)
+	}
+	before := catalog("org/old")
+	applied := domain.Hash(before)
+	for _, project := range []string{"org/new", "", "org/old"} {
+		target := domain.Snapshot{Catalog: catalog(project), Local: domain.LocalState{Workspaces: []domain.LocalWorkspace{{WorkspaceID: ws, Bindings: []domain.Binding{{EntityID: id, Kind: "repository", ActualPath: "project", AppliedRevision: &applied}}}}}}
+		(&Store{}).acceptPlacements(&target, before)
+		b := target.Local.Workspaces[0].Bindings[0]
+		if b.Orphaned || hasRecordedPlacement(&b, "project") != (project == "org/old") {
+			t.Errorf("origin %q: unexpected placement %+v", project, b)
+		}
+	}
+}

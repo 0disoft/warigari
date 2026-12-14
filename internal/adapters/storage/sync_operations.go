@@ -539,10 +539,10 @@ func (s *Store) acceptSyncCatalog(ctx context.Context, op SyncOperation) (bool, 
 }
 
 func (s *Store) acceptPlacements(target *domain.Snapshot, before domain.Catalog) {
-	previousRemotes := map[string]*domain.GitHub{}
+	previousRemotes := map[string]*domain.ProjectRemote{}
 	for _, w := range before.Workspaces {
 		for _, r := range w.Repositories {
-			previousRemotes[r.ID] = r.GitHub
+			previousRemotes[r.ID] = domain.RepositorySourceFor(r).Origin
 		}
 	}
 	workspaces := make(map[string]*domain.Workspace, len(target.Catalog.Workspaces))
@@ -560,7 +560,8 @@ func (s *Store) acceptPlacements(target *domain.Snapshot, before domain.Catalog)
 			unchangedRepositories = make(map[string]bool, len(w.Repositories))
 			for _, r := range w.Repositories {
 				previous, exists := previousRemotes[r.ID]
-				sameRemote := previous == r.GitHub || (previous != nil && r.GitHub != nil && *previous == *r.GitHub)
+				origin := domain.RepositorySourceFor(r).Origin
+				sameRemote := previous == origin || (previous != nil && origin != nil && *previous == *origin)
 				unchangedRepositories[r.ID] = exists && sameRemote
 			}
 		}
