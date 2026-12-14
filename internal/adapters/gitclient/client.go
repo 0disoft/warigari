@@ -43,6 +43,12 @@ func (b *buffer) Write(p []byte) (int, error) {
 }
 
 type localStatusContextKey struct{}
+type offlineContextKey struct{}
+
+// Offline permits local bundle transport without lazy fetches or global filters.
+func Offline(ctx context.Context) context.Context {
+	return context.WithValue(ctx, offlineContextKey{}, true)
+}
 
 func Execute(ctx context.Context, tool, directory string, args ...string) ([]byte, error) {
 	executable, err := exec.LookPath(tool)
@@ -72,7 +78,9 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 	cmd.Stdout = out
 	cmd.Stderr = diagnostic
 	cmd.Stdin = nil
-	if tool == "git" && ctx.Value(localStatusContextKey{}) == true {
+	if tool == "git" && ctx.Value(offlineContextKey{}) == true {
+		cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=file", "GIT_NO_REPLACE_OBJECTS=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_LFS_SKIP_SMUDGE=1")
+	} else if tool == "git" && ctx.Value(localStatusContextKey{}) == true {
 		cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
 	}
 	cmd.WaitDelay = 500 * time.Millisecond
