@@ -266,3 +266,77 @@ func TestAutomaticCatalogUploadUsesConsentOnVersionTwo(t *testing.T) {
 		t.Fatalf("version two automatic upload: %+v, %v, %d pushes", result, err, fixture.Pushes)
 	}
 }
+
+func TestV2OrphanRestoreKeepsSharedSource(t *testing.T) {
+	ctx := context.WithValue(t.Context(), approvedJobContextKey{}, domain.ID("req"))
+	remote := syncRemotes(t)
+	a, root := syncDevice(t, remote)
+	b, other := syncDevice(t, remote)
+	ws, _, id := sourceCatalog(t, a, root, remote)
+	migration, err := a.MigrateLocalCatalog(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.MigrateLocalCatalog(ctx, migration.Review); err != nil {
+		t.Fatal(err)
+	}
+	origin := &domain.ProjectRemote{Provider: "github", Project: "developer/project"}
+	upstream := &domain.ProjectRemote{Provider: "github", Project: "parent/project"}
+	preview, err := a.ChangeCatalogSource(ctx, ws, id, "", origin, upstream, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ChangeCatalogSource(ctx, ws, id, "", origin, upstream, preview.Review); err != nil {
+		t.Fatal(err)
+	}
+	sync := func(s *Store, cmd string, args map[string]any) {
+		t.Helper()
+		plan, e := s.SyncPrepare(ctx, change(cmd, "", args), true)
+		if e != nil || plan.State != "ready" {
+			t.Fatalf("%s plan %s %v", cmd, plan.State, e)
+		}
+		op, e := s.SyncApply(ctx, plan, domain.ID("req"), domain.Hash(plan.ID))
+		if e != nil || op.State != "succeeded" {
+			t.Fatalf("%s %s %+v %v", cmd, op.State, op.Error, e)
+		}
+	}
+	connectSync(t, a)
+	sync(a, "sync.upload", map[string]any{})
+	connectSync(t, b)
+	sync(b, "sync.download", map[string]any{"migrateCatalog": true})
+	if _, err = b.Execute(ctx, change("workspace.attach", ws, map[string]any{"root": other})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.Execute(ctx, change("repo.remove", ws, map[string]any{"repositoryId": id, "removalPolicy": "keep-files"})); err != nil {
+		t.Fatal(err)
+	}
+	sync(b, "sync.upload", map[string]any{})
+	sync(a, "sync.download", map[string]any{})
+	receipt, err := a.Execute(ctx, change("orphan.remove", ws, map[string]any{"entityId": id, "removalPolicy": "quarantine", "acknowledgeRisk": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(a.Directory, a.Validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.Git = a.Git
+	if _, err = reopened.Execute(ctx, change("trash.restore", ws, map[string]any{"operationId": receipt.OperationID, "entityId": id})); err != nil {
+		t.Fatal(err)
+	}
+	view, err := reopened.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := view.Snapshot.Find(ws)
+	repo := editRepo(w, id)
+	if repo == nil {
+		t.Fatal("missing restored repository")
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "Work", "project", "local.txt")); err != nil || string(raw) != "A-only uncommitted" {
+		t.Fatalf("local work changed: %q %v", raw, err)
+	}
+	if domain.Hash(repo.Source) != domain.Hash(preview.Source) {
+		t.Fatalf("restored source %+v, want %+v", repo.Source, preview.Source)
+	}
+}

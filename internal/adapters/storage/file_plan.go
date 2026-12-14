@@ -32,6 +32,7 @@ type FileCheck struct {
 	Evidence string `json:"evidence"`
 }
 type FileDraft struct {
+	OrphanCatalog        *domain.Catalog   `json:"orphanCatalog,omitempty"`
 	OrphanSource         *domain.Workspace `json:"orphanSource,omitempty"`
 	Root                 string            `json:"root"`
 	RootIdentity         string            `json:"rootIdentity"`
@@ -223,7 +224,12 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	if err != nil {
 		return WorkspacePlan{}, err
 	}
-	draft.OrphanSource = orphanSource
+	if orphanSource != nil && base.Catalog.Version == 2 {
+		// A standalone workspace omits v2 source IDs and remote definitions.
+		draft.OrphanCatalog = &domain.Catalog{Format: base.Catalog.Format, Version: 2, Workspaces: []domain.Workspace{*orphanSource}}
+	} else {
+		draft.OrphanSource = orphanSource
+	}
 	draft.Root = canonical
 	fsRoot, err := os.OpenRoot(canonical)
 	if err != nil {

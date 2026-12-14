@@ -38,6 +38,19 @@ func (s *Store) sourceOperation(root *os.Root, operationID, workspaceID, entityI
 	}
 	return FileOperation{}, FileStep{}, domain.Fail("RESOURCE_NOT_FOUND", "The selected local quarantine receipt was not found.")
 }
+func (op FileOperation) originalWorkspace(id string) (*domain.Workspace, *domain.LocalWorkspace) {
+	original, local := op.Base.Find(id)
+	if catalog := op.Plan.File.OrphanCatalog; catalog != nil {
+		if len(catalog.Workspaces) != 1 || catalog.Workspaces[0].ID != id {
+			return nil, local
+		}
+		original = &catalog.Workspaces[0]
+	} else if op.Plan.File.OrphanSource != nil {
+		original = op.Plan.File.OrphanSource
+	}
+	return original, local
+}
+
 func (s *Store) restoreWorkspaceBase(root *os.Root, base domain.Snapshot, change Change) (domain.Snapshot, error) {
 	op, _, err := s.sourceOperation(root, argString(change.Arguments, "operationId"), change.WorkspaceID, argString(change.Arguments, "entityId"))
 	if err != nil {
@@ -46,10 +59,7 @@ func (s *Store) restoreWorkspaceBase(root *os.Root, base domain.Snapshot, change
 	if op.Operation.DeviceID != base.Local.DeviceID {
 		return base, domain.Fail("PLAN_DEVICE_MISMATCH", "The receipt belongs to another device.")
 	}
-	old, local := op.Base.Find(change.WorkspaceID)
-	if op.Plan.File.OrphanSource != nil {
-		old = op.Plan.File.OrphanSource
-	}
+	old, local := op.originalWorkspace(change.WorkspaceID)
 	if old == nil || local == nil {
 		return base, domain.Fail("RESOURCE_NOT_FOUND", "The receipt lacks its original workspace metadata.")
 	}
@@ -128,10 +138,7 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 	if op.Operation.DeviceID != target.Local.DeviceID || op.Plan.File.RootIdentity != draft.RootIdentity {
 		return target, draft, "", "", domain.Fail("PLAN_DEVICE_MISMATCH", "The receipt does not match this device and root directory.")
 	}
-	original, oldLocal := op.Base.Find(change.WorkspaceID)
-	if op.Plan.File.OrphanSource != nil {
-		original = op.Plan.File.OrphanSource
-	}
+	original, oldLocal := op.originalWorkspace(change.WorkspaceID)
 	tw, tl := target.Find(change.WorkspaceID)
 	if original == nil || oldLocal == nil || tw == nil || tl == nil {
 		return target, draft, "", "", domain.Fail("RESOURCE_NOT_FOUND", "The original subtree metadata is unavailable.")

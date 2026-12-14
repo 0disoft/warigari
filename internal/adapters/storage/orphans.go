@@ -23,7 +23,7 @@ func (s *Store) orphanSource(root *os.Root, local domain.LocalWorkspace, id stri
 			continue
 		}
 		if editCategory(w, id) != nil || editRepo(w, id) != nil {
-			copy := domain.Clone(*w)
+			copy := (domain.Catalog{Workspaces: []domain.Workspace{*w}}).Canonical().Workspaces[0]
 			return &copy, nil
 		}
 	}

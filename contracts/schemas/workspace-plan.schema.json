@@ -185,6 +185,7 @@
         "restoreEntityId": {
           "type": "string"
         },
+        "orphanCatalog": { "$ref": "urn:warigari:schema:catalog-v2:1" },
         "orphanSource": {
           "type": "object",
           "additionalProperties": false,
