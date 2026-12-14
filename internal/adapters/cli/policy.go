@@ -40,6 +40,10 @@ func loadCommandMeta() {
 		for _, word := range []string{"environment shell", "environment exec"} {
 			commandMetaByWords[word] = commandMetaByID["environment.show"]
 		}
+		commandMetaByWords["transfer export"] = commandMeta{Scope: "workspace", Effect: "write"}
+		for _, action := range []string{"import", "restore", "resume"} {
+			commandMetaByWords["transfer "+action] = commandMeta{Scope: "global", Effect: "write"}
+		}
 		// Session shortcuts dispatch the same reviewed profile operations.
 		commandMetaByWords["session review"] = commandMetaByID["profile.restore-overview"]
 		commandMetaByWords["session resume"] = commandMetaByID["profile.apply"]

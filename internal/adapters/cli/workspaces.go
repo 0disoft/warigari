@@ -15,6 +15,7 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	}
 	group := &cobra.Command{Use: "workspace", Short: "Configure workspaces and their device-local roots"}
 	addEnvironmentCommands(root, dispatch, yes)
+	addTransferCommands(root, dispatch, yes)
 	addSetupCommands(root, dispatch, yes)
 	var inspect bool
 	var ids, names []string

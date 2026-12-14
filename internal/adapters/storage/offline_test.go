@@ -128,6 +128,13 @@ func TestOfflineArchive(t *testing.T) {
 		if raw, e := os.ReadFile(filepath.Join(dst, "file")); e != nil || string(raw) != "local" {
 			t.Fatal("lost work")
 		}
+		report, err := target.CompareOffline(ctx, p, environmentFixtureTools(), true, filepath.Join(temp, "compare.html"))
+		if err != nil {
+			return err
+		}
+		if report.Placed != 1 || report.Matched != 1 || report.Dirty != 1 || len(report.Rows) != 1 {
+			t.Fatal(report)
+		}
 		return nil
 	})
 	if err != nil {
