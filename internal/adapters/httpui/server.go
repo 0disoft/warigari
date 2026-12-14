@@ -383,7 +383,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeCommandResult(w, s.app.AccessRepositoryFolder(r.Context(), body.WorkspaceID, body.RepositoryID, open))
-	case "/api/v1/commands", "/api/v1/project-tree":
+	case "/api/v1/commands", "/api/v1/project-tree", "/api/v1/selection":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST for command requests.")
 			return
@@ -497,8 +497,12 @@ func (s *Server) openSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	var raw json.RawMessage
+	selectionOnly := r.URL.Path == "/api/v1/selection"
 	treeOnly := r.URL.Path == "/api/v1/project-tree"
 	limit := int64(64 << 10)
+	if selectionOnly {
+		limit = 128 << 10
+	}
 	if treeOnly {
 		limit = 2 << 20
 	}
@@ -513,6 +517,10 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 			code = fault.Code
 		}
 		s.fail(w, 400, code, "The request does not match the command contract.")
+		return
+	}
+	if selectionOnly && !application.LargeSelection(body.Command) {
+		s.fail(w, 400, "INVALID_ARGUMENT", "This endpoint accepts setup plans and handoff checks only.")
 		return
 	}
 	if treeOnly && body.Command != "workspace.project-tree" {

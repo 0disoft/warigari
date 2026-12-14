@@ -774,9 +774,10 @@ export async function commandOutcome<T>(
       arguments: args,
       ...(workspaceId ? { workspaceId } : {})
     });
-    // Use the project-tree read limit only when a large set of IDs needs it.
-    const path = name === 'workspace.project-tree' && new TextEncoder().encode(body).length > 65536
-      ? '/api/v1/project-tree' : '/api/v1/commands';
+    const large = new TextEncoder().encode(body).length > 65536;
+    const path = large && name === 'workspace.project-tree' ? '/api/v1/project-tree'
+      : large && (name === 'setup.plan' || name === 'workspace.handoff-check') ? '/api/v1/selection'
+      : '/api/v1/commands';
     const response = await fetch(path, {
       method: 'POST',
       credentials: 'same-origin',

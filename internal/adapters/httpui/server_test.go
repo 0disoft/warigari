@@ -454,6 +454,13 @@ func TestProjectTreeReadAcceptsLargeScopedSelection(t *testing.T) {
 	if len(body) <= 64<<10 {
 		t.Fatal("fixture did not exceed the ordinary command budget")
 	}
+	if denied := request(s, "POST", "/api/v1/selection", string(body), testOrigin, cookie, csrf); denied.Code != 400 {
+		t.Fatal("selection endpoint accepted tree request")
+	}
+	selection, _ := json.Marshal(application.Request{APIVersion: 1, RequestID: application.ID("req"), Command: "setup.plan", Mode: "execute", WorkspaceID: data.Receipt.WorkspaceID, Arguments: map[string]any{"mode": "selected", "repositoryIds": selected}})
+	if answer := request(s, "POST", "/api/v1/selection", string(selection), testOrigin, cookie, csrf); answer.Code != 404 || !strings.Contains(answer.Body.String(), "RESOURCE_NOT_FOUND") {
+		t.Fatalf("large setup request did not reach repository validation: %d %s", answer.Code, answer.Body)
+	}
 	response := request(s, "POST", "/api/v1/project-tree", string(body), testOrigin, cookie, csrf)
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"selected":[]`) {
 		t.Fatalf("large tree read returned %d: %s", response.Code, response.Body.String())

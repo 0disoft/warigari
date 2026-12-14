@@ -382,3 +382,8 @@ func DecodeRequest(data []byte) (Request, error) {
 }
 
 var validRequestID = regexp.MustCompile(`^req_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+// LargeSelection allows a larger request only for commands with up to 2048 repository IDs.
+func LargeSelection(command string) bool {
+	return command == "workspace.handoff-check" || command == "setup.plan"
+}

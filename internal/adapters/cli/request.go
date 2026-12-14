@@ -42,9 +42,9 @@ func addRequestCommand(root *cobra.Command, app *application.Service, write func
 			}
 			input = opened
 		}
-		raw, e := io.ReadAll(io.LimitReader(input, 65537))
-		if e != nil || len(raw) > 65536 {
-			write(application.Failure(application.ID("req"), "SCHEMA_INVALID", "The request is unreadable or exceeds 64 KiB."))
+		raw, e := io.ReadAll(io.LimitReader(input, (128<<10)+1))
+		if e != nil || len(raw) > 128<<10 {
+			write(application.Failure(application.ID("req"), "SCHEMA_INVALID", "The request is unreadable or exceeds 128 KiB."))
 			return
 		}
 		responseID := application.ID("req")
@@ -56,6 +56,10 @@ func addRequestCommand(root *cobra.Command, app *application.Service, write func
 			}
 		}
 		request, e := application.DecodeRequest(raw)
+		if len(raw) > 64<<10 && (e != nil || !application.LargeSelection(request.Command)) {
+			write(application.Failure(responseID, "SCHEMA_INVALID", "Only setup plans and handoff checks may exceed 64 KiB."))
+			return
+		}
 		if e != nil {
 			if job, jobErr := application.DecodeJobRequest(raw); jobErr == nil {
 				if job.Action == "submit" && !*yes {
