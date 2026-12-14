@@ -1445,14 +1445,19 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 		return nil, domain.Fail("INVALID_ARGUMENT", "Select at most 128 repositories.")
 	}
 	wholeWorkspace := all || len(ids) == 0
+	var selected map[string]bool
 	if wholeWorkspace {
-		ids = append(make([]string, 0, len(ids)+len(w.Repositories)), ids...)
+		selected = make(map[string]bool, len(ids))
+		for _, id := range ids {
+			selected[id] = true
+		}
+		ids = append(make([]string, 0, len(w.Repositories)), ids...)
 	}
 	repositories := make(map[string]*domain.Repository, len(w.Repositories))
 	for i := range w.Repositories {
 		repository := &w.Repositories[i]
 		repositories[repository.ID] = repository
-		if wholeWorkspace {
+		if wholeWorkspace && !selected[repository.ID] {
 			ids = append(ids, repository.ID)
 		}
 	}

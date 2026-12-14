@@ -102,6 +102,29 @@ func TestExplicitSamePathRepositoryBindingClearsOrphan(t *testing.T) {
 	}
 }
 
+func TestGitStatusAllWithExplicitSelectionCountsEachRepositoryOnce(t *testing.T) {
+	s, _, workspace, id := gitWorkspace(t)
+	ids := []string{id}
+	request := map[string]any{"apiVersion": 1, "requestId": domain.ID("req"), "workspaceId": workspace,
+		"mode": "execute", "command": "repo.status", "arguments": map[string]any{"all": true, "repositoryIds": ids}}
+	if err := s.Validator.CheckTyped("request", request, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, cached := range []bool{false, true} {
+		data, err := s.GitStatus(t.Context(), workspace, ids, true, cached)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := data["repositories"].([]gitclient.Status)
+		totals := data["totals"].(map[string]any)
+		if len(rows) != 1 || rows[0].RepositoryID != id || totals["repositoryCount"] != 1 || totals["knownCount"] != 1 {
+			t.Fatalf("cached=%v: got %d rows and totals %v", cached, len(rows), totals)
+		}
+	}
+	_, err := s.GitStatus(t.Context(), workspace, []string{domain.ID("repo")}, true, false)
+	requireCode(t, err, "RESOURCE_NOT_FOUND")
+}
+
 func TestGitStatusReadsWorkspaceAboveBatchLimit(t *testing.T) {
 	s, _, workspace, tracked := gitWorkspace(t)
 	ctx := context.Background()
