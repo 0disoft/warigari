@@ -51,6 +51,10 @@ func (s *Service) projectToolVersion(ctx context.Context, root, tool string) sto
 }
 
 func (s *Service) probeExecutable(ctx context.Context, path, tool string) storage.ToolVersionReadiness {
+	return s.probeWithTimeout(ctx, path, tool, 2*time.Second)
+}
+
+func (s *Service) probeWithTimeout(ctx context.Context, path, tool string, timeout time.Duration) storage.ToolVersionReadiness {
 	review := storage.ToolVersionReadiness{State: "review"}
 	pattern := installedToolVersion[tool]
 	if pattern == nil {
@@ -63,7 +67,7 @@ func (s *Service) probeExecutable(ctx context.Context, path, tool string) storag
 	case "python":
 		args = []string{"-I", "-S", "--version"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = filepath.Dir(path)

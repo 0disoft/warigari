@@ -90,7 +90,12 @@ func (s *Service) managedExecutable(ctx context.Context, root, destination, tool
 		if err != nil || !filepath.IsLocal(rel) {
 			continue
 		}
-		observed := s.probeExecutable(ctx, path, tool)
+		timeout := 2 * time.Second
+		// A newly installed Windows binary can take several seconds on its first launch.
+		if s.OS == "windows" {
+			timeout = 10 * time.Second
+		}
+		observed := s.probeWithTimeout(ctx, path, tool, timeout)
 		if observed.State == "installed" && observed.Installed == version {
 			return path
 		}
