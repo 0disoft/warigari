@@ -4,7 +4,12 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.16.0.**
+**Development version: v1.17.0.**
+
+Move selected Git histories on removable storage with
+[offline transfer](docs/contracts/cli.md#offline-transfer). Preview object
+size, use a full package as an incremental base, restore missing checkouts
+and compare the two environments without contacting the Git host.
 
 Plan up to 2,048 projects in device setup. Warigari reviews ordered clone
 groups of at most 128 and checkpoints each result. Combine shared profiles,

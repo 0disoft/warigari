@@ -693,3 +693,7 @@ Choose Economy (1), Standard (2), Fast (4) or Custom (1–8) for concurrent
 downloads. The limit is a ceiling. Shared origins, authentication scope
 and dependent placements can reduce parallelism. The byte estimate covers
 Git packs on disk, so it can differ from actual network traffic.
+
+## Moving Git objects offline
+
+Use the [offline transfer CLI](contracts/cli.md#offline-transfer) for .warigari files. The workspace JSON importer accepts metadata bundles only. After restoring, open Projects to review retained checkouts and environment requirements.

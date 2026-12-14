@@ -846,3 +846,61 @@ Inventory checks linked projects across workspaces and sums logical bytes
 for unreferenced private releases. Matching ranges retain all candidates.
 An incomplete inspection marks uncertain entries unknown. External consumers
 and physical block sharing are outside this estimate. No files are deleted.
+
+## Offline transfer
+
+Use the local CLI for a removable drive. Only open packages from trusted
+sources. A checksum detects damage, not authorship. These archives are not
+encrypted. Selected HEAD histories include **all reachable committed files**,
+possibly including previously committed secrets. Working changes, untracked
+files, other refs, submodule repositories, external LFS payloads, installed
+runtime binaries and vault contents are not copied. Review credential names,
+project paths and profile names before sharing.
+
+```sh
+wrgr transfer export --workspace WORKSPACE_ID --repo REPO_ID --output dev.warigari --json
+wrgr transfer export --workspace WORKSPACE_ID --repo REPO_ID --output dev.warigari --review EXPORT_DIGEST --yes --json
+wrgr transfer inspect --file dev.warigari --json
+wrgr transfer import --file dev.warigari --json
+wrgr transfer import --file dev.warigari --review IMPORT_DIGEST --yes --json
+wrgr workspace attach --workspace WORKSPACE_ID --root LOCAL_FOLDER --yes
+wrgr transfer restore --file dev.warigari --json
+wrgr transfer restore --file dev.warigari --review RESTORE_DIGEST --yes --json
+wrgr transfer compare --file dev.warigari --mismatches --html differences.html --json
+```
+
+Repeat --repo for multiple projects. Use each preview's data.review with the
+same inputs. estimatedObjectBytes counts local disk bytes for reachable Git
+objects after exclusions. Pack compression, metadata and temporary space
+vary. Use a new output filename each time. Leave scratch space for the ZIP,
+bundles and temporary bare repositories. A failed output copy can leave a
+partial file. Verify the copy on the receiving device before use.
+
+For an incremental export, add --base dev.warigari to both export invocations
+and choose a new output file. Keep this full base and pass it with --base to
+every command reading the increment. No chained increments. Identical origin
+and commit pairs share one object set. An available ancestor can supply a
+prerequisite. Diverged histories may require a full object set.
+
+The version 1 ZIP stores manifest.json, workspace.json, profiles.json,
+environments.json, repositories/*.bundle and SHA256SUMS. Verification checks
+the member list, checksums, workspace and pin identities, Git prerequisites,
+HEAD and object integrity in scratch space before importing metadata. Current
+profile selections are informational excerpts. Import merges the selected
+placements and their ancestors using the existing workspace conflict review.
+Attach a root only when needed. Existing version 1 catalogs require explicit
+migration before importing a version 2 workspace.
+
+Restore uses one approved job per missing checkout, detached at the reviewed
+commit with the catalog origin. It never falls back to a network clone.
+Existing checkouts stay untouched. Review unbound candidates and conflicts
+manually. Inspect jobId via wrgr job show JOB_ID --json. After interruption,
+resolve outstanding Git operations first, then use transfer resume with the
+same file, preview again and approve the new review. Resume rechecks disk
+state and skips verified placements. It does not continue a partial byte copy.
+
+Compare reports source and target revisions, observed runtime versions,
+credential availability by name, dirty targets and follow-up verification
+commands. Unknown observations are not matches. --mismatches filters rows
+without changing totals. Omit --html for JSON alone. Reports do not attest
+to byte equality of uncommitted work.
