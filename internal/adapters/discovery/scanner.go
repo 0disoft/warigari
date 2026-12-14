@@ -167,30 +167,36 @@ type Options struct {
 
 // ReadFile refuses links in every component and bounds private metadata reads.
 func ReadFile(root *os.Root, name string, limit int64) ([]byte, error) {
+	data, _, err := ReadIdentifiedFile(root, name, limit)
+	return data, err
+}
+
+// ReadIdentifiedFile returns the identity of the same handle used to read the bytes.
+func ReadIdentifiedFile(root *os.Root, name string, limit int64) ([]byte, os.FileInfo, error) {
 	if err := NoLinks(root, name, false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	info, err := root.Lstat(filepath.FromSlash(name))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, domain.Fail("IO_FAILED", "The metadata file is not a bounded regular file.")
+		return nil, nil, domain.Fail("IO_FAILED", "The metadata file is not a bounded regular file.")
 	}
 	f, err := root.Open(filepath.FromSlash(name))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	actual, err := f.Stat()
 	if err != nil || !os.SameFile(info, actual) {
-		return nil, domain.Fail("IO_FAILED", "Metadata changed while opening it.")
+		return nil, nil, domain.Fail("IO_FAILED", "Metadata changed while opening it.")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || int64(len(data)) > limit {
-		return nil, domain.Fail("IO_FAILED", "Metadata exceeds its read limit.")
+		return nil, nil, domain.Fail("IO_FAILED", "Metadata exceeds its read limit.")
 	}
-	return data, nil
+	return data, actual, nil
 }
 func NoLinks(root *os.Root, name string, directory bool) error {
 	if name == "." {

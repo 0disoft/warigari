@@ -91,7 +91,7 @@ func (s *Store) WorkspaceReadinessWithVersions(ctx context.Context, workspaceID 
 
 	workspace, local := snapshot.Find(workspaceID)
 	paths, bindings := domain.WorkspacePaths(*workspace), bindingsByID(local)
-	projectTools := projectToolCheck{lookup: projectToolLookup, found: map[string]string{}, probe: probe, versions: map[string]ToolVersionReadiness{}}
+	projectTools := projectToolCheck{cache: &s.declarations, lookup: projectToolLookup, found: map[string]string{}, probe: probe, versions: map[string]ToolVersionReadiness{}}
 	var root *os.Root
 	if local != nil && filepath.IsAbs(local.Root) {
 		report.Root = "unavailable"

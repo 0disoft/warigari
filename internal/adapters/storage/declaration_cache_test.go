@@ -1,0 +1,122 @@
+package storage
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"warigari/internal/adapters/fileops"
+	"warigari/internal/domain"
+)
+
+func TestDeclarationCacheRevalidatesEvidence(t *testing.T) {
+	s, dir, ws, id, _ := handoffFixture(t)
+	file := filepath.Join(dir, ".node-version")
+	write := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(v), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("22.14.0")
+	original, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(want string) {
+		t.Helper()
+		r, err := s.Environment(t.Context(), ws, EnvironmentOptions{IDs: []string{id}}, environmentFixtureTools())
+		if err != nil || len(r.Actions) != 1 || r.Actions[0].Version != want {
+			t.Fatalf("%+v %v", r.Actions, err)
+		}
+		r.Readiness.Projects[0].Environment.Sources[0].Tools[0].Versions[0] = "mutated"
+	}
+	read("22.14.0")
+	read("22.14.0")
+	write("18.20.0")
+	if err := os.Chtimes(file, original.ModTime(), original.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	read("18.20.0")
+	if err := os.Rename(file, file+".old"); err != nil {
+		t.Fatal(err)
+	}
+	write("18.20.0")
+	read("18.20.0")
+	if s.declarations.hits != 1 || s.declarations.misses != 3 {
+		t.Fatalf("hits %d misses %d", s.declarations.hits, s.declarations.misses)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Environment(t.Context(), ws, EnvironmentOptions{IDs: []string{id}}, environmentFixtureTools())
+	if err != nil || len(r.Actions) != 0 {
+		t.Fatalf("deleted requirement reused: %+v %v", r.Actions, err)
+	}
+}
+
+func BenchmarkDeclarations500(b *testing.B) {
+	base := b.TempDir()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer root.Close()
+	rows := make([]domain.Binding, 500)
+	for i := range rows {
+		path := fmt.Sprintf("app-%03d", i)
+		if err := root.Mkdir(path, 0700); err != nil {
+			b.Fatal(err)
+		}
+		for name, value := range map[string]string{
+			"package.json":   `{"engines":{"node":">=18"},"description":"` + strings.Repeat("a", 2048) + `"}`,
+			"go.mod":         "module example.com/app\n\ngo 1.24.0\n",
+			".node-version":  "22.14.0",
+			"pyproject.toml": "[project]\nrequires-python = '>=3.11, <3.13'",
+			"mise.toml":      "[tools]\npython = '3.12.6'",
+			"bun.lock":       "{}",
+		} {
+			if err := os.WriteFile(filepath.Join(base, path, name), []byte(value), 0600); err != nil {
+				b.Fatal(err)
+			}
+		}
+		id, err := fileops.ID(root, path)
+		if err != nil {
+			b.Fatal(err)
+		}
+		digest := domain.Digest([]byte(id))
+		rows[i] = domain.Binding{ActualPath: path, DirectoryIdentity: &digest}
+	}
+	for _, mode := range []string{"cold", "warm"} {
+		b.Run(mode, func(b *testing.B) {
+			cache := &declarationCache{}
+			scan := func() {
+				check := projectToolCheck{cache: cache, found: map[string]string{}, lookup: func(name string) (string, error) { return name, nil }}
+				for i := range rows {
+					if len(check.inspect(context.Background(), root, &rows[i]).Sources) != 6 {
+						b.Fatal("missing declaration")
+					}
+				}
+			}
+			scan()
+			b.ResetTimer()
+			for range b.N {
+				if mode == "cold" {
+					cache = &declarationCache{}
+				}
+				scan()
+			}
+			b.StopTimer()
+			if mode == "warm" && cache.hits != uint64(2500*b.N) {
+				b.Fatal(cache.hits)
+			}
+			if mode == "cold" {
+				b.ReportMetric(float64(cache.misses), "parses/op")
+			} else {
+				b.ReportMetric(float64(cache.misses-2500)/float64(b.N), "parses/op")
+			}
+		})
+	}
+}

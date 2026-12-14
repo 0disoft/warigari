@@ -50,6 +50,7 @@ type ToolVersionReadiness struct {
 type ToolVersionProbe func(ctx context.Context, workspaceRoot, command string) ToolVersionReadiness
 
 type projectToolCheck struct {
+	cache    *declarationCache
 	lookup   func(string) (string, error)
 	found    map[string]string
 	probe    ToolVersionProbe
@@ -99,17 +100,13 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 	}
 	result.State = "inspected"
 	for _, name := range []string{".tool-versions", "mise.toml", "package.json", "go.mod", ".nvmrc", ".node-version", ".python-version", ".java-version", "pyproject.toml", "rust-toolchain.toml", environmentFile} {
-		data, err := discovery.ReadFile(checkout, name, projectConfigLimit)
+		data, info, err := discovery.ReadIdentifiedFile(checkout, name, projectConfigLimit)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		source := ProjectToolSource{Path: name, State: "unavailable", Tools: []ProjectTool{}}
 		if err == nil {
-			if name == environmentFile {
-				check.spec(&source, data, result)
-			} else {
-				check.readDeclarations(&source, data)
-			}
+			check.declarations(*binding.DirectoryIdentity, info, data, &source, result)
 			for i := range source.Tools {
 				tool := &source.Tools[i]
 				if check.probe != nil {

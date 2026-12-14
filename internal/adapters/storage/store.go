@@ -39,6 +39,7 @@ type Store struct {
 	validatedState    string
 	workbench         workbenchObserver
 	restoreGitConfig  discovery.GitConfigCache
+	declarations      declarationCache
 	syncPlacements    syncPlacementCache
 	projectTree       projectTreeCache
 	projectFacts      projectGitFactsCache
