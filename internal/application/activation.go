@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"warigari/internal/adapters/storage"
@@ -120,7 +121,7 @@ func (a Activation) ChildEnvironment(env []string) []string {
 	prefix := strings.Join(a.Paths, string(os.PathListSeparator))
 	for i, entry := range out {
 		key, value, ok := strings.Cut(entry, "=")
-		if ok && strings.EqualFold(key, "PATH") {
+		if ok && (key == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
 			if value != "" {
 				value = string(os.PathListSeparator) + value
 			}
