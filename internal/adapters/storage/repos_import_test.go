@@ -124,3 +124,45 @@ func TestReposRejectsAmbiguousOrUnsupportedDocuments(t *testing.T) {
 		t.Fatalf("exact hash was not preserved: %+v: %v", result, err)
 	}
 }
+
+func TestReposImportAfterCategoryRename(t *testing.T) {
+	s, _, ws := registeredFixture(t)
+	ctx := t.Context()
+	const input = "repositories:\n  tools/project: {type: git, url: https://github.com/dev/project.git}\n"
+	register := func() string {
+		t.Helper()
+		preview, err := s.ImportRepos(ctx, ws, input, "")
+		if err != nil || preview.Categories != 1 || preview.Repositories != 1 || len(preview.Conflicts) != 0 {
+			t.Fatalf("preview: %+v %v", preview, err)
+		}
+		id := preview.Manifest.Entries[0].RepositoryID
+		applied, err := s.ImportRepos(ctx, ws, input, preview.Review)
+		if err != nil || !applied.Applied || applied.Manifest.Entries[0].RepositoryID != id {
+			t.Fatalf("apply: %+v %v", applied, err)
+		}
+		return id
+	}
+	first := register()
+	view, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := view.Snapshot.Find(ws)
+	category := w.Categories[0].ID
+	if _, err = s.Execute(ctx, change("category.place", ws, map[string]any{"categoryId": category})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Execute(ctx, change("category.rename", ws, map[string]any{"categoryId": category, "name": "archive"})); err != nil {
+		t.Fatal(err)
+	}
+	second := register()
+	if second == first {
+		t.Fatal("reused the moved repository ID")
+	}
+	for folder, want := range map[string]string{"archive": first, "tools": second} {
+		result, err := s.ImportRepos(ctx, ws, strings.Replace(input, "tools/", folder+"/", 1), "")
+		if err != nil || result.Existing != 1 || result.Manifest.Entries[0].RepositoryID != want {
+			t.Fatalf("%s: %+v %v", folder, result, err)
+		}
+	}
+}

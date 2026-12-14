@@ -49,7 +49,7 @@ func (s *Store) ImportRepos(ctx context.Context, workspaceID, input, expected st
 		if workspace == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "Choose the existing workspace to receive these .repos entries.")
 		}
-		proposed, mappings, err := reviewReposEntries(data, workspace, entries)
+		proposed, mappings, err := reviewReposEntries(data, workspace, entries, target.Catalog)
 		if err != nil {
 			return err
 		}
@@ -96,10 +96,19 @@ type reposPlacement struct {
 	repository *domain.Repository
 }
 
-func reviewReposEntries(data *os.Root, workspace *domain.Workspace, entries []RestorePin) (ReposImport, []GitLabMapping, error) {
+func reviewReposEntries(data *os.Root, workspace *domain.Workspace, entries []RestorePin, catalog domain.Catalog) (ReposImport, []GitLabMapping, error) {
 	review := ReposImport{Conflicts: []ReposConflict{}, Manifest: &RestoreManifest{
 		Format: restoreManifestFormat, Version: 1, Entries: []RestorePin{},
 	}}
+	used := reposIDs{}
+	for _, w := range catalog.Workspaces {
+		for _, c := range w.Categories {
+			used[c.ID] = true
+		}
+		for _, r := range w.Repositories {
+			used[r.ID] = true
+		}
+	}
 	placements := map[string]reposPlacement{}
 	current := domain.WorkspacePaths(*workspace)
 	for _, category := range workspace.Categories {
@@ -132,7 +141,7 @@ func reviewReposEntries(data *os.Root, workspace *domain.Workspace, entries []Re
 			review.Manifest.Entries = append(review.Manifest.Entries, entry)
 			continue
 		}
-		parent, conflict := reposParent(workspace, placements, path.Dir(original), &review.Categories)
+		parent, conflict := reposParent(workspace, placements, used, path.Dir(original), &review.Categories)
 		if conflict {
 			review.Conflicts = append(review.Conflicts, ReposConflict{original, "repository-at-parent"})
 			continue
@@ -140,7 +149,7 @@ func reviewReposEntries(data *os.Root, workspace *domain.Workspace, entries []Re
 		if parent.id != "" {
 			entry.Path = path.Join(parent.path, path.Base(original))
 		}
-		entry.RepositoryID = reposEntityID("repo", workspace.ID, key, entry.Remote)
+		entry.RepositoryID = used.allocate("repo", workspace.ID, key, entry.Remote)
 		github, gitlab := restoreRemoteParts(entry.Remote)
 		repo := domain.Repository{ID: entry.RepositoryID, DirectoryName: path.Base(original), GitHub: github}
 		if parent.id != "" {
@@ -171,7 +180,7 @@ func reviewReposEntries(data *os.Root, workspace *domain.Workspace, entries []Re
 	return review, mappings, nil
 }
 
-func reposParent(workspace *domain.Workspace, placements map[string]reposPlacement, desired string, count *int) (reposPlacement, bool) {
+func reposParent(workspace *domain.Workspace, placements map[string]reposPlacement, used reposIDs, desired string, count *int) (reposPlacement, bool) {
 	if desired == "." {
 		return reposPlacement{}, false
 	}
@@ -187,7 +196,7 @@ func reposParent(workspace *domain.Workspace, placements map[string]reposPlaceme
 			parent = existing
 			continue
 		}
-		id := reposEntityID("cat", workspace.ID, key, "")
+		id := used.allocate("cat", workspace.ID, key, "")
 		category := domain.Category{ID: id, Name: segment}
 		if parent.id != "" {
 			parentID := parent.id
@@ -201,7 +210,15 @@ func reposParent(workspace *domain.Workspace, placements map[string]reposPlaceme
 	return parent, false
 }
 
-func reposEntityID(kind, workspace, folded, remote string) string {
-	hash := strings.TrimPrefix(domain.Hash([]string{kind, workspace, folded, remote}), "sha256:")
-	return kind + "_" + hash[:8] + "-" + hash[8:12] + "-4" + hash[13:16] + "-8" + hash[17:20] + "-" + hash[20:32]
+type reposIDs map[string]bool
+
+func (used reposIDs) allocate(kind, workspace, folded, remote string) string {
+	// A renamed placement keeps its ID. Keep the original candidate stable
+	// for free paths and resolve collisions identically on preview and apply.
+	id := domain.StableID(kind, []string{kind, workspace, folded, remote})
+	for used[id] {
+		id = domain.StableID(kind, id)
+	}
+	used[id] = true
+	return id
 }
