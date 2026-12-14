@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,6 +53,23 @@ type OfflinePackage struct {
 func offlineInvalid() error {
 	return domain.Fail("SCHEMA_INVALID", "Invalid offline package, checksum or commit history. Obtain a verified full export.")
 }
+
+// Older packages may also contain the ambient version under the declaration
+// alias. A managed version recorded under the executable name takes precedence.
+func (e OfflineEnvironment) normalizedRuntimes() OfflineEnvironment {
+	for _, alias := range []string{"nodejs", "golang"} {
+		if _, ok := e.Tools[alias]; !ok {
+			continue
+		}
+		e.Tools = maps.Clone(e.Tools)
+		name := projectCommands[alias]
+		if e.Tools[name] == "" {
+			e.Tools[name] = e.Tools[alias]
+		}
+		delete(e.Tools, alias)
+	}
+	return e
+}
 func offlineEnvironment(r EnvironmentReport) map[string]OfflineEnvironment {
 	result := map[string]OfflineEnvironment{}
 	for i, p := range r.Readiness.Projects {
@@ -75,7 +93,7 @@ func offlineEnvironment(r EnvironmentReport) map[string]OfflineEnvironment {
 				e.Tools[g.Tool] = r.Actions[j].Version
 			}
 		}
-		result[p.ID] = e
+		result[p.ID] = e.normalizedRuntimes()
 	}
 	return result
 }

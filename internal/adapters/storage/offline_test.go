@@ -196,3 +196,32 @@ func TestOfflineLockfileKeepsObservedVersion(t *testing.T) {
 		t.Fatalf("same runtime reported as different: %+v %v", comparison, err)
 	}
 }
+
+func TestOfflineManagedAliasesCountOnce(t *testing.T) {
+	s, dir, ws, id, _ := handoffFixture(t)
+	ctx := t.Context()
+	if err := os.WriteFile(filepath.Join(dir, ".tool-versions"), []byte("nodejs 22.14.0\ngolang 1.25.1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gitFixture(t, dir, "add", ".tool-versions")
+	gitFixture(t, dir, "commit", "-m", "Use runtime aliases")
+	tools := environmentFixtureTools()
+	tools.Managed = func(_ context.Context, _, _, name, version string) string {
+		return filepath.Join(dir, "managed", version, name)
+	}
+	p, err := s.ExportOffline(ctx, ws, []string{id}, "", "", "", tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := p.Environments[id]
+	if len(env.Tools) != 2 || env.Tools["node"] != "22.14.0" || env.Tools["go"] != "1.25.1" {
+		t.Fatalf("unexpected managed tools: %#v", env.Tools)
+	}
+	// Previous packages can contain both an ambient alias and the managed runtime.
+	env.Tools = map[string]string{"nodejs": "20.0.0", "node": "22.14.0", "golang": "1.25.1"}
+	p.Environments[id] = env
+	comparison, err := s.CompareOffline(ctx, p, tools, true, "")
+	if err != nil || comparison.RuntimeCount != 2 || comparison.RuntimeMatches != 2 || len(comparison.Rows) != 0 {
+		t.Fatalf("alias comparison: %+v %v", comparison, err)
+	}
+}
