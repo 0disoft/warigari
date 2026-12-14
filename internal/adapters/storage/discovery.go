@@ -27,6 +27,12 @@ func (s *Store) Scan(ctx context.Context, workspaceID string, options discovery.
 	if err != nil {
 		return discovery.Report{}, err
 	}
+	data, err := os.OpenRoot(s.Directory)
+	if err != nil {
+		return discovery.Report{}, err
+	}
+	defer data.Close()
+	options.ResolveGitLab = func(repo domain.Repository) (string, error) { return gitLabForRepository(data, repo) }
 	report, err := discovery.Scan(ctx, canonical, *workspace, *local, options, discovery.DefaultLimits)
 	if err != nil {
 		return report, err
@@ -36,12 +42,7 @@ func (s *Store) Scan(ctx context.Context, workspaceID string, options discovery.
 		if repository == nil {
 			return report, domain.Fail("RESOURCE_NOT_FOUND", "Select a catalog repository with a configured remote.")
 		}
-		data, err := os.OpenRoot(s.Directory)
-		if err != nil {
-			return report, err
-		}
 		gitlab, err := gitLabForRepository(data, *repository)
-		data.Close()
 		if err != nil {
 			return report, err
 		}
@@ -245,7 +246,7 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 	}
 	evidence := []string{rootEvidence, domain.Hash(report.Policy)}
 	oldTarget := local.TargetRevision
-	compatibility := discovery.NewBindingCompatibility(*w, oldTarget)
+	compatibility := discovery.NewBindingCompatibility(*w, oldTarget, func(repo domain.Repository) (string, error) { return gitLabForRepository(root, repo) })
 	added := map[string]bool{}
 	for _, p := range paths {
 		if ctx.Err() != nil {
@@ -295,7 +296,7 @@ func (s *Store) deriveRegistration(ctx context.Context, root *os.Root, base doma
 			if c.ExistingID == nil || bound.EntityID != c.EntityID || bound.Orphaned || bound.Kind != c.Kind {
 				return target, "", domain.Fail("BINDING_AMBIGUOUS", "The selected existing binding changed.")
 			}
-			if err := compatibility.Check(c, *bound); err != nil {
+			if err := compatibility.Check(observed, *bound); err != nil {
 				return target, "", err
 			}
 			identity := observed.DirectoryIdentity

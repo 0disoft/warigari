@@ -127,3 +127,67 @@ func TestScanRegistrationReviewsMixedGitLabRemotes(t *testing.T) {
 		t.Fatalf("registered checkout was not recognized: %+v, %v", reviewed, err)
 	}
 }
+
+func TestRescanChecksBoundGitLabIdentity(t *testing.T) {
+	for _, kind := range []string{"device", "shared"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			s, root, ws, id := gitWorkspace(t)
+			dir := filepath.Join(root, "project")
+			project, empty := "team/original", ""
+			gitFixture(t, dir, "remote", "set-url", "origin", "https://gitlab.com/"+project+".git")
+			if kind == "device" {
+				if _, err := s.GitLabProject(ctx, ws, id, &project, &empty); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := s.locked(ctx, true, func(data *os.Root) error {
+				v, e := s.loadBase(data, false)
+				if e != nil {
+					return e
+				}
+				next := domain.Clone(v.Snapshot)
+				next.Catalog = domain.UpgradeCatalog(next.Catalog, map[string]string{id: project})
+				next.Refresh()
+				return s.commit(data, v, next)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			scan := func(want bool) Change {
+				t.Helper()
+				report, err := s.Scan(ctx, ws, discovery.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := selected(t, report, "project")
+				if c.ExistingID == nil || *c.ExistingID != id || c.Registerable != want {
+					t.Fatalf("want registerable=%v, got %v, diagnostics=%+v", want, c.Registerable, c.Diagnostics)
+				}
+				return change("scan.register", ws, map[string]any{"scanId": report.ID, "candidateIds": []string{c.ID}})
+			}
+			reviewed := scan(true)
+			if _, err := s.Prepare(ctx, reviewed, false); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "device" {
+				// A mapping update does not change either revision saved in the scan.
+				setMapping := func(value string) {
+					t.Helper()
+					if err := s.locked(ctx, true, func(data *os.Root) error {
+						return writeGitLabMapping(data, GitLabMapping{Version: 1, RepositoryID: id, Project: value})
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				setMapping("team/other")
+				_, err := s.Prepare(ctx, reviewed, false)
+				requireCode(t, err, "BINDING_AMBIGUOUS")
+				setMapping(project)
+			}
+			gitFixture(t, dir, "remote", "set-url", "origin", "https://gitlab.com/team/other.git")
+			_, err := s.Prepare(ctx, scan(false), false)
+			requireCode(t, err, "USER_SELECTION_REQUIRED")
+			gitFixture(t, dir, "remote", "remove", "origin")
+			scan(false)
+		})
+	}
+}

@@ -160,7 +160,10 @@ type Report struct {
 	Candidates      []Candidate  `json:"candidates"`
 	Diagnostics     []Diagnostic `json:"diagnostics"`
 }
+type GitLabResolver func(domain.Repository) (string, error)
+
 type Options struct {
+	ResolveGitLab                             GitLabResolver `json:"-"`
 	Exclude, IncludeDefaults, ExcludeDefaults []string
 	RepositoryID                              string
 }
@@ -332,7 +335,7 @@ func scanWorkspace(ctx context.Context, rootPath string, workspace domain.Worksp
 		b := &local.Bindings[i]
 		bindingsByPath[b.ActualPath] = append(bindingsByPath[b.ActualPath], b)
 	}
-	compatibility := NewBindingCompatibility(workspace, local.TargetRevision)
+	compatibility := NewBindingCompatibility(workspace, local.TargetRevision, options.ResolveGitLab)
 	type item struct {
 		p     string
 		depth int
@@ -500,18 +503,19 @@ func scanWorkspace(ctx context.Context, rootPath string, workspace domain.Worksp
 
 // BindingCompatibility indexes the placement and identity evidence for a catalog revision.
 type BindingCompatibility struct {
-	desiredPaths      map[string]string
-	repositoryRemotes map[string]*domain.GitHub
-	targetRevision    *string
+	desiredPaths   map[string]string
+	repositories   map[string]domain.Repository
+	resolveGitLab  GitLabResolver
+	targetRevision *string
 }
 
-func NewBindingCompatibility(workspace domain.Workspace, targetRevision *string) BindingCompatibility {
-	remotes := make(map[string]*domain.GitHub, len(workspace.Repositories))
+func NewBindingCompatibility(workspace domain.Workspace, targetRevision *string, resolve GitLabResolver) BindingCompatibility {
+	repos := make(map[string]domain.Repository, len(workspace.Repositories))
 	for _, repository := range workspace.Repositories {
-		remotes[repository.ID] = repository.GitHub
+		repos[repository.ID] = repository
 	}
 	return BindingCompatibility{
-		desiredPaths: domain.WorkspacePaths(workspace), repositoryRemotes: remotes, targetRevision: targetRevision,
+		desiredPaths: domain.WorkspacePaths(workspace), repositories: repos, resolveGitLab: resolve, targetRevision: targetRevision,
 	}
 }
 
@@ -521,8 +525,24 @@ func (v BindingCompatibility) Check(c Candidate, b domain.Binding) error {
 		b.AppliedRevision == nil || v.targetRevision == nil || *b.AppliedRevision != *v.targetRevision {
 		return domain.Fail("BINDING_AMBIGUOUS", "The existing folder binding requires explicit reconciliation.")
 	}
-	if remote, exists := v.repositoryRemotes[b.EntityID]; c.Kind == "repository" && exists {
-		if !c.MatchesGitHub(remote) {
+	if repo, exists := v.repositories[b.EntityID]; c.Kind == "repository" && exists {
+		matches := c.MatchesGitHub(repo.GitHub)
+		if repo.GitHub == nil {
+			var project string
+			if v.resolveGitLab != nil {
+				var err error
+				project, err = v.resolveGitLab(repo)
+				if err != nil {
+					return err
+				}
+			} else if repo.Source != nil && repo.Source.Origin != nil && repo.Source.Origin.Provider == "gitlab" {
+				project = repo.Source.Origin.Project
+			}
+			if project != "" {
+				matches = c.MatchesGitLab(project)
+			}
+		}
+		if !matches {
 			return domain.Fail("BINDING_AMBIGUOUS", "The bound repository remote identity changed.")
 		}
 	}
