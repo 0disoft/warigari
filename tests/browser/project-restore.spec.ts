@@ -494,6 +494,17 @@ test('readiness suggests the restore review and checks only the explicitly chose
     await expect(selected.getByText('Remote read access confirmed')).toBeVisible();
     await expect(selected.locator('time')).toHaveAttribute('datetime', data.projects[0].observedAt);
     expect(probes).toEqual([[project.id]]);
+
+    const environment = page.locator('.environment-panel').filter({ hasText: 'Development environment' }).first();
+    await environment.locator('summary').first().click();
+    await environment.getByRole('button', { name: 'Verify environment' }).click();
+    const checkedProject = environment.locator('summary').filter({ hasText: projectPath });
+    await expect(checkedProject).toBeVisible();
+    await page.getByRole('checkbox', { name: `Select ${projectPath} for this device`, exact: true }).uncheck();
+    await page.getByRole('button', { name: 'Save projects on this device' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Restore selection saved on this device.' })).toBeVisible();
+    await expect(selected).toHaveCount(0);
+    await expect(checkedProject).toHaveCount(0);
     expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
   } finally {
     await runtime.stop();

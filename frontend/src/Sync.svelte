@@ -1098,8 +1098,10 @@
           <span>{$i18n.t('ui:restoreSelection.count', { count: selectedRestoreIDs.length })}</span>
         </div>
         {#key workspaceId}
-          {#key workspaceId}<EnvironmentPanel {workspaceId} disabled={busy || selectionChanged} />{/key}
-          <WorkspaceReadiness {workspaceId} disabled={busy || selectionChanged} onreview={() => previewSavedProjects()} />
+          {#key savedSelection.revision}
+            <EnvironmentPanel {workspaceId} disabled={busy || selectionChanged} />
+            <WorkspaceReadiness {workspaceId} disabled={busy || selectionChanged} onreview={() => previewSavedProjects()} />
+          {/key}
         {/key}
         {#if restoreProgress?.workspaceId === workspaceId && restoreProgress.selectionRevision === savedSelection.revision && restoreProgress.groups.length}
           <RestoreProgressPanel progress={restoreProgress} disabled={busy || selectionChanged} onreview={() => previewSavedProjects()} />
