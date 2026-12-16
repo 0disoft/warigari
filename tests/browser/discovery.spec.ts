@@ -169,3 +169,30 @@ test('the browser registers a GitLab.com project selected from mixed remotes', a
     await runtime.stop();
   }
 });
+
+test('exclude targets only the chosen path, including pattern characters', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    const targets = ['[ab]', '#notes', '!keep', 'demo'];
+    const others = ['a', 'team', 'team/demo'];
+    for (const name of [...targets, ...others]) mkdirSync(path.join(runtime.workspaceRoot, name), { recursive: true });
+    execFileSync(binary, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes', '--json'], {
+      env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    const scan = page.getByRole('button', { name: 'Start scan', exact: true });
+    await scan.click();
+    const rows = page.locator('.scan-candidate');
+    await expect(rows).toHaveCount(targets.length + others.length);
+    for (const name of targets) {
+      await rows.filter({ has: page.getByText(name, { exact: true }) }).getByRole('button', { name: 'Exclude' }).click();
+    }
+    await scan.click();
+    await expect(page.getByText(/Discovery complete/)).toBeVisible();
+    await expect.poll(async () => (await rows.locator('strong').allTextContents()).sort()).toEqual(others);
+  } finally {
+    await runtime.stop();
+  }
+});

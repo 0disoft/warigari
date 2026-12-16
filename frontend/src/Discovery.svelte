@@ -81,8 +81,9 @@
   }
   function excludePath(relativePath: string) {
     const existingLines = exclude.split('\n').map(line => line.trim()).filter(Boolean);
-    if (!existingLines.includes(relativePath)) {
-      exclude = [...existingLines, relativePath].join('\n');
+    const pattern = '/' + relativePath.replace(/[\\*?\[]/g, '\\$&') + '/';
+    if (!existingLines.includes(pattern)) {
+      exclude = [...existingLines, pattern].join('\n');
     }
     selected = selected.filter(id => report?.candidates.find(c => c.id === id)?.relativePath !== relativePath);
     exclusionsOpen = true;
