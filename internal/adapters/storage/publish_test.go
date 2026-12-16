@@ -355,6 +355,13 @@ func testPublishExistingFolder(t *testing.T, skip bool) {
 	}
 	selected := []string{"README.md"}
 	request.Files, request.Review = selected, review.review()
+	unreviewed := request
+	unreviewed.Files = []string{"README.md", ".env"}
+	_, err = s.Publish(ctx, workspace, unreviewed, true)
+	requireCode(t, err, "INVALID_ARGUMENT")
+	if _, err := os.Stat(filepath.Join(project, ".git")); !errors.Is(err, os.ErrNotExist) || creates != 0 || edits != 0 || pushes != 0 {
+		t.Fatalf("unreviewed selection started publication: %v, creates=%d edits=%d pushes=%d", err, creates, edits, pushes)
+	}
 	if !skip {
 		changed := request
 		changed.Description = "A different description"
@@ -499,6 +506,44 @@ func TestPublishRejectsIndexChangesBeforeWritingTree(t *testing.T) {
 			}
 			if got := gitFixture(t, project, "rev-parse", ":"+tc.target); got != other {
 				t.Fatalf("index change overwritten: %s", got)
+			}
+		})
+	}
+}
+
+func TestPublishSelectionLimits(t *testing.T) {
+	var files []PublishFile
+	var small, large []string
+	for i := range 129 {
+		name := fmt.Sprintf("small-%d.txt", i)
+		small = append(small, name)
+		files = append(files, PublishFile{Path: name, Size: 1})
+	}
+	for i := range 4 {
+		name := fmt.Sprintf("large-%d.bin", i)
+		large = append(large, name)
+		files = append(files, PublishFile{Path: name, Size: 16 << 20})
+	}
+	for _, tc := range []struct {
+		name     string
+		selected []string
+		valid    bool
+	}{
+		{"empty", nil, false},
+		{"one file", small[:1], true},
+		{"128 files", small[:128], true},
+		{"129 files", small, false},
+		{"64 MiB", large, true},
+		{"64 MiB plus one byte", slices.Concat(large, small[:1]), false},
+		{"nonadjacent duplicate", []string{small[0], small[1], small[0]}, false},
+		{"unreviewed path", []string{small[0], "other.txt"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validatePublishSelection(files, tc.selected)
+			if !tc.valid {
+				requireCode(t, err, "INVALID_ARGUMENT")
+			} else if err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
