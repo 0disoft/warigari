@@ -501,6 +501,49 @@ test('a device GitLab mapping connects the selected matching checkout', async ({
   }
 });
 
+test('switching restore workspaces discards the previous manifest clone plan', async ({ page }) => {
+  const { fixture, runtime, project, workspaceId } = await restoreFixture();
+  try {
+    const commit = fixture.git(fixture.project, 'rev-parse', 'main');
+    const otherRoot = path.join(runtime.directory, 'other');
+    mkdirSync(otherRoot);
+    const other = JSON.parse(execFileSync(fixture.executable, ['workspace', 'create', '--root', otherRoot, '--yes', '--json'], {
+      encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    })).data.receipt.workspaceId;
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
+    await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
+    const picker = page.getByRole('combobox', { name: 'Workspace to restore', exact: true });
+    await picker.selectOption(workspaceId);
+    await expect(page.getByText('Local root: ' + runtime.workspaceRoot, { exact: true }).first()).toBeVisible();
+    await page.locator('summary').filter({ hasText: 'Restore exact commits' }).click();
+    await page.getByLabel('Restore manifest or Git .repos file').setInputFiles({
+      name: 'restore.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        format: 'warigari.restore-manifest', schemaVersion: 1,
+        entries: [{ repositoryId: project.id, path: projectPath, remote: 'github.com/developer/project', revision: commit }]
+      }))
+    });
+    await page.getByRole('button', { name: 'Review commit restore' }).click();
+    await expect(page.getByText('This path is ready for a clone.')).toBeVisible();
+    await page.getByRole('button', { name: 'Preview revision clone' }).click();
+    const plan = page.getByRole('region', { name: 'Review planned changes' });
+    const destination = path.join(runtime.workspaceRoot, ...projectPath.split('/'));
+    await expect(plan.getByRole('button', { name: 'Clone 1 repository', exact: true })).toBeEnabled();
+    await picker.selectOption(other);
+    await expect(page.getByText('Local root: ' + otherRoot, { exact: true }).first()).toBeVisible();
+    await expect(plan).toHaveCount(0);
+    await picker.selectOption(workspaceId);
+    await expect(page.getByText('Local root: ' + runtime.workspaceRoot, { exact: true }).first()).toBeVisible();
+    await expect(plan).toHaveCount(0);
+    expect(existsSync(destination)).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
 test('a restore manifest previews and restores a detached checkout at the requested commit', async ({ page }) => {
   const { fixture, runtime, project } = await restoreFixture();
   try {

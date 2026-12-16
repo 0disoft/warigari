@@ -443,6 +443,12 @@
     }
   }
 
+  $effect(() => {
+    if (review?.slot === 'pinned-restore' && review.workspaceId !== restoreWorkspace?.id) {
+      clearReview('pinned-restore');
+    }
+  });
+
   function selectRestoreProject(id: string) {
     if (restoreProjectId === id) return;
     restoreProjectId = id;
