@@ -449,3 +449,57 @@ func testPublishExistingFolder(t *testing.T, skip bool) {
 		t.Fatalf("unexpected number of metadata edit attempts: %d", edits)
 	}
 }
+
+func TestPublishRejectsIndexChangesBeforeWritingTree(t *testing.T) {
+	for _, tc := range []struct{ name, target string }{
+		{"replace selected blob", "reviewed.txt"},
+		{"add unselected file", "other.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			project := filepath.Join(base, "project")
+			gitFixture(t, base, "init", "--template=", "--initial-branch=main", "project")
+			gitFixture(t, project, "config", "user.name", "Fixture")
+			gitFixture(t, project, "config", "user.email", "fixture@example.invalid")
+			for name, body := range map[string]string{"reviewed.txt": "approved", "other.txt": "not approved"} {
+				if err := os.WriteFile(filepath.Join(project, name), []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root, err := os.OpenRoot(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			files, err := publishFiles(t.Context(), root, "project", []string{"reviewed.txt", "other.txt"})
+			if err != nil || len(files) != 2 {
+				t.Fatalf("review: %+v, %v", files, err)
+			}
+			p := PublishProject{Path: "project", Files: files, Selected: []string{"reviewed.txt"}}
+			other := gitFixture(t, project, "hash-object", "-w", "--no-filters", "other.txt")
+			client := gitclient.New()
+			changed := false
+			git := func(args ...string) ([]byte, error) {
+				switch args[0] {
+				case "write-tree":
+					if got := gitFixture(t, project, "show", ":reviewed.txt"); got != "approved" {
+						t.Fatalf("unexpected initial blob %q", got)
+					}
+					gitFixture(t, project, "update-index", "--add", "--cacheinfo", "100644", other, tc.target)
+					changed = true
+				case "commit-tree", "update-ref":
+					t.Fatalf("attempted %s after index change", args[0])
+				}
+				return client.Git(t.Context(), project, args...)
+			}
+			err = publishCommit(root, &p, git, func() error { t.Fatal("saved an unreviewed commit"); return nil })
+			requireCode(t, err, "PLAN_STALE")
+			if !changed || p.Commit != "" || gitFixture(t, project, "for-each-ref", "refs/heads") != "" {
+				t.Fatalf("expected rejection after index change, changed=%v commit=%q", changed, p.Commit)
+			}
+			if got := gitFixture(t, project, "rev-parse", ":"+tc.target); got != other {
+				t.Fatalf("index change overwritten: %s", got)
+			}
+		})
+	}
+}
