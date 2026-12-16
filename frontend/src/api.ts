@@ -699,26 +699,44 @@ interface ApprovedJob<T> {
   result?: Envelope<T>;
 }
 
+function openJobSession(signal?: AbortSignal) {
+  return fetch('/api/v1/session/jobs', {
+    method: 'POST', credentials: 'same-origin', signal,
+    headers: { 'X-Warigari-CSRF': csrf }
+  });
+}
+
+type JobAction =
+  | { action: 'submit'; intent: { command: string; arguments: Record<string, unknown>; workspaceId?: string } }
+  | { action: 'run' | 'show' };
+
+function prepareJobRequest<T>(id: string, action: JobAction, signal?: AbortSignal) {
+  const request = {
+    method: 'POST', credentials: 'same-origin', signal,
+    headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
+    body: JSON.stringify({
+      apiVersion: 2,
+      requestId: action.action === 'submit' ? id : `req_${crypto.randomUUID()}`,
+      action: action.action,
+      ...(action.action === 'submit' ? { intent: action.intent } : { jobId: id })
+    })
+  } satisfies RequestInit;
+  return async (): Promise<Envelope<ApprovedJob<T>>> => {
+    const response = await fetch('/api/v2/jobs', request);
+    return response.json();
+  };
+}
+
 async function approvedCommand<T>(
   id: string, command: string, args: Record<string, unknown>, workspaceId?: string, signal?: AbortSignal,
   onAccepted?: (jobId: string) => void
 ): Promise<Envelope<T>> {
   async function job(action: 'submit' | 'run' | 'show') {
-    const request = {
-      method: 'POST', credentials: 'same-origin', signal,
-      headers: { 'Content-Type': 'application/json', 'X-Warigari-CSRF': csrf },
-      body: JSON.stringify({
-        apiVersion: 2,
-        requestId: action === 'submit' ? id : `req_${crypto.randomUUID()}`,
-        action,
-        ...(action === 'submit'
-          ? { intent: { command, arguments: args, ...(workspaceId ? { workspaceId } : {}) } }
-          : { jobId: id })
-      })
-    } satisfies RequestInit;
+    const send = prepareJobRequest<T>(id, action === 'submit'
+      ? { action, intent: { command, arguments: args, ...(workspaceId ? { workspaceId } : {}) } }
+      : { action }, signal);
     for (let retries = 0; ; retries++) {
-      const response = await fetch('/api/v2/jobs', request);
-      const result = (await response.json()) as Envelope<ApprovedJob<T>>;
+      const result = await send();
       if (result.ok && result.apiVersion === 2) return result.data;
       if (action !== 'show' || result.errors?.[0]?.code !== 'STATE_LOCKED' || retries >= 3) {
         throw new Error(result.errors?.[0]?.message ?? 'The approved job response is unavailable.');
@@ -731,10 +749,7 @@ async function approvedCommand<T>(
   let accepted = false;
   let interrupted = false;
   try {
-    const session = await fetch('/api/v1/session/jobs', {
-      method: 'POST', credentials: 'same-origin', signal,
-      headers: { 'X-Warigari-CSRF': csrf }
-    });
+    const session = await openJobSession(signal);
     if (!session.ok) {
       const error = (await session.json()) as Envelope<unknown>;
       throw new Error(error.errors?.[0]?.message ?? 'The approved job session is unavailable.');
@@ -863,18 +878,14 @@ export async function reconnectJobs(signal: AbortSignal) {
     return restored;
   });
   try {
-    const session = await fetch('/api/v1/session/jobs', {method:'POST', credentials:'same-origin', signal, headers:{'X-Warigari-CSRF':csrf}});
+    const session = await openJobSession(signal);
     if (!session.ok) return;
     while (!signal.aborted && saved.length) {
       for (const row of [...saved]) {
         let result: Envelope<ApprovedJob<unknown>>;
         try {
-          const response = await fetch('/api/v2/jobs', {
-            method:'POST', credentials:'same-origin', signal,
-            headers:{'Content-Type':'application/json', 'X-Warigari-CSRF':csrf},
-            body: JSON.stringify({ apiVersion:2, requestId:'req_' + crypto.randomUUID(), action:'show', jobId:row.id })
-          });
-          result = await response.json();
+          const show = prepareJobRequest<unknown>(row.id, { action: 'show' }, signal);
+          result = await show();
         } catch {
           if (signal.aborted) return;
           notice(row.id, row.command, 'unknown');
