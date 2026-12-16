@@ -239,3 +239,33 @@ func TestRegistrationDoesNotReplaceAnExistingRemoteIdentity(t *testing.T) {
 		t.Fatal("catalog remote changed without reconciliation")
 	}
 }
+
+func TestScanRegistrationRequiresEligibleAncestors(t *testing.T) {
+	s, root, workspace := registeredFixture(t)
+	const blocked = "Cafe\u0301"
+	for _, name := range []string{blocked + "/group/project", "other/group/project"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(name)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := s.Scan(t.Context(), workspace, discovery.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := selected(t, report, blocked)
+	if parent.Registerable || len(parent.Diagnostics) == 0 || parent.Diagnostics[0].Code != "PATH_INVALID" {
+		t.Fatalf("expected nonportable parent: %+v", parent)
+	}
+	for _, name := range []string{blocked + "/group", blocked + "/group/project", "other/group/project"} {
+		candidate := selected(t, report, name)
+		_, err := s.Prepare(t.Context(), change("scan.register", workspace, map[string]any{"scanId": report.ID, "candidateIds": []string{candidate.ID}}), false)
+		if strings.HasPrefix(name, blocked+"/") {
+			requireCode(t, err, "USER_SELECTION_REQUIRED")
+			if candidate.Registerable || len(candidate.Diagnostics) == 0 {
+				t.Errorf("%s offered despite blocked ancestor", name)
+			}
+		} else if !candidate.Registerable || err != nil {
+			t.Fatalf("unrelated path blocked: %+v, %v", candidate, err)
+		}
+	}
+}

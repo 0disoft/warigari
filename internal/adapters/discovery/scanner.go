@@ -289,7 +289,24 @@ func PolicyFor(root *os.Root, configured domain.Scan, options Options) (Policy, 
 }
 
 func Scan(ctx context.Context, rootPath string, workspace domain.Workspace, local domain.LocalWorkspace, options Options, limits Limits) (Report, error) {
-	return scanWorkspace(ctx, rootPath, workspace, local, options, limits, nil, nil)
+	report, err := scanWorkspace(ctx, rootPath, workspace, local, options, limits, nil, nil)
+	if err != nil || options.RepositoryID != "" {
+		return report, err
+	}
+	// Registration includes every ancestor. Path order puts parents first,
+	// after sibling collisions and other local diagnostics have been resolved.
+	blocked := make(map[string]bool)
+	for i := range report.Candidates {
+		c := &report.Candidates[i]
+		if blocked[c.Parent] {
+			c.Registerable = false
+			c.Diagnostics = append(c.Diagnostics, Diagnostic{c.Path, "USER_SELECTION_REQUIRED", "A required parent folder is blocked from registration."})
+		}
+		if c.Kind == "category" && !c.Registerable {
+			blocked[c.Path] = true
+		}
+	}
+	return report, nil
 }
 
 // ScanRestore prioritizes the selected paths and retains the full discovery
