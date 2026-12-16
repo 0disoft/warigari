@@ -17,7 +17,8 @@
   let selected = $derived(workspaces.find(item => item.id === chosen) ?? workspaces[0]);
   let scope = $state('');
   let document = $state<WorkspaceTransferDocument | null>(null);
-  let file = $state<File | undefined>();
+  let files = $state<FileList>();
+  const file = $derived(files?.[0]);
   let review = $state<WorkspaceImportReview | null>(null);
   let bundleFile = $state<File>();
   let bundleReview = $state<WorkspaceBundleReview | null>(null);
@@ -73,7 +74,9 @@
     if (!incoming || busy) return;
     rehearsalImport = undefined;
     visible = true;
-    file = incoming.source;
+    const transfer = new DataTransfer();
+    transfer.items.add(incoming.source);
+    files = transfer.files;
     review = null;
     bundleReview = null;
     untrack(() => { void inspect(); });
@@ -212,7 +215,7 @@
   <div class="transfer-controls">
     <label class="form-field">
       <span>{$i18n.t('ui:transfer.file')}</span>
-      <input type="file" accept=".json,application/json" disabled={busy} onchange={event => { file = event.currentTarget.files?.[0]; review = null; bundleFile = undefined; bundleReview = null; error = ''; }} />
+      <input type="file" accept=".json,application/json" disabled={busy} bind:files onchange={() => { review = null; bundleFile = undefined; bundleReview = null; error = ''; }} />
     </label>
     <button type="button" onclick={() => inspect()} disabled={busy || !file}>{$i18n.t('ui:transfer.preview')}</button>
   </div>

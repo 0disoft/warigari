@@ -45,9 +45,15 @@ test('rehearse a bundle in empty and dirty roots before handing it to import rev
     await expect(report.getByText('package.json', { exact: true })).toBeVisible();
     expect(readFileSync(path.join(checkout, 'tracked.txt'), 'utf8')).toBe('keep the local edit');
 
-    await rehearsal.getByRole('button', { name: 'Continue to bundle import review' }).click();
     const transfer = page.locator('details.transfer');
+    const input = transfer.getByLabel('Workspace JSON file', { exact: true });
+    await input.setInputFiles({
+      name: 'previous.json', mimeType: 'application/json', buffer: Buffer.from('{}')
+    });
+    await rehearsal.getByRole('button', { name: 'Continue to bundle import review' }).click();
     await expect(transfer.getByRole('button', { name: 'Apply workspace import' })).toBeVisible();
+    await expect(input).toHaveValue(/workspace-bundle\.json$/);
+    expect(await input.evaluate(async (element: HTMLInputElement) => element.files?.[0]?.text())).toBe(JSON.stringify(bundle));
     const listing = JSON.parse(execFileSync(binary, ['workspace', 'list', '--json'], {
       encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
     })).data;
