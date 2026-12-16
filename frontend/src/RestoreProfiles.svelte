@@ -25,6 +25,16 @@
   let sessions = $state<Session[]>([]);
   let profiles = $state<Profile[]>([]);
   let selection = $state('');
+  let favorites = $state<string[]>([]);
+  const favoriteKey = 'warigari.favoriteProfiles';
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(favoriteKey) ?? '[]');
+    if (Array.isArray(saved)) favorites = saved.filter(v => typeof v === 'string').slice(0, 128);
+  } catch { /* Browser storage can be disabled. */ }
+  function toggleFavorite(id: string) {
+    favorites = favorites.includes(id) ? favorites.filter(v => v !== id) : [id, ...favorites].slice(0, 128);
+    try { localStorage.setItem(favoriteKey, JSON.stringify(favorites)); } catch { /* Keep in memory. */ }
+  }
   let name = $state('');
   let workspace = $state('');
   let file = $state<File>();
@@ -178,13 +188,14 @@
       {$i18n.t('ui:restoreProfiles.profile')}
       <select value={selection} onchange={event => choose(event.currentTarget.value)} disabled={busy}>
         <option value="">{$i18n.t('ui:restoreProfiles.newProfile')}</option>
-        {#each profiles as profile (profile.id)}
-          <option value={profile.id}>{profile.revisions.at(-1)?.name}</option>
+        {#each [...profiles].sort((a,b) => Number(favorites.includes(b.id)) - Number(favorites.includes(a.id))) as profile (profile.id)}
+          <option value={profile.id}>{favorites.includes(profile.id) ? '★ ' : ''}{profile.revisions.at(-1)?.name}</option>
         {/each}
       </select>
     </label>
     {#if active}
       <div class="profile-controls">
+        <button type="button" aria-pressed={favorites.includes(selection)} onclick={() => toggleFavorite(selection)}>{favorites.includes(selection) ? '★' : '☆'} {$i18n.t('ui:restoreProfiles.favorite')}</button>
         <button type="button" disabled={busy} onclick={() => inspect()}>{$i18n.t('ui:restoreProfiles.reviewRestore')}</button>
         {#if active.revisions.length > 1}
           <label>
@@ -255,6 +266,9 @@
               {#if row.revision} · <code title={row.revision}>{row.revision.slice(0, 12)}</code>{/if}
               {#if row.problem}<p>{row.problem.message}</p>{/if}
               {#each row.checkouts ?? [] as checkout}
+                {#if session && session.revision === review.profileRevision && checkout.branch && session.branches[row.key] !== checkout.branch}
+                  <p><code>{session.branches[row.key]} → {checkout.branch}</code></p>
+                {/if}
                 {#if checkout.dirty == null}<p>{$i18n.t('ui:restore.unknown')}</p>
                 {:else if checkout.dirty}<p>{$i18n.t('ui:rehearsal.dirty')}</p>{/if}
               {/each}

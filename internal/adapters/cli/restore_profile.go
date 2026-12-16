@@ -110,6 +110,9 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 	group.AddCommand(save)
 	root.AddCommand(group)
 	sessions := &cobra.Command{Use: "session", Short: "Share verified work sessions across devices"}
+	sessions.AddCommand(&cobra.Command{Use: "workspace PROFILE_ID OUTPUT.code-workspace", Short: "Export verified local profile folders to a new editor workspace", Args: cobra.ExactArgs(2), Run: func(cmd *cobra.Command, args []string) {
+		dispatch.write(dispatch.app.EditorWorkspace(cmd.Context(), dispatch.effectiveRequestID(), args[0], args[1]))
+	}})
 	sessions.AddCommand(&cobra.Command{Use: "list", Short: "Show saved sessions and branch labels", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		dispatch.run(cmd, "session.list", "execute", map[string]any{})
 	}})

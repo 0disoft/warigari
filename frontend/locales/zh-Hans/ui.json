@@ -1,4 +1,5 @@
 {
+  "restoreProfiles.favorite": "收藏",
   "sync.commonBase": "共同基准",
   "environment.issuesOnly": "仅显示有问题的项目",
   "setup.independent": "Git 失败后继续独立组",
