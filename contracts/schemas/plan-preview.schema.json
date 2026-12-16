@@ -359,6 +359,19 @@
             "remoteRevision"
           ]
         },
+        "catalogDetails": {
+          "type": "array", "maxItems": 100,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["entityId", "change", "fields"],
+            "properties": {
+              "entityId": { "type": "string" },
+              "change": { "enum": ["added", "changed", "removed"] },
+              "fields": { "type": "array", "items": { "type": "string" } },
+              "before": { "type": "string" }, "after": { "type": "string" }
+            }
+          }
+        },
         "catalogChanges": {
           "type": "object",
           "additionalProperties": false,

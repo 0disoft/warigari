@@ -1,4 +1,5 @@
 {
+  "sync.commonBase": "공통 기준 상태",
   "environment.issuesOnly": "문제가 있는 프로젝트만 표시",
   "setup.independent": "Git 실패 후 독립 그룹 계속 진행",
   "restoreProfiles.title": "공유 복원 프로필",

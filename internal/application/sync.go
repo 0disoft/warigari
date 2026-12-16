@@ -11,7 +11,7 @@ import (
 func syncPlanData(p storage.SyncPlan, persisted bool) map[string]any {
 	result := map[string]any{"plan": map[string]any{"id": p.ID, "state": p.State, "conflicts": p.Conflicts, "deviceId": p.DeviceID, "catalogRevision": p.Before.CatalogRevision(), "localStateRevision": p.Before.Local.Revision, "targetCatalogRevision": domain.Hash(p.Target.Canonical()), "remoteRevision": p.RemoteHead}, "command": p.Command, "configuration": p.Configuration, "workspaces": p.Target.Workspaces, "persisted": persisted, "projectFilesChanged": false, "physicalPlacementIsSeparate": true}
 	if p.Command == "sync.download" {
-		result["catalogChanges"] = domain.CatalogChanges(p.Before.Catalog, p.Target)
+		result["catalogChanges"], result["catalogDetails"] = domain.CatalogDiff(p.Before.Catalog, p.Target, 100)
 	}
 	if len(p.GitLabMappings) > 0 {
 		result["gitLabMappings"] = p.GitLabMappings

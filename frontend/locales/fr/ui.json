@@ -1,4 +1,5 @@
 {
+  "sync.commonBase": "Base commune",
   "environment.issuesOnly": "Projets avec problèmes uniquement",
   "setup.independent": "Continuer les groupes indépendants après un échec Git",
   "restoreProfiles.title": "Profils de restauration partagés",

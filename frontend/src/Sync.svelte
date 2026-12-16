@@ -57,6 +57,8 @@
     code: string;
     message?: string;
     field?: string;
+    entityId?: string;
+    base?: unknown;
     local?: unknown;
     remote?: unknown;
     choices?: string[];
@@ -70,6 +72,7 @@
     targets?: CloneTarget[];
     workspaces?: CatalogWorkspace[];
     gitLabMappings?: { workspaceId: string; repositoryId: string; project: string }[];
+    catalogDetails?: { entityId: string; change: 'added' | 'removed' | 'changed'; before?: string; after?: string; fields: string[] }[];
     catalogChanges?: { added: number; changed: number; removed: number };
     physicalPlacementIsSeparate?: boolean;
   }
@@ -1249,6 +1252,17 @@
           <div><dt>{$i18n.t('ui:sync.removed')}</dt><dd>{changes.removed}</dd></div>
           <div><dt>{$i18n.t('ui:sync.conflicts')}</dt><dd>{conflicts.length}</dd></div>
         </dl>
+        {#if preview.catalogDetails?.length}
+          <details>
+            <summary>{$i18n.t('ui:sync.catalogChanges')} ({preview.catalogDetails.length} / {changes.added + changes.removed + changes.changed})</summary>
+            {#each preview.catalogDetails as row (row.entityId)}
+              <p>{$i18n.t(`ui:sync.${row.change}`)} · <code>{row.entityId}</code>
+                {#if row.before || row.after}{row.before ?? '∅'} → {row.after ?? '∅'}{/if}
+                {row.fields.join(', ')}
+              </p>
+            {/each}
+          </details>
+        {/if}
         {#if conflicts.length}<p class="directory-note">{$i18n.t('ui:sync.provisionalChanges')}</p>{/if}
       {/if}
       {#if preview.root && preview.command !== 'repo.clone' && !current.clonePlacement}
@@ -1343,6 +1357,12 @@
         {#each conflicts as conflict}
           <div class="sync-conflict">
             <p class="error">{explainProblem(conflict)}</p>
+            {#if conflict.entityId}<code>{conflict.entityId} · {conflict.field ?? ''}</code>{/if}
+            {#if conflict.base !== undefined}
+              <details><summary>{$i18n.t('ui:sync.commonBase')}</summary>
+                {@render reviewValue(conflict.base, $i18n.t('ui:sync.commonBase'))}
+              </details>
+            {/if}
             {#if conflict.local !== undefined || conflict.remote !== undefined}
               <dl class="sync-values">
                 <div>

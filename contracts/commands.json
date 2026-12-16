@@ -164,6 +164,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "continueIndependent": {"type":"boolean"},
           "networkLimit": {"type":"integer","minimum":1,"maximum":8},
           "mode": {
             "enum": [

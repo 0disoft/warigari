@@ -1,4 +1,5 @@
 {
+  "sync.commonBase": "साझा आधार",
   "environment.issuesOnly": "केवल समस्या वाली परियोजनाएँ",
   "setup.independent": "Git विफलता के बाद स्वतंत्र समूह जारी रखें",
   "restoreProfiles.title": "साझा बहाली प्रोफ़ाइल",

@@ -186,3 +186,12 @@ func TestConcurrentValidMovesCannotMergeIntoACycle(t *testing.T) {
 		t.Fatal(target, conflicts, e)
 	}
 }
+
+func TestCatalogDeltaOrderAndRemoval(t *testing.T) {
+	a := Catalog{Version: 1, Workspaces: []Workspace{{ID: "b", Name: "B"}, {ID: "a", Name: "A"}}}
+	b := Catalog{Version: 1, Workspaces: []Workspace{{ID: "a", Name: "Z"}}}
+	total, rows := CatalogDiff(a, b, 1)
+	if total.Changed != 1 || total.Removed != 1 || len(rows) != 1 || rows[0].ID != "a" || rows[0].Before != "A" || rows[0].After != "Z" || rows[0].Fields[0] != "name" {
+		t.Fatal(total, rows)
+	}
+}

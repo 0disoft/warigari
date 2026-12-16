@@ -167,23 +167,77 @@ type CatalogChangeCounts struct {
 
 // CatalogChanges compares portable entities by stable identity, as MergeCatalog does.
 func CatalogChanges(before, after Catalog) CatalogChangeCounts {
+	counts, _ := CatalogDiff(before, after, 0)
+	return counts
+}
+
+type CatalogDelta struct {
+	ID     string   `json:"entityId"`
+	Change string   `json:"change"`
+	Fields []string `json:"fields"`
+	Before string   `json:"before,omitempty"`
+	After  string   `json:"after,omitempty"`
+}
+
+// CatalogDiff returns exact totals and a deterministic, bounded detail sample.
+func CatalogDiff(before, after Catalog, limit int) (CatalogChangeCounts, []CatalogDelta) {
 	previous := flatten(before.Canonical())
 	next := flatten(after.Canonical())
 	var result CatalogChangeCounts
+	rows := []CatalogDelta{}
+	add := func(id, change string) {
+		if limit > 0 {
+			rows = append(rows, CatalogDelta{ID: id, Change: change, Fields: []string{}})
+		}
+	}
 	for id, entry := range next {
 		old, exists := previous[id]
 		if !exists {
 			result.Added++
+			add(id, "added")
 		} else if !reflect.DeepEqual(old, entry) {
 			result.Changed++
+			add(id, "changed")
 		}
 	}
 	for id := range previous {
 		if _, exists := next[id]; !exists {
 			result.Removed++
+			add(id, "removed")
 		}
 	}
-	return result
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	for i := range rows {
+		row := &rows[i]
+		left, right := previous[row.ID], next[row.ID]
+		name := func(entry map[string]any) string {
+			for _, key := range []string{"directoryName", "name"} {
+				if n, ok := entry[key].(string); ok {
+					return n
+				}
+			}
+			return ""
+		}
+		row.Before, row.After = name(left), name(right)
+		if row.Change != "changed" {
+			continue
+		}
+		for k, v := range left {
+			if !reflect.DeepEqual(v, right[k]) {
+				row.Fields = append(row.Fields, k)
+			}
+		}
+		for k := range right {
+			if _, ok := left[k]; !ok {
+				row.Fields = append(row.Fields, k)
+			}
+		}
+		sort.Strings(row.Fields)
+	}
+	return result, rows
 }
 
 // MergeCatalog compares portable fields, never JSON text or filesystem paths.
