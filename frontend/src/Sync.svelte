@@ -601,6 +601,10 @@
       statusRead = true;
       if (request !== refreshRequest) return;
       status = next.summary;
+      if (placementWorkspace && !placementWorkspaces.some(ws => ws.id === placementWorkspace)) {
+        placementWorkspace = '';
+        placementPage = 1;
+      }
       if (placementRecorded && !status.recorded) {
         placementRecorded = false;
         placementPage = 1;
@@ -967,7 +971,8 @@
     const key = `${targetTask}:${targetWorkspaceId}`;
     if (busy || !status || focusedTarget === key) return;
 
-    if (targetTask === 'placement' && placementTarget !== key) {
+    const hasPlacementTarget = targetTask === 'placement' && placementWorkspaces.some(ws => ws.id === targetWorkspaceId);
+    if (hasPlacementTarget && placementTarget !== key) {
       placementTarget = key;
       clearPlacementFilters();
       placementRecorded = false;
@@ -976,8 +981,8 @@
       untrack(() => placementRefresh++);
       return;
     }
-    if (targetTask === 'placement' && (placementLoading || placementData?.workspace !== targetWorkspaceId)) return;
-    const placement = targetTask === 'placement' ? visiblePlacements[0] : undefined;
+    if (hasPlacementTarget && (placementLoading || placementData?.workspace !== targetWorkspaceId)) return;
+    const placement = hasPlacementTarget ? visiblePlacements[0] : undefined;
     const id = targetTask === 'root'
       ? `sync-root-${targetWorkspaceId}`
       : placement && `sync-placement-${placement.workspaceId}-${placement.entityId}`;

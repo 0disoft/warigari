@@ -186,6 +186,14 @@ test('the server pages pending placements and Overview opens the matching worksp
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('Folder 21');
     await expect(local.getByRole('combobox', { name: 'Filter by workspace' })).toHaveValue(second);
+
+    execFileSync(binary, ['workspace', 'remove', '--workspace', second, '--keep-files', '--yes', '--json'], {
+      env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    });
+    await refresh.click();
+    await expect(local.getByRole('combobox', { name: 'Filter by workspace' })).toHaveCount(0);
+    await expect(rows).toHaveCount(20);
+    await expect(rows.first()).toContainText('Folder 01');
   } finally {
     await runtime.stop();
   }
