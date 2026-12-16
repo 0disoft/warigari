@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"warigari/internal/domain"
@@ -46,4 +48,54 @@ func TestApprovedJobReopenMarksUnknownExecutionInterrupted(t *testing.T) {
 			t.Fatalf("reopened job: %+v, %v", job, err)
 		}
 	}
+}
+
+func TestApprovedJobKeepsCommittedResultWhenCallerCancels(t *testing.T) {
+	ctx := t.Context()
+	s, root, workspace := registeredFixture(t)
+	plan, err := s.Prepare(ctx, change("category.add", workspace, map[string]any{"name": "Approved", "parentId": nil}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := json.Marshal(map[string]any{"command": "plan.apply", "workspaceId": workspace, "arguments": map[string]any{"planId": plan.Plan.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := domain.ID("req")
+	if _, err := s.SubmitApprovedJob(ctx, id, intent); err != nil {
+		t.Fatal(err)
+	}
+	worker, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var outcome json.RawMessage
+	finished, err := s.RunApprovedJob(worker, id, func(runCtx context.Context, job ApprovedJob) (json.RawMessage, error) {
+		requestID := domain.StableID("req", []string{"approved-job", job.ID})
+		receipt, err := s.Apply(runCtx, plan.Plan.ID, requestID, domain.Hash(intent), workspace)
+		if err != nil {
+			return nil, err
+		}
+		outcome, err = json.Marshal(map[string]any{"apiVersion": 1, "requestId": requestID, "ok": true, "status": "succeeded", "data": map[string]any{"receipt": receipt}, "errors": []string{}})
+		cancel()
+		return outcome, err
+	})
+	check := func(job ApprovedJob, err error) {
+		t.Helper()
+		if err != nil || job.ID != id || job.State != "completed" || len(outcome) == 0 || domain.Hash(job.Result) != domain.Hash(outcome) {
+			t.Fatalf("lost completed result: %+v, %v", job, err)
+		}
+	}
+	check(finished, err)
+	if info, err := os.Stat(filepath.Join(root, "Approved")); err != nil || !info.IsDir() {
+		t.Fatalf("missing approved folder: %v", err)
+	}
+	reopened, err := New(s.Directory, s.Validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(reopened.ApprovedJob(ctx, id))
+	check(reopened.SubmitApprovedJob(ctx, id, intent))
+	check(reopened.RunApprovedJob(ctx, id, func(context.Context, ApprovedJob) (json.RawMessage, error) {
+		t.Fatal("completed file placement was executed again")
+		return nil, nil
+	}))
 }
