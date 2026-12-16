@@ -15,6 +15,47 @@ import (
 	"warigari/internal/domain"
 )
 
+func TestPublishReviewExcludesUnselectablePaths(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("project", 0700); err != nil {
+		t.Fatal(err)
+	}
+	const invalid = "note\x7f.txt"
+	for _, name := range []string{"note.txt", invalid} {
+		if err := root.WriteFile("project/"+name, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidates, err := (&Store{}).publishCandidates(t.Context(), root.Name(), "project")
+	if err != nil || !slices.Contains(candidates, invalid) {
+		t.Fatalf("Git candidates %q: %v", candidates, err)
+	}
+	files, err := publishFiles(t.Context(), root, "project", candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator, err := domain.DefaultValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		request := map[string]any{
+			"apiVersion": 1, "requestId": domain.ID("req"), "workspaceId": domain.ID("ws"), "mode": "execute", "command": "repo.publish",
+			"arguments": map[string]any{"name": "project", "relativePath": "project", "skipMetadata": true, "review": domain.Hash(files), "files": []string{file.Path}},
+		}
+		if err := validator.CheckTyped("request", request, nil); err != nil {
+			t.Errorf("review offered invalid path %q: %v", file.Path, err)
+		}
+	}
+	if len(files) != 1 || files[0].Path != "note.txt" {
+		t.Fatalf("unexpected review: %+v", files)
+	}
+}
+
 func TestPublishReviewSkipsLargeGitIgnoredTrees(t *testing.T) {
 	rootPath := t.TempDir()
 	project := filepath.Join(rootPath, "project")

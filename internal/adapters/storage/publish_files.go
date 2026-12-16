@@ -69,7 +69,10 @@ func publishFiles(ctx context.Context, root *os.Root, folder string, candidates 
 		if slices.ContainsFunc(parts, func(name string) bool { return strings.EqualFold(name, ".git") }) {
 			return nil, nestedPublishRepository()
 		}
-		if fileops.Relative(relative, false) != nil || strings.ContainsRune(relative, '\t') {
+		// The publication request rejects ASCII control characters in selected paths.
+		if fileops.Relative(relative, false) != nil || strings.IndexFunc(relative, func(r rune) bool {
+			return r < 0x20 || r == 0x7f
+		}) >= 0 {
 			continue
 		}
 		if !isDirectory && (base == ".warigari" || base == ".env" || strings.HasPrefix(base, ".env.") ||
