@@ -262,6 +262,7 @@
   let selectionReload = $state(0);
   let progressReload = $state(0);
   let selectionRequest = 0;
+  let pendingSelectionSave: { request: number; refresh: boolean } | undefined;
   let lastSelectionWorkspace = '';
   const selectionChanged = $derived(savedSelection !== null &&
     (selectedRestoreIDs.length !== savedSelection.entries.length ||
@@ -339,6 +340,10 @@
     const workspaceId = restoreWorkspace?.id;
     const reload = selectionReload;
     if (!status || !restoreVisible || !workspaceId) return;
+    if (workspaceId === lastSelectionWorkspace && pendingSelectionSave?.request === selectionRequest) {
+      pendingSelectionSave.refresh = true;
+      return;
+    }
     if (workspaceId !== lastSelectionWorkspace) {
       savedSelection = null;
       selectedRestoreIDs = [];
@@ -396,6 +401,7 @@
     if (!savedSelection || busy || !canSaveSelection) return;
     const current = savedSelection;
     const request = ++selectionRequest;
+    pendingSelectionSave = { request, refresh: false };
     busy = true;
     restoreSelectionError = '';
     try {
@@ -404,9 +410,13 @@
       savedSelection = next;
       selectedRestoreIDs = next.entries.map(item => item.id);
       restoreSelectionSaved = true;
+      if (pendingSelectionSave.refresh) selectionReload++;
     } catch (cause) {
       if (request === selectionRequest) restoreSelectionError = feedback('ui:restoreSelection.error', cause);
-    } finally { busy = false; }
+    } finally {
+      pendingSelectionSave = undefined;
+      busy = false;
+    }
   }
 
   function reloadSelection() {

@@ -256,6 +256,42 @@ test('restore keeps an occupied path intact and reports its conflict in the proj
   }
 });
 
+test('reopening project restore during a save does not mistake the local write for another session', async ({ page }) => {
+  const { fixture, runtime } = await restoreFixture();
+  const saved = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
+    const toggle = page.locator('summary').filter({ hasText: 'Project to restore' });
+    await toggle.click();
+    const pick = page.getByRole('checkbox', { name: `Select ${projectPath} for this device`, exact: true });
+    await pick.check();
+    await page.route('**/api/v1/restore-selection', async route => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      saved.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    await page.getByRole('button', { name: 'Save projects on this device' }).click();
+    await saved.promise;
+    await toggle.click();
+    await expect(pick).toHaveCount(0);
+    const refreshed = page.waitForResponse(response => response.url().endsWith('/api/v1/restore-inventory'));
+    await toggle.click();
+    await refreshed;
+    release.resolve();
+    await expect(page.getByRole('status').filter({ hasText: 'Restore selection saved on this device.' })).toBeVisible();
+    await expect(pick).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Reload saved selection' })).toHaveCount(0);
+  } finally {
+    release.resolve();
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
 async function reviewSavedProjects(page: Page, launchURL: string, projects: string[]) {
   await page.goto(launchURL);
   await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
