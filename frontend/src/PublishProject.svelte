@@ -65,7 +65,7 @@
         topics: topics.split(',').map(topic => topic.trim()).filter(Boolean)
       };
       const result = await reviewPublication<Publication>(workspace.id, {
-        relativePath: relative.trim(), owner: owner.trim(), name: name.trim(), ...metadata
+        relativePath: relative, owner: owner.trim(), name: name.trim(), ...metadata
       });
       preview = result;
       selected = result.selected ?? [];
