@@ -207,17 +207,31 @@
     statuses = [...merged.values()];
   }
 
-  async function refreshStatus(repositoryIds: string[] | null, mode: 'live' | 'initial' | 'cached' = 'live') {
-    if (repositoryIds?.length === 0) return;
+  async function refreshStatus(repositoryIds: string[] | null, mode: 'live' | 'initial' | 'cached' | 'placements' = 'live') {
+    if (repositoryIds?.length === 0 && mode !== 'placements') return;
     for (const id of repositoryIds ?? []) inspected.add(id);
     const current = ++request;
     statusRequest?.abort();
     const controller = new AbortController();
     statusRequest = controller;
     statusBusy = true;
-    const args = repositoryIds === null ? { all: true } : { repositoryIds };
     try {
-      if (mode !== 'live') {
+      if (mode === 'placements' && repositoryIds !== null) {
+        const linked = await command<{ repositoryIds: string[] }>(
+          'workspace.project-tree', { view: 'linked' }, workspaceId, 'execute', controller.signal
+        );
+        if (current !== request) return;
+        const ids = new Set(linked.repositoryIds);
+        statuses = statuses.filter(status => ids.has(status.repositoryId));
+        for (const id of inspected) if (!ids.has(id)) inspected.delete(id);
+        repositoryIds = repositoryIds.filter(id => ids.has(id));
+        if (!repositoryIds.length) {
+          statusError = '';
+          return;
+        }
+      }
+      const args = repositoryIds === null ? { all: true } : { repositoryIds };
+      if (mode === 'initial' || mode === 'cached') {
         const cached = await command<{ repositories: GitStatus[] }>('repo.status', { ...args, cached: true }, workspaceId, 'execute', controller.signal).catch(() => null);
         if (current !== request) return;
         if (cached) mergeStatuses(cached.repositories);
@@ -474,7 +488,7 @@
 
   onMount(() => {
     const stop = watchChanges(scopes => {
-      if (!scopes || scopes.includes('placements')) return refreshVisible();
+      if (!scopes || scopes.includes('placements')) return refreshStatus(scopedIds, 'placements');
       if (scopes.includes('gitStatus')) return refreshStatus(scopedIds, 'cached');
     }, () => busy || statusBusy || paused, undefined, ['placements', 'gitStatus']);
     return () => {

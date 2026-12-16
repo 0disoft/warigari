@@ -123,3 +123,24 @@ test('health opens the diverged repository instead of catalog placement', async 
     await runtime.stop();
   }
 });
+
+test('Git totals drop a removed repository while another project remains', async ({ page }) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  try {
+    const { git, cli, directory, workspace, repository } = fixture(runtime);
+    git(directory, ['commit', '--allow-empty', '-m', 'outgoing']);
+    git(runtime.workspaceRoot, ['init', '--initial-branch=main', 'other']);
+    git(path.join(runtime.workspaceRoot, 'other'), ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'local']);
+    expect(cli(['repo', 'add', '--workspace', workspace, '--path', 'other', '--yes']).ok).toBe(true);
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    const summary = page.locator('#git-work .project-meta');
+    await expect(summary).toContainText('Repositories: 2 · Incoming known: 0 · Outgoing known: 1 · Unknown: 1');
+    await observed(page);
+    expect(cli(['repo', 'remove', repository, '--workspace', workspace, '--keep-files', '--yes']).ok).toBe(true);
+    await expect(summary).toContainText('Repositories: 1 ·', { timeout: 15_000 });
+    await expect(summary).toContainText('Repositories: 1 · Incoming known: 0 · Outgoing known: 0 · Unknown: 1');
+  } finally {
+    await runtime.stop();
+  }
+});
