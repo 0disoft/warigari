@@ -233,6 +233,25 @@ func TestOpenRepositoryFolderUsesTheVerifiedLocalBinding(t *testing.T) {
 	}
 }
 
+func TestPublicationPreviewFields(t *testing.T) {
+	t.Setenv("WARIGARI_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	s := fixture(t)
+	cookie, csrf := login(t, s)
+	for fields, want := range map[string]string{
+		`"skipMetadata":true`: "PATH_INVALID",
+		`"description":"Example","homepage":"https://example.org","topics":["cli"]`: "PATH_INVALID",
+		`"SkipMetadata":true`:            "SCHEMA_INVALID",
+		`"skipMetadata":true,"files":[]`: "SCHEMA_INVALID",
+	} {
+		// An invalid path reaches domain validation only after successful decoding.
+		body := `{"workspaceId":"ws_fixture","relativePath":"..","owner":"","name":"example",` + fields + `}`
+		response := request(s, "POST", "/api/v1/publication-preview", body, testOrigin, cookie, csrf)
+		if !strings.Contains(response.Body.String(), `"code":"`+want+`"`) {
+			t.Errorf("%s: expected %s, got %s", fields, want, response.Body)
+		}
+	}
+}
+
 func TestHostStaticAndJSONRestrictions(t *testing.T) {
 	s := fixture(t)
 	r := httptest.NewRequest("GET", "http://attacker.invalid/", nil)

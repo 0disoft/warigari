@@ -446,8 +446,8 @@ func (s *Server) decodeLimited(w http.ResponseWriter, r *http.Request, value any
 	// before binding typed requests. Raw command envelopes have their own schema.
 	if typ := reflect.TypeOf(value).Elem(); typ.Kind() == reflect.Struct {
 		fields := make(map[string]bool, typ.NumField())
-		for i := 0; i < typ.NumField(); i++ {
-			name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		for _, field := range reflect.VisibleFields(typ) {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 			if name != "" && name != "-" {
 				fields[name] = true
 			}
