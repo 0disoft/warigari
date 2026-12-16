@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"warigari/internal/adapters/fileops"
@@ -57,14 +58,20 @@ func TestDeclarationCacheRevalidatesEvidence(t *testing.T) {
 	}
 }
 
-func BenchmarkDeclarations500(b *testing.B) {
+func BenchmarkDeclarationSizes(b *testing.B) {
+	for _, size := range []int{100, 500, 1000, 2048} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) { benchmarkDeclarations(b, size) })
+	}
+}
+func BenchmarkDeclarations500(b *testing.B) { benchmarkDeclarations(b, 500) }
+func benchmarkDeclarations(b *testing.B, size int) {
 	base := b.TempDir()
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		b.Fatal(err)
 	}
 	defer root.Close()
-	rows := make([]domain.Binding, 500)
+	rows := make([]domain.Binding, size)
 	for i := range rows {
 		path := fmt.Sprintf("app-%03d", i)
 		if err := root.Mkdir(path, 0700); err != nil {
@@ -109,13 +116,13 @@ func BenchmarkDeclarations500(b *testing.B) {
 				scan()
 			}
 			b.StopTimer()
-			if mode == "warm" && cache.hits != uint64(2500*b.N) {
+			if mode == "warm" && cache.hits != uint64(5*size*b.N) {
 				b.Fatal(cache.hits)
 			}
 			if mode == "cold" {
 				b.ReportMetric(float64(cache.misses), "parses/op")
 			} else {
-				b.ReportMetric(float64(cache.misses-2500)/float64(b.N), "parses/op")
+				b.ReportMetric(float64(cache.misses-uint64(5*size))/float64(b.N), "parses/op")
 			}
 		})
 	}

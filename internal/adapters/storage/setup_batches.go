@@ -195,21 +195,7 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 		var transferred syncatomic.Int64
 		batch, workErr := s.GitApply(context.WithValue(ctx, setupPackKey{}, &transferred), p, c.RequestID, c.RequestDigest)
 		r.PackBytes += transferred.Load()
-		succeeded := 0
-		for _, item := range batch.Items {
-			if item.State == "succeeded" {
-				succeeded++
-			}
-		}
-		b.Done += succeeded
-		b.Failed = len(p.Targets) - succeeded
-		b.Waiting = len(b.IDs) - b.Done - b.Failed
-		b.State = "complete"
-		if workErr != nil || b.Failed != 0 {
-			b.State = "failed"
-		} else if b.Waiting > 0 {
-			b.State = "waiting"
-		}
+		*b = finishSetupBatch(*b, batch.Items, len(p.Targets), workErr)
 		if err := s.saveSetup(ctx, r.SetupRecord); err != nil {
 			return err
 		}
@@ -230,4 +216,23 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 
 	}
 	return nil
+}
+
+func finishSetupBatch(b SetupBatch, items []GitItem, attempted int, workErr error) SetupBatch {
+	succeeded := 0
+	for _, item := range items {
+		if item.State == "succeeded" {
+			succeeded++
+		}
+	}
+	b.Done += succeeded
+	b.Failed = attempted - succeeded
+	b.Waiting = len(b.IDs) - b.Done - b.Failed
+	b.State = "complete"
+	if workErr != nil || b.Failed != 0 {
+		b.State = "failed"
+	} else if b.Waiting > 0 {
+		b.State = "waiting"
+	}
+	return b
 }
