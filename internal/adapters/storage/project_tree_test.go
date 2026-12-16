@@ -204,3 +204,64 @@ func TestTreeIndexBoundedByWorkspaceAndRevision(t *testing.T) {
 		t.Fatal("stale revision")
 	}
 }
+
+func BenchmarkProjectTreeSortPage(b *testing.B) {
+	const size = 2000
+	workspace := domain.Workspace{ID: "workspace"}
+	local := domain.LocalWorkspace{Root: b.TempDir()}
+	facts := make(map[string]projectGitFact, size)
+	for i := range size {
+		id := fmt.Sprintf("repo-%04d", i)
+		name := fmt.Sprintf("Project-%04d", i*787%size)
+		workspace.Repositories = append(workspace.Repositories, domain.Repository{ID: id, DirectoryName: name})
+		facts[id] = projectGitFact{branch: fmt.Sprintf("feature/Issue-%04d", i*983%size)}
+	}
+	index := indexProjectTree(&workspace, &local)
+	for _, column := range []string{"name", "branch", "unsorted"} {
+		b.Run(column, func(b *testing.B) {
+			query := ProjectTreeQuery{}
+			var observed map[string]projectGitFact
+			if column != "unsorted" {
+				query.Sort = column
+			}
+			if column == "branch" {
+				observed = facts
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := index.page(b.Context(), query, observed, placementIdentityVerified)
+				if err != nil || page.Total != size || len(page.Rows) != projectTreePageSize {
+					b.Fatalf("incomplete page: %d, %v", page.Total, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectTreeTextSortPreservesTiesAndIndex(t *testing.T) {
+	w := domain.Workspace{Repositories: []domain.Repository{
+		{ID: "a", DirectoryName: "Zulu"}, {ID: "b", DirectoryName: "alpha"}, {ID: "c", DirectoryName: "Beta"}, {ID: "d", DirectoryName: "omega"},
+	}}
+	index := indexProjectTree(&w, &domain.LocalWorkspace{Root: t.TempDir()})
+	facts := map[string]projectGitFact{"a": {branch: "Feature"}, "c": {branch: "feature"}, "d": {branch: "Main"}}
+	for _, tc := range []struct {
+		column string
+		desc   bool
+		want   string
+	}{
+		{"name", false, "bcda"}, {"name", true, "adcb"},
+		{"branch", false, "bacd"}, {"branch", true, "dacb"}, {"", false, "abcd"},
+	} {
+		page, err := index.page(t.Context(), ProjectTreeQuery{Sort: tc.column, Descending: tc.desc}, facts, placementIdentityVerified)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		for _, row := range page.Rows {
+			got += row.Repository.ID
+		}
+		if got != tc.want {
+			t.Fatalf("%s descending=%v: got %s, want %s", tc.column, tc.desc, got, tc.want)
+		}
+	}
+}

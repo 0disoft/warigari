@@ -126,6 +126,34 @@ func (s *Store) readProjectGitFacts(ctx context.Context) (map[string]indexedProj
 	return facts, nil
 }
 
+func sortProjectText(items []*indexedProject, query ProjectTreeQuery, facts map[string]projectGitFact) {
+	if len(items) < 2 {
+		return
+	}
+	// Compute each key once without modifying the shared project index.
+	type keyedProject struct {
+		item *indexedProject
+		key  string
+	}
+	rows := make([]keyedProject, len(items))
+	for i, item := range items {
+		value := item.repository.DirectoryName
+		if query.Sort == "branch" {
+			value = facts[item.repository.ID].branch
+		}
+		rows[i] = keyedProject{item, strings.ToLower(value)}
+	}
+	slices.SortStableFunc(rows, func(a, b keyedProject) int {
+		if query.Descending {
+			return strings.Compare(b.key, a.key)
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	for i, row := range rows {
+		items[i] = row.item
+	}
+}
+
 func compareProjectRepositories(a, b *indexedProject, query ProjectTreeQuery, facts map[string]projectGitFact,
 	observe func(*indexedProject) ProjectPlacement) int {
 	repoA, repoB := a.repository, b.repository
@@ -152,10 +180,6 @@ func compareProjectRepositories(a, b *indexedProject, query ProjectTreeQuery, fa
 	}
 	var result int
 	switch query.Sort {
-	case "name":
-		result = strings.Compare(strings.ToLower(repoA.DirectoryName), strings.ToLower(repoB.DirectoryName))
-	case "branch":
-		result = strings.Compare(strings.ToLower(factA.branch), strings.ToLower(factB.branch))
 	case "incoming":
 		result = cmp.Compare(count(factA.incoming), count(factB.incoming))
 	case "outgoing":

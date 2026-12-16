@@ -330,7 +330,9 @@ func (index *projectTreeIndex) page(ctx context.Context, query ProjectTreeQuery,
 				repositories = append(repositories, item)
 			}
 		}
-		if query.Sort != "" {
+		if query.Sort == "name" || query.Sort == "branch" {
+			sortProjectText(repositories, query, facts)
+		} else if query.Sort != "" {
 			slices.SortStableFunc(repositories, func(a, b *indexedProject) int {
 				return compareProjectRepositories(a, b, query, facts, observe)
 			})
