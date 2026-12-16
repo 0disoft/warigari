@@ -232,6 +232,42 @@ func TestOfflineManagedAliasesCountOnce(t *testing.T) {
 	}
 }
 
+func TestOfflineCompareBoundCheckoutOutsideTarget(t *testing.T) {
+	s, dir, ws, id, _ := handoffFixture(t)
+	ctx := t.Context()
+	tools := environmentFixtureTools()
+	p, err := s.ExportOffline(ctx, ws, []string{id}, "", "", "", tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The catalog still targets project, while the verified device binding
+	// points at a moved checkout. There is no checkout at the pinned path.
+	if err = os.Rename(dir, filepath.Join(filepath.Dir(dir), "moved")); err != nil {
+		t.Fatal(err)
+	}
+	err = s.locked(ctx, true, func(root *os.Root) error {
+		view, e := s.loadBase(root, false)
+		if e != nil {
+			return e
+		}
+		next := domain.Clone(view.Snapshot)
+		_, local := next.Find(ws)
+		binding(local, id).ActualPath = "moved"
+		return s.commit(root, view, next)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ReviewPinnedRestore(ctx, ws, p.Pins)
+	if err != nil || len(rows) != 1 || rows[0].ActualPath != "moved" || rows[0].CurrentHead != rows[0].Revision {
+		t.Fatalf("bound review: %+v %v", rows, err)
+	}
+	report, err := s.CompareOffline(ctx, p, tools, false, "")
+	if err != nil || len(report.Rows) != 1 || report.Rows[0].Target != "unknown" || report.Matched != 0 || report.Placed != 0 {
+		t.Fatalf("absent target: %+v %v", report, err)
+	}
+}
+
 func TestOfflineCompareUsesTargetPathAmongUnboundCandidates(t *testing.T) {
 	s, dir, ws, id, _ := handoffFixture(t)
 	ctx := t.Context()

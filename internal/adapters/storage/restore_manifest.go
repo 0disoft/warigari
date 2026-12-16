@@ -145,7 +145,9 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 				return nil, err
 			}
 			row.CurrentHead = string(head)
-			row.targetHead = row.CurrentHead
+			if row.ActualPath == row.Path {
+				row.targetHead = row.CurrentHead
+			}
 			if row.CurrentHead == row.Revision {
 				row.Action = "reuse"
 			} else {
