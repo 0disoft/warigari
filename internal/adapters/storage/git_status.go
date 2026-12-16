@@ -73,27 +73,43 @@ func (s *Store) cacheGitResult(status gitclient.Status, identity string) gitclie
 	return status
 }
 
-func (s *Store) publishGitObservation(ctx context.Context, status gitclient.Status, identity string, observedCache []byte) (gitclient.Status, error) {
-	err := s.locked(ctx, true, func(root *os.Root) error {
-		current, err := readGitCache(root, status.RepositoryID)
-		if err != nil {
-			return err
-		}
-		if (current == nil) == (observedCache == nil) && bytes.Equal(current, observedCache) {
-			return s.writeGitStatus(root, status, identity)
-		}
-		latest, err := s.matchingGitStatus(current, status.RepositoryID, identity)
-		if err != nil {
-			return err
-		}
-		if latest == nil {
-			return domain.Fail("PLAN_STALE", "The cached repository binding changed during status inspection.")
-		}
-		status = *latest
-		return nil
-	})
-	return status, err
+type gitStatusJob struct {
+	index         int
+	id            string
+	repository    domain.Repository
+	gitlab        string
+	path          string
+	identity      string
+	observedCache []byte
+	previous      *gitclient.Status
+	result        gitclient.Status
+	needsPublish  bool
 }
+
+// The caller holds the batch write lock across the cache comparison and publication.
+func (s *Store) publishGitObservationLocked(data *os.Root, job *gitStatusJob) (gitclient.Status, error) {
+	current, err := readGitCache(data, job.id)
+	if err != nil {
+		return gitclient.Status{}, err
+	}
+	if (current == nil) == (job.observedCache == nil) && bytes.Equal(current, job.observedCache) {
+		if job.previous == nil || !reflect.DeepEqual(*job.previous, job.result) {
+			if err := s.writeGitStatus(data, job.result, job.identity); err != nil {
+				return gitclient.Status{}, err
+			}
+		}
+		return job.result, nil
+	}
+	latest, err := s.matchingGitStatus(current, job.id, job.identity)
+	if err != nil {
+		return gitclient.Status{}, err
+	}
+	if latest == nil {
+		return gitclient.Status{}, domain.Fail("PLAN_STALE", "The cached repository binding changed during status inspection.")
+	}
+	return *latest, nil
+}
+
 func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, all, cached bool) (map[string]any, error) {
 	view, e := s.Load(ctx)
 	if e != nil {
@@ -139,21 +155,8 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 	}
 	defer root.Close()
 
-	type statusJob struct {
-		index         int
-		id            string
-		repository    domain.Repository
-		gitlab        string
-		path          string
-		identity      string
-		observedCache []byte
-		previous      *gitclient.Status
-		result        gitclient.Status
-		needsPublish  bool
-	}
-
 	rows := make([]gitclient.Status, len(ids))
-	jobs := make([]*statusJob, 0, len(ids))
+	jobs := make([]*gitStatusJob, 0, len(ids))
 	for i, id := range ids {
 		if ctx.Err() != nil {
 			return nil, domain.Fail("CANCELLED", "Repository status inspection was cancelled.")
@@ -163,7 +166,7 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 		if b != nil && b.DirectoryIdentity != nil && !b.Orphaned {
 			identity, err := fileops.ID(root, b.ActualPath)
 			if err == nil && matchesNativeDirectoryIdentity(b, identity) {
-				jobs = append(jobs, &statusJob{
+				jobs = append(jobs, &gitStatusJob{
 					index:      i,
 					id:         id,
 					repository: *repositories[id],
@@ -209,7 +212,7 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 			}
 		} else {
 			workers := min(4, len(jobs))
-			workCh := make(chan *statusJob, len(jobs))
+			workCh := make(chan *gitStatusJob, len(jobs))
 			for _, job := range jobs {
 				workCh <- job
 			}
@@ -253,29 +256,11 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 					if !job.needsPublish {
 						continue
 					}
-					current, err := readGitCache(data, job.id)
+					status, err := s.publishGitObservationLocked(data, job)
 					if err != nil {
 						return err
 					}
-					if (current == nil) == (job.observedCache == nil) && bytes.Equal(current, job.observedCache) {
-						if job.previous != nil && reflect.DeepEqual(*job.previous, job.result) {
-							rows[job.index] = job.result
-							continue
-						}
-						if err := s.writeGitStatus(data, job.result, job.identity); err != nil {
-							return err
-						}
-						rows[job.index] = job.result
-						continue
-					}
-					latest, err := s.matchingGitStatus(current, job.id, job.identity)
-					if err != nil {
-						return err
-					}
-					if latest == nil {
-						return domain.Fail("PLAN_STALE", "The cached repository binding changed during status inspection.")
-					}
-					rows[job.index] = *latest
+					rows[job.index] = status
 				}
 				return nil
 			}); err != nil {
