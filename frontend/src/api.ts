@@ -853,7 +853,15 @@ export async function reconnectJobs(signal: AbortSignal) {
     saved = raw.filter(r => r && typeof r.id === 'string' && /^req_[a-f0-9-]{36}$/.test(r.id)
       && typeof r.command === 'string' && /^[a-z.-]{1,60}$/.test(r.command)).slice(0, 32);
   } catch { return; }
-  if (!saved.length) return;
+  if (!saved.length || signal.aborted) return;
+  // Each notice persists all active jobs, including those not yet queried.
+  jobNotices.update(rows => {
+    const restored = [...rows];
+    for (const { id, command } of saved) {
+      if (!restored.some(row => row.id === id)) restored.push({ id, command, state: 'unknown' });
+    }
+    return restored;
+  });
   try {
     const session = await fetch('/api/v1/session/jobs', {method:'POST', credentials:'same-origin', signal, headers:{'X-Warigari-CSRF':csrf}});
     if (!session.ok) return;
