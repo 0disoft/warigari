@@ -6,11 +6,12 @@ import { binary, startRuntime } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
 
 const project = 'team/subgroup/private-project';
-const branch = 'feature/review';
-
-for (const hasGlab of [true, false]) {
-  test(hasGlab ? 'browse GitLab projects and review an explicit branch independently of Git authentication'
-    : 'review a manual GitLab project when glab is missing', async ({ page }) => {
+for (const { hasGlab, branch, title } of [
+  { hasGlab: true, branch: 'feature/review', title: 'browse GitLab projects and review an explicit branch independently of Git authentication' },
+  { hasGlab: false, branch: 'feature/review', title: 'review a manual GitLab project when glab is missing' },
+  { hasGlab: true, branch: 'feature/review\u3000', title: 'preserve a selected GitLab branch ending in Unicode whitespace' }
+]) {
+  test(title, async ({ page }) => {
     const runtime = await startRuntime({
       uiArgs: ['--no-auto-sync'],
       prepare({ dataDirectory, workspaceRoot }) {

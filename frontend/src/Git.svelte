@@ -328,11 +328,13 @@
     preview = null;
     batch = null;
     try {
+      // Unicode whitespace can be part of a literal Git branch name.
+      const cloneBranch = branch.replace(/^[ \t\r\n\v\f]+|[ \t\r\n\v\f]+$/g, '');
       const args = !clone
         ? { repositoryIds: selection, concurrency }
         : {
             transport,
-            ...(gitLab && branch.trim() ? { branch: branch.trim() } : {}),
+            ...(gitLab && cloneBranch ? { branch: cloneBranch } : {}),
             ...(canCreateClone
               ? {
                   [gitLab ? 'gitlab' : 'github']: cloneSource?.identity,
