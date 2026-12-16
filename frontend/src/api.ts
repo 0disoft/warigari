@@ -763,7 +763,9 @@ async function approvedCommand<T>(
     while (state.state === 'queued' || state.state === 'running') {
       await new Promise(resolve => setTimeout(resolve, 500));
       signal?.throwIfAborted();
+      const previous = state.state;
       state = await job('show');
+      if (previous === 'queued' && state.state === 'running') notice(id, command, 'running');
     }
     if (state.result) {
       notice(id, command, state.result.ok ? 'succeeded' : 'failed');

@@ -22,12 +22,25 @@ test('a migrated catalog applies a reviewed category through an approved job', a
     await page.getByRole('button', { name: 'Preview file change', exact: true }).click();
     const folder = path.join(runtime.workspaceRoot, 'Approved');
     expect(existsSync(folder)).toBe(false);
+    // Hold the first running observation on screen before reading the real final result.
+    let showRunning = true;
+    await page.route('**/api/v2/jobs', route => {
+      const { action, jobId, requestId } = route.request().postDataJSON();
+      if (action !== 'show' || !showRunning) return route.continue();
+      return route.fulfill({ json: {
+        apiVersion: 2, requestId, ok: true, status: 'succeeded', errors: [], data: { id: jobId, state: 'running' }
+      } });
+    });
     const accepted = page.waitForResponse(response => response.url().endsWith('/api/v2/jobs') &&
       response.request().postDataJSON().action === 'submit');
     await page.getByRole('button', { name: 'Apply file change', exact: true }).click();
     const response = await accepted;
     expect(response.status()).toBe(202);
     const { data: job } = await response.json();
+    const monitor = page.locator('.job-monitor summary');
+    await expect(monitor).toContainText('(1)');
+    showRunning = false;
+    await expect(monitor).toContainText('(0)');
     await expect(page.locator('.project-entry').getByText('Approved', { exact: true })).toBeVisible();
     expect(existsSync(folder)).toBe(true);
     expect(cli('job', 'show', job.id)).toMatchObject({
