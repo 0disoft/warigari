@@ -55,10 +55,15 @@
   const selectedVisible = $derived(visibleIds.filter(id => selected.includes(id)).length);
   const allVisible = $derived(visibleIds.length > 0 && selectedVisible === visibleIds.length);
 
-  function chooseVisible(checked: boolean) {
+  function chooseVisible(input: HTMLInputElement) {
     preview = null;
-    if (checked) selected = [...new Set([...selected, ...visibleIds])].slice(0, selectionLimit);
-    else selected = selected.filter(id => !visibleIds.includes(id));
+    if (allVisible || selected.length >= selectionLimit) {
+      selected = selected.filter(id => !visibleIds.includes(id));
+    } else {
+      selected = [...new Set([...selected, ...visibleIds])].slice(0, selectionLimit);
+    }
+    input.checked = allVisible;
+    input.indeterminate = selectedVisible > 0 && !allVisible;
   }
 
   function choose(id: string, checked: boolean) {
@@ -221,7 +226,7 @@
       </div>
       <label class="scan-select"><input type="checkbox" checked={allVisible}
         indeterminate={selectedVisible > 0 && !allVisible} disabled={busy || !visibleIds.length || (!selectedVisible && selected.length >= selectionLimit)}
-        onchange={event => chooseVisible(event.currentTarget.checked)} /> {$i18n.t('ui:discovery.selectVisible')}</label>
+        onchange={event => chooseVisible(event.currentTarget)} /> {$i18n.t('ui:discovery.selectVisible')}</label>
       {#if selected.length >= selectionLimit}
         <p class="directory-note" role="status">{$i18n.t('ui:discovery.selectionLimitReached', { limit: selectionLimit })}</p>
       {/if}

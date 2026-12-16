@@ -252,3 +252,35 @@ test('exclude overrides a later rule that re-included a folder', async ({ page }
     await runtime.stop();
   }
 });
+
+test('bulk discovery selection stays partial at the limit and can be cleared', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    for (let i = 0; i < 129; i++) mkdirSync(path.join(runtime.workspaceRoot, 'folder-' + i));
+    const created = JSON.parse(execFileSync(binary, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes', '--json'], {
+      encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    }));
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByLabel('Workspace to manage').selectOption(created.data.receipt.workspaceId);
+    await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await page.getByRole('button', { name: 'Start scan', exact: true }).click();
+    const bulk = page.getByRole('checkbox', { name: 'Select visible items ready to register' });
+    await expect(page.locator('.scan-candidate')).toHaveCount(129);
+    await page.locator('.scan-candidate input[type=checkbox]').first().check();
+    await expect(bulk).toHaveJSProperty('indeterminate', true);
+    await bulk.click();
+    await expect(page.locator('.scan-candidate input:checked')).toHaveCount(128);
+    await expect(bulk).toHaveJSProperty('indeterminate', true);
+    await expect(bulk).toHaveJSProperty('checked', false);
+    await page.locator('.scan-candidate input[type=checkbox]').first().uncheck();
+    await bulk.click();
+    await expect(page.locator('.scan-candidate input:checked')).toHaveCount(128);
+    await bulk.click();
+    await expect(page.locator('.scan-candidate input:checked')).toHaveCount(0);
+    await expect(bulk).not.toBeChecked();
+    await expect(bulk).toHaveJSProperty('indeterminate', false);
+  } finally {
+    await runtime.stop();
+  }
+});
