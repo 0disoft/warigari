@@ -180,7 +180,12 @@
       </div>
     {/if}
     {#if mode !== 'catalog'}
-      <NetworkLimit bind:limit={networkLimit} />
+      <NetworkLimit bind:limit={() => networkLimit, value => {
+        if (networkLimit !== value) {
+          networkLimit = value;
+          reset();
+        }
+      }} />
       {#if mode === 'all' || mode === 'selected'}
         <label><input type="checkbox" bind:checked={independent} onchange={reset} />{$i18n.t('ui:setup.independent')}</label>
       {/if}

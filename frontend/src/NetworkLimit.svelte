@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { i18n } from './i18n';
   let { limit = $bindable(2), disabled = false }: { limit?: number; disabled?: boolean } = $props();
-  let mode = $state(2);
-  let custom = $state(3);
+  const initial = untrack(() => limit);
+  const preset = [1, 2, 4].includes(initial);
+  let mode = $state(preset ? initial : 0);
+  let custom = $state(preset ? 3 : initial);
 </script>
 <label>{$i18n.t('ui:batch.network')}
   <select bind:value={mode} {disabled} onchange={event => limit = Number(event.currentTarget.value) || custom}>

@@ -108,6 +108,12 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await setup.getByRole('checkbox', { name: /Laptop work/ }).check();
     await setup.getByLabel('Concurrent downloads').selectOption('0');
     await setup.getByRole('combobox', {name: 'Custom', exact: true}).selectOption('5');
+    await setup.getByLabel('Setup mode').selectOption('catalog');
+    await expect(setup.getByLabel('Concurrent downloads')).toHaveCount(0);
+    await setup.getByLabel('Setup mode').selectOption('session');
+    await expect(setup.getByLabel('Concurrent downloads')).toHaveValue('0');
+    await expect(setup.getByRole('combobox', { name: 'Custom', exact: true })).toHaveValue('5');
+    await setup.getByRole('checkbox', { name: /Laptop work/ }).check();
     const bundleDownload = page.waitForEvent('download');
     await setup.getByRole('button', { name: 'Save profile bundle' }).click();
     const bundlePath = await (await bundleDownload).path();
@@ -119,6 +125,8 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await expect(setup.getByRole('status')).toContainText('Ready');
     await expect(setup).toContainText('Batch 1');
     expect(cli('setup', 'inspect').setups.some((r: {networkLimit?: number}) => r.networkLimit === 5)).toBe(true);
+    await setup.getByLabel('Concurrent downloads').selectOption('4');
+    await expect(setup.getByRole('status')).toHaveCount(0);
     await openView(page, 'Projects');
     await page.getByRole('button', { name: 'More actions for project', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Preview project environment' }).click();
