@@ -17,6 +17,13 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	addEnvironmentCommands(root, dispatch, yes)
 	addTransferCommands(root, dispatch, yes)
 	addSetupCommands(root, dispatch, yes)
+	var privateHost, privateReview string
+	private := &cobra.Command{Use: "private-checkout URL DESTINATION", Short: "Review an HTTPS Git HEAD and clone locally without sharing server details", Args: cobra.ExactArgs(2), Run: func(cmd *cobra.Command, args []string) {
+		dispatch.write(dispatch.app.PrivateCheckout(cmd.Context(), dispatch.effectiveRequestID(), privateHost, args[0], args[1], privateReview, *yes))
+	}}
+	private.Flags().StringVar(&privateHost, "host", "", "Exact approved Git hostname")
+	private.Flags().StringVar(&privateReview, "review", "", "Digest from the access preview")
+	root.AddCommand(private)
 	var inspect bool
 	var ids, names []string
 	health := &cobra.Command{Use: "health", Short: "Summarize recorded workspace state or explicitly inspect selected checkouts", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
