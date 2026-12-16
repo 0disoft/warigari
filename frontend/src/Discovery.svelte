@@ -80,10 +80,10 @@
     preview = null;
   }
   function excludePath(relativePath: string) {
-    const existingLines = exclude.split('\n').map(line => line.trim()).filter(Boolean);
+    const existingLines = exclude.split('\n');
     const pattern = '/' + relativePath.replace(/[\\*?\[]/g, '\\$&') + '/';
     if (!existingLines.includes(pattern)) {
-      exclude = [...existingLines, pattern].join('\n');
+      exclude += (exclude && !exclude.endsWith('\n') ? '\n' : '') + pattern;
     }
     selected = selected.filter(id => report?.candidates.find(c => c.id === id)?.relativePath !== relativePath);
     exclusionsOpen = true;
