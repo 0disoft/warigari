@@ -24,6 +24,7 @@
   let approval = $state('');
   let error = $state('');
   let busy = $state(false);
+  let issuesOnly = $state(false);
   const projects = $derived(new Map(report?.readiness.projects.map(p => [p.id, p])));
   const controller = new AbortController();
   onDestroy(() => controller.abort());
@@ -98,7 +99,8 @@
     {#if approval}
       <button type="button" disabled={disabled || busy} onclick={() => run('apply')}>{$i18n.t('ui:environment.apply')}</button>
     {/if}
-    {#each report.checks as check}
+    <label><input type="checkbox" bind:checked={issuesOnly} />{$i18n.t('ui:environment.issuesOnly')} ({report.checks.filter(c => c.issues.length).length})</label>
+    {#each report.checks.filter(c => !issuesOnly || c.issues.length) as check}
       {@const project = projects.get(check.repositoryId)}
       <details open={check.issues.length > 0}>
         <summary>{project?.path ?? check.repositoryId} · {check.issues.length ? check.issues.map(key => $i18n.t(`ui:environment.${key}`)).join(' · ') : $i18n.t('ui:environment.ready')}</summary>

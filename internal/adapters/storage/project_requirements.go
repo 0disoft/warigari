@@ -111,7 +111,27 @@ func (check projectToolCheck) addRequirement(source *ProjectToolSource, directiv
 
 // A bounded subset of npm ranges covers stable numeric comparisons. Unknown
 // forms are reported for manual review and never interpreted as a mismatch.
+// Each alternative must be understood, even when an earlier one matches.
 func engineMatches(installed, condition string) (bool, bool) {
+	if !engineVersion.MatchString(installed) || len(condition) > 71 {
+		return false, false
+	}
+	alternatives := strings.Split(condition, "||")
+	if len(alternatives) > 8 {
+		return false, false
+	}
+	anyMatch := false
+	for _, part := range alternatives {
+		match, ok := matchInterval(installed, strings.TrimSpace(part))
+		if !ok {
+			return false, false
+		}
+		anyMatch = anyMatch || match
+	}
+	return anyMatch, true
+}
+
+func matchInterval(installed, condition string) (bool, bool) {
 	if condition == "*" {
 		return true, true
 	}

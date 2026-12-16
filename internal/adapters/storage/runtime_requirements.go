@@ -178,30 +178,41 @@ func runtimeConstraint(tool ProjectTool) (string, bool) {
 	return spec, ok
 }
 
-// Each supported conjunction is an interval. Its first possible release
-// is the largest lower bound. Reuse the manifest matcher for upper bounds.
+// Every solution begins at zero or a lower bound of one alternative.
+// Testing the union of endpoints avoids a Cartesian product of ranges.
 func compatibleRanges(specs []string) bool {
-	var lower [3]int
+	candidates := map[[3]int]bool{{}: true}
 	for _, spec := range specs {
-		for term := range strings.FieldsSeq(spec) {
-			if term == "*" || strings.HasPrefix(term, "<") {
-				continue
-			}
-			value := strings.TrimLeft(term, ">=^~")
-			parts := versionParts(value)
-			if strings.HasPrefix(term, ">") && !strings.HasPrefix(term, ">=") {
-				parts[strings.Count(value, ".")]++
-			}
-			if slices.Compare(parts[:], lower[:]) > 0 {
-				lower = parts
-			}
-		}
-	}
-	candidate := fmt.Sprintf("%d.%d.%d", lower[0], lower[1], lower[2])
-	for _, spec := range specs {
-		if matches, _ := engineMatches(candidate, spec); !matches {
+		if _, ok := engineMatches("0.0.0", spec); !ok {
 			return false
 		}
+		for part := range strings.SplitSeq(spec, "||") {
+			var lower [3]int
+			for term := range strings.FieldsSeq(part) {
+				if term == "*" || strings.HasPrefix(term, "<") {
+					continue
+				}
+				value := strings.TrimLeft(term, ">=^~")
+				parts := versionParts(value)
+				if strings.HasPrefix(term, ">") && !strings.HasPrefix(term, ">=") {
+					parts[strings.Count(value, ".")]++
+				}
+				if slices.Compare(parts[:], lower[:]) > 0 {
+					lower = parts
+				}
+			}
+			candidates[lower] = true
+		}
 	}
-	return true
+next:
+	for parts := range candidates {
+		candidate := fmt.Sprintf("%d.%d.%d", parts[0], parts[1], parts[2])
+		for _, spec := range specs {
+			if matches, _ := engineMatches(candidate, spec); !matches {
+				continue next
+			}
+		}
+		return true
+	}
+	return false
 }

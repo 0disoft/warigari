@@ -95,11 +95,20 @@ func TestEngineComparisonHandlesNumericBoundaries(t *testing.T) {
 		{"0.4.9", "^0.4.3", true, true},
 		{"0.5.0", "^0.4.3", false, true},
 		{"1.3.0", "~1.2", false, true},
-		{"18.0.0", "^18 || ^20", false, false},
+		{"18.0.0", "^18 || ^20", true, true},
+		{"20.2.0", "^18 || ^20", true, true},
+		{"19.0.0", "^18 || ^20", false, true},
+		{"18.0.0", "^18 || ", false, false},
 		{"18.0.0", "18.x", false, false},
 	} {
 		if match, understood := engineMatches(tc.version, tc.rangeText); match != tc.match || understood != tc.understood {
 			t.Fatalf("%s against %s: got (%t, %t)", tc.version, tc.rangeText, match, understood)
 		}
+	}
+}
+
+func TestAlternativeRanges(t *testing.T) {
+	if !compatibleRanges([]string{"^18 || ^22", ">=20 <23"}) || compatibleRanges([]string{"^18 || ^22", "^20"}) {
+		t.Fatal("range intersection")
 	}
 }

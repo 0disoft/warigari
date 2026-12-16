@@ -1,4 +1,5 @@
 {
+  "environment.issuesOnly": "Solo proyectos con problemas",
   "setup.independent": "Continuar grupos independientes tras fallos de Git",
   "restoreProfiles.title": "Perfiles de restauración compartidos",
   "restoreProfiles.requiresV2": "Migra el catálogo a la versión 2 para usar perfiles de restauración compartidos.",

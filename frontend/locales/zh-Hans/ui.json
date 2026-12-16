@@ -1,4 +1,5 @@
 {
+  "environment.issuesOnly": "仅显示有问题的项目",
   "setup.independent": "Git 失败后继续独立组",
   "restoreProfiles.title": "共享恢复配置",
   "restoreProfiles.requiresV2": "将目录迁移到版本 2 后即可使用共享恢复配置。",
