@@ -161,6 +161,20 @@ func Unknown(id string, err error) Status {
 	}
 	return Status{APIVersion: 1, RepositoryID: id, State: "unavailable", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), Error: &domain.Diagnostic{Code: code, Message: message}}
 }
+
+// Preserve completed observations and the cause of an interrupted probe.
+func (st Status) probeFailure(err error, fallback *domain.Diagnostic) (Status, error) {
+	st.Error = Unknown(st.RepositoryID, err).Error
+	if fallback != nil && (err == nil || st.Error.Code == "GIT_FAILED") {
+		st.Error = fallback
+		err = domain.Fail(fallback.Code, fallback.Message)
+	}
+	if st.Incoming == nil || st.Outgoing == nil {
+		st.State = "unavailable"
+	}
+	return st, err
+}
+
 func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *string) (Status, error) {
 	// Status is a local observation even in repositories with partial objects.
 	ctx = context.WithValue(ctx, localStatusContextKey{}, true)
@@ -178,18 +192,12 @@ func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *st
 	ref, e := c.Git(ctx, directory, "symbolic-ref", "--quiet", "HEAD")
 	branch, localBranch := strings.CutPrefix(string(ref), "refs/heads/")
 	if e != nil || !localBranch {
-		e = domain.Fail("GIT_DETACHED_HEAD", "HEAD is detached; select a branch outside Warigari.")
-		st.Error = &domain.Diagnostic{Code: "GIT_DETACHED_HEAD", Message: e.Error()}
-		st.State = "unavailable"
-		return st, e
+		return st.probeFailure(e, &domain.Diagnostic{Code: "GIT_DETACHED_HEAD", Message: "HEAD is detached; select a branch outside Warigari."})
 	}
 	st.Branch = &branch
 	upstream, e := c.Git(ctx, directory, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 	if e != nil {
-		e = domain.Fail("GIT_UPSTREAM_MISSING", "This branch has no available configured upstream.")
-		st.Error = &domain.Diagnostic{Code: "GIT_UPSTREAM_MISSING", Message: e.Error()}
-		st.State = "unavailable"
-		return st, e
+		return st.probeFailure(e, &domain.Diagnostic{Code: "GIT_UPSTREAM_MISSING", Message: "This branch has no available configured upstream."})
 	}
 	upstreamValue := string(upstream)
 	st.Upstream = &upstreamValue
@@ -213,7 +221,7 @@ func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *st
 	st.Outgoing = &out
 	remote, e := c.Git(ctx, directory, "config", "--get", "branch."+*st.Branch+".remote")
 	if e != nil {
-		return st, e
+		return st.probeFailure(e, nil)
 	}
 	st.Remote = string(remote)
 	if !regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`).MatchString(st.Remote) {
@@ -221,7 +229,7 @@ func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *st
 	}
 	merge, e := c.Git(ctx, directory, "config", "--get", "branch."+*st.Branch+".merge")
 	if e != nil {
-		return st, e
+		return st.probeFailure(e, nil)
 	}
 	st.MergeRef = string(merge)
 	return st.WithFetchTime(fetchedAt), nil
