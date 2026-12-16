@@ -279,7 +279,7 @@
           {#if next?.alternativeClone}
             <label class="form-field">
               <span>{$i18n.t('ui:pin.alternateName')}</span>
-              <input bind:value={alternateNames[row.key]} disabled={disabled || waiting} />
+              <input bind:value={alternateNames[row.key]} oninput={() => onclear()} disabled={disabled || waiting} />
             </label>
             <button disabled={disabled || waiting || !alternateNames[row.key]?.trim()} onclick={() => clone(row, alternateNames[row.key].trim())}>
               {$i18n.t('ui:pin.previewAlternate')}

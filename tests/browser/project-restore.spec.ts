@@ -6,7 +6,7 @@ import { root, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
 import { validateContract } from '../../scripts/contract-validator.mjs';
 
-async function restoreFixture(attach = true, secondClone = false, gitLab = false) {
+async function restoreFixture(attach = true, secondClone = false, gitLab = false, rootProject = false) {
   const fixture = syncFixture();
   try {
     const directory = path.dirname(fixture.catalog);
@@ -17,6 +17,7 @@ async function restoreFixture(attach = true, secondClone = false, gitLab = false
     const workspace = catalog.workspaces[0];
     catalog.workspaces = [workspace];
     const project = workspace.repositories[1];
+    if (rootProject) project.categoryId = null;
     project.github = gitLab ? null : { host: 'github.com', owner: 'developer', name: 'project' };
     const otherProject = workspace.repositories[3];
     if (secondClone) otherProject.github = project.github;
@@ -538,6 +539,43 @@ test('switching restore workspaces discards the previous manifest clone plan', a
     await expect(page.getByText('Local root: ' + runtime.workspaceRoot, { exact: true }).first()).toBeVisible();
     await expect(plan).toHaveCount(0);
     expect(existsSync(destination)).toBe(false);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('editing an alternate checkout destination invalidates the previous clone plan', async ({ page }) => {
+  const { fixture, runtime, project } = await restoreFixture(true, false, false, true);
+  try {
+    const projectPath = project.directoryName;
+    mkdirSync(path.join(runtime.workspaceRoot, projectPath));
+    const commit = fixture.git(fixture.project, 'rev-parse', 'main');
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', { name: 'Catalog sync', exact: true }).first().click();
+    await page.locator('summary').filter({ hasText: 'Project to restore' }).click();
+    await page.locator('summary').filter({ hasText: 'Restore exact commits' }).click();
+    await page.getByLabel('Restore manifest or Git .repos file').setInputFiles({
+      name: 'restore.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        format: 'warigari.restore-manifest', schemaVersion: 1,
+        entries: [{ repositoryId: project.id, path: projectPath, remote: 'github.com/developer/project', revision: commit }]
+      }))
+    });
+    await page.getByRole('button', { name: 'Review commit restore' }).click();
+    const name = page.getByRole('textbox', { name: 'Name for a separate folder in the same parent' });
+    const preview = page.getByRole('button', { name: 'Preview alternate checkout' });
+    const plan = page.getByRole('region', { name: 'Review planned changes' });
+    await name.fill('first-destination');
+    await preview.click();
+    await expect(plan).toContainText('first-destination');
+    await expect(plan.getByRole('button', { name: 'Clone 1 repository' })).toBeEnabled();
+    await name.fill('second-destination');
+    await expect(plan).toHaveCount(0);
+    await preview.click();
+    await expect(plan).toContainText('second-destination');
+    await expect(plan).not.toContainText('first-destination');
   } finally {
     await runtime.stop();
     fixture.stop();
