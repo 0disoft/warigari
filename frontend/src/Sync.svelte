@@ -601,6 +601,10 @@
       statusRead = true;
       if (request !== refreshRequest) return;
       status = next.summary;
+      if (placementRecorded && !status.recorded) {
+        placementRecorded = false;
+        placementPage = 1;
+      }
       if (requested.size) {
         const current = new Map(next.requested.filter(item => item.state === 'pending' && item.batchable)
           .map(item => [item.entityId, item]));

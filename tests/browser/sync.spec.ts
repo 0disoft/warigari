@@ -168,6 +168,24 @@ test('the server pages pending placements and Overview opens the matching worksp
     await expect(pages).toHaveCount(0);
     await expect(local.getByRole('combobox', { name: 'Filter by workspace' })).toHaveValue(second);
     await expect(search).toHaveValue('');
+
+    const category = (...args: string[]) => JSON.parse(execFileSync(
+      binary, ['category', ...args, '--workspace', second, '--json'],
+      { encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory } }
+    )).data;
+    category('add', '--name', 'Recorded', '--yes');
+    const refresh = page.getByRole('button', { name: 'Refresh sync status' }).first();
+    await refresh.click();
+    const recorded = local.getByRole('checkbox', { name: /Check recorded placements/ });
+    await recorded.check();
+    await expect(rows.first()).toContainText('Recorded');
+    const folder = category('list').categories.find((item: { name: string }) => item.name === 'Recorded');
+    category('remove', folder.id, '--quarantine', '--yes');
+    await refresh.click();
+    await expect(recorded).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Folder 21');
+    await expect(local.getByRole('combobox', { name: 'Filter by workspace' })).toHaveValue(second);
   } finally {
     await runtime.stop();
   }
