@@ -42,6 +42,8 @@ func (m PublicationMetadata) Normalize() (PublicationMetadata, error) {
 		err != nil || (homepage.Scheme != "http" && homepage.Scheme != "https") || homepage.Hostname() == "" || homepage.User != nil {
 		return m, Fail("INVALID_ARGUMENT", "Enter a complete HTTP or HTTPS homepage URL without credentials, up to 2048 bytes.")
 	}
+	// Match the execution schema without rewriting the path or query.
+	m.Homepage = homepage.Scheme + m.Homepage[len(homepage.Scheme):]
 	if len(m.Topics) == 0 || len(m.Topics) > 20 {
 		return m, Fail("INVALID_ARGUMENT", "Enter 1 to 20 GitHub topics.")
 	}

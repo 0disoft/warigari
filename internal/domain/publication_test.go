@@ -44,3 +44,30 @@ func TestPublicationMetadataValidation(t *testing.T) {
 		t.Fatalf("explicit skip was rejected: %+v, %v", normalized, err)
 	}
 }
+
+func TestReviewedPublicationHomepageFitsExecutionRequest(t *testing.T) {
+	validator, err := DefaultValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const suffix = "://Example.org/Case%2FPath?Value=A"
+	for _, scheme := range []string{"HTTPS", "hTtP"} {
+		metadata, err := (PublicationMetadata{Description: "Example", Homepage: scheme + suffix, Topics: []string{"cli"}}).Normalize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := map[string]any{
+			"apiVersion": 1, "requestId": ID("req"), "command": "repo.publish", "mode": "execute", "workspaceId": ID("ws"),
+			"arguments": map[string]any{
+				"name": "example", "relativePath": "Example", "files": []string{"README.md"}, "review": Hash("review"),
+				"description": metadata.Description, "homepage": metadata.Homepage, "topics": metadata.Topics,
+			},
+		}
+		if err := validator.CheckTyped("request", request, nil); err != nil {
+			t.Errorf("execution rejected reviewed homepage %q: %v", metadata.Homepage, err)
+		}
+		if metadata.Homepage != strings.ToLower(scheme)+suffix {
+			t.Errorf("unexpected homepage: %q", metadata.Homepage)
+		}
+	}
+}
