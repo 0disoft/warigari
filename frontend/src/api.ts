@@ -896,7 +896,9 @@ export async function reconnectJobs(signal: AbortSignal) {
         const state = result.ok ? result.data.state : undefined;
         notice(row.id,row.command, state === 'completed' ? (result.data.result?.ok ? 'succeeded' : 'failed') :
           state === 'queued' ? 'pending' : state ?? 'unknown');
-        if (state !== 'running' && result.errors?.[0]?.code !== 'STATE_LOCKED') saved = saved.filter(s => s !== row);
+        if (state !== 'queued' && state !== 'running' && result.errors?.[0]?.code !== 'STATE_LOCKED') {
+          saved = saved.filter(s => s !== row);
+        }
       }
       if (saved.length) await new Promise(resolve => setTimeout(resolve, 2000));
     }

@@ -55,3 +55,28 @@ test('a failed status request does not stop recovery of other running jobs', asy
     await runtime.stop();
   }
 });
+
+test('a job queued during reload is observed to completion without restarting it', async ({ page }) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  try {
+    await page.goto(runtime.launchURL);
+    await page.waitForSelector('main.workbench-content');
+    await page.evaluate(job => sessionStorage.setItem('warigari.jobs', JSON.stringify([job])), jobs[0]);
+    const actions: string[] = [];
+    await page.route('**/api/v2/jobs', async route => {
+      const { action, jobId } = route.request().postDataJSON();
+      actions.push(action);
+      expect(jobId).toBe(jobs[0].id);
+      const state = actions.length === 1 ? 'queued' : actions.length === 2 ? 'running' : 'completed';
+      const data = { id: jobId, state, ...(state === 'completed' ? { result: { ok: true } } : {}) };
+      await route.fulfill({ json: { apiVersion: 2, ok: true, data } });
+    });
+    await page.reload();
+    await expect(page.locator('.job-monitor summary')).toContainText('(1)');
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('warigari.jobs'))).toBe('[]');
+    expect(actions).toEqual(['show', 'show', 'show']);
+    await expect(page.locator('.job-monitor summary')).toContainText('(0)');
+  } finally {
+    await runtime.stop();
+  }
+});
