@@ -12,6 +12,7 @@
     repositoryId: string; path: string; state: State; next: Action;
     recordedGit?: { observedAt?: string; branch?: string; dirty: boolean };
     check?: { dirty?: boolean };
+    restore?: { kind: string };
   };
   type Report = {
     catalog: 'disconnected' | 'no-baseline' | 'local-changes' | 'accepted';
@@ -67,9 +68,11 @@
       case 'unlock-vault': case 'review-vault': return '#/vault';
       case 'connect-folder': return '#/catalog-sync?' + new URLSearchParams({ workspace: workspaceId, task: 'root' });
       case 'review-placement': case 'resolve-conflict':
-        return '#/catalog-sync?' + new URLSearchParams({ workspace: workspaceId, task: 'placement' });
-      default: return '#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: row.repositoryId });
+        if (row.next === 'review-placement' || row.restore) {
+          return '#/catalog-sync?' + new URLSearchParams({ workspace: workspaceId, task: 'placement' });
+        }
     }
+    return '#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: row.repositoryId });
   }
 </script>
 

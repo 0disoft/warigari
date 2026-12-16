@@ -98,3 +98,28 @@ test('a Git journal and cache update refresh status without reading the project 
     await runtime.stop();
   }
 });
+
+test('health opens the diverged repository instead of catalog placement', async ({ page }) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  try {
+    const { git, cli, directory, workspace, repository } = fixture(runtime);
+    const other = git(directory, ['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'upstream']);
+    git(directory, ['update-ref', 'refs/remotes/origin/main', other]);
+    git(directory, ['commit', '--allow-empty', '-m', 'local']);
+    expect(cli(['repo', 'status', '--workspace', workspace]).ok).toBe(true);
+    const health = cli(['workspace', 'health', '--workspace', workspace]);
+    expect(health.data.projects[0]).toMatchObject({
+      repositoryId: repository, next: 'resolve-conflict', recordedGit: { incoming: 1, outgoing: 1 }
+    });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Overview');
+    const panel = page.locator('.workspace-health');
+    await panel.locator('summary').first().click();
+    const link = panel.getByRole('link', { name: 'Resolve conflict' });
+    await expect(link).toHaveAttribute('href', '#/projects?workspace=' + workspace + '&repository=' + repository);
+    await link.click();
+    await expect(page.locator('[data-entity="' + repository + '"]')).toBeVisible();
+  } finally {
+    await runtime.stop();
+  }
+});
