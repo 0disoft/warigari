@@ -3,6 +3,7 @@ package storage
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -39,6 +40,7 @@ func (f projectGitFact) matches(filter string) bool {
 type indexedProjectGitFact struct {
 	projectGitFact
 	identity string
+	digest   [sha256.Size]byte
 }
 
 type projectGitFactsCache struct {
@@ -94,25 +96,26 @@ func (s *Store) readProjectGitFacts(ctx context.Context) (map[string]indexedProj
 		return nil, err
 	}
 	facts := make(map[string]indexedProjectGitFact, len(entries))
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	readFact := func(entry os.DirEntry) (string, indexedProjectGitFact) {
 		id, ok := strings.CutSuffix(entry.Name(), ".json")
 		if !ok || !restoreRepositoryID.MatchString(id) {
-			continue
+			return "", indexedProjectGitFact{}
 		}
 		raw, err := readGitCache(root, id)
+		// Reuse only validated observations with identical on-disk content.
+		if err != nil || raw == nil {
+			return "", indexedProjectGitFact{}
+		}
+		digest := sha256.Sum256(raw)
+		if previous, ok := cache.facts[id]; ok && previous.digest == digest {
+			return id, previous
+		}
 		var recorded gitCache
-		// Missing or unreadable observations remain unknown in the project tree.
-		if err != nil || raw == nil || json.Unmarshal(raw, &recorded) != nil ||
-			recorded.Format != "warigari.git-cache" || recorded.Version != 1 || recorded.Status.RepositoryID != id {
-			continue
+		if json.Unmarshal(raw, &recorded) != nil || recorded.Format != "warigari.git-cache" ||
+			recorded.Version != 1 || recorded.Status.RepositoryID != id || s.checkDocument("git-cache", raw) != nil {
+			return "", indexedProjectGitFact{}
 		}
-		status, err := s.matchingGitStatus(raw, id, recorded.Identity)
-		if err != nil || status == nil {
-			continue
-		}
+		status := &recorded.Status
 		fact := projectGitFact{incoming: status.Incoming, outgoing: status.Outgoing, dirty: status.Dirty, observedAt: status.ObservedAt, fetchedAt: status.FetchedAt}
 		if status.Error != nil {
 			fact.problem = status.Error.Code
@@ -120,7 +123,28 @@ func (s *Store) readProjectGitFacts(ctx context.Context) (map[string]indexedProj
 		if status.Branch != nil {
 			fact.branch = *status.Branch
 		}
-		facts[id] = indexedProjectGitFact{fact, recorded.Identity}
+		return id, indexedProjectGitFact{fact, recorded.Identity, digest}
+	}
+	// Bound parallel disk reads and publish only after all readers have stopped.
+	var workers sync.WaitGroup
+	var mu sync.Mutex
+	for chunk := range slices.Chunk(entries, max(1, (len(entries)+3)/4)) {
+		workers.Go(func() {
+			for _, entry := range chunk {
+				if ctx.Err() != nil {
+					return
+				}
+				if id, fact := readFact(entry); id != "" {
+					mu.Lock()
+					facts[id] = fact
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	cache.stamp, cache.checked, cache.facts = stamp, now, facts
 	return facts, nil

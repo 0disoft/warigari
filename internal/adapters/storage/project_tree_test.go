@@ -265,3 +265,104 @@ func TestProjectTreeTextSortPreservesTiesAndIndex(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkProjectGitFacts(b *testing.B) {
+	store, _ := fixtureStore(b)
+	const size = 500
+	branch, upstream := "main", "origin/main"
+	count := 1
+	status := gitclient.Status{APIVersion: 1, State: "stale", Branch: &branch, Upstream: &upstream, Incoming: &count, Outgoing: &count, ObservedAt: "2026-01-01T00:00:00Z"}
+	if err := store.locked(b.Context(), true, func(root *os.Root) error {
+		for range size {
+			status.RepositoryID = domain.ID("repo")
+			if err := store.writeGitStatus(root, status, status.RepositoryID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	for _, mode := range []string{"cold", "oneChanged"} {
+		b.Run(mode, func(b *testing.B) {
+			if _, err := store.readProjectGitFacts(b.Context()); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				b.StopTimer()
+				if mode == "cold" {
+					store.projectFacts.facts = nil
+				} else {
+					status.Dirty = !status.Dirty
+					if err := store.locked(b.Context(), true, func(root *os.Root) error {
+						return store.writeGitStatus(root, status, status.RepositoryID)
+					}); err != nil {
+						b.Fatal(err)
+					}
+				}
+				store.projectFacts.checked = time.Time{}
+				b.StartTimer()
+				facts, err := store.readProjectGitFacts(b.Context())
+				if err != nil || len(facts) != size || facts[status.RepositoryID].dirty != status.Dirty {
+					b.Fatalf("incorrect observations: %d, %v", len(facts), err)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectGitFactsRefreshByContent(t *testing.T) {
+	store, _ := fixtureStore(t)
+	id := domain.ID("repo")
+	branch := "main"
+	status := gitclient.Status{APIVersion: 1, RepositoryID: id, State: "stale", Branch: &branch, ObservedAt: "2026-01-01T00:00:00Z"}
+	save := func() {
+		t.Helper()
+		if err := store.locked(t.Context(), true, func(root *os.Root) error { return store.writeGitStatus(root, status, "checkout") }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() map[string]indexedProjectGitFact {
+		t.Helper()
+		store.projectFacts.checked = time.Time{}
+		facts, err := store.readProjectGitFacts(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return facts
+	}
+	save()
+	original := read()
+	if original[id].branch != "main" || read()[id].branch != "main" {
+		t.Fatal("missing original observation")
+	}
+	branch = "test"
+	save()
+	if read()[id].branch != "test" || original[id].branch != "main" {
+		t.Fatal("same-length replacement lost or previous snapshot mutated")
+	}
+	file := filepath.Join(store.Directory, "git-status", id+".json")
+	status.State = "invalid"
+	raw, err := domain.Encode(gitCache{"warigari.git-cache", 1, "checkout", status})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if len(read()) != 0 {
+		t.Fatal("invalid replacement retained a fact")
+	}
+	status.State = "stale"
+	save()
+	if read()[id].branch != "test" {
+		t.Fatal("repaired observation missing")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if len(read()) != 0 {
+		t.Fatal("deleted observation retained")
+	}
+}
