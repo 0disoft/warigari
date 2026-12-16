@@ -357,12 +357,12 @@ func (s *Store) applyPublish(ctx context.Context, root *os.Root, workspace strin
 		for _, flags := range [][]string{{"--all"}, {"--push", "--all"}} {
 			origin, err := git(append(append([]string{"remote", "get-url"}, flags...), "origin")...)
 			if err != nil || string(origin) != url {
-				return domain.Fail("PLAN_STALE", "The origin destination changed. Inspect the local Git configuration.")
+				return publishProbeError(err, "PLAN_STALE", "The origin destination changed. Inspect the local Git configuration.")
 			}
 		}
 		head, err := git("rev-parse", "refs/heads/main")
 		if err != nil || string(head) != p.Commit {
-			return domain.Fail("PLAN_STALE", "The local main branch changed after review.")
+			return publishProbeError(err, "PLAN_STALE", "The local main branch changed after review.")
 		}
 		if _, err := git("-c", "credential.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential", "push", "--no-follow-tags", "--recurse-submodules=no", "origin", p.Commit+":refs/heads/main"); err != nil {
 			return err

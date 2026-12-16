@@ -216,6 +216,54 @@ func TestPublishPreservesCheckoutCreatedAfterStagingCheckpoint(t *testing.T) {
 	}
 }
 
+func TestPublishPreservesGitProbeFailures(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("project", 0700); err != nil {
+		t.Fatal(err)
+	}
+	identity, err := fileops.ID(root, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, probe := range []string{"symbolic-ref", "GIT_AUTHOR_IDENT", "get-url", "rev-parse"} {
+		t.Run(probe, func(t *testing.T) {
+			stage := "commit"
+			if probe == "get-url" || probe == "rev-parse" {
+				stage = "push"
+			}
+			p := PublishProject{Path: "project", FolderIdentity: identity, Stage: stage, Account: "developer", Owner: "developer", Name: "example"}
+			stopped := domain.Fail("CANCELLED", "Git probe timed out.")
+			s := Store{Git: &gitclient.Client{Run: func(_ context.Context, tool, dir string, args ...string) ([]byte, error) {
+				switch {
+				case tool == "gh" && args[0] == "auth":
+					return []byte(`{"hosts":{"github.com":[{"login":"developer","active":true,"state":"success"}]}}`), nil
+				case slices.Contains(args, probe):
+					return nil, stopped
+				case slices.Contains(args, "symbolic-ref"):
+					return []byte("refs/heads/main"), nil
+				case slices.Contains(args, "for-each-ref"), slices.Contains(args, "ls-files"):
+					return nil, nil
+				case slices.Contains(args, "get-url"):
+					return []byte("https://github.com/developer/example.git"), nil
+				case args[len(args)-1] == "remote":
+					return []byte("origin"), nil
+				default:
+					t.Fatalf("unexpected command: %s %v", tool, args)
+					return nil, nil
+				}
+			}}}
+			err := s.applyPublish(t.Context(), root, "", &p, func() error { t.Fatal("unexpected checkpoint"); return nil })
+			if !errors.Is(err, stopped) || p.Stage != stage {
+				t.Fatalf("expected original failure in %s, got %v in %s", stage, err, p.Stage)
+			}
+		})
+	}
+}
+
 func TestPublishExistingFolderResumesAfterPartialFailure(t *testing.T) {
 	t.Run("required metadata", func(t *testing.T) { testPublishExistingFolder(t, false) })
 	t.Run("explicit skip", func(t *testing.T) { testPublishExistingFolder(t, true) })

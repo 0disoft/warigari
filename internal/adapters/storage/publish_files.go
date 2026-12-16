@@ -126,10 +126,18 @@ func nestedPublishRepository() error {
 	return domain.Fail("GIT_STRUCTURE_UNSUPPORTED", "A nested Git repository cannot be included in a new project.")
 }
 
+// Keep specific failures such as cancellation when a Git probe could not run.
+func publishProbeError(err error, code, message string) error {
+	if err != nil && gitProblemCode(err) != "GIT_FAILED" {
+		return err
+	}
+	return domain.Fail(code, message)
+}
+
 func publishCommit(root *os.Root, p *PublishProject, git func(...string) ([]byte, error), save func() error) error {
 	head, err := git("symbolic-ref", "HEAD")
 	if err != nil || string(head) != "refs/heads/main" {
-		return domain.Fail("PLAN_STALE", "The new checkout is no longer on main.")
+		return publishProbeError(err, "PLAN_STALE", "The new checkout is no longer on main.")
 	}
 	tip, err := git("for-each-ref", "--format=%(objectname)", "refs/heads/main")
 	if err != nil {
@@ -147,7 +155,7 @@ func publishCommit(root *os.Root, p *PublishProject, git func(...string) ([]byte
 			return err
 		}
 		if _, err := git("var", "GIT_AUTHOR_IDENT"); err != nil {
-			return domain.Fail("USER_SELECTION_REQUIRED", "Set Git user.name and user.email, then continue publication.")
+			return publishProbeError(err, "USER_SELECTION_REQUIRED", "Set Git user.name and user.email, then continue publication.")
 		}
 		tree, err := git("write-tree")
 		if err != nil {
