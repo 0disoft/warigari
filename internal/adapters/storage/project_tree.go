@@ -126,10 +126,10 @@ type projectTreeIndex struct {
 }
 
 type projectTreeCache struct {
-	mu          sync.Mutex
-	digest      string
-	workspaceID string
-	index       *projectTreeIndex
+	mu      sync.Mutex
+	digest  string
+	indexes map[string]*projectTreeIndex
+	order   []string
 }
 
 func (s *Store) ProjectTree(ctx context.Context, workspaceID string, query ProjectTreeQuery) (any, error) {
@@ -173,11 +173,22 @@ func (cache *projectTreeCache) describe(view View, workspace *domain.Workspace, 
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	if cache.index == nil || cache.digest != *view.Digest || cache.workspaceID != workspace.ID {
-		cache.index = indexProjectTree(workspace, local)
-		cache.digest, cache.workspaceID = *view.Digest, workspace.ID
+	if cache.indexes == nil || cache.digest != *view.Digest {
+		cache.digest = *view.Digest
+		cache.indexes = make(map[string]*projectTreeIndex)
+		cache.order = nil
 	}
-	return cache.index
+	if hit := cache.indexes[workspace.ID]; hit != nil {
+		return hit
+	}
+	if len(cache.order) == 4 {
+		delete(cache.indexes, cache.order[0])
+		cache.order = cache.order[1:]
+	}
+	index := indexProjectTree(workspace, local)
+	cache.order = append(cache.order, workspace.ID)
+	cache.indexes[workspace.ID] = index
+	return index
 }
 
 // The index holds catalog data and recorded bindings. Every displayed identity

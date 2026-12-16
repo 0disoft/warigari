@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"sync"
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitclient"
@@ -257,6 +258,10 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 						return err
 					}
 					if (current == nil) == (job.observedCache == nil) && bytes.Equal(current, job.observedCache) {
+						if job.previous != nil && reflect.DeepEqual(*job.previous, job.result) {
+							rows[job.index] = job.result
+							continue
+						}
 						if err := s.writeGitStatus(data, job.result, job.identity); err != nil {
 							return err
 						}

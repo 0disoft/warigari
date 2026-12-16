@@ -124,14 +124,13 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 		result.Sources = append(result.Sources, source)
 	}
 	for _, name := range []string{".devcontainer.json", ".devcontainer/devcontainer.json", "bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"} {
-		err := discovery.NoLinks(checkout, name, false)
+		info, err := discovery.StatNoLinks(checkout, name, false)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		source := ProjectToolSource{Path: name, State: "unavailable", Tools: []ProjectTool{}}
 		if err == nil {
-			info, statErr := checkout.Lstat(filepath.FromSlash(name))
-			if statErr == nil && info.Mode().IsRegular() {
+			if info.Mode().IsRegular() {
 				source.State = "present"
 				if manager := lockManagers[name]; manager != "" {
 					source.Tools = append(source.Tools, ProjectTool{Name: manager, Command: check.command(manager), Versions: []string{"*"}, Directive: "lockfile"})

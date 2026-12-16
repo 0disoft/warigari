@@ -176,10 +176,7 @@ func ReadFile(root *os.Root, name string, limit int64) ([]byte, error) {
 
 // ReadIdentifiedFile returns the identity of the same handle used to read the bytes.
 func ReadIdentifiedFile(root *os.Root, name string, limit int64) ([]byte, os.FileInfo, error) {
-	if err := NoLinks(root, name, false); err != nil {
-		return nil, nil, err
-	}
-	info, err := root.Lstat(filepath.FromSlash(name))
+	info, err := StatNoLinks(root, name, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -202,24 +199,33 @@ func ReadIdentifiedFile(root *os.Root, name string, limit int64) ([]byte, os.Fil
 	return data, actual, nil
 }
 func NoLinks(root *os.Root, name string, directory bool) error {
+	_, err := StatNoLinks(root, name, directory)
+	return err
+}
+
+// StatNoLinks checks each component and returns the final observation.
+func StatNoLinks(root *os.Root, name string, directory bool) (os.FileInfo, error) {
 	if name == "." {
-		return nil
+		return root.Stat(".")
 	}
 	if path.Clean(name) != name || !filepath.IsLocal(filepath.FromSlash(name)) {
-		return domain.Fail("PATH_INVALID", "A discovered path must remain inside the root.")
+		return nil, domain.Fail("PATH_INVALID", "A discovered path must remain inside the root.")
 	}
 	parts := strings.Split(name, "/")
 	for i := range parts {
 		p := filepath.FromSlash(strings.Join(parts[:i+1], "/"))
 		info, err := root.Lstat(p)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 || ((i < len(parts)-1 || directory) && !info.IsDir()) {
-			return domain.Fail("PATH_INVALID", "Linked or non-directory ancestors are not traversed.")
+			return nil, domain.Fail("PATH_INVALID", "Linked or non-directory ancestors are not traversed.")
+		}
+		if i == len(parts)-1 {
+			return info, nil
 		}
 	}
-	return nil
+	return nil, os.ErrInvalid
 }
 func PolicyFor(root *os.Root, configured domain.Scan, options Options) (Policy, error) {
 	disabled := map[string]bool{}
