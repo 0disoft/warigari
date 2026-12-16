@@ -867,12 +867,20 @@ export async function reconnectJobs(signal: AbortSignal) {
     if (!session.ok) return;
     while (!signal.aborted && saved.length) {
       for (const row of [...saved]) {
-        const response = await fetch('/api/v2/jobs', {
-          method:'POST', credentials:'same-origin', signal,
-          headers:{'Content-Type':'application/json', 'X-Warigari-CSRF':csrf},
-          body: JSON.stringify({ apiVersion:2, requestId:'req_' + crypto.randomUUID(), action:'show', jobId:row.id })
-        });
-        const result = await response.json() as Envelope<ApprovedJob<unknown>>;
+        let result: Envelope<ApprovedJob<unknown>>;
+        try {
+          const response = await fetch('/api/v2/jobs', {
+            method:'POST', credentials:'same-origin', signal,
+            headers:{'Content-Type':'application/json', 'X-Warigari-CSRF':csrf},
+            body: JSON.stringify({ apiVersion:2, requestId:'req_' + crypto.randomUUID(), action:'show', jobId:row.id })
+          });
+          result = await response.json();
+        } catch {
+          if (signal.aborted) return;
+          notice(row.id, row.command, 'unknown');
+          saved = saved.filter(s => s !== row);
+          continue;
+        }
         if (signal.aborted) return;
         const state = result.ok ? result.data.state : undefined;
         notice(row.id,row.command, state === 'completed' ? (result.data.result?.ok ? 'succeeded' : 'failed') :

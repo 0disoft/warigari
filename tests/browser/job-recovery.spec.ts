@@ -30,3 +30,28 @@ test('a second reload keeps jobs still awaiting their first status response', as
     await runtime.stop();
   }
 });
+
+test('a failed status request does not stop recovery of other running jobs', async ({ page }) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  try {
+    await page.goto(runtime.launchURL);
+    await page.waitForSelector('main.workbench-content');
+    await page.evaluate(rows => sessionStorage.setItem('warigari.jobs', JSON.stringify(rows)), jobs);
+    const reads: string[] = [];
+    await page.route('**/api/v2/jobs', async route => {
+      const { action, jobId } = route.request().postDataJSON();
+      expect(action).toBe('show');
+      reads.push(jobId);
+      if (jobId === jobs[0].id) return route.abort('connectionreset');
+      const data = reads.length === 2
+        ? { id: jobId, state: 'running' }
+        : { id: jobId, state: 'completed', result: { ok: true } };
+      await route.fulfill({ json: { apiVersion: 2, ok: true, data } });
+    });
+    await page.reload();
+    await expect.poll(() => reads.slice()).toEqual([jobs[0].id, jobs[1].id, jobs[1].id]);
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('warigari.jobs'))).toBe(JSON.stringify([jobs[0]]));
+  } finally {
+    await runtime.stop();
+  }
+});
