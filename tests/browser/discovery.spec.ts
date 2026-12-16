@@ -223,3 +223,32 @@ test('exclude preserves leading spaces in existing scan patterns', async ({ page
     await runtime.stop();
   }
 });
+
+test('exclude overrides a later rule that re-included a folder', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    mkdirSync(path.join(runtime.workspaceRoot, 'notes'));
+    mkdirSync(path.join(runtime.workspaceRoot, 'other'));
+    execFileSync(binary, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes', '--json'], {
+      env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Projects');
+    await page.getByRole('button', { name: 'Scan folders', exact: true }).click();
+    await page.getByText('Scan exclusions', { exact: true }).click();
+    const patterns = page.getByLabel('Additional ignore patterns, one per line');
+    await patterns.fill('/notes/\n!/notes/');
+    const scan = page.getByRole('button', { name: 'Start scan', exact: true });
+    const rows = page.locator('.scan-candidate');
+    await scan.click();
+    await expect(rows).toHaveCount(2);
+    const exclude = rows.filter({ hasText: 'notes' }).getByRole('button', { name: 'Exclude' });
+    await exclude.click();
+    await exclude.click();
+    await scan.click();
+    await expect.poll(() => rows.locator('strong').allTextContents()).toEqual(['other']);
+    await expect(patterns).toHaveValue('/notes/\n!/notes/\n/notes/');
+  } finally {
+    await runtime.stop();
+  }
+});
