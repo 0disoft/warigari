@@ -1,4 +1,10 @@
 {
+  "restoreProfiles.recent": "Recent profiles",
+  "setup.restoreReview": "Review missing clones or resume",
+  "setup.importReview": "Review metadata import",
+  "setup.packageHint": "Check the package, review and import metadata, connect a folder, then review missing clones. Each step verifies the files again.",
+  "setup.base": "Full base for an incremental package",
+  "setup.package": "Offline Git package",
   "restoreProfiles.favorite": "Favorite",
   "sync.commonBase": "Common baseline",
   "environment.issuesOnly": "Show only projects with issues",

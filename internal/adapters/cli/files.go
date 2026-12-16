@@ -63,7 +63,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 			if kind == "category" && verb == "bind" {
 				continue
 			}
-			var name, placement, relative, description string
+			var name, placement, relative, description, metadataBackup string
 			var expectedIdentity, expectedCommit, expectedRemote string
 			var tags []string
 			var plan, dry, keep, quarantine, risk, clearTags, unplacedOnly bool
@@ -100,6 +100,7 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				command.Flags().StringArrayVar(&tags, "tag", nil, "Project tag; repeat to replace the tag list")
 				command.Flags().StringVar(&description, "description", "", "One-line project description; use an empty string to clear it")
 				if repoEdit {
+					command.Flags().StringVar(&metadataBackup, "metadata-backup", "", "Preview restoring only tags and description from a local backup")
 					command.Flags().BoolVar(&unplacedOnly, "unplaced-only", false, "Change the planned placement of an unbound repository without moving files")
 					command.Flags().BoolVar(&clearTags, "clear-tags", false, "Remove all project tags")
 					command.MarkFlagsMutuallyExclusive("tag", "clear-tags")
@@ -193,6 +194,18 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 				if mode == "execute" && !*yes {
 					dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Review with --plan, or explicitly confirm this change with --yes."))
 					return
+				}
+				if cmd.Flags().Changed("metadata-backup") {
+					if mode == "execute" || len(args) != 1 || metadataBackup == "" {
+						dispatch.write(application.Failure(dispatch.effectiveRequestID(), "INVALID_ARGUMENT", "Use --metadata-backup alone with --plan or --dry-run."))
+						return
+					}
+					result := dispatch.app.BackupMetadata(cmd.Context(), dispatch.effectiveRequestID(), metadataBackup, *dispatch.workspace, values[0])
+					if !result.OK {
+						dispatch.write(result)
+						return
+					}
+					args = result.Data.(map[string]any)
 				}
 				dispatch.run(cmd, kind+"."+verb, mode, args)
 			}

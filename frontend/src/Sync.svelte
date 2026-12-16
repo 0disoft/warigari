@@ -1,22 +1,6 @@
 <script lang="ts">
   import CatalogPreview from './CatalogPreview.svelte';
-  interface CatalogCategory { id: string; parentId: string | null; name: string }
-  interface CatalogRepository extends RepositoryMetadata {
-    id: string;
-    categoryId: string | null;
-    directoryName: string;
-    github: { host: string; owner: string; name: string } | null;
-  }
-  interface CatalogWorkspace extends Pick<Workspace, 'id' | 'name'> {
-    categories: CatalogCategory[];
-    repositories: CatalogRepository[];
-  }
-  interface CatalogGroup {
-    id: string | null;
-    path: string;
-    repositories: CatalogRepository[];
-  }
-
+  import type { CatalogWorkspace } from './catalog-preview';
   import EnvironmentPanel from './EnvironmentPanel.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import Folder from '@lucide/svelte/icons/folder';
@@ -39,10 +23,9 @@
   import CommitReference from './CommitReference.svelte';
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
-  import { type RepositoryMetadata } from './ProjectMetadata.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, saveCatalogAutoUpload, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type WorkspaceRestoreOverview, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type Workspace, type WorkspaceListing } from './api';
+  import { command, commandOutcome, saveCatalogAutoUpload, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type WorkspaceRestoreOverview, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type WorkspaceListing } from './api';
   import type { CatalogAutomationIssue, CatalogTransferRecovery, RestoreOutcome } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
@@ -1565,6 +1548,19 @@
         <RefreshCw size={17} strokeWidth={1.8} aria-hidden="true" />
         {$i18n.t('ui:sync.refresh')}
       </button>
+      {#if status?.connected}
+        {@const pending = status.workspaces.filter(ws => ws.pending > 0)}
+        {#if pending.length}
+          <details>
+            <summary>{$i18n.t('ui:overview.pendingPlacement', { count: status.pending })}</summary>
+            {#each pending as ws (ws.id)}
+              <p><a href={'#/catalog-sync?' + new URLSearchParams({workspace:ws.id, task:'placement'})}>{ws.name} · {ws.pending}</a></p>
+            {/each}
+          </details>
+        {/if}
+        <a href="#/setup">{$i18n.t('ui:setup.title')}</a>
+        <a href="#/overview">{$i18n.t('ui:health.title')}</a>
+      {/if}
     </div>
   {/if}
   {#if abort}
@@ -1583,14 +1579,7 @@
         <a href="#/catalog-sync">{$i18n.t('ui:restore.exit')}</a>
       </div>
       {#if !offlineRestore}
-        {#if status?.connected}
-      <nav class="sync-actions" aria-label={$i18n.t('ui:app.catalogSync')}>
-        <a href="#/catalog-sync?task=placement">{$i18n.t('ui:overview.pendingPlacement', { count: status.pending })}</a>
-        <a href="#/setup">{$i18n.t('ui:setup.title')}</a>
-        <a href="#/overview">{$i18n.t('ui:health.title')}</a>
-      </nav>
-    {/if}
-    {@render migrationRehearsal()}
+        {@render migrationRehearsal()}
         <WorkspaceTransfer workspaces={listing?.workspaces ?? []} bind:rehearsalImport onrestoreBundle={openBundleRestore} />
       {/if}
       <ol class="restore-steps">
@@ -2043,7 +2032,7 @@
   .restore-step > p { margin-block: 0.5rem 1rem; }
   .sync-page { font-size: 1rem; }
   .sync-page button { min-height: 2.625rem; font-size: var(--text-body); }
-  .sync-toolbar { display: flex; justify-content: flex-end; margin-block-end: 1.125rem; }
+  .sync-toolbar { display: flex; gap: .8rem; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; margin-block-end: 1.125rem; }
   .sync-columns {
     --column-gap: 1.875rem;
     display: grid;

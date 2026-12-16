@@ -12,13 +12,14 @@ const setupProjectLimit = 2048
 type setupPackKey struct{}
 
 type SetupBatch struct {
-	Profile string   `json:"profileId,omitempty"`
-	IDs     []string `json:"repositoryIds"`
-	Plan    string   `json:"planId,omitempty"`
-	State   string   `json:"state"`
-	Done    int      `json:"done"`
-	Failed  int      `json:"failed"`
-	Waiting int      `json:"waiting"`
+	Operation string   `json:"operationId,omitempty"`
+	Profile   string   `json:"profileId,omitempty"`
+	IDs       []string `json:"repositoryIds"`
+	Plan      string   `json:"planId,omitempty"`
+	State     string   `json:"state"`
+	Done      int      `json:"done"`
+	Failed    int      `json:"failed"`
+	Waiting   int      `json:"waiting"`
 }
 type setupClone struct {
 	change Change
@@ -101,6 +102,9 @@ func setupBatches(items []SetupItem, previous []SetupBatch) []SetupBatch {
 		}
 		if i := len(result); i < len(previous) && slices.Equal(previous[i].IDs, batch.IDs) {
 			batch.Plan = previous[i].Plan
+			if batch.Failed > 0 {
+				batch.Operation = previous[i].Operation
+			}
 		}
 		result = append(result, batch)
 	}
@@ -187,7 +191,7 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 			return domain.Fail("PLAN_STALE", "Clone targets changed. Review remaining projects.")
 		}
 		b := &r.Batches[clone.index]
-		b.State, b.Plan, b.Failed = "running", p.Plan.ID, 0
+		b.State, b.Plan, b.Failed, b.Operation = "running", p.Plan.ID, 0, ""
 		b.Waiting = len(b.IDs) - b.Done
 		r.Plans = append(r.Plans, b.Plan)
 		if err := s.saveSetup(ctx, r.SetupRecord); err != nil {
@@ -197,6 +201,9 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 		batch, workErr := s.GitApply(context.WithValue(ctx, setupPackKey{}, &transferred), p, c.RequestID, c.RequestDigest)
 		r.PackBytes += transferred.Load()
 		*b = finishSetupBatch(*b, batch.Items, len(p.Targets), workErr)
+		if b.Failed > 0 && batch.ID != "" {
+			b.Operation = batch.ID
+		}
 		if err := s.saveSetup(ctx, r.SetupRecord); err != nil {
 			return err
 		}
@@ -208,12 +215,14 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 			if !r.ContinueIndependent || !canContinueSetup(batch, len(p.Targets)) {
 				return partial
 			}
-			continue
 		}
 		if created == nil {
 			created = map[string]bool{}
 		}
-		for _, target := range p.Targets {
+		for i, target := range p.Targets {
+			if i >= len(batch.Items) || batch.Items[i].State != "succeeded" || batch.Items[i].EntityID != target.Repository.ID {
+				continue
+			}
 			for _, path := range target.CreateParents {
 				created[path] = true
 			}
@@ -223,8 +232,7 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 	return partial
 }
 
-// Only a finalized item failure is eligible. Never carry parent evidence
-// from a failed group into another plan.
+// Only a finalized item failure is eligible. Cancellation and stale evidence stop the run.
 func canContinueSetup(batch GitBatch, expected int) bool {
 	if batch.Cancel || len(batch.Items) != expected || expected == 0 {
 		return false

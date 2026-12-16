@@ -101,6 +101,8 @@ func (s *Store) WorkspaceReadinessWithVersions(ctx context.Context, workspaceID 
 			report.Root = "available"
 		}
 	}
+	var inspectBindings []*domain.Binding
+	var positions []int
 	for _, item := range selection {
 		if ctx.Err() != nil {
 			return report, domain.Fail("CANCELLED", "The readiness check was cancelled.")
@@ -117,10 +119,17 @@ func (s *Store) WorkspaceReadinessWithVersions(ctx context.Context, workspaceID 
 		case repositoryBindingVerified(ctx, root, b, repos[item.ID], remotes[item.ID], &s.restoreGitConfig):
 			row.Path, row.State = b.ActualPath, "ready"
 			if projectToolLookup != nil {
-				row.Environment = projectTools.inspect(ctx, root, b)
+				inspectBindings = append(inspectBindings, b)
+				positions = append(positions, len(report.Projects))
 			}
 		}
 		report.Projects = append(report.Projects, row)
+	}
+	for i, env := range projectTools.inspectMany(ctx, root, inspectBindings) {
+		report.Projects[positions[i]].Environment = env
+	}
+	if ctx.Err() != nil {
+		return report, domain.Fail("CANCELLED", "The readiness check was cancelled.")
 	}
 	names = slices.Clone(names)
 	for _, row := range report.Projects {

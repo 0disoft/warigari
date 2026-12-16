@@ -130,6 +130,7 @@
             "required": ["path", "state", "tools"],
             "properties": {
               "path": { "enum": [".warigari-environment.json", ".tool-versions", "mise.toml", "package.json", "go.mod", ".nvmrc", ".node-version", ".python-version", ".java-version", "pyproject.toml", "rust-toolchain.toml", "bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".devcontainer.json", ".devcontainer/devcontainer.json"] },
+              "container": { "enum": ["image", "build", "dockerComposeFile"] },
               "state": { "enum": ["declared", "empty", "review", "present", "unavailable"] },
               "tools": {
                 "type": "array",

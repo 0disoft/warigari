@@ -47,6 +47,15 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := result.Profile.ID
+	workspaceFile := filepath.Join(t.TempDir(), "work.code-workspace")
+	exported, err := source.EditorWorkspace(ctx, profile, workspaceFile)
+	if err != nil || len(exported.Folders) != 1 || filepath.Clean(exported.Folders[0].Path) != filepath.Clean(checkout) {
+		t.Fatal(err, exported)
+	}
+	if _, err = source.EditorWorkspace(ctx, profile, workspaceFile); err == nil {
+		t.Fatal("overwrote workspace")
+	}
+
 	connectSync(t, source)
 	profileSync(t, source, "sync.upload", map[string]any{})
 	sessions, err := source.Sessions(ctx)

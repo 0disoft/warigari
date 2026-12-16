@@ -3,6 +3,7 @@
     state: 'inspected' | 'unavailable';
     sources: {
       path: string;
+      container?: string;
       state: 'declared' | 'empty' | 'review' | 'present' | 'unavailable';
       tools: {
         name: string;
@@ -30,6 +31,7 @@
   <ul>
     {#each environment.sources as source (source.path)}
       <li><code>{source.path}</code> · {$i18n.t(`ui:readiness.projectTools.source.${source.state}`)}
+        {#if source.container} · <code>{source.container}</code>{/if}
         {#if source.tools.length}
           <ul>
             {#each source.tools as tool}

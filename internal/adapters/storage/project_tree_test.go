@@ -180,3 +180,27 @@ func BenchmarkProjectTreeFirstPage(b *testing.B) {
 		})
 	}
 }
+
+func TestTreeIndexBoundedByWorkspaceAndRevision(t *testing.T) {
+	var cache projectTreeCache
+	digest := "a"
+	view := View{Digest: &digest}
+	get := func(id string) *projectTreeIndex {
+		return cache.describe(view, &domain.Workspace{ID: id}, &domain.LocalWorkspace{})
+	}
+	a := get("a")
+	b := get("b")
+	if a == b || get("a") != a {
+		t.Fatal("expected cross-workspace reuse")
+	}
+	get("c")
+	get("d")
+	get("e")
+	if len(cache.indexes) != 4 || get("a") == a {
+		t.Fatal("expected bounded eviction")
+	}
+	digest = "b"
+	if get("b") == b || len(cache.indexes) != 1 {
+		t.Fatal("stale revision")
+	}
+}

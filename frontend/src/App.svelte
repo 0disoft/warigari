@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { jobNotices } from './api';
+  import { jobNotices, reconnectJobs } from './api';
   import { catalogSource, i18n, languages, selectLanguage, translationStore } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { connectDev } from '@0disoft/saylo-vite/client';
@@ -153,15 +153,16 @@
     const instance = sessionInstance;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    void reconnectJobs(controller.signal);
     let reading = false;
     let resync = false;
     let previous: WorkbenchRevisions | undefined;
-    async function refreshAutoSync() {
+    async function refreshAutoSync(wait = false) {
       if (reading || controller.signal.aborted) return;
       clearTimeout(timer);
       reading = true;
       try {
-        const activity = await readAutoSync(controller.signal);
+        const activity = await readAutoSync(controller.signal, wait);
         if (controller.signal.aborted) return;
         if (!activity) {
           expireSession();
@@ -198,7 +199,7 @@
         }
       } finally {
         reading = false;
-        if (!controller.signal.aborted) timer = setTimeout(refreshAutoSync, document.hidden ? 15000 : $jobNotices.some(job => job.state === 'running') ? 1500 : 5000);
+        if (!controller.signal.aborted) timer = setTimeout(() => void refreshAutoSync(!resync && !document.hidden), document.hidden ? 15000 : resync ? 5000 : 750);
       }
     }
     function resumeObservation() {
@@ -343,7 +344,7 @@
   async function endSession() {
     sessionError = '';
     sessionEnding = true;
-    try { await disconnect(); connected = false; ended = true; availableVersion = null; }
+    try { await disconnect(); jobNotices.set([]); connected = false; ended = true; availableVersion = null; }
     catch (cause) { sessionError = feedback('ui:app.endSessionError', cause); }
     finally { sessionEnding = false; }
   }
@@ -509,7 +510,7 @@
     </header>
     {#if connected}<Toasts />{/if}
     <main bind:this={main} class="workbench-content" tabindex="-1" aria-labelledby="view-title">
-      {#if $jobNotices.length}
+      {#if connected && $jobNotices.length}
         <details class="job-monitor">
           <summary aria-live="polite">{$i18n.t('ui:app.history')} · {$i18n.t('ui:label.running')} ({$jobNotices.filter(j => j.state === 'running').length})</summary>
           {#each $jobNotices as job (job.id)}

@@ -2,12 +2,14 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -28,9 +30,10 @@ type ProjectEnvironment struct {
 }
 
 type ProjectToolSource struct {
-	Path  string        `json:"path"`
-	State string        `json:"state"`
-	Tools []ProjectTool `json:"tools"`
+	Container string        `json:"container,omitempty"`
+	Path      string        `json:"path"`
+	State     string        `json:"state"`
+	Tools     []ProjectTool `json:"tools"`
 }
 
 type ProjectTool struct {
@@ -50,11 +53,12 @@ type ToolVersionReadiness struct {
 type ToolVersionProbe func(ctx context.Context, workspaceRoot, command string) ToolVersionReadiness
 
 type projectToolCheck struct {
-	cache    *declarationCache
-	lookup   func(string) (string, error)
-	found    map[string]string
-	probe    ToolVersionProbe
-	versions map[string]ToolVersionReadiness
+	probeLock *sync.Mutex
+	cache     *declarationCache
+	lookup    func(string) (string, error)
+	found     map[string]string
+	probe     ToolVersionProbe
+	versions  map[string]ToolVersionReadiness
 }
 
 // Only built-in names are checked against PATH. A command may be a shim
@@ -70,6 +74,10 @@ func (check projectToolCheck) command(name string) string {
 	binary := projectCommands[name]
 	if binary == "" {
 		return "unverified"
+	}
+	if check.probeLock != nil {
+		check.probeLock.Lock()
+		defer check.probeLock.Unlock()
 	}
 	if state, ok := check.found[binary]; ok {
 		return state
@@ -132,6 +140,12 @@ func (check projectToolCheck) inspect(ctx context.Context, root *os.Root, bindin
 		if err == nil {
 			if info.Mode().IsRegular() {
 				source.State = "present"
+				if strings.HasSuffix(name, "devcontainer.json") {
+					data, _, readErr := discovery.ReadIdentifiedFile(checkout, name, projectConfigLimit)
+					if readErr == nil {
+						source.Container = containerKind(data)
+					}
+				}
 				if manager := lockManagers[name]; manager != "" {
 					source.Tools = append(source.Tools, ProjectTool{Name: manager, Command: check.command(manager), Versions: []string{"*"}, Directive: "lockfile"})
 				}
@@ -197,6 +211,10 @@ func (check projectToolCheck) version(ctx context.Context, root string, tool Pro
 }
 
 func (check projectToolCheck) observeVersion(ctx context.Context, root, command string) ToolVersionReadiness {
+	if check.probeLock != nil {
+		check.probeLock.Lock()
+		defer check.probeLock.Unlock()
+	}
 	if observation, ok := check.versions[command]; ok {
 		return observation
 	}
@@ -305,4 +323,85 @@ func (check projectToolCheck) addDeclaration(source *ProjectToolSource, name str
 		source.Tools = append(source.Tools, ProjectTool{Name: name, Versions: safe, Command: check.command(name)})
 	}
 	return len(safe) == len(versions)
+}
+
+// Only report the declaration type. Never expose images, arguments or hooks.
+func containerKind(data []byte) string {
+	var config map[string]json.RawMessage
+	if _, err := domain.Parse(data); err != nil || json.Unmarshal(data, &config) != nil {
+		return ""
+	}
+	kind := ""
+	for _, key := range []string{"image", "build", "dockerComposeFile"} {
+		value, ok := config[key]
+		if !ok {
+			continue
+		}
+		if kind != "" {
+			return ""
+		}
+		var parsed any
+		if json.Unmarshal(value, &parsed) != nil {
+			return ""
+		}
+		switch v := parsed.(type) {
+		case string:
+			if key == "build" || strings.TrimSpace(v) == "" {
+				return ""
+			}
+		case map[string]any:
+			if key != "build" {
+				return ""
+			}
+		case []any:
+			if key != "dockerComposeFile" || len(v) == 0 {
+				return ""
+			}
+			for _, item := range v {
+				if path, ok := item.(string); !ok || strings.TrimSpace(path) == "" {
+					return ""
+				}
+			}
+		default:
+			return ""
+		}
+		kind = key
+	}
+	return kind
+}
+
+// Bound concurrent filesystem reads. Command discovery and version probes
+// remain serialized per request and each output slot has a single writer.
+func (check projectToolCheck) inspectMany(ctx context.Context, root *os.Root, bindings []*domain.Binding) []*ProjectEnvironment {
+	results := make([]*ProjectEnvironment, len(bindings))
+	if len(bindings) < 16 {
+		for i, b := range bindings {
+			if ctx.Err() != nil {
+				break
+			}
+			results[i] = check.inspect(ctx, root, b)
+		}
+		return results
+	}
+	check.probeLock = new(sync.Mutex)
+	var wg sync.WaitGroup
+	jobs := make(chan int)
+	for range 4 {
+		wg.Go(func() {
+			for i := range jobs {
+				if ctx.Err() == nil {
+					results[i] = check.inspect(ctx, root, bindings[i])
+				}
+			}
+		})
+	}
+	for i := range bindings {
+		if ctx.Err() != nil {
+			break
+		}
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	return results
 }

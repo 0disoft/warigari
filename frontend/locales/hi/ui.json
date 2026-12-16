@@ -1,4 +1,10 @@
 {
+  "restoreProfiles.recent": "हाल की प्रोफ़ाइल",
+  "setup.restoreReview": "क्लोन जाँचें या फिर शुरू करें",
+  "setup.importReview": "आयात की समीक्षा",
+  "setup.packageHint": "पैकेज जाँचें, मेटाडेटा आयात करें, फ़ोल्डर जोड़ें और क्लोन देखें। हर चरण में फ़ाइलें जाँची जाती हैं।",
+  "setup.base": "वृद्धिशील पैकेज का पूरा आधार",
+  "setup.package": "ऑफ़लाइन Git पैकेज",
   "restoreProfiles.favorite": "पसंदीदा",
   "sync.commonBase": "साझा आधार",
   "environment.issuesOnly": "केवल समस्या वाली परियोजनाएँ",

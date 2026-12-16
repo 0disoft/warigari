@@ -1,4 +1,10 @@
 {
+  "restoreProfiles.recent": "最近的配置",
+  "setup.restoreReview": "检查缺少的克隆或恢复",
+  "setup.importReview": "检查导入",
+  "setup.packageHint": "验证包、导入元数据、连接文件夹，然后检查缺少的克隆。每步都重新验证文件。",
+  "setup.base": "增量包的完整基础包",
+  "setup.package": "离线 Git 包",
   "restoreProfiles.favorite": "收藏",
   "sync.commonBase": "共同基准",
   "environment.issuesOnly": "仅显示有问题的项目",

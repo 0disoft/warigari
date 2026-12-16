@@ -45,9 +45,25 @@ func networkPool(rows []RestoreProfileRow, limit int) *profileObjectPool {
 	return profileGroups(rows, true)
 }
 
+// Reduce speculative work after a failed seed. Recover one slot per
+// fully successful window, always respecting the reviewed network cap.
+func nextWindow(current, limit, attempted, prepared int) int {
+	if attempted == 0 {
+		return current
+	}
+	if prepared < attempted {
+		return min(limit, max(2, current/2))
+	}
+	return min(limit, current+1)
+}
+
 // Each worker owns a distinct immutable source and a private scratch directory.
 // Join before the approved worker can publish files or checkpoint metadata.
 func (s *Store) prepareProfileWindow(ctx context.Context, p *profileObjectPool, rows []RestoreProfileRow, limit int, traffic *profileTraffic) {
+	capLimit := limit
+	if p != nil && p.window > 0 {
+		limit = min(limit, p.window)
+	}
 	if p == nil || limit < 2 || p.active >= limit {
 		return
 	}
@@ -106,13 +122,19 @@ func (s *Store) prepareProfileWindow(ctx context.Context, p *profileObjectPool, 
 		})
 	}
 	workers.Wait()
+	attempted, prepared := 0, 0
 	for _, job := range window {
+		if job.group.attempted {
+			attempted++
+		}
 		if dir := job.group.seed; dir != "" {
+			prepared++
 			p.active++
 			traffic.Prepared++
 			traffic.PackBytes += measurePacks(filepath.Join(dir, "objects", "pack"))
 		}
 	}
+	p.window = nextWindow(limit, capLimit, attempted, prepared)
 }
 
 func (s *Store) RunRestoreProfile(ctx context.Context, id, approved string) (RestoreProfileRun, error) {

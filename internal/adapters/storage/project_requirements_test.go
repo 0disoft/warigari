@@ -43,18 +43,18 @@ func TestProjectReadinessExplainsPackageAndGoRequirements(t *testing.T) {
 			return "tool", nil
 		}, func(_ context.Context, _ string, tool string) ToolVersionReadiness {
 			probed = append(probed, tool)
-			return ToolVersionReadiness{State: "installed", Installed: map[string]string{"node": "26.0.0", "go": "1.24.2"}[tool]}
+			return ToolVersionReadiness{State: "installed", Installed: map[string]string{"node": "26.0.0", "npm": "12.1.0", "go": "1.24.2"}[tool]}
 		})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sources := report.Projects[0].Environment.Sources
-	if strings.Join(probed, ",") != "node,go" || len(sources) != 2 || sources[0].Path != "package.json" || sources[1].Path != "go.mod" {
+	if strings.Join(probed, ",") != "node,npm,go" || len(sources) != 2 || sources[0].Path != "package.json" || sources[1].Path != "go.mod" {
 		t.Fatalf("sources %+v, probes %v", sources, probed)
 	}
 	want := []struct{ directive, state, action string }{
 		{"engines", "mismatch", "use-compatible-version"},
-		{"engines", "review", "review-declaration"},
+		{"engines", "match", ""},
 		{"packageManager", "missing", "install-tool"},
 		{"go", "match", ""},
 		{"toolchain", "mismatch", "review-toolchain"},

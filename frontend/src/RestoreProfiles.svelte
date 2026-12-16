@@ -26,6 +26,11 @@
   let profiles = $state<Profile[]>([]);
   let selection = $state('');
   let favorites = $state<string[]>([]);
+  let recent = $state<string[]>([]);
+  try {
+    const values: unknown = JSON.parse(localStorage.getItem('warigari.recentProfiles') ?? '[]');
+    if (Array.isArray(values)) recent = values.filter(v => typeof v === 'string').slice(0, 5);
+  } catch { /* Optional on this device. */ }
   const favoriteKey = 'warigari.favoriteProfiles';
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(favoriteKey) ?? '[]');
@@ -87,6 +92,10 @@
 
   function choose(id: string) {
     selection = id;
+    if (id) {
+      recent = [id, ...recent.filter(key => key !== id)].slice(0, 5);
+      try { localStorage.setItem('warigari.recentProfiles', JSON.stringify(recent)); } catch { /* Optional. */ }
+    }
     name = profiles.find(profile => profile.id === id)?.revisions.at(-1)?.name ?? '';
     review = edit = undefined;
     remainingOnly = false;
@@ -193,6 +202,14 @@
         {/each}
       </select>
     </label>
+    {#if recent.some(id => profiles.some(p => p.id === id))}
+      <div class="profile-controls">{$i18n.t('ui:restoreProfiles.recent')}
+        {#each recent as id}
+          {@const profile = profiles.find(p => p.id === id)}
+          {#if profile}<button type="button" disabled={busy || id === selection} onclick={() => choose(id)}>{profile.revisions.at(-1)?.name}</button>{/if}
+        {/each}
+      </div>
+    {/if}
     {#if active}
       <div class="profile-controls">
         <button type="button" aria-pressed={favorites.includes(selection)} onclick={() => toggleFavorite(selection)}>{favorites.includes(selection) ? '★' : '☆'} {$i18n.t('ui:restoreProfiles.favorite')}</button>

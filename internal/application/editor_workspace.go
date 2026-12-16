@@ -16,3 +16,15 @@ func (s *Service) EditorWorkspace(ctx context.Context, id, profile, output strin
 	}
 	return Success(id, out)
 }
+
+func (s *Service) BackupMetadata(ctx context.Context, id, backup, workspace, repo string) Result {
+	store, err := s.stateStore()
+	if err != nil {
+		return failResult(id, err)
+	}
+	args, err := store.BackupMetadata(ctx, backup, workspace, repo)
+	if err != nil {
+		return failResult(id, err)
+	}
+	return Success(id, args)
+}

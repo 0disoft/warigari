@@ -1,4 +1,5 @@
 <script lang="ts">
+  import OfflinePackage from './OfflinePackage.svelte';
   import NetworkLimit from './NetworkLimit.svelte';
   import { onMount } from 'svelte';
   import { command, applySetup, type WorkspaceListing } from './api';
@@ -9,7 +10,7 @@
   const stages = ['workspace', 'root', 'discovery', 'checkout', 'runtime', 'credentials', 'verification'] as const;
   type Mode = typeof modes[number];
   type Stage = typeof stages[number] | 'complete' | 'cancelled' | 'catalog' | 'git';
-  type Saved = { packBytes?: number; networkLimit?: number; batches?: {profileId?: string; state: string; done: number; failed: number; waiting: number}[]; setupId: string; workspaceId: string; mode: Mode; stage: Stage; cancelled?: boolean; jobIds?: string[] };
+  type Saved = { packBytes?: number; networkLimit?: number; batches?: {operationId?: string; profileId?: string; state: string; done: number; failed: number; waiting: number}[]; setupId: string; workspaceId: string; mode: Mode; stage: Stage; cancelled?: boolean; jobIds?: string[] };
   type Inspection = { git: boolean; github: boolean; catalog: boolean; setups: Saved[] };
   type Report = Saved & {
     ready: boolean; completed: string[]; pending: string[]; review?: string;
@@ -72,6 +73,13 @@
     return () => controller.abort();
   });
 
+  function downloadReport(result: Report) {
+    const link = document.createElement('a');
+    link.download = result.setupId + '.json';
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], {type: 'application/json'}));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
   function exportBundle() {
     const link = document.createElement('a');
     link.download = 'warigari-profiles.json';
@@ -123,6 +131,7 @@
 
 <section id="setup" aria-busy={busy}>
   <p>{$i18n.t('ui:setup.intro')}</p>
+  <OfflinePackage />
   <ol>
     <li>{inspection?.git && inspection.github ? '✓' : '○'} <a href="#/github">{$i18n.t('ui:setup.auth')}</a>
       {#if inspection} · Git {inspection.git ? '✓' : '○'} · GitHub {inspection.github ? '✓' : '○'}{/if}
@@ -191,8 +200,16 @@
     {#if result.networkLimit}<p>{$i18n.t('ui:batch.network')} {result.networkLimit} · {$i18n.t('ui:batch.bytes')} {result.packBytes ?? 0}</p>{/if}
     {#each result.batches ?? [] as batch, i}
       <p><strong>{$i18n.t('ui:batch.group')} {i + 1}</strong> · {batch.profileId ?? ''} {batch.state}
-        · {$i18n.t('ui:batch.done')} {batch.done} · {$i18n.t('ui:batch.failed')} {batch.failed} · {$i18n.t('ui:batch.waiting')} {batch.waiting}</p>
+        · {$i18n.t('ui:batch.done')} {batch.done} · {$i18n.t('ui:batch.failed')} {batch.failed} · {$i18n.t('ui:batch.waiting')} {batch.waiting}
+        {#if batch.operationId && batch.failed}
+          <a href={'#/history?' + new URLSearchParams({operation: batch.operationId})}>{$i18n.t('ui:app.history')} · {batch.operationId}</a>
+        {/if}
+      </p>
     {/each}
+    <button onclick={() => downloadReport(result)}>{$i18n.t('ui:environment.download')}</button>
+    {#if result.checks?.length}
+      <p>{$i18n.t('ui:setup.verification')} · ✓ {result.checks.filter(c => !c.issues.length).length} / {result.checks.length}</p>
+    {/if}
     {#if result.ready}<p role="status">✓ {$i18n.t('ui:health.ready')}</p>{/if}
     <div class="scroll">
       {#each result.items ?? [] as p}
@@ -219,6 +236,11 @@
       {#each inspection.setups as saved}
         <p>{listing?.workspaces.find(w => w.id === saved.workspaceId)?.name} · {$i18n.t(`ui:setup.${saved.mode}`)} · {$i18n.t(`ui:setup.${saved.stage}`)}
           <code>{saved.setupId}</code>
+          {#each saved.batches ?? [] as batch}
+            {#if batch.operationId && batch.failed}
+              <a href={'#/history?' + new URLSearchParams({operation: batch.operationId})}>{$i18n.t('ui:batch.failed')} {batch.failed} · {batch.operationId}</a>
+            {/if}
+          {/each}
           {#if !saved.cancelled}<button disabled={busy} onclick={() => advance(saved.setupId, 'resume')}>{$i18n.t('ui:setup.resume')}</button>{/if}
         </p>
       {/each}

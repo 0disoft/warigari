@@ -165,3 +165,9 @@ func TestProfileNetworkRealIndependentSources(t *testing.T) {
 		t.Fatalf("bundle verification %+v %v", resumed, err)
 	}
 }
+
+func TestAdaptiveWindow(t *testing.T) {
+	if nextWindow(8, 8, 8, 5) != 4 || nextWindow(4, 8, 4, 4) != 5 || nextWindow(2, 2, 2, 0) != 2 || nextWindow(3, 6, 0, 0) != 3 {
+		t.Fatal("network window")
+	}
+}

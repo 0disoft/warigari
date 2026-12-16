@@ -254,8 +254,30 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		activity := s.autoSyncStatus()
 		if r.Header.Get("X-Warigari-Observe") == "1" {
-			// Keep publishing the catalog check status when metadata observation is unavailable.
-			activity.Revisions, _ = s.app.ObserveWorkbench(r.Context())
+			// Browsers can wait for the next revision. Sample through the shared
+			// observer and return a heartbeat even if no local metadata changed.
+			stamp := r.Header.Get("X-Warigari-After")
+			for attempt := 0; ; attempt++ {
+				activity.Revisions, _ = s.app.ObserveWorkbench(r.Context())
+				current := domain.Hash(activity)
+				w.Header().Set("X-Warigari-Revision", current)
+				if stamp != current || activity.Revisions == nil || attempt >= 5 {
+					break
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+				s.mu.Lock()
+				_, alive := s.getSession(cookie.Value)
+				s.mu.Unlock()
+				if !alive {
+					s.fail(w, 401, "LOCAL_SESSION_REQUIRED", "Reconnect to the local UI.")
+					return
+				}
+				activity = s.autoSyncStatus()
+			}
 		}
 		s.write(w, 200, application.Success(application.ID("req"), activity))
 	case "/api/v1/auto-upload":
@@ -326,6 +348,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.restoreInventory(w, r)
 	case "/api/v1/restore-review":
 		s.reviewSavedRestore(w, r)
+	case "/api/v1/offline-package":
+		s.offlinePackage(w, r)
 	case "/api/v1/workspace-transfer":
 		s.workspaceTransfer(w, r)
 	case "/api/v1/workspace-bundle":

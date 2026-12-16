@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -160,6 +161,12 @@ func offlineOutput(ctx context.Context, path string, src io.Reader) error {
 func (s *Store) readOffline(ctx context.Context, scratch, path string, base *OfflinePackage) (OfflinePackage, error) {
 	var p OfflinePackage
 	z, err := zip.OpenReader(path)
+	if errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrInsecurePath) {
+		if z != nil {
+			z.Close()
+		}
+		return p, offlineInvalid()
+	}
 	if err != nil {
 		return p, err
 	}

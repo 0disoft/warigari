@@ -206,3 +206,11 @@ func TestProjectReadinessDeclinesOversizedAndLinkedConfigs(t *testing.T) {
 		t.Fatalf("unexpected source states: got %+v, want %+v", got, want)
 	}
 }
+
+func TestContainerKind(t *testing.T) {
+	for raw, want := range map[string]string{`{"image":"private","postCreateCommand":"secret"}`: "image", `{"build":{}}`: "build", `{"dockerComposeFile":["file"]}`: "dockerComposeFile", `{"image":"a","build":{}}`: "", `{"image":null}`: ""} {
+		if containerKind([]byte(raw)) != want {
+			t.Fatal(raw)
+		}
+	}
+}

@@ -96,11 +96,23 @@ func benchmarkDeclarations(b *testing.B, size int) {
 		digest := domain.Digest([]byte(id))
 		rows[i] = domain.Binding{ActualPath: path, DirectoryIdentity: &digest}
 	}
-	for _, mode := range []string{"cold", "warm"} {
+	input := make([]*domain.Binding, len(rows))
+	for i := range rows {
+		input[i] = &rows[i]
+	}
+	for _, mode := range []string{"cold", "warm", "parallel"} {
 		b.Run(mode, func(b *testing.B) {
 			cache := &declarationCache{}
 			scan := func() {
 				check := projectToolCheck{cache: cache, found: map[string]string{}, lookup: func(name string) (string, error) { return name, nil }}
+				if mode == "parallel" {
+					for _, env := range check.inspectMany(context.Background(), root, input) {
+						if env == nil || len(env.Sources) != 6 {
+							b.Fatal("missing declaration")
+						}
+					}
+					return
+				}
 				for i := range rows {
 					if len(check.inspect(context.Background(), root, &rows[i]).Sources) != 6 {
 						b.Fatal("missing declaration")
@@ -116,7 +128,7 @@ func benchmarkDeclarations(b *testing.B, size int) {
 				scan()
 			}
 			b.StopTimer()
-			if mode == "warm" && cache.hits != uint64(5*size*b.N) {
+			if mode != "cold" && cache.hits != uint64(5*size*b.N) {
 				b.Fatal(cache.hits)
 			}
 			if mode == "cold" {
@@ -125,5 +137,43 @@ func benchmarkDeclarations(b *testing.B, size int) {
 				b.ReportMetric(float64(cache.misses-uint64(5*size))/float64(b.N), "parses/op")
 			}
 		})
+	}
+}
+
+func TestParallelEnvironmentOrderAndProbeReuse(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var input []*domain.Binding
+	for i := range 20 {
+		path := fmt.Sprint(i)
+		if err = root.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		id, err := fileops.ID(root, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := domain.Digest([]byte(id))
+		if err = os.WriteFile(filepath.Join(dir, path, ".node-version"), []byte(fmt.Sprintf("20.1.%d", i)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		input = append(input, &domain.Binding{ActualPath: path, DirectoryIdentity: &hash})
+	}
+	calls, lookups := 0, 0
+	check := projectToolCheck{cache: &declarationCache{}, found: map[string]string{}, versions: map[string]ToolVersionReadiness{}, lookup: func(name string) (string, error) { lookups++; return name, nil }, probe: func(context.Context, string, string) ToolVersionReadiness {
+		calls++
+		return ToolVersionReadiness{State: "installed", Installed: "20.1.1"}
+	}}
+	for i, result := range check.inspectMany(t.Context(), root, input) {
+		if result == nil || len(result.Sources) != 1 || result.Sources[0].Tools[0].Versions[0] != fmt.Sprintf("20.1.%d", i) {
+			t.Fatal(i, result)
+		}
+	}
+	if calls != 1 || lookups != 1 {
+		t.Fatal(calls, lookups)
 	}
 }

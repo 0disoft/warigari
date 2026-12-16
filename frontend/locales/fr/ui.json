@@ -1,4 +1,10 @@
 {
+  "restoreProfiles.recent": "Profils récents",
+  "setup.restoreReview": "Vérifier les clones ou reprendre",
+  "setup.importReview": "Vérifier les métadonnées",
+  "setup.packageHint": "Vérifiez le paquet, importez les métadonnées, associez un dossier et vérifiez les clones. Chaque étape revérifie les fichiers.",
+  "setup.base": "Base complète du paquet incrémental",
+  "setup.package": "Paquet Git hors ligne",
   "restoreProfiles.favorite": "Favori",
   "sync.commonBase": "Base commune",
   "environment.issuesOnly": "Projets avec problèmes uniquement",

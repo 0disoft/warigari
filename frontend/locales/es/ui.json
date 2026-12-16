@@ -1,4 +1,10 @@
 {
+  "restoreProfiles.recent": "Perfiles recientes",
+  "setup.restoreReview": "Revisar clones o reanudar",
+  "setup.importReview": "Revisar importación",
+  "setup.packageHint": "Verifica el paquete, importa los metadatos, conecta una carpeta y revisa los clones. Cada paso verifica los archivos.",
+  "setup.base": "Base completa para un paquete incremental",
+  "setup.package": "Paquete Git sin conexión",
   "restoreProfiles.favorite": "Favorito",
   "sync.commonBase": "Base común",
   "environment.issuesOnly": "Solo proyectos con problemas",

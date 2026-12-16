@@ -174,7 +174,7 @@ code { background: var(--subtle); padding: 0.125rem 0.3125rem; border-radius: 0.
   border-color: var(--warning);
   color: var(--warning);
 }
-.refresh-button.refreshing :global(svg) { animation: warigari-spin 0.5s linear; }
+.refresh-button.refreshing svg { animation: warigari-spin 0.5s linear; }
 @keyframes warigari-spin { to { transform: rotate(360deg); } }
 .inline-copy {
   margin-inline-start: 0.5rem;
@@ -436,3 +436,13 @@ footer button.text-button { background: none; border: 0; color: var(--text-muted
   :root { --gutter: 0.875rem; }
   .checks li { gap: 0.5rem; }
 }
+
+.job-monitor {
+  margin-block-end: 1rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  overflow-wrap: anywhere;
+}
+.job-monitor summary { cursor: pointer; font-weight: 600; }
+.job-monitor p { margin-block: .5rem; }

@@ -541,10 +541,12 @@ export async function requestWorkspaceFolder<T>(
   return read<T>(response);
 }
 
-export async function readAutoSync(signal: AbortSignal): Promise<AutoSyncActivity | null> {
+let observedRevision = '';
+export async function readAutoSync(signal: AbortSignal, wait = false): Promise<AutoSyncActivity | null> {
   const response = await fetch('/api/v1/auto-sync', {
-    credentials: 'same-origin', signal, headers: { 'X-Warigari-Observe': '1' },
+    credentials: 'same-origin', signal, headers: { 'X-Warigari-Observe': '1', 'X-Warigari-After': wait ? observedRevision : '' },
   });
+  observedRevision = response.headers.get('X-Warigari-Revision') ?? '';
   return response.status === 401 ? null : read(response);
 }
 
@@ -675,16 +677,19 @@ export async function disconnect(): Promise<void> {
     })
   );
   csrf = '';
+  try { sessionStorage.removeItem('warigari.jobs'); } catch { /* Optional tab storage. */ }
 }
 
 import { writable } from 'svelte/store';
 
-type JobNotice = { id: string; command: string; state: 'running' | 'interrupted' | 'succeeded' | 'failed' };
+type JobNotice = { id: string; command: string; state: 'pending' | 'running' | 'unknown' | 'interrupted' | 'succeeded' | 'failed' };
 export const jobNotices = writable<JobNotice[]>([]);
 function notice(id: string, command: string, state: JobNotice['state']) {
   jobNotices.update(rows => {
     const next = [{ id, command, state }, ...rows.filter(row => row.id !== id)];
-    return [...next.filter(r => r.state === 'running'), ...next.filter(r => r.state !== 'running').slice(0, 8)];
+    const active = next.filter(r => ['running','pending','unknown'].includes(r.state)).slice(0, 32);
+    try { sessionStorage.setItem('warigari.jobs', JSON.stringify(active.map(({ id, command }) => ({ id, command })))); } catch { /* Optional tab storage. */ }
+    return [...active, ...next.filter(r => !['running','pending','unknown'].includes(r.state)).slice(0, 8)];
   });
 }
 
@@ -723,6 +728,8 @@ async function approvedCommand<T>(
       signal?.throwIfAborted();
     }
   }
+  let accepted = false;
+  let interrupted = false;
   try {
     const session = await fetch('/api/v1/session/jobs', {
       method: 'POST', credentials: 'same-origin', signal,
@@ -733,9 +740,11 @@ async function approvedCommand<T>(
       throw new Error(error.errors?.[0]?.message ?? 'The approved job session is unavailable.');
     }
     let state = await job('submit');
-    notice(id, command, 'running');
+    accepted = true;
+    notice(id, command, state.state === 'queued' ? 'pending' : 'running');
     onAccepted?.(state.id);
     if (state.state === 'queued') state = await job('run');
+    if (state.state === 'running') notice(id, command, 'running');
     while (state.state === 'queued' || state.state === 'running') {
       await new Promise(resolve => setTimeout(resolve, 500));
       signal?.throwIfAborted();
@@ -745,9 +754,11 @@ async function approvedCommand<T>(
       notice(id, command, state.result.ok ? 'succeeded' : 'failed');
       return state.result;
     }
+    interrupted = true;
+    notice(id, command, 'interrupted');
     throw new Error('The job was interrupted. Inspect the underlying operation before retrying.');
   } catch (cause) {
-    notice(id, command, 'interrupted');
+    if (accepted && !interrupted && csrf) notice(id, command, 'unknown');
     if (signal?.aborted) throw cause;
     throw new Error(`${cause instanceof Error ? cause.message : String(cause)} (job ${id})`);
   }
@@ -813,5 +824,56 @@ export async function commandOutcome<T>(
       const gitOnly = name === 'repo.fetch' || name === 'repo.pull' || name === 'repo.push';
       refreshWorkbench(gitOnly ? ['git', 'gitStatus'] : undefined);
     }
+  }
+}
+
+export async function offlinePackage(action: 'inspect' | 'compare' | 'restore' | 'import', file: File, base: File | undefined, review: string, signal: AbortSignal) {
+  const body = new FormData();
+  body.append('package', file);
+  if (base) body.append('base', base);
+  const response = await fetch('/api/v1/offline-package', {
+    method: 'POST', credentials: 'same-origin', body, signal,
+    headers: { 'X-Warigari-CSRF': csrf, 'X-Warigari-Action': action, 'X-Warigari-Review': review }
+  });
+  return await response.json() as Envelope<{
+    review?: string; conflicts?: unknown[]; workspaceId?: string; projects?: {action: string; path: string}[];
+    pins?: {entries: {path: string; revision: string}[]}; estimatedObjectBytes?: number; base?: string;
+    workspaceName?: string; repositories?: number; categories?: number; applied?: boolean;
+    total?: number; matchedCommits?: number; placed?: number; runtimeMatches?: number; runtimeCount?: number;
+    availableCredentials?: number; requiredCredentials?: number; rows?: {path: string; issues: string[]}[];
+  }>;
+}
+
+// Reconnect to known jobs in this tab. Never resubmit an intent or start a queued job.
+export async function reconnectJobs(signal: AbortSignal) {
+  let saved: {id: string; command: string}[];
+  try {
+    const raw: unknown = JSON.parse(sessionStorage.getItem('warigari.jobs') ?? '[]');
+    if (!Array.isArray(raw)) return;
+    saved = raw.filter(r => r && typeof r.id === 'string' && /^req_[a-f0-9-]{36}$/.test(r.id)
+      && typeof r.command === 'string' && /^[a-z.-]{1,60}$/.test(r.command)).slice(0, 32);
+  } catch { return; }
+  if (!saved.length) return;
+  try {
+    const session = await fetch('/api/v1/session/jobs', {method:'POST', credentials:'same-origin', signal, headers:{'X-Warigari-CSRF':csrf}});
+    if (!session.ok) return;
+    while (!signal.aborted && saved.length) {
+      for (const row of [...saved]) {
+        const response = await fetch('/api/v2/jobs', {
+          method:'POST', credentials:'same-origin', signal,
+          headers:{'Content-Type':'application/json', 'X-Warigari-CSRF':csrf},
+          body: JSON.stringify({ apiVersion:2, requestId:'req_' + crypto.randomUUID(), action:'show', jobId:row.id })
+        });
+        const result = await response.json() as Envelope<ApprovedJob<unknown>>;
+        if (signal.aborted) return;
+        const state = result.ok ? result.data.state : undefined;
+        notice(row.id,row.command, state === 'completed' ? (result.data.result?.ok ? 'succeeded' : 'failed') :
+          state === 'queued' ? 'pending' : state ?? 'unknown');
+        if (state !== 'running' && result.errors?.[0]?.code !== 'STATE_LOCKED') saved = saved.filter(s => s !== row);
+      }
+      if (saved.length) await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  } catch {
+    if (!signal.aborted) for (const row of saved) notice(row.id,row.command,'unknown');
   }
 }

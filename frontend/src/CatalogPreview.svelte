@@ -1,24 +1,8 @@
 <script lang="ts">
   import { i18n } from './i18n';
   import Folder from '@lucide/svelte/icons/folder';
-  import ProjectMetadata, { type RepositoryMetadata } from './ProjectMetadata.svelte';
-  import type { Workspace } from './api';
-  interface CatalogCategory { id: string; parentId: string | null; name: string }
-  interface CatalogRepository extends RepositoryMetadata {
-    id: string;
-    categoryId: string | null;
-    directoryName: string;
-    github: { host: string; owner: string; name: string } | null;
-  }
-  interface CatalogWorkspace extends Pick<Workspace, 'id' | 'name'> {
-    categories: CatalogCategory[];
-    repositories: CatalogRepository[];
-  }
-  interface CatalogGroup {
-    id: string | null;
-    path: string;
-    repositories: CatalogRepository[];
-  }
+  import ProjectMetadata from './ProjectMetadata.svelte';
+  import type { CatalogWorkspace, CatalogCategory, CatalogGroup } from './catalog-preview';
   let { workspaces, uploading }: { workspaces: CatalogWorkspace[]; uploading: boolean } = $props();
   function catalogGroups(workspace: CatalogWorkspace) {
     const groups = new Map<string | null, CatalogGroup>();

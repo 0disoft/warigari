@@ -34,6 +34,7 @@ type profileObjectGroup struct {
 type profileObjectPool struct {
 	groups map[string]*profileObjectGroup
 	active int
+	window int
 }
 
 func newProfileObjectPool(rows []RestoreProfileRow) *profileObjectPool {

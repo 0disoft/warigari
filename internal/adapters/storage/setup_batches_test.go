@@ -108,3 +108,28 @@ func TestSetupBatchPartialResume(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 }
+
+func TestIndependentCloneGroups(t *testing.T) {
+	s, ws, ids, bare := setupFixtureProjects(t, 129, true)
+	run := s.Git.Run
+	s.Git.Run = func(ctx context.Context, tool, cwd string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "clone") {
+			if slices.Contains(args, "https://github.com/fixture/fixture-0000.git") {
+				return nil, domain.Fail("GIT_FAILED", "test failure")
+			}
+			args = append([]string{"-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-c", fixtureRewrite(bare, "https://github.com/fixture/fixture-0128.git")}, args...)
+		}
+		return run(ctx, tool, cwd, args...)
+	}
+	ctx := t.Context()
+	tools := environmentFixtureTools()
+	r, err := s.PlanSetup(ctx, SetupInput{Workspace: ws, Mode: "selected", IDs: ids, ContinueIndependent: true}, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.ContinueSetup(context.WithValue(ctx, approvedJobContextKey{}, domain.ID("req")), r.ID, "apply", r.Review, tools)
+	requireCode(t, err, "PARTIAL_FAILURE")
+	if len(result.Batches) != 2 || result.Batches[0].Failed != 1 || result.Batches[0].Operation == "" || result.Batches[1].Done != 1 {
+		t.Fatal(result.Batches)
+	}
+}
