@@ -172,6 +172,7 @@ func matchesSetupClone(prior, current GitPlan, created map[string]bool) bool {
 }
 
 func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
+	var partial error
 	var created map[string]bool
 	for _, clone := range r.clones {
 		if err := ctx.Err(); err != nil {
@@ -203,7 +204,11 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 			return workErr
 		}
 		if b.Failed != 0 {
-			return domain.Fail("PARTIAL_FAILURE", "Review the failed clone group and resume the remaining projects.")
+			partial = domain.Fail("PARTIAL_FAILURE", "Review failed clone groups and resume remaining projects.")
+			if !r.ContinueIndependent || !canContinueSetup(batch, len(p.Targets)) {
+				return partial
+			}
+			continue
 		}
 		if created == nil {
 			created = map[string]bool{}
@@ -215,7 +220,27 @@ func (s *Store) applySetupClones(ctx context.Context, r *SetupReport) error {
 		}
 
 	}
-	return nil
+	return partial
+}
+
+// Only a finalized item failure is eligible. Never carry parent evidence
+// from a failed group into another plan.
+func canContinueSetup(batch GitBatch, expected int) bool {
+	if batch.Cancel || len(batch.Items) != expected || expected == 0 {
+		return false
+	}
+	if batch.State != "failed" && batch.State != "partially-succeeded" {
+		return false
+	}
+	for _, item := range batch.Items {
+		if item.State == "succeeded" {
+			continue
+		}
+		if item.State != "failed" || item.Error == nil || item.Error.Code != "GIT_FAILED" {
+			return false
+		}
+	}
+	return true
 }
 
 func finishSetupBatch(b SetupBatch, items []GitItem, attempted int, workErr error) SetupBatch {

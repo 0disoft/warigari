@@ -13,6 +13,7 @@ func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 	var mode, review, bundle string
 	var profiles []string
 	var networkLimit int
+	var independent bool
 	var ids, names []string
 	plan := &cobra.Command{Use: "plan", Short: "Save a local selection and review the next setup step", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		if bundle != "" {
@@ -39,6 +40,9 @@ func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 			}
 		}
 		args := map[string]any{"mode": mode}
+		if independent {
+			args["continueIndependent"] = true
+		}
 		if cmd.Flags().Changed("network-limit") {
 			args["networkLimit"] = networkLimit
 		}
@@ -57,6 +61,7 @@ func addSetupCommands(root *cobra.Command, d commandDispatcher, yes *bool) {
 		}
 		d.run(cmd, "setup.plan", "execute", args)
 	}}
+	plan.Flags().BoolVar(&independent, "continue-independent", false, "Continue independently reviewed groups after Git failures (all or selected)")
 	plan.Flags().IntVar(&networkLimit, "network-limit", 2, "Restore download concurrency (1-8)")
 	plan.Flags().StringVar(&mode, "mode", "", "all, selected, session, reconnect or catalog")
 	plan.Flags().StringArrayVar(&profiles, "profile", nil, "Restore a shared profile (repeat for an ordered bundle)")

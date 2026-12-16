@@ -29,6 +29,7 @@
   const current = $derived(listing?.workspaces.find(w => w.id === workspace));
   let mode = $state<Mode>('all');
   let selected = $state<string[]>([]);
+  let independent = $state(false);
   let networkLimit = $state(2);
   let profiles = $state<string[]>([]);
   let names = $state('');
@@ -85,6 +86,7 @@
       report = await command<Report>('setup.plan', {
         mode, repositoryIds: mode === 'selected' ? selected : undefined,
         profileIds: mode === 'session' ? profiles : undefined,
+        continueIndependent: independent && (mode === 'selected' || mode === 'all') || undefined,
         networkLimit: mode !== 'catalog' ? networkLimit : undefined,
         credentialNames: mode !== 'catalog' && keys.length ? keys : undefined
       }, workspace);
@@ -170,6 +172,9 @@
     {/if}
     {#if mode !== 'catalog'}
       <NetworkLimit bind:limit={networkLimit} />
+      {#if mode === 'all' || mode === 'selected'}
+        <label><input type="checkbox" bind:checked={independent} onchange={reset} />{$i18n.t('ui:setup.independent')}</label>
+      {/if}
       <label>{$i18n.t('ui:health.names')} <input bind:value={names} oninput={reset} placeholder="API_KEY, TOKEN" /></label>
     {/if}
     <div class="actions">

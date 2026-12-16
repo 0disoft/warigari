@@ -14,13 +14,14 @@ import (
 )
 
 type SetupInput struct {
-	NetworkLimit int      `json:"networkLimit,omitempty"`
-	Profiles     []string `json:"profileIds,omitempty"`
-	Workspace    string   `json:"workspaceId"`
-	Mode         string   `json:"mode"`
-	IDs          []string `json:"repositoryIds,omitempty"`
-	Profile      string   `json:"profileId,omitempty"`
-	Names        []string `json:"credentialNames,omitempty"`
+	ContinueIndependent bool     `json:"continueIndependent,omitempty"`
+	NetworkLimit        int      `json:"networkLimit,omitempty"`
+	Profiles            []string `json:"profileIds,omitempty"`
+	Workspace           string   `json:"workspaceId"`
+	Mode                string   `json:"mode"`
+	IDs                 []string `json:"repositoryIds,omitempty"`
+	Profile             string   `json:"profileId,omitempty"`
+	Names               []string `json:"credentialNames,omitempty"`
 }
 type SetupRecord struct {
 	PackBytes int64        `json:"packBytes,omitempty"`
@@ -131,6 +132,9 @@ func (s *Store) saveSetup(ctx context.Context, r SetupRecord) error {
 	})
 }
 func (s *Store) PlanSetup(ctx context.Context, in SetupInput, tools EnvironmentTools) (SetupReport, error) {
+	if in.ContinueIndependent && in.Mode != "all" && in.Mode != "selected" {
+		return SetupReport{}, domain.Fail("INVALID_ARGUMENT", "Choose all or selected projects to continue independent clone groups.")
+	}
 	if _, err := networkLimit(in.NetworkLimit); err != nil {
 		return SetupReport{}, err
 	}

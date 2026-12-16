@@ -270,6 +270,7 @@
         ]
       }
     },
+    "continueIndependent": { "type": "boolean" },
     "networkLimit": {
       "type": "integer",
       "minimum": 1,
@@ -435,6 +436,7 @@
                   ]
                 }
               },
+              "continueIndependent": { "type": "boolean" },
               "networkLimit": {
                 "type": "integer",
                 "minimum": 1,

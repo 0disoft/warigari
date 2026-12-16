@@ -1,4 +1,5 @@
 {
+  "setup.independent": "Continue independent groups after Git failures",
   "restoreProfiles.title": "Shared restore profiles",
   "restoreProfiles.requiresV2": "Migrate the catalog to version 2 to use shared restore profiles.",
   "restoreProfiles.profile": "Restore profile",

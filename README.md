@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.21.0.**
+**Development version: v1.22.0.**
 
 Move selected Git histories on removable storage with
 [offline transfer](docs/contracts/cli.md#offline-transfer). Preview object
