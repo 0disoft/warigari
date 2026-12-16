@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { jobNotices } from './api';
   import { catalogSource, i18n, languages, selectLanguage, translationStore } from './i18n';
   import { feedback, label, renderFeedback, type Feedback } from './ui-text';
   import { connectDev } from '@0disoft/saylo-vite/client';
@@ -197,7 +198,7 @@
         }
       } finally {
         reading = false;
-        if (!controller.signal.aborted) timer = setTimeout(refreshAutoSync, 5000);
+        if (!controller.signal.aborted) timer = setTimeout(refreshAutoSync, document.hidden ? 15000 : $jobNotices.some(job => job.state === 'running') ? 1500 : 5000);
       }
     }
     function resumeObservation() {
@@ -508,6 +509,15 @@
     </header>
     {#if connected}<Toasts />{/if}
     <main bind:this={main} class="workbench-content" tabindex="-1" aria-labelledby="view-title">
+      {#if $jobNotices.length}
+        <details class="job-monitor">
+          <summary aria-live="polite">{$i18n.t('ui:app.history')} · {$i18n.t('ui:label.running')} ({$jobNotices.filter(j => j.state === 'running').length})</summary>
+          {#each $jobNotices as job (job.id)}
+            <p><code>{job.command}</code> · {$i18n.t(`ui:label.${job.state}`)} · <small>{job.id}</small></p>
+          {/each}
+          <a href="#/history">{$i18n.t('ui:app.history')}</a>
+        </details>
+      {/if}
       {#if ended}
         <section class="notice" role="status"><h2>{$i18n.t('ui:app.sessionEnded')}</h2><p>{$i18n.t('ui:app.restartPrefix')} <code>wrgr ui</code> {$i18n.t('ui:app.restartSuffix')}</p></section>
       {:else if error && !connected}

@@ -677,6 +677,17 @@ export async function disconnect(): Promise<void> {
   csrf = '';
 }
 
+import { writable } from 'svelte/store';
+
+type JobNotice = { id: string; command: string; state: 'running' | 'interrupted' | 'succeeded' | 'failed' };
+export const jobNotices = writable<JobNotice[]>([]);
+function notice(id: string, command: string, state: JobNotice['state']) {
+  jobNotices.update(rows => {
+    const next = [{ id, command, state }, ...rows.filter(row => row.id !== id)];
+    return [...next.filter(r => r.state === 'running'), ...next.filter(r => r.state !== 'running').slice(0, 8)];
+  });
+}
+
 interface ApprovedJob<T> {
   id: string;
   state: 'queued' | 'running' | 'completed' | 'interrupted';
@@ -722,6 +733,7 @@ async function approvedCommand<T>(
       throw new Error(error.errors?.[0]?.message ?? 'The approved job session is unavailable.');
     }
     let state = await job('submit');
+    notice(id, command, 'running');
     onAccepted?.(state.id);
     if (state.state === 'queued') state = await job('run');
     while (state.state === 'queued' || state.state === 'running') {
@@ -729,9 +741,13 @@ async function approvedCommand<T>(
       signal?.throwIfAborted();
       state = await job('show');
     }
-    if (state.result) return state.result;
+    if (state.result) {
+      notice(id, command, state.result.ok ? 'succeeded' : 'failed');
+      return state.result;
+    }
     throw new Error('The job was interrupted. Inspect the underlying operation before retrying.');
   } catch (cause) {
+    notice(id, command, 'interrupted');
     if (signal?.aborted) throw cause;
     throw new Error(`${cause instanceof Error ? cause.message : String(cause)} (job ${id})`);
   }
