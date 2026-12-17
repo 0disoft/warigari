@@ -15,9 +15,10 @@ function Register-ScheduledTask {
     }
 }
 
-$exe = Join-Path $Install 'warigari.exe'
-# Resolve short TEMP paths (such as RUNNER~1) to the executable's actual directory.
-$launcher = Join-Path (Get-Item -LiteralPath $exe).DirectoryName 'LaunchAtSignIn.vbs'
+# Use the expanded TEMP path for both the direct task and the windowless launcher.
+$installedExe = Get-Item -LiteralPath (Join-Path $Install 'warigari.exe')
+$exe = $installedExe.FullName
+$launcher = Join-Path $installedExe.DirectoryName 'LaunchAtSignIn.vbs'
 & $Setup -ExecutablePath $exe -WhatIf
 if ($fixture.Registrations -or (Test-Path -LiteralPath $launcher)) { throw 'WhatIf mutated the installation.' }
 & $Setup -ExecutablePath $exe
