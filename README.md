@@ -4,7 +4,7 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.27.0.**
+**Development version: v1.27.1.**
 
 In **Set up this computer**, inspect full or incremental Git packages,
 review imports, restore missing projects and compare the resulting environment.
