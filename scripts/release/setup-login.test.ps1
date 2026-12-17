@@ -16,7 +16,8 @@ function Register-ScheduledTask {
 }
 
 $exe = Join-Path $Install 'warigari.exe'
-$launcher = Join-Path $Install 'LaunchAtSignIn.vbs'
+# Resolve short TEMP paths (such as RUNNER~1) to the executable's actual directory.
+$launcher = Join-Path (Get-Item -LiteralPath $exe).DirectoryName 'LaunchAtSignIn.vbs'
 & $Setup -ExecutablePath $exe -WhatIf
 if ($fixture.Registrations -or (Test-Path -LiteralPath $launcher)) { throw 'WhatIf mutated the installation.' }
 & $Setup -ExecutablePath $exe
@@ -24,7 +25,7 @@ if ($fixture.Registrations -or (Test-Path -LiteralPath $launcher)) { throw 'What
 $task = $fixture.Tasks[0]
 if ($fixture.Registrations -ne 1) { throw 'Setup registered the task more than once.' }
 if ($task.Actions[0].Arguments -cne ('//B //Nologo "' + $launcher + '"')) {
-    throw "Unexpected launcher arguments: $($task.Actions[0].Arguments)"
+    throw "Unexpected launcher arguments for '$launcher': $($task.Actions[0].Arguments)"
 }
 # Compare the native CIM values, which can be numeric on Windows PowerShell.
 $ignoreNew = (New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew).MultipleInstances
