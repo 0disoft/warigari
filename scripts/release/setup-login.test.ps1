@@ -21,9 +21,18 @@ $launcher = Join-Path $Install 'LaunchAtSignIn.vbs'
 if ($fixture.Registrations -or (Test-Path -LiteralPath $launcher)) { throw 'WhatIf mutated the installation.' }
 & $Setup -ExecutablePath $exe
 & $Setup -ExecutablePath $exe
-if ($fixture.Registrations -ne 1 -or $fixture.Tasks[0].Actions[0].Arguments -cne ('//B //Nologo "' + $launcher + '"') -or
-    $fixture.Tasks[0].Settings.MultipleInstances -ne 'IgnoreNew' -or $fixture.Tasks[0].Triggers[0].Delay -ne 'PT15S') {
-    throw 'Setup did not reuse the windowless task with the expected settings.'
+$task = $fixture.Tasks[0]
+if ($fixture.Registrations -ne 1) { throw 'Setup registered the task more than once.' }
+if ($task.Actions[0].Arguments -cne ('//B //Nologo "' + $launcher + '"')) {
+    throw "Unexpected launcher arguments: $($task.Actions[0].Arguments)"
+}
+# Compare the native CIM values, which can be numeric on Windows PowerShell.
+$ignoreNew = (New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew).MultipleInstances
+if ($task.Settings.MultipleInstances -ne $ignoreNew) {
+    throw "Unexpected multiple instance policy: $($task.Settings.MultipleInstances)"
+}
+if ($task.Triggers[0].Delay -ne 'PT15S') {
+    throw "Unexpected logon delay: $($task.Triggers[0].Delay)"
 }
 $legacy = @'
 Option Explicit

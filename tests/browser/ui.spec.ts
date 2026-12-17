@@ -201,7 +201,9 @@ test('mobile notifications occupy one in-flow row and leave form controls usable
     await page.clock.install();
     let applied = 0;
     await page.route('**/api/v1/auto-sync', async route => {
-      const response = await route.fetch();
+      // The simulated download never changes the server revision. Request a snapshot
+      // so the real server does not long-poll while the browser clock advances.
+      const response = await route.fetch({ headers: { ...route.request().headers(), 'x-warigari-after': '' } });
       const body = await response.json();
       body.data.appliedDownloads = applied;
       await route.fulfill({ response, json: body });
@@ -211,10 +213,10 @@ test('mobile notifications occupy one in-flow row and leave form controls usable
     await first;
     const notices = page.locator('.toast-stack');
     applied = 1;
-    await page.clock.runFor(5100);
+    await page.clock.runFor(1000);
     await expect(notices.locator('.toast')).toHaveCount(1);
     applied = 2;
-    await page.clock.runFor(5100);
+    await page.clock.runFor(1000);
     await expect(notices.locator('.toast')).toHaveCount(2);
     await expect(notices.locator('.toast:visible')).toHaveCount(1);
     await expect(notices).toHaveCSS('position', 'static');

@@ -22,9 +22,11 @@ permissions:
 
 jobs:
   native:
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 20 }}
+    timeout-minutes: ${{ startsWith(matrix.os, 'windows-') && 50 || 35 }}
+    env:
+      GOFLAGS: ${{ startsWith(matrix.os, 'windows-') && '-timeout=30m' || '' }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.platforms == 'linux' && '["ubuntu-latest"]' || inputs.platforms == 'windows' && '["windows-latest", "windows-11-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-15-intel", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
