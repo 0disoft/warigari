@@ -514,7 +514,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Saylo 1.52.0 (Core and Svelte)
+## Saylo 2.48.0 (Core and Svelte)
 
 The Apache License, Version 2.0, is reproduced above.
 

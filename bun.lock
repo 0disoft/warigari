@@ -5,10 +5,10 @@
     "": {
       "name": "warigari",
       "devDependencies": {
-        "@0disoft/saylo-core": "1.52.0",
-        "@0disoft/saylo-svelte": "1.52.0",
-        "@0disoft/saylo-typegen": "1.52.0",
-        "@0disoft/saylo-vite": "1.52.0",
+        "@0disoft/saylo-core": "2.48.0",
+        "@0disoft/saylo-svelte": "2.48.0",
+        "@0disoft/saylo-typegen": "2.48.0",
+        "@0disoft/saylo-vite": "2.48.0",
         "@fontsource-variable/geist": "5.3.1",
         "@fontsource-variable/noto-sans-devanagari": "5.3.2",
         "@fontsource-variable/noto-sans-kr": "5.3.2",
@@ -28,13 +28,13 @@
     },
   },
   "packages": {
-    "@0disoft/saylo-core": ["@0disoft/saylo-core@1.52.0", "", { "dependencies": { "@formatjs/icu-messageformat-parser": "3", "@noble/hashes": "2", "intl-messageformat": "12" } }, "sha512-2naMXpsa4P8XFd4y4d2ClztkdSzr8CV7v94hYOVAF4VSZmXJ4rIz4PmVj7iAPx9eO7KkDSU4TN7g087ghD1fPQ=="],
+    "@0disoft/saylo-core": ["@0disoft/saylo-core@2.48.0", "", { "dependencies": { "@formatjs/icu-messageformat-parser": "3", "@noble/hashes": "2", "intl-messageformat": "12" } }, "sha512-u5smg2yUy4h/vxLvqvwMR1/F2A3B4dKg26lQ96ORseVc5wVh94tPHJcbNkmkqvDH4T8Ae7GYUwqCxkgkk2MF5g=="],
 
-    "@0disoft/saylo-svelte": ["@0disoft/saylo-svelte@1.52.0", "", { "dependencies": { "@0disoft/saylo-core": "1.52.0" }, "peerDependencies": { "svelte": "5" } }, "sha512-X/+CAFqc4FVyslneXx4QMYr0lpBLkOEfWK00KMfoHLmoC8dQ7LTwjWSWKSlLpTnKVfmVF8RpzVcXLUPGDRt+Ww=="],
+    "@0disoft/saylo-svelte": ["@0disoft/saylo-svelte@2.48.0", "", { "dependencies": { "@0disoft/saylo-core": "2.48.0" }, "peerDependencies": { "svelte": "5" } }, "sha512-D/rYNrQ6pkl1Fvl7enpoLrpiI6ww7dCtfRYNwMVpbKM3jDRDU3ETMGlehX++UDesPIjixzUk0zDDpUl1O8Y5fg=="],
 
-    "@0disoft/saylo-typegen": ["@0disoft/saylo-typegen@1.52.0", "", { "dependencies": { "@0disoft/saylo-core": "1.52.0", "@babel/parser": "7", "saxes": "6.0.0" }, "bin": { "saylo": "dist/catalog-cli.js", "saylo-typegen": "dist/cli.js" } }, "sha512-hSo9IE3V3OzMCh8EfsA0diXaZRBYH8NoojG2zzTaFtCZBybamCv2Apoyn4dg2rada+SYm0eKj/gz8HLCuLBBWA=="],
+    "@0disoft/saylo-typegen": ["@0disoft/saylo-typegen@2.48.0", "", { "dependencies": { "@0disoft/saylo-core": "2.48.0", "@babel/parser": "7", "saxes": "6.0.0" }, "peerDependencies": { "@vue/compiler-sfc": "3", "astro": "7", "svelte": "5" }, "optionalPeers": ["@vue/compiler-sfc", "astro", "svelte"], "bin": { "saylo": "dist/catalog-cli.js", "saylo-typegen": "dist/cli.js" } }, "sha512-3vsJpzuQOLrKSuEViHN03tACsroUhbeUkwBC1VDk66rOh8nDvisS1yPlwXKxhHL0tcaaBlHtmHpylNihOMcM2A=="],
 
-    "@0disoft/saylo-vite": ["@0disoft/saylo-vite@1.52.0", "", { "dependencies": { "@0disoft/saylo-core": "1.52.0", "@0disoft/saylo-typegen": "1.52.0", "@babel/parser": "7", "parse5": "8", "saxes": "6.0.0" }, "peerDependencies": { "svelte": "5", "vite": "8" }, "optionalPeers": ["svelte"], "bin": { "saylo-key-usage": "dist/key-usage-cli.js", "saylo-catalog-release": "dist/catalog-promotion-cli.js" } }, "sha512-Ad1yQ3Cxw0LIO+6+GxC206l9IqbEiEqzzHny+tjS7nESvALg1c/D1BGIkA41MuvdXUxOE+7HtM/PbNxl+BTYgA=="],
+    "@0disoft/saylo-vite": ["@0disoft/saylo-vite@2.48.0", "", { "dependencies": { "@0disoft/saylo-core": "2.48.0", "@0disoft/saylo-typegen": "2.48.0", "@babel/parser": "7", "parse5": "8", "saxes": "6.0.0" }, "peerDependencies": { "svelte": "5", "vite": "8" }, "optionalPeers": ["svelte"], "bin": { "saylo-key-usage": "dist/key-usage-cli.js", "saylo-catalog-release": "dist/catalog-promotion-cli.js" } }, "sha512-0nQDqv32zlvQLn6chTDym8wPImC/xBNAMUVJbfuzt4yTw5PTq4MX++RA9CWXyzcnI4vUfkabxjdYNW6Z5gwJJg=="],
 
     "@babel/helper-string-parser": ["@babel/helper-string-parser@7.29.17", "", {}, "sha512-iY5lvqFhfgMXp4o4zWads4NvQZXizBxzCoADPOgFMcMwk1XefAdBJbc9i1y94aflY57lokjOjRTa3AOOW9R7BQ=="],
 
