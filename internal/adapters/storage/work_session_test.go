@@ -27,7 +27,10 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 	}
 	_, err = save("")
 	requireCode(t, err, "PLAN_BLOCKED")
-	checkout := filepath.Join(root, "Work", "project")
+	checkout, err := filepath.EvalSymlinks(filepath.Join(root, "Work", "project"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(filepath.Join(checkout, "local.txt")); err != nil {
 		t.Fatal(err)
 	}

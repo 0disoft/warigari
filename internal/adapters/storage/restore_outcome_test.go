@@ -16,7 +16,7 @@ func TestRestoreOutcomeVerifiesPartialCloneAfterReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failingStage := filepath.Join(root, filepath.FromSlash(cloneStagePath(gitOperationID(plan.Plan.ID), plan.Targets[1].Repository.ID)))
+	failingStage := filepath.Join(plan.Root, filepath.FromSlash(cloneStagePath(gitOperationID(plan.Plan.ID), plan.Targets[1].Repository.ID)))
 	run := s.Git.Run
 	s.Git.Run = func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
 		if tool == "git" && slices.Contains(args, "clone") && dir == failingStage {
