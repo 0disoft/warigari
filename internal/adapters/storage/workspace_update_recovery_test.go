@@ -62,6 +62,53 @@ func TestWorkspaceUpdateRetryAndCheckpointRecovery(t *testing.T) {
 		t.Error("recovering a recorded result must not run Git")
 		return nil, domain.Fail("GIT_FAILED", "Unexpected replay.")
 	}}
+	// Item outcomes can reach disk before the pull batch is finalized.
+	pullID := gitOperationID(original.Groups[0].PlanID)
+	var finalized GitBatch
+	if err := s.locked(ctx, false, func(root *os.Root) error {
+		var err error
+		finalized, err = s.readGitBatchFile(root, pullID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if finalized.State != "partially-succeeded" || finalized.Finished == nil {
+		t.Fatalf("expected a finalized partial pull, got %s", finalized.State)
+	}
+	savePull := func(t *testing.T, batch GitBatch) {
+		t.Helper()
+		if err := s.locked(ctx, true, func(root *os.Root) error {
+			return s.saveGit(root, batch)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scenario := range []string{"before finalization", "missing finish time", "interrupted item", "inconsistent outcome"} {
+		t.Run(scenario, func(t *testing.T) {
+			batch := domain.Clone(finalized)
+			switch scenario {
+			case "before finalization":
+				batch.State, batch.Finished = "running", nil
+			case "missing finish time":
+				batch.Finished = nil
+			case "interrupted item":
+				batch.Items[0].State = "interrupted"
+				batch.State = "interrupted"
+			case "inconsistent outcome":
+				batch.State = "succeeded"
+			}
+			savePull(t, batch)
+			for _, apply := range []bool{false, true} {
+				_, err := s.WorkspaceUpdateResult(ctx, ws, plan.ID, apply)
+				requireCode(t, err, "STATE_LOCKED")
+				saved, err := s.loadUpdate(ctx, ws, plan.ID)
+				if err != nil || domain.Hash(saved) != domain.Hash(original) {
+					t.Fatalf("apply=%t advanced the checkpoint: %+v %v", apply, saved, err)
+				}
+			}
+		})
+	}
+	savePull(t, finalized)
 	mismatch := domain.Clone(original)
 	mismatch.Groups[0].Fingerprint = domain.Hash("unrelated")
 	if err = s.saveUpdate(ctx, mismatch); err != nil {
