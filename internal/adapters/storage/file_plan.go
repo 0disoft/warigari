@@ -111,19 +111,6 @@ func filePlacementApplied(b *domain.Binding, desired string, previous *domain.Bi
 
 func under(value, parent string) bool { return value == parent || strings.HasPrefix(value, parent+"/") }
 
-func hasSelectedAncestor(actualPath string, selectedPaths map[string]bool) bool {
-	for {
-		slash := strings.LastIndexByte(actualPath, '/')
-		if slash < 0 {
-			return false
-		}
-		actualPath = actualPath[:slash]
-		if selectedPaths[actualPath] {
-			return true
-		}
-	}
-}
-
 func editCategory(w *domain.Workspace, id string) *domain.Category {
 	for i := range w.Categories {
 		if w.Categories[i].ID == id {
@@ -422,113 +409,18 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 		case "repo.remove-checkout":
 			conflict = s.prepareCheckoutRemoval(ctx, root, fsRoot, w, local, tl, &draft, ack, policy == "permanent-delete")
 		case "category.remove", "repo.remove", "workspace.remove":
-			removed := make(map[string]bool)
-			remove := func(id string) {
-				if !removed[id] {
-					removed[id] = true
-					draft.Removed = append(draft.Removed, id)
-				}
+			wholeWorkspace := change.Command == "workspace.remove"
+			removed, err := draft.selectRemoval(tw, tl, desired, wholeWorkspace)
+			if err != nil {
+				return WorkspacePlan{}, err
 			}
-			if change.Command == "workspace.remove" {
-				for _, c := range tw.Categories {
-					remove(c.ID)
-				}
-				for _, r := range tw.Repositories {
-					remove(r.ID)
-				}
-				for _, b := range tl.Bindings {
-					remove(b.EntityID)
-				}
-				selected = ""
-				draft.SelectedID = ""
-			} else {
-				original, exists := desired[selected]
-				if !exists {
-					return WorkspacePlan{}, domain.Fail("RESOURCE_NOT_FOUND", "The selected entity was not found.")
-				}
-				for id, p := range desired {
-					if under(p, original) {
-						remove(id)
-					}
-				}
-			}
-			categories := []domain.Category{}
-			for _, c := range tw.Categories {
-				if !removed[c.ID] {
-					categories = append(categories, c)
-				}
-			}
-			tw.Categories = categories
-			repositories := []domain.Repository{}
-			for _, r := range tw.Repositories {
-				if !removed[r.ID] {
-					repositories = append(repositories, r)
-				}
-			}
-			tw.Repositories = repositories
+			selected = draft.SelectedID
 			if policy == "quarantine" {
-				selectedPaths := make(map[string]bool)
-				for _, b := range local.Bindings {
-					if removed[b.EntityID] {
-						selectedPaths[b.ActualPath] = true
-					}
-				}
-				tops := []domain.Binding{}
-				for _, b := range local.Bindings {
-					if removed[b.EntityID] && !hasSelectedAncestor(b.ActualPath, selectedPaths) {
-						tops = append(tops, b)
-					}
-				}
-				sort.Slice(tops, func(i, j int) bool { return tops[i].ActualPath < tops[j].ActualPath })
-				for _, b := range tops {
-					for _, other := range local.Bindings {
-						if under(other.ActualPath, b.ActualPath) && !removed[other.EntityID] {
-							conflict = domain.Fail("BINDING_AMBIGUOUS", "The selected subtree contains another entity's actual binding.")
-						}
-					}
-					if conflict == nil {
-						if e := s.verifyBoundTree(ctx, root, fsRoot, *w, *local, b.ActualPath); e != nil {
-							conflict = e
-							continue
-						}
-						step, e := s.observeMove(ctx, fsRoot, &draft, b.EntityID, b.ActualPath, ".warigari/trash/"+draft.OperationID+"/"+b.EntityID, "quarantine", ack)
-						if e != nil {
-							conflict = e
-						} else {
-							draft.Steps = append(draft.Steps, step)
-						}
-					}
-				}
+				conflict = s.planQuarantine(ctx, root, fsRoot, w, local, &draft, removed, ack)
 			}
-			kept := []domain.Binding{}
-			for _, b := range tl.Bindings {
-				if !removed[b.EntityID] {
-					kept = append(kept, b)
-				}
-			}
-			tl.Bindings = kept
-			if change.Command == "workspace.remove" {
-				ws := []domain.Workspace{}
-				ls := []domain.LocalWorkspace{}
-				for _, item := range target.Catalog.Workspaces {
-					if item.ID != change.WorkspaceID {
-						ws = append(ws, item)
-					}
-				}
-				for _, item := range target.Local.Workspaces {
-					if item.WorkspaceID != change.WorkspaceID {
-						ls = append(ls, item)
-					}
-				}
-				target.Catalog.Workspaces = ws
-				target.Local.Workspaces = ls
-				if target.Local.ActiveID != nil && *target.Local.ActiveID == change.WorkspaceID {
-					target.Local.ActiveID = nil
-					if len(ls) > 0 {
-						value := ls[0].WorkspaceID
-						target.Local.ActiveID = &value
-					}
-				}
+			removePlannedEntities(tw, tl, removed)
+			if wholeWorkspace {
+				removePlannedWorkspace(&target, change.WorkspaceID)
 			}
 		case "trash.restore":
 			var e error
