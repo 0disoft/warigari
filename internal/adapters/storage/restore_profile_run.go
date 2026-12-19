@@ -396,6 +396,20 @@ func (s *Store) RunRestoreProfileWithLimit(ctx context.Context, id, approved str
 	return run, nil
 }
 
+// Apply revalidates one approved placement against a fresh catalog per item.
+func (item *RestoreProfileItem) currentPlacement(catalog domain.Catalog) profilePlacement {
+	for i := range catalog.Workspaces {
+		w := &catalog.Workspaces[i]
+		if w.ID == item.WorkspaceID {
+			if repo := editRepo(w, item.PlacementID); repo != nil {
+				return profilePlacement{Workspace: w.ID, Repo: *repo}
+			}
+			break
+		}
+	}
+	return profilePlacement{}
+}
+
 func (s *Store) restoreProfileItem(ctx context.Context, run RestoreProfileRun, item *RestoreProfileItem) error {
 	view, err := s.Load(ctx)
 	if err != nil {
@@ -406,7 +420,7 @@ func (s *Store) restoreProfileItem(ctx context.Context, run RestoreProfileRun, i
 	if index < 0 || catalog.Profiles[index].Current().Revision != run.Revision {
 		return domain.Fail("PLAN_STALE", "The approved restore profile revision is no longer current.")
 	}
-	placement := profilePlacements(catalog)[item.PlacementID]
+	placement := item.currentPlacement(catalog)
 	fresh, _ := s.inspectProfilePlacement(ctx, view, profileReviewPaths{}, placement, item.RestoreProfileEntry, false)
 	if domain.Hash(fresh) != domain.Hash(item.RestoreProfileRow) {
 		return domain.Fail("PLAN_STALE", "This placement changed after approval. Review it again.")
