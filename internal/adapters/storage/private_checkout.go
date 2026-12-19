@@ -47,8 +47,15 @@ func (s *Store) PrivateCheckout(ctx context.Context, host, url, dest, expected s
 		return out, domain.Fail("PLAN_BLOCKED", "Git must use the reviewed URL without rewriting it.")
 	}
 	ref, err := git(parent, "ls-remote", "--exit-code", "--", url, "HEAD")
-	sha, head, _ := strings.Cut(string(ref), "\t")
-	if err != nil || head != "HEAD" || !restoreCommit.MatchString(sha) {
+	// ls-remote also matches refs ending in /HEAD.
+	var sha string
+	for line := range strings.SplitSeq(string(ref), "\n") {
+		if object, name, ok := strings.Cut(line, "\t"); ok && name == "HEAD" {
+			sha = object
+			break
+		}
+	}
+	if err != nil || !restoreCommit.MatchString(sha) {
 		return out, domain.Fail("GIT_FAILED", "Could not verify the remote HEAD.")
 	}
 	out = PrivateCheckout{URL: url, Destination: filepath.Join(parent, name), Commit: sha}

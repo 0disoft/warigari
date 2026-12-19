@@ -48,6 +48,12 @@ func TestPrivateCheckoutReview(t *testing.T) {
 	if err != nil || preview.Applied || preview.Review == "" {
 		t.Fatal(preview, err)
 	}
+	// Git also matches the pattern HEAD at a slash boundary in other refs.
+	gitFixture(t, bare, "tag", "release/HEAD")
+	withTag, err := store.PrivateCheckout(ctx, host, remote, dest, "")
+	if err != nil || withTag != preview {
+		t.Fatalf("unrelated tag changed HEAD review: %+v %v", withTag, err)
+	}
 	_, err = store.PrivateCheckout(ctx, host, remote, dest, "wrong")
 	requireCode(t, err, "PLAN_STALE")
 	applied, err := store.PrivateCheckout(ctx, host, remote, dest, preview.Review)
@@ -56,4 +62,8 @@ func TestPrivateCheckoutReview(t *testing.T) {
 	}
 	_, err = store.PrivateCheckout(ctx, host, remote, dest, preview.Review)
 	requireCode(t, err, "PATH_CONFLICT")
+
+	gitFixture(t, bare, "symbolic-ref", "HEAD", "refs/heads/missing")
+	_, err = store.PrivateCheckout(ctx, host, remote, filepath.Join(t.TempDir(), "missing"), "")
+	requireCode(t, err, "GIT_FAILED")
 }
