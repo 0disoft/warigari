@@ -557,10 +557,10 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			return plan, conflict
 		}
 		choices := []string{"skip", "choose-placement"}
-		if change.Command == "repo.remove-checkout" {
+		switch originalChange.Command {
+		case "category.remove", "repo.remove", "repo.remove-checkout", "workspace.remove", "orphan.remove", "category.place", "repo.place":
 			choices = []string{"skip"}
-		}
-		if change.Command == "category.add" {
+		case "category.add":
 			choices = append(choices, "bind-existing")
 		}
 		plan.Plan.Conflicts = append(plan.Plan.Conflicts, map[string]any{"id": domain.ID("conflict"), "code": code, "entityIds": []string{entity}, "message": message, "choices": choices})

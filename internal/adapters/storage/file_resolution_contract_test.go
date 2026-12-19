@@ -84,3 +84,40 @@ func TestInapplicablePlacementFieldDoesNotPersistAnInvalidPlan(t *testing.T) {
 		t.Fatalf("existing plans are unreadable: %v", err)
 	}
 }
+
+func TestBlockedFixedLocationPlansOfferOnlySkip(t *testing.T) {
+	ctx := t.Context()
+	check := func(s *Store, request Change) {
+		t.Helper()
+		blocked, err := s.Prepare(ctx, request, true)
+		if err != nil || blocked.Plan.State != "blocked" || len(blocked.Plan.Conflicts) != 1 {
+			t.Fatalf("%s: expected blocked plan, got %+v %v", request.Command, blocked.Plan, err)
+		}
+		conflict := blocked.Plan.Conflicts[0].(map[string]any)
+		if domain.Hash(conflict["choices"]) != domain.Hash([]string{"skip"}) {
+			t.Errorf("%s: unexpected choices: %v", request.Command, conflict["choices"])
+		}
+		skipped, err := s.Resolve(ctx, blocked.Plan.ID, domain.ID("req"), domain.Hash(blocked.Plan.ID),
+			[]map[string]any{{"conflictId": conflict["id"], "choice": "skip"}}, false, request.WorkspaceID)
+		if err != nil || skipped.Plan.State != "ready" || !skipped.File.Skip || len(skipped.File.Steps) != 0 {
+			t.Fatalf("%s: skip did not produce a no-op plan: %+v %v", request.Command, skipped.Plan, err)
+		}
+	}
+
+	s, _, ws, repo := gitWorkspace(t)
+	check(s, change("repo.remove", ws, map[string]any{"repositoryId": repo, "removalPolicy": "quarantine"}))
+	check(s, change("workspace.remove", ws, map[string]any{"removalPolicy": "quarantine"}))
+
+	unbound, root, workspace, ids := cloneParentFixture(t, syncRemotes(t))
+	check(unbound, change("repo.place", workspace, map[string]any{"repositoryId": ids[0]}))
+	view, err := unbound.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := view.Snapshot.Find(workspace)
+	category := w.Categories[0]
+	if err := os.WriteFile(filepath.Join(root, category.Name), []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(unbound, change("category.place", workspace, map[string]any{"categoryId": category.ID}))
+}
