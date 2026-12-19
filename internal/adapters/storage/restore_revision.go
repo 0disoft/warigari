@@ -71,13 +71,29 @@ func (s *Store) resolveRestoreRevision(ctx context.Context, directory, revision 
 		return "", domain.Fail("INVALID_ARGUMENT", "Use a full commit hash or an ordinary Git branch or tag name.")
 	}
 	git := s.gitClient()
-	switch {
-	case restoreCommit.MatchString(revision):
-		object, err := git.Git(ctx, directory, "rev-parse", "--verify", "--end-of-options", revision+"^{commit}")
+	probe := func(ref string) (string, error) {
+		object, err := git.Git(ctx, directory, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
 		if ctx.Err() != nil {
 			return "", domain.Fail("CANCELLED", "The revision check was cancelled.")
 		}
-		if err == nil && string(object) == revision {
+		if gitProblemCode(err) == "RESOURCE_NOT_FOUND" {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !restoreCommit.Match(object) {
+			return "", domain.Fail("GIT_FAILED", "Git returned an invalid commit ID.")
+		}
+		return string(object), nil
+	}
+	switch {
+	case restoreCommit.MatchString(revision):
+		object, err := probe(revision)
+		if err != nil {
+			return "", err
+		}
+		if object == revision {
 			return revision, nil
 		}
 	default:
@@ -92,17 +108,17 @@ func (s *Store) resolveRestoreRevision(ctx context.Context, directory, revision 
 			if ref == "" || ref == "refs/remotes/origin/HEAD" {
 				continue
 			}
-			object, err := git.Git(ctx, directory, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
-			if ctx.Err() != nil {
-				return "", domain.Fail("CANCELLED", "The revision check was cancelled.")
+			object, err := probe(ref)
+			if err != nil {
+				return "", err
 			}
-			if err != nil || !restoreCommit.Match(object) {
+			if object == "" {
 				continue
 			}
-			if resolved != "" && resolved != string(object) {
+			if resolved != "" && resolved != object {
 				return "", domain.Fail("BINDING_AMBIGUOUS", "A branch and tag share this name. Choose an explicit ref or commit.")
 			}
-			resolved = string(object)
+			resolved = object
 		}
 		if resolved != "" {
 			return resolved, nil

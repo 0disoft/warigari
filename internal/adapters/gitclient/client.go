@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -93,6 +94,11 @@ func Execute(ctx context.Context, tool, directory string, args ...string) ([]byt
 		return nil, domain.Fail("GIT_FAILED", "Subprocess output exceeded the bounded limit; raw output was discarded.")
 	}
 	if err != nil {
+		// A quiet revision lookup distinguishes an unresolved name from a Git failure.
+		if n := len(args); tool == "git" && n >= 5 && slices.Equal(args[n-5:n-1], []string{"rev-parse", "--verify", "--quiet", "--end-of-options"}) &&
+			cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 && len(diagnostic.data) == 0 {
+			return nil, domain.Fail("RESOURCE_NOT_FOUND", "The requested revision was not found.")
+		}
 		message := strings.ToLower(string(diagnostic.data) + "\n" + string(out.data))
 		if tool == "git" && runtime.GOOS == "windows" && strings.Contains(message, "'$git_dir' too big") {
 			return nil, domain.Fail("PATH_INVALID", "Git for Windows could not open a repository at this depth. Choose a shorter workspace path.")
