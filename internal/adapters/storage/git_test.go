@@ -102,6 +102,26 @@ func TestExplicitSamePathRepositoryBindingClearsOrphan(t *testing.T) {
 	}
 }
 
+func TestGitStatusWithRevisionRangeFilename(t *testing.T) {
+	store, root, workspace, repo := gitWorkspace(t)
+	project := filepath.Join(root, "project")
+	const name = "HEAD...@{upstream}"
+	if err := os.WriteFile(filepath.Join(project, name), []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gitFixture(t, project, "add", "--", name)
+	gitFixture(t, project, "commit", "-m", "add file named like the comparison range")
+
+	data, err := store.GitStatus(t.Context(), workspace, []string{repo}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := data["repositories"].([]gitclient.Status)[0]
+	if row.Error != nil || row.Dirty || row.Incoming == nil || *row.Incoming != 0 || row.Outgoing == nil || *row.Outgoing != 1 {
+		t.Fatalf("expected a clean checkout one commit ahead: %+v, error: %+v", row, row.Error)
+	}
+}
+
 func TestGitStatusCachedDistinguishesMissingObservationFromMissingCheckout(t *testing.T) {
 	s, root, workspace, id := gitWorkspace(t)
 	check := func(code string) {

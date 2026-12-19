@@ -201,7 +201,7 @@ func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *st
 	}
 	upstreamValue := string(upstream)
 	st.Upstream = &upstreamValue
-	counts, e := c.Git(ctx, directory, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+	counts, e := c.Git(ctx, directory, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--")
 	if e != nil {
 		return Unknown(id, e), e
 	}
