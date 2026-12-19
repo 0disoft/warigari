@@ -25,6 +25,7 @@ type UpdateRow struct {
 	Target   string  `json:"target,omitempty"`
 }
 type WorkspaceUpdate struct {
+	RetryOf     string      `json:"retryOf,omitempty"`
 	Concurrency int         `json:"concurrency,omitempty"`
 	ID          string      `json:"planId,omitempty"`
 	Workspace   string      `json:"workspaceId"`
@@ -137,9 +138,16 @@ func (s *Store) runUpdateGroup(ctx context.Context, p GitPlan, rows map[string]*
 	if e != nil {
 		return e
 	}
+	return recordUpdateBatch(b, rows, r)
+}
+
+func recordUpdateBatch(b GitBatch, rows map[string]*UpdateRow, r *WorkspaceUpdate) error {
 	r.Operations = append(r.Operations, b.ID)
 	for _, item := range b.Items {
 		row := rows[item.EntityID]
+		if row == nil {
+			return domain.Fail("SCHEMA_INVALID", "Git result is outside the update selection.")
+		}
 		if item.Status != nil {
 			updateStatus(row, *item.Status, nil)
 		}
@@ -149,7 +157,7 @@ func (s *Store) runUpdateGroup(ctx context.Context, p GitPlan, rows map[string]*
 			if item.Error != nil {
 				row.Reason = item.Error.Code
 			}
-		} else if p.Command == "repo.pull" {
+		} else if b.Plan.Command == "repo.pull" {
 			if row.State == "current" && row.Head == row.Target {
 				row.State = "updated"
 			} else {
@@ -165,10 +173,14 @@ func (s *Store) PrepareWorkspaceUpdate(ctx context.Context, ws string, fetch boo
 }
 
 func (s *Store) PrepareWorkspaceUpdateWithConcurrency(ctx context.Context, ws string, fetch bool, concurrency int) (WorkspaceUpdate, error) {
+	return s.prepareUpdate(ctx, ws, fetch, concurrency, "", nil)
+}
+
+func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concurrency int, retryOf string, selection map[string]bool) (WorkspaceUpdate, error) {
 	if concurrency < 1 || concurrency > 16 {
 		return WorkspaceUpdate{}, domain.Fail("INVALID_ARGUMENT", "Choose 1 to 16 parallel repositories.")
 	}
-	r := WorkspaceUpdate{Concurrency: concurrency, Workspace: ws, State: "checked", Projects: []UpdateRow{}, Operations: []string{}}
+	r := WorkspaceUpdate{RetryOf: retryOf, Concurrency: concurrency, Workspace: ws, State: "checked", Projects: []UpdateRow{}, Operations: []string{}}
 	v, e := s.healthView(ctx)
 	if e != nil {
 		return r, e
@@ -187,7 +199,12 @@ func (s *Store) PrepareWorkspaceUpdateWithConcurrency(ctx context.Context, ws st
 	}
 	ids := []string{}
 	for _, repo := range w.Repositories {
-		ids = append(ids, repo.ID)
+		if selection == nil || selection[repo.ID] {
+			ids = append(ids, repo.ID)
+		}
+	}
+	if selection != nil && len(ids) != len(selection) {
+		return r, domain.Fail("PLAN_STALE", "A failed project is no longer registered. Review the workspace again.")
 	}
 	r.Projects = make([]UpdateRow, 0, len(ids))
 	rows := map[string]*UpdateRow{}
@@ -283,7 +300,13 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 	if e != nil {
 		return WorkspaceUpdate{}, e
 	}
-	if !apply || j.Report.State == "complete" {
+	if !apply {
+		if e = s.recoverUpdateGroups(ctx, &j); e != nil {
+			return WorkspaceUpdate{}, e
+		}
+		return j.Report, nil
+	}
+	if j.Report.State == "complete" {
 		return j.Report, nil
 	}
 	lock := s.batchLock(id)
@@ -297,6 +320,15 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 		return WorkspaceUpdate{}, e
 	}
 	r := &j.Report
+	before := len(j.Groups)
+	if e = s.recoverUpdateGroups(ctx, &j); e != nil {
+		return WorkspaceUpdate{}, e
+	}
+	if len(j.Groups) != before {
+		if e = s.saveUpdate(ctx, j); e != nil {
+			return *r, e
+		}
+	}
 	if r.State == "complete" {
 		return *r, nil
 	}
@@ -311,11 +343,7 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 	if catalog != r.Catalog || head != r.RemoteHead || catalog == "review" {
 		return *r, domain.Fail("PLAN_STALE", "Review the changed catalog first.")
 	}
-	rows := map[string]*UpdateRow{}
-	for i := range r.Projects {
-		row := &r.Projects[i]
-		rows[row.ID] = row
-	}
+	rows := r.indexRows()
 	for len(j.Groups) > 0 {
 		g := j.Groups[0]
 		tips := map[string]string{}
@@ -336,10 +364,7 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 		if e = s.runUpdateGroup(gitclient.WithReviewedTips(ctx, tips), p, rows, r); e != nil {
 			return *r, e
 		}
-		j.Groups = j.Groups[1:]
-		if len(j.Groups) == 0 {
-			r.State = "complete"
-		}
+		j.finishGroup()
 		if e = s.saveUpdate(ctx, j); e != nil {
 			return *r, e
 		}

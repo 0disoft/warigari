@@ -75,6 +75,35 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     expect(result.concurrency).toBe(2);
     expect(result.operations).toHaveLength(2);
     expect(result.projects[0].state).toBe('updated');
+    expect(() => update('--retry-failed', id)).toThrow();
+
+    // A CLI fetch fails while the upstream is missing. A fresh browser
+    // review must use the restored branch and still require explicit approval.
+    const bare = path.join(runtime.directory, 'remote.git');
+    git('--git-dir', bare, 'update-ref', '-d', 'refs/heads/main');
+    const failed = update('--plan', '--concurrency', '1');
+    expect(failed.projects[0].state).toBe('failed');
+    expect(update('--latest').planId).toBe(failed.planId);
+    await panel.getByRole('button', { name: 'Last update report' }).click();
+    const retry = panel.getByRole('button', { name: 'Review failed projects (1)' });
+    await expect(retry).toBeVisible();
+    const tip = git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+      'commit-tree', 'HEAD^{tree}', '-p', next, '-m', 'restored remote');
+    git('push', bare, tip + ':refs/heads/main');
+    await retry.click();
+    await expect(panel.locator('article')).toContainText('Ready to pull', { timeout: 25000 });
+    const fresh = update('--latest');
+    expect(fresh.retryOf).toBe(failed.planId);
+    expect(fresh.concurrency).toBe(1);
+    expect(fresh.projects[0].target).toBe(tip);
+    expect(git('rev-parse', 'HEAD')).toBe(next);
+    await panel.getByRole('button', { name: /Original report/ }).click();
+    await expect(retry).toBeVisible();
+    await panel.getByRole('button', { name: 'Last update report' }).click();
+    await panel.getByRole('button', { name: /Pull .*only/ }).click();
+    await expect(panel.locator('article')).toContainText('Updated', { timeout: 25000 });
+    expect(git('rev-parse', 'HEAD')).toBe(tip);
+    expect(update('--report', failed.planId).projects[0].state).toBe('failed');
   } finally {
     await runtime.stop();
   }

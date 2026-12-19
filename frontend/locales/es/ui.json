@@ -1,4 +1,7 @@
 {
+  "workspaceUpdate.retry": "Revisar proyectos fallidos",
+  "workspaceUpdate.original": "Informe original",
+  "workspaceUpdate.retryHint": "Solo se consultarán los proyectos fallidos. Revisa los nuevos commits antes de aprobar el pull.",
   "pinComparison.saved": "Guardado",
   "pinComparison.local": "Este dispositivo",
   "pinComparison.same": "Mismo commit",

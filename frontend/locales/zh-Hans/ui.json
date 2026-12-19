@@ -1,4 +1,7 @@
 {
+  "workspaceUpdate.retry": "重新审阅失败的项目",
+  "workspaceUpdate.original": "原始报告",
+  "workspaceUpdate.retryHint": "仅重新获取失败的项目。请在批准拉取前检查新提交。",
   "pinComparison.saved": "已保存",
   "pinComparison.local": "此设备",
   "pinComparison.same": "提交相同",

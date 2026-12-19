@@ -155,6 +155,9 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 			return false, nil
 		}
 		fmt.Fprintf(w, "Warigari %s (%s %s) | Catalog %s | %s %s\n", r.RunningVersion, r.AppState, r.LatestVersion, r.Catalog, r.State, r.ID)
+		if r.RetryOf != "" {
+			fmt.Fprintf(w, "Retry of %s\n", r.RetryOf)
+		}
 		if r.Concurrency > 0 {
 			fmt.Fprintf(w, "Parallel repositories: %d\n", r.Concurrency)
 		}
@@ -164,12 +167,19 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		if r.Catalog == "review" {
 			fmt.Fprintln(w, "Review catalog changes with wrgr sync download --plan before fetching.")
 		}
+		failed := 0
 		for _, row := range r.Projects {
+			if row.State == "failed" {
+				failed++
+			}
 			branch := ""
 			if row.Branch != nil {
 				branch = *row.Branch
 			}
 			fmt.Fprintf(w, "%s [%s] %s %s %s\n", row.Path, branch, row.State, row.Reason, row.Target)
+		}
+		if failed > 0 && r.State == "complete" {
+			fmt.Fprintf(w, "%d failed. Review a fresh plan with wrgr workspace update -w %s --retry-failed %s\n", failed, r.Workspace, r.ID)
 		}
 		if r.State == "planned" {
 			fmt.Fprintf(w, "wrgr workspace update -w %s --apply %s --yes\n", r.Workspace, r.ID)

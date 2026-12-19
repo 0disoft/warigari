@@ -4,6 +4,9 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "retryOf": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+    },
     "planId": {
       "type": "string"
     },

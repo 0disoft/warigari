@@ -44,12 +44,16 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	health.Flags().StringArrayVar(&ids, "repo", nil, "Limit to a repository ID (repeatable)")
 	health.Flags().StringArrayVar(&names, "credential", nil, "Check a required vault entry name with --inspect (repeatable)")
 	group.AddCommand(health)
-	var checkUpdate, planUpdate bool
+	var checkUpdate, planUpdate, latestUpdate bool
 	var updateConcurrency int
-	var applyUpdate, reportUpdate string
+	var applyUpdate, reportUpdate, retryUpdate string
 	update := &cobra.Command{Use: "update", Short: "Check app and catalog, fetch for review, or apply reviewed fast-forwards", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		args := map[string]any{"action": "check"}
 		switch {
+		case cmd.Flags().Changed("retry-failed"):
+			args["action"], args["planId"] = "retry-failed", retryUpdate
+		case latestUpdate:
+			args["action"] = "latest"
 		case planUpdate:
 			args["action"] = "plan"
 		case cmd.Flags().Changed("apply"):
@@ -71,7 +75,9 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	update.Flags().BoolVar(&planUpdate, "plan", false, "Fetch tracked branches and save a fast-forward review")
 	update.Flags().StringVar(&applyUpdate, "apply", "", "Apply the reviewed update ID with --yes")
 	update.Flags().StringVar(&reportUpdate, "report", "", "Read a saved workspace update ID")
-	update.MarkFlagsMutuallyExclusive("check", "plan", "apply", "report")
+	update.Flags().BoolVar(&latestUpdate, "latest", false, "Read the most recently saved report in this workspace")
+	update.Flags().StringVar(&retryUpdate, "retry-failed", "", "Fetch only failed projects from a completed update for a new review")
+	update.MarkFlagsMutuallyExclusive("check", "plan", "apply", "report", "latest", "retry-failed")
 	group.AddCommand(update)
 	addProjectTreeCommand(group, dispatch)
 	group.AddCommand(&cobra.Command{Use: "list", Short: "List configured workspaces without initializing storage", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "workspace.list", "execute", map[string]any{}, false) }})

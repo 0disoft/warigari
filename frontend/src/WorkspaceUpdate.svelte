@@ -15,19 +15,14 @@
   };
   type State = keyof typeof labels;
   type Report = {
-    planId?: string; concurrency?: number; state: string; catalog: string; appState: string;
+    planId?: string; retryOf?: string; concurrency?: number; state: string; catalog: string; appState: string;
     runningVersion: string; latestVersion?: string;
     projects: {repositoryId: string; path: string; state: State; branch?: string;
       upstream?: string; incoming?: number; outgoing?: number; reason?: string; head?: string; target?: string}[];
   };
   let { workspaceId }: { workspaceId: string } = $props();
-  const key = $derived('warigari.workspaceUpdate.' + workspaceId);
-  function saved() {
-    try { return localStorage.getItem(key) ?? ''; } catch { return ''; }
-  }
   let concurrency = $state<number | undefined>(4);
   const validLimit = $derived(concurrency !== undefined && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16);
-  let last = $state(saved());
   let result = $state.raw<Report>();
   let archive = $state.raw<ArchiveUpdateActivity>();
   let busy = $state(false);
@@ -39,24 +34,22 @@
   })).filter(group => group.rows.length));
   const rows = $derived(groups.flatMap(group => !filter || group.state === filter ? group.rows : []));
   const count = $derived(groups.find(group => group.state === 'ready')?.rows.length ?? 0);
+  const failed = $derived(groups.find(group => group.state === 'failed')?.rows.length ?? 0);
   const restart = $derived(archive?.state === 'restart-required');
 
-  async function run(action: 'check' | 'plan' | 'apply' | 'report') {
+  async function run(action: 'check' | 'plan' | 'apply' | 'report' | 'latest' | 'retry-failed') {
     const planning = action === 'plan' || action === 'check';
     if (busy || (planning && !validLimit)) return;
     busy = true;
     error = '';
     try {
       archive = await readArchiveUpdate(AbortSignal.timeout(5000)).catch(() => undefined);
-      if (restart && action !== 'report') return;
-      const planId = action === 'apply' ? result?.planId : action === 'report' ? last : undefined;
+      if (restart && action !== 'report' && action !== 'latest') return;
+      const planId = action === 'apply' || action === 'retry-failed' ? result?.planId
+        : action === 'report' ? result?.retryOf : undefined;
       const data = await command<Report>('workspace.update', {action, planId, concurrency: planning ? concurrency : undefined}, workspaceId);
       result = data.appState === 'unchecked' && result?.planId === data.planId && result
         ? {...data, appState: result.appState, latestVersion: result.latestVersion} : data;
-      if (data.planId) {
-        last = data.planId;
-        try { localStorage.setItem(key, last); } catch { /* Optional shortcut. */ }
-      }
       filter = undefined;
       page = 1;
     } catch (e) {
@@ -76,7 +69,7 @@
     </label>
     <button disabled={busy || !validLimit} onclick={() => run('plan')}>{$i18n.t('ui:workspaceUpdate.plan')}</button>
     <button disabled={busy || !validLimit} onclick={() => run('check')}>{$i18n.t('ui:workspaceUpdate.check')}</button>
-    {#if last}<button disabled={busy} onclick={() => run('report')}>{$i18n.t('ui:workspaceUpdate.report')}</button>{/if}
+    <button disabled={busy} onclick={() => run('latest')}>{$i18n.t('ui:workspaceUpdate.report')}</button>
   </div>
   {#if busy}<p role="status">{$i18n.t('ui:discovery.working')}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
@@ -90,9 +83,16 @@
       <a href="#/catalog-sync">{result.catalog === 'review' ? $i18n.t('ui:workspaceUpdate.catalog') :
         result.catalog === 'disconnected' ? $i18n.t('ui:health.disconnected') : $i18n.t('ui:health.accepted')}</a>
     </p>
+    {#if result.retryOf}
+      <button disabled={busy} onclick={() => run('report')}>{$i18n.t('ui:workspaceUpdate.original')} · {result.retryOf}</button>
+    {/if}
     {#if result.planId}
       <code>{result.planId}</code>
       <small> · {$i18n.t('ui:git.parallel')} {result.concurrency ?? 4}</small>
+    {/if}
+    {#if result.state === 'complete' && failed && !restart}
+      <p>{$i18n.t('ui:workspaceUpdate.retryHint')}</p>
+      <button disabled={busy} onclick={() => run('retry-failed')}>{$i18n.t('ui:workspaceUpdate.retry')} ({failed})</button>
     {/if}
     {#if result.state === 'checked'}<p>{$i18n.t('ui:git.trackingHint')}</p>{/if}
     {#if result.state === 'complete' && !groups.some(g => g.state === 'updated' || g.state === 'failed')}

@@ -1,4 +1,7 @@
 {
+  "workspaceUpdate.retry": "Review failed projects",
+  "workspaceUpdate.original": "Original report",
+  "workspaceUpdate.retryHint": "Fetch only failed projects. Review the new commits before approving a pull.",
   "pinComparison.saved": "Saved",
   "pinComparison.local": "This device",
   "pinComparison.same": "Same commit",

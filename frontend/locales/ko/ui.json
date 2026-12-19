@@ -1,4 +1,7 @@
 {
+  "workspaceUpdate.retry": "실패한 저장소 다시 검토",
+  "workspaceUpdate.original": "원래 보고서",
+  "workspaceUpdate.retryHint": "실패한 저장소만 다시 조회합니다. 새 커밋을 확인한 뒤 Pull을 승인하세요.",
   "pinComparison.saved": "저장한 상태",
   "pinComparison.local": "이 기기",
   "pinComparison.same": "같은 커밋",

@@ -18,10 +18,10 @@ type WorkspaceUpdateResult struct {
 func (s *Service) workspaceUpdate(ctx context.Context, r Request, store *storage.Store) Result {
 	action, _ := r.Arguments["action"].(string)
 	id, _ := r.Arguments["planId"].(string)
-	if (action == "apply" || action == "report") != (id != "") {
-		return Failure(r.RequestID, "INVALID_ARGUMENT", "Supply a workspace update plan ID only for apply or report.")
+	if (action == "apply" || action == "report" || action == "retry-failed") != (id != "") {
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Supply a workspace update plan ID only for apply, report or retry-failed.")
 	}
-	if _, specified := r.Arguments["concurrency"]; specified && id != "" {
+	if _, specified := r.Arguments["concurrency"]; specified && action != "check" && action != "plan" {
 		return Failure(r.RequestID, "INVALID_ARGUMENT", "Choose concurrency when checking or planning. Apply uses the saved plan.")
 	}
 	out := WorkspaceUpdateResult{Running: warigari.Version(), AppState: "unchecked"}
@@ -49,10 +49,14 @@ func (s *Service) workspaceUpdate(ctx context.Context, r Request, store *storage
 		if app, ok := status.Data.(updates.Status); ok {
 			out.AppState, out.Latest = app.State, app.Latest
 		}
+	case "latest":
+		out.WorkspaceUpdate, err = store.LatestWorkspaceUpdate(ctx, r.WorkspaceID)
+	case "retry-failed":
+		out.WorkspaceUpdate, err = store.RetryFailedUpdate(ctx, r.WorkspaceID, id)
 	case "report", "apply":
 		out.WorkspaceUpdate, err = store.WorkspaceUpdateResult(ctx, r.WorkspaceID, id, action == "apply")
 	default:
-		return Failure(r.RequestID, "INVALID_ARGUMENT", "Select check, plan, apply or report.")
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Select check, plan, apply, report, latest or retry-failed.")
 	}
 	if err != nil {
 		return failResult(r.RequestID, err)

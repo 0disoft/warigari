@@ -578,7 +578,9 @@
               "check",
               "plan",
               "apply",
-              "report"
+              "report",
+              "latest",
+              "retry-failed"
             ]
           },
           "planId": {

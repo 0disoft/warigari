@@ -840,7 +840,7 @@ export async function commandOutcome<T>(
     }
     return result;
   } finally {
-    if (name === 'workspace.update' && (args.action === 'plan' || args.action === 'apply')) {
+    if (name === 'workspace.update' && (args.action === 'plan' || args.action === 'apply' || args.action === 'retry-failed')) {
       refreshWorkbench(['git', 'gitStatus']);
     } else if (invalidatesWorkbench(name, mode)) {
       const gitOnly = name === 'repo.fetch' || name === 'repo.pull' || name === 'repo.push';

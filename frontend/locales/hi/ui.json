@@ -1,4 +1,7 @@
 {
+  "workspaceUpdate.retry": "विफल प्रोजेक्ट की समीक्षा करें",
+  "workspaceUpdate.original": "मूल रिपोर्ट",
+  "workspaceUpdate.retryHint": "केवल विफल प्रोजेक्ट फ़ेच होंगे। पुल की अनुमति देने से पहले नए कमिट जाँचें।",
   "pinComparison.saved": "सहेजी गई स्थिति",
   "pinComparison.local": "यह डिवाइस",
   "pinComparison.same": "समान कमिट",

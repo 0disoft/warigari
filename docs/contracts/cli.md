@@ -295,10 +295,13 @@ wrgr workspace update -w WS_ID --check --json
 wrgr workspace update -w WS_ID --plan --concurrency 4 --json
 wrgr workspace update -w WS_ID --apply PLAN_ID --yes --json
 wrgr workspace update -w WS_ID --report PLAN_ID --json
+wrgr workspace update -w WS_ID --latest --json
+wrgr workspace update -w WS_ID --retry-failed PLAN_ID --json
 ```
 
 Overview and the CLI use `workspace.update` in execute mode with action
-`check`, `plan`, `apply` or `report`. The last two require `planId`.
+`check`, `plan`, `latest`, `apply`, `report` or `retry-failed`. The last three
+require `planId`.
 Check and plan accept `--concurrency` (JSON `concurrency`), from 1 to 16
 repositories at a time, default 4. The limit covers local Git inspection
 and Git batch execution. Apply always uses the reviewed limit, including
@@ -318,7 +321,23 @@ approval. Apply rechecks the catalog, workspace, local Git state and upstream
 commit. A stale plan requires a fresh review. No push, stash or rebase runs.
 Report reads the saved local result. Check individual rows for held work,
 failed operations and verified updates even when the run is complete.
-The UI remembers the last plan ID in browser storage for this workspace.
+Use **Last update report** or `--latest` to open the most recently written
+local report for this workspace, including reports from other browsers and
+the CLI. An explicit `--report` always addresses a particular plan ID.
+
+For a completed run with failures, **Review failed projects** or
+`--retry-failed` fetches only failed repositories using the original
+concurrency. It checks catalog and placement state again. Uncommitted edits
+and diverged branches stay in place. The new report links back through
+`retryOf`. Review its targets and use its new plan ID with `--apply` and
+`--yes`. A retry does not grant pull approval. The original report remains
+available. Finish any pending approved groups before retrying failures.
+
+If the application stopped after Git finished a group but before saving the
+workspace report, report and apply can reconstruct the result from the matching
+final Git record. Report is read-only. Applying the original ID checkpoints
+that result and revalidates any remaining groups. Inspect unfinished Git
+operations in History before continuing.
 
 ## Workspace health
 

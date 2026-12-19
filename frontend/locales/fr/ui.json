@@ -1,4 +1,7 @@
 {
+  "workspaceUpdate.retry": "Examiner les projets en échec",
+  "workspaceUpdate.original": "Rapport initial",
+  "workspaceUpdate.retryHint": "Seuls les projets en échec seront vérifiés. Examinez les nouveaux commits avant d’approuver le pull.",
   "pinComparison.saved": "Enregistré",
   "pinComparison.local": "Cet appareil",
   "pinComparison.same": "Même commit",
