@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"warigari/internal/adapters/storage"
 )
 
 func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
@@ -145,6 +146,7 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 			Total, Linked      int
 			Counts             map[string]int
 			Projects           []struct{ Path, State, Next string }
+			Locations          *storage.LocationReport
 		}
 		if json.Unmarshal(raw, &report) != nil {
 			return false, nil
@@ -154,6 +156,41 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 			when = "recorded only"
 		}
 		if _, err = fmt.Fprintf(w, "Catalog %s · %s · %d/%d linked\nReady %d · Restore %d · Environment %d · Review %d · Unchecked %d\n", report.Catalog, when, report.Linked, report.Total, report.Counts["ready"], report.Counts["restore"], report.Counts["environment"], report.Counts["review"], report.Counts["unchecked"]); err != nil {
+			return true, err
+		}
+		if l := report.Locations; l != nil {
+			var buf strings.Builder
+			fmt.Fprintf(&buf, "Location scan complete: %t (local tracking refs only)\n", l.Complete)
+			for _, row := range l.Projects {
+				fmt.Fprintf(&buf, "%s · %s · %s · recorded %s\n", row.Path, row.State, row.Remote, row.Actual)
+				for _, path := range row.Paths {
+					c := l.Checkouts[path]
+					if c == nil {
+						continue
+					}
+					fmt.Fprintf(&buf, "  %s  %s", path, c.Head)
+					if c.Branch != nil {
+						fmt.Fprintf(&buf, "  %s", *c.Branch)
+					}
+					if c.Upstream != nil {
+						fmt.Fprintf(&buf, " -> %s", *c.Upstream)
+					}
+					if c.Incoming != nil && c.Outgoing != nil {
+						fmt.Fprintf(&buf, "  behind %d ahead %d", *c.Incoming, *c.Outgoing)
+					}
+					if c.Dirty != nil && *c.Dirty {
+						buf.WriteString("  modified")
+					}
+					fmt.Fprintln(&buf, " ", c.Problem, c.Blocked)
+				}
+				for _, path := range row.Reconnect {
+					fmt.Fprintln(&buf, "  Review binding:", path)
+				}
+			}
+			for _, t := range l.Linked {
+				fmt.Fprintln(&buf, "Linked worktree (read only):", t.Path, t.Main, t.Branch, t.Head)
+			}
+			_, err = io.WriteString(w, buf.String())
 			return true, err
 		}
 		for _, p := range report.Projects {

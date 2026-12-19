@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkspaceLocations from './WorkspaceLocations.svelte';
   import { onMount } from 'svelte';
   import { command, type AutoSyncActivity } from './api';
   import { watchChanges } from './changes';
@@ -10,11 +11,12 @@
   type Action = 'connect-folder' | 'review-existing-checkout' | 'clone' | 'resolve-conflict' | 'publish-local-work' | 'install-runtime' | 'unlock-vault' | 'open-project' | 'review-recovery' | 'review-restore' | 'review-placement' | 'review-git' | 'review-local-work' | 'verify' | 'review-runtime' | 'review-vault';
   type Row = {
     repositoryId: string; path: string; state: State; next: Action;
-    recordedGit?: { observedAt?: string; branch?: string; dirty: boolean };
+    recordedGit?: { observedAt?: string; branch?: string; dirty: boolean; incoming: number | null; outgoing: number | null };
     check?: { dirty?: boolean };
     restore?: { kind: string };
   };
   type Report = {
+    rootLinked: boolean;
     catalog: 'disconnected' | 'no-baseline' | 'local-changes' | 'accepted';
     acceptedCommit?: string; checkedAt?: string; total: number;
     counts: Record<State, number>; projects: Row[];
@@ -31,6 +33,7 @@
   const size = 12;
   const rows = $derived(report?.projects.filter(row => !filter || row.state === filter) ?? []);
   const page = $derived(rows.slice(offset, offset + size));
+  const locationIds = $derived(subset || (report?.total ?? 0) > 512 ? page.map(p => p.repositoryId) : undefined);
   const latest = $derived(autoSync?.checks?.find(c => c.instanceId === autoSync?.instanceId));
   const format = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
   const controller = new AbortController();
@@ -108,6 +111,11 @@
           </button>
         {/each}
       </div>
+      {#if report.rootLinked && (!locationIds || locationIds.length)}
+        {#key JSON.stringify([workspaceId, locationIds])}
+          <WorkspaceLocations {workspaceId} repositoryIds={locationIds} />
+        {/key}
+      {/if}
       <details bind:open={expanded}>
         <summary>{$i18n.t('ui:health.details')} ({rows.length})</summary>
         <div class="line">
@@ -123,6 +131,8 @@
             {#if row.recordedGit?.observedAt}
               <small>Git · {row.recordedGit.branch ?? ''} · {format.format(new Date(row.recordedGit.observedAt))}</small>
             {/if}
+            {#if row.recordedGit?.incoming}<small>{$i18n.t('ui:projects.incoming')} {row.recordedGit.incoming}</small>{/if}
+            {#if row.recordedGit?.outgoing}<small>{$i18n.t('ui:projects.outgoing')} {row.recordedGit.outgoing}</small>{/if}
             {#if row.check ? row.check.dirty : row.recordedGit?.dirty}<small>{$i18n.t('ui:rehearsal.dirty')}</small>{/if}
             {#if row.next === 'verify'}
               <button disabled={busy} onclick={() => read(true, [row.repositoryId])}>{$i18n.t('ui:health.verify')}</button>

@@ -4,6 +4,136 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "locations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repositoryId": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              },
+              "path": {
+                "type": "string"
+              },
+              "actualPath": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "verified",
+                  "missing",
+                  "mismatch",
+                  "unbound"
+                ]
+              },
+              "remote": {
+                "type": "string"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "reconnect": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "repositoryId",
+              "path",
+              "state",
+              "paths",
+              "reconnect"
+            ]
+          }
+        },
+        "checkouts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "blocked": { "type": "string" },
+            "directoryIdentity": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+              },
+              "head": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "upstream": {
+                "type": "string"
+              },
+              "dirty": {
+                "type": "boolean"
+              },
+              "incoming": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outgoing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "problem": {
+                "type": "string"
+              },
+              "bound": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "directoryIdentity",
+              "bound"
+            ]
+          }
+        },
+        "linked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "main": {
+                "type": "string"
+              },
+              "head": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        }
+      },
+      "required": [
+        "complete",
+        "projects",
+        "checkouts",
+        "linked"
+      ]
+    },
     "workspaceId": {
       "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
     },

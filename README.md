@@ -4,7 +4,12 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.27.1.**
+**Development version: v1.28.0.**
+
+Open **Overview → Repository locations → Compare locations** to compare
+registered folders with other local checkouts of the same remote. Review
+a missing binding before reconnecting it in place. The equivalent read-only
+command is [workspace health --locations](docs/contracts/cli.md#workspace-health).
 
 In **Set up this computer**, inspect full or incremental Git packages,
 review imports, restore missing projects and compare the resulting environment.

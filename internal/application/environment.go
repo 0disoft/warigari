@@ -141,15 +141,26 @@ func (s *Service) environmentTools() storage.EnvironmentTools {
 
 func (s *Service) workspaceHealth(ctx context.Context, r Request, store *storage.Store) Result {
 	var args struct {
-		Inspect bool     `json:"inspect"`
-		IDs     []string `json:"repositoryIds"`
-		Names   []string `json:"credentialNames"`
+		Locations bool     `json:"locations"`
+		Inspect   bool     `json:"inspect"`
+		IDs       []string `json:"repositoryIds"`
+		Names     []string `json:"credentialNames"`
 	}
 	raw, _ := json.Marshal(r.Arguments)
 	if json.Unmarshal(raw, &args) != nil {
 		return Failure(r.RequestID, "INVALID_ARGUMENT", "Invalid workspace health selection.")
 	}
 	var tools storage.EnvironmentTools
+	if args.Locations {
+		if args.Inspect || len(args.Names) > 0 {
+			return Failure(r.RequestID, "INVALID_ARGUMENT", "Compare locations separately from environment inspection.")
+		}
+		report, err := store.WorkspaceLocations(ctx, r.WorkspaceID, args.IDs)
+		if err != nil {
+			return failResult(r.RequestID, err)
+		}
+		return Success(r.RequestID, report)
+	}
 	if args.Inspect {
 		tools = s.environmentTools()
 	}

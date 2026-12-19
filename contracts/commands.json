@@ -573,6 +573,9 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "locations": {
+            "type": "boolean"
+          },
           "inspect": {
             "type": "boolean"
           },

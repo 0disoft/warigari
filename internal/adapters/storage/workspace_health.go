@@ -10,6 +10,7 @@ import (
 )
 
 type WorkspaceHealth struct {
+	Locations   *LocationReport `json:"locations,omitempty"`
 	WorkspaceID string          `json:"workspaceId"`
 	Catalog     string          `json:"catalog"`
 	Commit      *string         `json:"acceptedCommit,omitempty"`
@@ -65,6 +66,8 @@ func (p *HealthProject) recommend(e healthEvidence) {
 			if p.Git.Incoming != nil && *p.Git.Incoming > 0 {
 				p.Next = "resolve-conflict"
 			}
+		case p.Git != nil && p.Git.Incoming != nil && *p.Git.Incoming > 0:
+			p.Next = "review-git"
 		default:
 			p.State, p.Next = "unchecked", "verify"
 		}
@@ -104,6 +107,14 @@ func (s *Store) healthView(ctx context.Context) (View, error) {
 
 // The default path reads metadata and cached Git facts only.
 func (s *Store) WorkspaceHealthReport(ctx context.Context, workspaceID string, ids, names []string, inspect bool, tools EnvironmentTools) (WorkspaceHealth, error) {
+	return s.workspaceHealth(ctx, workspaceID, ids, names, inspect, false, tools)
+}
+
+func (s *Store) WorkspaceLocations(ctx context.Context, workspaceID string, ids []string) (WorkspaceHealth, error) {
+	return s.workspaceHealth(ctx, workspaceID, ids, nil, false, true, EnvironmentTools{})
+}
+
+func (s *Store) workspaceHealth(ctx context.Context, workspaceID string, ids, names []string, inspect, locations bool, tools EnvironmentTools) (WorkspaceHealth, error) {
 	var out WorkspaceHealth
 	view, err := s.healthView(ctx)
 	if err != nil {
@@ -133,7 +144,7 @@ func (s *Store) WorkspaceHealthReport(ctx context.Context, workspaceID string, i
 			ids = append(ids, repo.ID)
 		}
 	}
-	if inspect && len(ids) > restoreSelectionLimit {
+	if (inspect || locations) && len(ids) > restoreSelectionLimit {
 		return out, domain.Fail("INVALID_ARGUMENT", "Select up to 512 repositories per inspection.")
 	}
 	out.Total = len(ids)
@@ -167,8 +178,16 @@ func (s *Store) WorkspaceHealthReport(ctx context.Context, workspaceID string, i
 		p.recommend(healthEvidence{rootMissing: !out.RootLinked, unbound: !bound, pending: pending})
 		out.Projects = append(out.Projects, p)
 	}
-	if inspect && out.RootLinked && len(ids) > 0 {
-		if err := s.inspectHealth(ctx, &out, ids, names, tools); err != nil {
+	if locations && !out.RootLinked {
+		return out, domain.Fail("PLAN_BLOCKED", "Connect the workspace root before comparing locations.")
+	}
+	if (inspect || locations) && out.RootLinked && len(ids) > 0 {
+		if locations {
+			out.Locations, err = s.compareLocations(ctx, w, local, out.Projects)
+		} else {
+			err = s.inspectHealth(ctx, &out, ids, names, tools)
+		}
+		if err != nil {
 			return out, err
 		}
 		latest, err := s.healthView(ctx)

@@ -302,6 +302,42 @@ values. With no linked root the report recommends connecting a folder instead.
 The read-only workspace.health command returns workspace-health.schema.json.
 Each next action is advice only and grants no approval for follow-up operations.
 
+### Compare repository locations
+
+```sh
+wrgr workspace health --workspace WS_ID --locations --json
+wrgr workspace health --workspace WS_ID --locations --repo REPO_ID
+```
+
+Use a connected workspace root. Choose up to 512 projects per comparison
+with repeatable `--repo`, or omit it for a workspace of up to 512 projects.
+Use `--locations` separately from `--inspect` and `--credential`. The ordinary
+health fields still summarize recorded data. The optional `locations` object
+adds a local snapshot, with no fetch, remote writes or automatic binding.
+
+- `projects` contains the desired path, recorded path if any, canonical remote
+  when available, matching checkout paths and candidates for binding review.
+  State is `verified`, `unbound`, `missing` or `mismatch`. A verified binding
+  may still differ from the desired placement.
+- `checkouts` is keyed by workspace-relative path. Compare HEAD, branch,
+  upstream, local changes and incoming/outgoing counts against local tracking
+  refs. Absent counts are unknown. Fetch separately for current remote data.
+- `linked` lists discovered linked worktrees for reference. Main checkout,
+  HEAD and branch are available when an inspected ordinary checkout lists
+  that worktree. External Git metadata is not followed.
+- Discovery honors the workspace scan rules and limits. If `complete` is false,
+  additional copies may exist. The report cannot exclude copies outside
+  the root, ignored directories or independent clones with unknown remotes.
+
+In Overview, filter by issue, search paths or remotes, and choose **Review
+this folder** on an eligible copy. Verify the source, target, HEAD and local
+changes before choosing **Connect this folder**. This uses the existing
+`repo.bind` plan with remote, directory and commit evidence. It never abandons
+an existing folder, switches branches or moves files. Several projects may
+intentionally share one remote. A match alone never authorizes a binding.
+For larger workspaces, open Recommended next steps and page through the
+projects to change the subset inspected by Compare locations.
+
 ## Device handoff and work sessions
 
 ```sh
