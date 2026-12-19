@@ -102,6 +102,30 @@ func TestExplicitSamePathRepositoryBindingClearsOrphan(t *testing.T) {
 	}
 }
 
+func TestGitStatusCachedDistinguishesMissingObservationFromMissingCheckout(t *testing.T) {
+	s, root, workspace, id := gitWorkspace(t)
+	check := func(code string) {
+		t.Helper()
+		data, err := s.GitStatus(t.Context(), workspace, []string{id}, false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := data["repositories"].([]gitclient.Status)
+		if len(rows) != 1 || rows[0].RepositoryID != id || rows[0].State != "unavailable" ||
+			rows[0].Incoming != nil || rows[0].Outgoing != nil || rows[0].Error == nil {
+			t.Fatalf("expected one unavailable status with unknown counts: %+v", rows)
+		}
+		if rows[0].Error.Code != code {
+			t.Errorf("expected %s, got %+v", code, rows[0].Error)
+		}
+	}
+	check("RESOURCE_NOT_FOUND")
+	if err := os.Rename(filepath.Join(root, "project"), filepath.Join(root, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	check("BINDING_AMBIGUOUS")
+}
+
 func TestGitStatusAllWithExplicitSelectionCountsEachRepositoryOnce(t *testing.T) {
 	s, _, workspace, id := gitWorkspace(t)
 	ids := []string{id}

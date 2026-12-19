@@ -208,6 +208,8 @@ func (s *Store) GitStatus(ctx context.Context, workspace string, ids []string, a
 					st := *job.previous
 					st.State = "stale"
 					rows[job.index] = st
+				} else {
+					rows[job.index] = gitclient.Unknown(job.id, domain.Fail("RESOURCE_NOT_FOUND", "No cached Git status is available for this checkout."))
 				}
 			}
 		} else {
