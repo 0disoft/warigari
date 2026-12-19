@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"warigari/internal/adapters/gitclient"
 
 	"warigari/internal/domain"
 )
@@ -9,6 +10,7 @@ import (
 // RestoreOverview is a read-only view. Its row states do not replace the
 // source-specific approvals or the executor's identity and revision checks.
 type RestoreOverview struct {
+	SessionProblem    *domain.Diagnostic `json:"sessionProblem,omitempty"`
 	Source            string             `json:"source"`
 	WorkspaceID       string             `json:"workspaceId,omitempty"`
 	SelectionRevision string             `json:"selectionRevision,omitempty"`
@@ -23,25 +25,27 @@ type RestoreOverview struct {
 }
 
 type RestorePlacement struct {
-	Key          string                   `json:"key"`
-	RepositoryID string                   `json:"repositoryId,omitempty"`
-	WorkspaceID  string                   `json:"workspaceId,omitempty"`
-	Path         string                   `json:"path,omitempty"`
-	ActualPath   string                   `json:"actualPath,omitempty"`
-	Origin       string                   `json:"origin,omitempty"`
-	Remote       string                   `json:"remote,omitempty"`
-	SourceID     string                   `json:"sourceId,omitempty"`
-	Role         string                   `json:"role,omitempty"`
-	Revision     string                   `json:"revision,omitempty"`
-	CurrentHead  string                   `json:"currentHead,omitempty"`
-	Transport    string                   `json:"transport,omitempty"`
-	State        string                   `json:"state"`
-	Reason       string                   `json:"reason,omitempty"`
-	Problem      *domain.Diagnostic       `json:"problem,omitempty"`
-	Checkouts    []SavedRestoreCheckout   `json:"checkouts,omitempty"`
-	CanClone     bool                     `json:"canClone,omitempty"`
-	Next         RestoreNextAction        `json:"next"`
-	Previous     *RestorePlacementAttempt `json:"previous,omitempty"`
+	SavedBranch  string                    `json:"savedBranch,omitempty"`
+	Comparison   *gitclient.CommitDistance `json:"comparison,omitempty"`
+	Key          string                    `json:"key"`
+	RepositoryID string                    `json:"repositoryId,omitempty"`
+	WorkspaceID  string                    `json:"workspaceId,omitempty"`
+	Path         string                    `json:"path,omitempty"`
+	ActualPath   string                    `json:"actualPath,omitempty"`
+	Origin       string                    `json:"origin,omitempty"`
+	Remote       string                    `json:"remote,omitempty"`
+	SourceID     string                    `json:"sourceId,omitempty"`
+	Role         string                    `json:"role,omitempty"`
+	Revision     string                    `json:"revision,omitempty"`
+	CurrentHead  string                    `json:"currentHead,omitempty"`
+	Transport    string                    `json:"transport,omitempty"`
+	State        string                    `json:"state"`
+	Reason       string                    `json:"reason,omitempty"`
+	Problem      *domain.Diagnostic        `json:"problem,omitempty"`
+	Checkouts    []SavedRestoreCheckout    `json:"checkouts,omitempty"`
+	CanClone     bool                      `json:"canClone,omitempty"`
+	Next         RestoreNextAction         `json:"next"`
+	Previous     *RestorePlacementAttempt  `json:"previous,omitempty"`
 }
 
 // RestorePlacementAttempt describes the last recorded attempt independently
@@ -162,23 +166,30 @@ func (s *Store) ReviewProfileOverview(ctx context.Context, id string) (RestoreOv
 	if err != nil {
 		return RestoreOverview{}, err
 	}
-	result := RestoreOverview{Source: "profile", ProfileID: id, ProfileRevision: review.Revision, Review: review.Review,
+	result := RestoreOverview{Source: "profile", SessionProblem: review.sessionProblem, ProfileID: id, ProfileRevision: review.Revision, Review: review.Review,
 		Rows: make([]RestorePlacement, 0, len(review.Rows))}
 	for _, placement := range review.Rows {
-		row := RestorePlacement{Key: placement.PlacementID, RepositoryID: placement.PlacementID,
+		row := RestorePlacement{SavedBranch: review.branches[placement.PlacementID], Comparison: placement.distance, Key: placement.PlacementID, RepositoryID: placement.PlacementID,
 			WorkspaceID: placement.WorkspaceID, Path: placement.Path, Remote: placement.Remote, Origin: placement.Origin,
 			SourceID: placement.SourceID, Role: placement.Role, Revision: placement.Commit, Problem: placement.Problem, Previous: attempts[placement.PlacementID]}
 		next := RestoreNextAction{RepositoryID: row.RepositoryID, Kind: "attention"}
 		if placement.checkout != nil {
 			row.Checkouts = []SavedRestoreCheckout{*placement.checkout}
+			if placement.checkout.head != "" && objectID.MatchString(placement.checkout.head) {
+				row.ActualPath, row.CurrentHead = placement.checkout.Path, placement.checkout.head
+			}
 		}
 		switch placement.Action {
 		case "reuse":
 			next.Kind = "connected"
-			row.ActualPath, row.CurrentHead = row.Path, row.Revision
+			if row.CurrentHead == "" {
+				row.ActualPath, row.CurrentHead = row.Path, row.Revision
+			}
 		case "bind":
 			next.Kind = "choose-checkout"
-			row.ActualPath, row.CurrentHead = row.Path, row.Revision
+			if row.CurrentHead == "" {
+				row.ActualPath, row.CurrentHead = row.Path, row.Revision
+			}
 		case "clone":
 			next.Kind = "preview-clone"
 		}

@@ -1,8 +1,9 @@
 <script lang="ts">
+  import PinComparison from './PinComparison.svelte';
   import NetworkLimit from './NetworkLimit.svelte';
   import EnvironmentPanel from './EnvironmentPanel.svelte';
   import { onDestroy } from 'svelte';
-  import { applyRestoreProfile, command, type ProfileRestoreOverview } from './api';
+  import { applyRestoreProfile, command, type ProfileRestoreOverview, type RestorePlacement } from './api';
   import RestoreReviewSummary from './RestoreReviewSummary.svelte';
   import RestorePreviousAttempt from './RestorePreviousAttempt.svelte';
   import { i18n } from './i18n';
@@ -55,7 +56,13 @@
   let jobId = $state('');
   let networkLimit = $state(2);
   const active = $derived(profiles.find(profile => profile.id === selection));
-  const session = $derived(sessions.find(item => item.profileId === active?.id && item.revision === active?.revisions.at(-1)?.revision));
+  let differencesOnly = $state(false);
+  function differs(row: RestorePlacement) {
+    const checkout = row.checkouts?.[0];
+    return row.state !== 'connected' || row.comparison?.relation !== 'same' ||
+      checkout?.dirty !== false || (!!row.savedBranch && row.savedBranch !== checkout.branch);
+  }
+  const differences = $derived(review?.rows.filter(differs) ?? []);
   const names = $derived(new Map(workspaces.map(ws => [ws.id, ws.name])));
   const ready = $derived(review?.rows.some(row => row.state === 'bind' || row.state === 'clone') &&
     !review.rows.some(row => row.next.kind === 'wait-for-restore' || row.next.kind === 'review-recovery'));
@@ -139,6 +146,7 @@
 
   function inspect(remaining = false) {
     return perform(async () => {
+      differencesOnly = false;
       remainingOnly = remaining;
       review = await command<ProfileRestoreOverview>('profile.restore-overview', { profileId: selection }, undefined, 'execute', controller.signal);
     });
@@ -269,26 +277,21 @@
     {#if review}
       <section class="preview" aria-label={$i18n.t('ui:restoreProfiles.reviewRestore')}>
         <RestoreReviewSummary rows={review.rows} bind:remainingOnly />
+        {#if review.sessionProblem}<p role="alert">{review.sessionProblem.message}</p>{/if}
+        {#if review.rows.some(row => row.comparison)}
+          <label><input type="checkbox" bind:checked={differencesOnly} onchange={() => remainingOnly = false} />
+            {$i18n.t('ui:pinComparison.differences')} ({differences.length})</label>
+        {/if}
         <ul class="preview-list">
-          {#each review.rows.filter(row => !remainingOnly || row.state !== 'connected') as row (row.key)}
+          {#each (differencesOnly ? differences : review.rows).filter(row => !remainingOnly || row.state !== 'connected') as row (row.key)}
             <li>
               <strong>{$i18n.t(row.next.kind === 'wait-for-restore' ? 'ui:restoreBatch.waitInProgress'
                 : row.next.kind === 'review-recovery' ? 'ui:restoreBatch.reviewRecovery' : stateLabels[row.state])}</strong>
               {names.get(row.workspaceId ?? '') ?? ''} <code>{row.path ?? row.key}</code>
               · {row.remote ?? row.role}
               {#if row.origin && row.origin !== row.remote}<code>{row.origin}</code>{/if}
-              {#if session && review.profileRevision === session.revision}
-                · <code>{session.branches[row.key]}</code>
-              {/if}
-              {#if row.revision} · <code title={row.revision}>{row.revision.slice(0, 12)}</code>{/if}
+              <PinComparison {row} />
               {#if row.problem}<p>{row.problem.message}</p>{/if}
-              {#each row.checkouts ?? [] as checkout}
-                {#if session && session.revision === review.profileRevision && checkout.branch && session.branches[row.key] !== checkout.branch}
-                  <p><code>{session.branches[row.key]} → {checkout.branch}</code></p>
-                {/if}
-                {#if checkout.dirty == null}<p>{$i18n.t('ui:restore.unknown')}</p>
-                {:else if checkout.dirty}<p>{$i18n.t('ui:rehearsal.dirty')}</p>{/if}
-              {/each}
               <RestorePreviousAttempt {row} />
             </li>
           {/each}

@@ -6,6 +6,7 @@
   "additionalProperties": false,
   "required": ["source", "rows"],
   "properties": {
+    "sessionProblem": { "$ref": "urn:warigari:schema:common:1#/$defs/error" },
     "source": { "enum": ["selection", "manifest", "profile"] },
     "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
     "selectionRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
@@ -34,6 +35,17 @@
         "remote": { "type": "string" },
         "role": { "enum": ["origin", "upstream"] },
         "revision": { "type": "string" },
+        "savedBranch": { "type": "string", "minLength": 1 },
+        "comparison": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["relation"],
+          "properties": {
+            "relation": { "enum": ["same", "ahead", "behind", "diverged", "unknown"] },
+            "localOnly": { "type": "integer", "minimum": 0 },
+            "savedOnly": { "type": "integer", "minimum": 0 }
+          }
+        },
         "currentHead": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
         "transport": { "enum": ["https", "ssh"] },
         "state": { "enum": ["connected", "bind", "clone", "attention"] },

@@ -414,6 +414,8 @@ export interface RestorePlacementAttempt {
 }
 
 export interface RestorePlacement {
+  savedBranch?: string;
+  comparison?: { relation: 'same' | 'ahead' | 'behind' | 'diverged' | 'unknown'; localOnly?: number; savedOnly?: number };
   key: string;
   repositoryId?: string;
   workspaceId?: string;
@@ -448,6 +450,7 @@ export interface WorkspaceRestoreOverview extends RestoreOverview {
 }
 
 export interface ProfileRestoreOverview extends RestoreOverview {
+  sessionProblem?: { code: string; message: string };
   profileId: string;
   profileRevision: string;
   review: string;

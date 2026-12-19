@@ -508,6 +508,13 @@ for tested guarantees and platform/integration checks still pending.
    workspace root and open **Catalog sync → Shared restore profiles → Work sessions**.
    Select a session and inspect the proposed checkout actions and any local
    edits before approval. A checkout at another commit needs manual review.
+5. Compare **Saved** and **This device**. **Show differences only** includes
+   local edits, changed branches, unverified history and remaining placements.
+   Filters only affect the display. The restore button still targets the
+   reviewed profile. The counts compare local Git objects with the saved
+   commit, even when the remote has since moved. A shallow checkout or a
+   missing saved commit can prevent comparison. Review never fetches, moves
+   HEAD or switches branches.
 
 Only committed, verified revisions travel through the profile. Branch names
 identify the source work. A new checkout uses the pinned commit and may have

@@ -114,10 +114,17 @@ func (s *Store) remoteSessionFiles(ctx context.Context, cache, head string) (map
 }
 
 func (s *Store) Sessions(ctx context.Context) ([]WorkSession, error) {
-	sessions := []WorkSession{}
 	view, err := s.Load(ctx)
-	if err != nil || len(view.Snapshot.Catalog.Profiles) == 0 {
-		return sessions, err
+	if err != nil {
+		return []WorkSession{}, err
+	}
+	return s.sessionsForProfiles(ctx, view, view.Snapshot.Catalog.Profiles)
+}
+
+func (s *Store) sessionsForProfiles(ctx context.Context, view View, profiles []domain.RestoreProfile) ([]WorkSession, error) {
+	sessions := []WorkSession{}
+	if len(profiles) == 0 {
+		return sessions, nil
 	}
 	root, err := os.OpenRoot(s.Directory)
 	if err != nil {
@@ -126,7 +133,7 @@ func (s *Store) Sessions(ctx context.Context) ([]WorkSession, error) {
 	defer root.Close()
 	cache := filepath.Join(s.Directory, "sync-cache", "objects.git")
 	var files map[string]string
-	for _, p := range view.Snapshot.Catalog.Profiles {
+	for _, p := range profiles {
 		name := sessionFile(p.ID, p.Current().Revision)
 		raw, err := read(root, "sessions/"+name)
 		if errors.Is(err, os.ErrNotExist) {

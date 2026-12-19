@@ -17,6 +17,12 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		return false, nil
 	}
 	switch command {
+	case "profile.restore-overview":
+		var overview storage.RestoreOverview
+		if json.Unmarshal(raw, &overview) != nil {
+			return false, nil
+		}
+		return true, formatProfileOverview(w, overview)
 	case "sync.recovery":
 		var status struct {
 			OperationID  string `json:"operationId"`
@@ -379,4 +385,48 @@ func sanitizeFlagError(cmd *cobra.Command, err error) string {
 	default:
 		return "Invalid command arguments. " + usageHint
 	}
+}
+
+func formatProfileOverview(w io.Writer, overview storage.RestoreOverview) error {
+	var out strings.Builder
+	fmt.Fprintf(&out, "Profile %s · revision %s\n", overview.ProfileID, overview.ProfileRevision)
+	if overview.SessionProblem != nil {
+		fmt.Fprintf(&out, "Session metadata unavailable: %s\n", overview.SessionProblem.Message)
+	}
+	for _, row := range overview.Rows {
+		fmt.Fprintf(&out, "[%s] %s · %s · %s\n", row.State, row.WorkspaceID, row.Path, row.Key)
+		fmt.Fprintf(&out, "  Saved: %s %s\n", row.Revision, row.SavedBranch)
+		if row.CurrentHead != "" {
+			branch, changes := "unknown", "unknown"
+			if len(row.Checkouts) == 1 {
+				c := row.Checkouts[0]
+				if c.Branch != nil {
+					branch = *c.Branch
+				} else if c.Dirty != nil {
+					branch = "detached"
+				}
+				if c.Dirty != nil {
+					changes = "clean"
+					if *c.Dirty {
+						changes = "local changes"
+					}
+				}
+			}
+			fmt.Fprintf(&out, "  Local: %s %s · %s\n", row.CurrentHead, branch, changes)
+		}
+		if d := row.Comparison; d != nil {
+			fmt.Fprintf(&out, "  Local vs saved: %s", d.Relation)
+			if d.LocalOnly != nil && d.SavedOnly != nil {
+				fmt.Fprintf(&out, " · local only %d · saved only %d", *d.LocalOnly, *d.SavedOnly)
+			}
+			out.WriteByte('\n')
+		}
+		if row.Problem != nil {
+			fmt.Fprintf(&out, "  %s: %s\n", row.Problem.Code, row.Problem.Message)
+		}
+		fmt.Fprintf(&out, "  Next: %s\n", row.Next.Kind)
+	}
+	fmt.Fprintf(&out, "Review: %s\n", overview.Review)
+	_, err := io.WriteString(w, out.String())
+	return err
 }

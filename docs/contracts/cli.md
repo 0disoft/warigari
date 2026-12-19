@@ -382,6 +382,17 @@ wrgr session review PROFILE_ID --json
 wrgr session resume PROFILE_ID --review REVIEW --yes --wait --json
 ```
 
+`wrgr session review PROFILE_ID` and `profile.restore-overview` compare
+a verified local checkout to its saved commit. Each row can include
+`savedBranch`, `currentHead` and `comparison`. The relation is relative to
+the device running the review. `ahead` means only this device has additional
+commits, `behind` means only the saved history does, and `diverged` means
+both do. `same` compares commits only. Inspect the checkout branch and dirty
+flag separately. `localOnly` and `savedOnly` count commits unique to each
+side. An `unknown` comparison omits both counts. A missing or unverified
+checkout has no comparison. Optional session metadata errors appear in
+`sessionProblem` and do not change the approval digest.
+
 Activity reads recorded observations only. Handoff checks default to all
 linked projects (up to 2,048) and process groups of 128. Session save still
 requires at most 128 projects. Repeat `--repo` for a subset and use

@@ -88,7 +88,16 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if review.SessionProblem != nil || len(review.Rows) != 1 || review.Rows[0].SavedBranch != "main" {
+			t.Fatalf("session metadata: %+v", review)
+		}
+		if !existing && review.Rows[0].Comparison != nil {
+			t.Fatal("missing checkout reported history")
+		}
 		if existing {
+			if d := review.Rows[0].Comparison; d == nil || d.Relation != "same" {
+				t.Fatalf("expected matching pin, got %+v", d)
+			}
 			checkouts := review.Rows[0].Checkouts
 			if len(checkouts) != 1 || checkouts[0].Dirty == nil || !*checkouts[0].Dirty {
 				t.Fatalf("missing local work warning: %+v", checkouts)
@@ -106,6 +115,27 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 			t.Fatal("wrong HEAD")
 		}
 		if existing {
+			gitFixture(t, project, "checkout", "-b", "device-work")
+			gitFixture(t, project, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "local only")
+			head := gitFixture(t, project, "rev-parse", "HEAD")
+			compared, err := receiver.ReviewProfileOverview(ctx, profile)
+			if err != nil || len(compared.Rows) != 1 {
+				t.Fatalf("review: %+v %v", compared, err)
+			}
+			row := compared.Rows[0]
+			if row.State != "attention" || row.CurrentHead != head || row.Revision == head || row.SavedBranch != "main" || row.Comparison == nil || row.Comparison.Relation != "ahead" || row.Comparison.LocalOnly == nil || *row.Comparison.LocalOnly != 1 || len(row.Checkouts) != 1 || row.Checkouts[0].Dirty == nil || !*row.Checkouts[0].Dirty || row.Checkouts[0].Branch == nil || *row.Checkouts[0].Branch != "device-work" {
+				t.Fatalf("local work: %+v", row)
+			}
+			if err = receiver.Validator.CheckTyped("restore-overview", compared, nil); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := receiver.ReviewRestoreProfile(ctx, profile)
+			if err != nil || raw.Review != compared.Review || raw.Rows[0].Action != "conflict" {
+				t.Fatal("comparison changed approval semantics", err)
+			}
+			if gitFixture(t, project, "rev-parse", "HEAD") != head {
+				t.Fatal("review moved checkout")
+			}
 			if b, err := os.ReadFile(filepath.Join(project, "draft")); err != nil || string(b) != "keep" {
 				t.Fatal("lost draft")
 			}

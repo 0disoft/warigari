@@ -35,8 +35,8 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     git('branch', '--set-upstream-to=origin/main');
     const { workspaceId } = cli('workspace', 'create', '--root', runtime.workspaceRoot, '--yes').receipt;
     cli('repo', 'add', '--workspace', workspaceId, '--path', 'project', '--category', 'root', '--yes');
-    const { review } = cli('catalog', 'migrate');
-    cli('catalog', 'migrate', '--expect-review', review, '--yes');
+    const { review: migrationReview } = cli('catalog', 'migrate');
+    cli('catalog', 'migrate', '--expect-review', migrationReview, '--yes');
     const calls: string[] = [];
     page.on('request', req => {
       if (req.url().endsWith('/api/v1/commands')) calls.push(req.postDataJSON().command);
@@ -96,13 +96,22 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await expect(panel.getByRole('status')).toContainText('Saved locally', { timeout: 15000 });
     const [session] = cli('session', 'list').sessions;
     const overview = cli('session', 'review', session.profileId);
-    expect(overview.rows[0].state).toBe('connected');
+    expect(overview.rows[0]).toMatchObject({
+      state: 'connected', savedBranch: 'main', comparison: { relation: 'same', localOnly: 0, savedOnly: 0 }
+    });
     cli('session', 'resume', session.profileId, '--review', overview.review, '--yes', '--wait');
     expect(cli('profile', 'progress', session.profileId).items[0].state).toBe('reused');
     await openView(page, 'Catalog sync');
     await page.getByText('Shared restore profiles', { exact: true }).click();
     await page.getByRole('button', { name: /Laptop work/ }).click();
-    await expect(page.getByRole('region', { name: 'Review profile restore' })).toContainText('main');
+    const review = page.getByRole('region', { name: 'Review profile restore' });
+    await expect(review).toContainText('main');
+    await expect(review).toContainText('Same commit');
+    const differences = review.getByRole('checkbox', { name: /Show differences only/ });
+    await differences.check();
+    await expect(review.locator('.pin-comparison')).toHaveCount(0);
+    await differences.uncheck();
+    await expect(review.locator('.pin-comparison')).toHaveCount(1);
     await openView(page, 'Set up this computer');
     await setup.getByLabel('Setup mode').selectOption('session');
     await setup.getByRole('checkbox', { name: /Laptop work/ }).check();
@@ -142,6 +151,26 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await expect(preview.getByRole('button', { name: 'Open terminal here' })).toBeDisabled();
     const spec = JSON.parse(readFileSync(path.join(checkout, '.warigari-environment.json'), 'utf8'));
     expect(spec).toEqual({schemaVersion: 1, tools: {}, requiredCredentials: ['EXAMPLE_TOKEN']});
+
+    await page.keyboard.press('Escape');
+    await expect(preview).not.toBeVisible();
+    git('checkout', '-b', 'device-work');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'device edit');
+    const local = git('rev-parse', 'HEAD');
+    const compared = cli('session', 'review', session.profileId);
+    expect(compared.rows[0]).toMatchObject({
+      state: 'attention', currentHead: local, savedBranch: 'main',
+      comparison: { relation: 'ahead', localOnly: 1, savedOnly: 0 }
+    });
+    await openView(page, 'Catalog sync');
+    const profiles = page.locator('.restore-profiles');
+    if (!(await profiles.evaluate(el => el.hasAttribute('open')))) await profiles.locator('summary').first().click();
+    await profiles.getByRole('button', { name: /Laptop work/ }).first().click();
+    await expect(review).toContainText('This device is ahead');
+    await expect(review).toContainText('device-work');
+    await expect(review).toContainText('Local only 1');
+    await expect(review.getByRole('button', { name: 'Restore reviewed placements' })).toBeDisabled();
+    expect(git('rev-parse', 'HEAD')).toBe(local);
   } finally {
     await runtime.stop();
   }

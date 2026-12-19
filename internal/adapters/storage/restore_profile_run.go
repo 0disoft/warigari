@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
+	"warigari/internal/adapters/gitclient"
 
 	"warigari/internal/adapters/fileops"
 	"warigari/internal/adapters/gitremote"
@@ -15,6 +17,7 @@ import (
 
 type RestoreProfileRow struct {
 	checkout *SavedRestoreCheckout
+	distance *gitclient.CommitDistance
 	domain.RestoreProfileEntry
 	WorkspaceID string             `json:"workspaceId,omitempty"`
 	Path        string             `json:"path,omitempty"`
@@ -27,10 +30,12 @@ type RestoreProfileRow struct {
 }
 
 type RestoreProfileReview struct {
-	ProfileID string              `json:"profileId"`
-	Revision  string              `json:"revision"`
-	Review    string              `json:"review"`
-	Rows      []RestoreProfileRow `json:"rows"`
+	branches       map[string]string
+	sessionProblem *domain.Diagnostic
+	ProfileID      string              `json:"profileId"`
+	Revision       string              `json:"revision"`
+	Review         string              `json:"review"`
+	Rows           []RestoreProfileRow `json:"rows"`
 }
 
 type RestoreProfileItem struct {
@@ -66,6 +71,15 @@ func (s *Store) reviewRestoreProfile(ctx context.Context, id string, inspectWork
 	}
 	revision := catalog.Profiles[position].Current()
 	result = RestoreProfileReview{ProfileID: id, Revision: revision.Revision, Rows: make([]RestoreProfileRow, 0, len(revision.Entries))}
+	if inspectWorktree {
+		// Optional branch labels never participate in the approval digest.
+		sessions, err := s.sessionsForProfiles(ctx, view, catalog.Profiles[position:position+1])
+		if err != nil {
+			result.sessionProblem = gitProblem(err)
+		} else if len(sessions) == 1 {
+			result.branches = sessions[0].Branches
+		}
+	}
 	placements := profilePlacements(catalog)
 	locations := map[string]int{}
 	for _, pin := range revision.Entries {
@@ -161,14 +175,19 @@ func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placemen
 			return conflict(domain.Fail("BINDING_AMBIGUOUS", "The checkout already belongs to another placement."))
 		}
 	}
-	if err := s.verifyCheckoutCommit(ctx, root, row.Path, pin.Commit); err != nil {
-		return conflict(err)
-	}
-	row.DirectoryID = seen.DirectoryIdentity
-	if inspectWorktree {
+	commitErr := s.verifyCheckoutCommit(ctx, root, row.Path, pin.Commit)
+	if inspectWorktree && (bound == nil || matchesDirectoryDigest(bound, seen.DirectoryIdentity)) {
 		checkout := s.inspectRestoreCheckout(ctx, root, seen, GitTarget{Repository: placement.Repo, GitLab: gitLabProject(source.Origin)})
 		row.checkout = &checkout
+		compareCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		distance := s.gitClient().CompareLocalCommits(compareCtx, filepath.Join(root.Name(), filepath.FromSlash(row.Path)), checkout.head, pin.Commit)
+		row.distance = &distance
 	}
+	if commitErr != nil {
+		return conflict(commitErr)
+	}
+	row.DirectoryID = seen.DirectoryIdentity
 	if bound != nil {
 		if !matchesDirectoryDigest(bound, seen.DirectoryIdentity) {
 			return conflict(domain.Fail("BINDING_AMBIGUOUS", "The directory identity differs from the recorded binding."))
