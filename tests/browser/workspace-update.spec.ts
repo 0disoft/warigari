@@ -42,15 +42,26 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
       'commit-tree', 'HEAD^{tree}', '-p', before, '-m', 'remote change');
     git('push', path.join(runtime.directory, 'remote.git'), next + ':refs/heads/main');
     const update = (...args: string[]) => cli('workspace', 'update', '-w', workspaceId, ...args);
-    expect(update('--check').projects[0].state).toBe('current');
+    const checked = update('--check', '--concurrency', '1');
+    expect(checked.projects[0].state).toBe('current');
+    expect(checked.concurrency).toBe(1);
+    expect(() => update('--plan', '--concurrency', '17')).toThrow();
     await page.goto(runtime.launchURL);
     await openView(page, 'Overview');
     const panel = page.locator('.workspace-update');
     await panel.locator('summary').click();
+    const limit = panel.getByRole('spinbutton', { name: 'Parallel repositories' });
+    await expect(limit).toHaveValue('4');
+    await limit.fill('0');
+    await expect(panel.getByRole('button', { name: 'Fetch and review' })).toBeDisabled();
+    await limit.fill('2');
     await panel.getByRole('button', { name: 'Fetch and review' }).click();
     await expect(panel.locator('article')).toContainText('Ready to pull', { timeout: 25000 });
     const id = await panel.locator(':scope > code').innerText();
-    expect(update('--report', id).projects[0].target).toBe(next);
+    const report = update('--report', id);
+    expect(report.projects[0].target).toBe(next);
+    expect(report.concurrency).toBe(2);
+    expect(() => update('--apply', id, '--yes', '--concurrency', '1')).toThrow();
     expect(git('rev-parse', 'HEAD')).toBe(before);
     expect(() => update('--apply', id)).toThrow();
     await page.reload();
@@ -61,6 +72,7 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     await expect(panel.locator('article')).toContainText('Updated', { timeout: 25000 });
     expect(git('rev-parse', 'HEAD')).toBe(next);
     const result = update('--apply', id, '--yes');
+    expect(result.concurrency).toBe(2);
     expect(result.operations).toHaveLength(2);
     expect(result.projects[0].state).toBe('updated');
   } finally {

@@ -21,18 +21,34 @@ func (s *Service) workspaceUpdate(ctx context.Context, r Request, store *storage
 	if (action == "apply" || action == "report") != (id != "") {
 		return Failure(r.RequestID, "INVALID_ARGUMENT", "Supply a workspace update plan ID only for apply or report.")
 	}
+	if _, specified := r.Arguments["concurrency"]; specified && id != "" {
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Choose concurrency when checking or planning. Apply uses the saved plan.")
+	}
 	out := WorkspaceUpdateResult{Running: warigari.Version(), AppState: "unchecked"}
 	var err error
 	switch action {
 	case "check", "plan":
 		check, cancel := context.WithTimeout(ctx, 8*time.Second)
-		status := s.UpdateStatus(check, r.RequestID)
-		cancel()
+		defer cancel()
+		// Release lookup is independent of catalog and checkout inspection.
+		release := make(chan Result, 1)
+		go func() { release <- s.UpdateStatus(check, r.RequestID) }()
+		concurrency := 4
+		switch n := r.Arguments["concurrency"].(type) {
+		case int:
+			concurrency = n
+		case float64:
+			concurrency = int(n)
+		}
+		out.WorkspaceUpdate, err = store.PrepareWorkspaceUpdateWithConcurrency(ctx, r.WorkspaceID, action == "plan", concurrency)
+		if err != nil {
+			cancel()
+		}
+		status := <-release
 		out.AppState = "unavailable"
 		if app, ok := status.Data.(updates.Status); ok {
 			out.AppState, out.Latest = app.State, app.Latest
 		}
-		out.WorkspaceUpdate, err = store.PrepareWorkspaceUpdate(ctx, r.WorkspaceID, action == "plan")
 	case "report", "apply":
 		out.WorkspaceUpdate, err = store.WorkspaceUpdateResult(ctx, r.WorkspaceID, id, action == "apply")
 	default:

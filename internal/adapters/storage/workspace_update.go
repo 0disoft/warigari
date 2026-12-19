@@ -25,13 +25,14 @@ type UpdateRow struct {
 	Target   string  `json:"target,omitempty"`
 }
 type WorkspaceUpdate struct {
-	ID         string      `json:"planId,omitempty"`
-	Workspace  string      `json:"workspaceId"`
-	State      string      `json:"state"`
-	Catalog    string      `json:"catalog"`
-	RemoteHead string      `json:"remoteHead,omitempty"`
-	Operations []string    `json:"operations"`
-	Projects   []UpdateRow `json:"projects"`
+	Concurrency int         `json:"concurrency,omitempty"`
+	ID          string      `json:"planId,omitempty"`
+	Workspace   string      `json:"workspaceId"`
+	State       string      `json:"state"`
+	Catalog     string      `json:"catalog"`
+	RemoteHead  string      `json:"remoteHead,omitempty"`
+	Operations  []string    `json:"operations"`
+	Projects    []UpdateRow `json:"projects"`
 }
 type updateGroup struct {
 	IDs                 []string
@@ -121,8 +122,12 @@ func updateStatus(row *UpdateRow, st gitclient.Status, problem *domain.Diagnosti
 	}
 }
 
-func (s *Store) updatePlan(ctx context.Context, ws, verb string, ids []string, planID string) (GitPlan, error) {
+func (s *Store) updatePlan(ctx context.Context, ws, verb string, ids []string, planID string, concurrency int) (GitPlan, error) {
 	args := map[string]any{"repositoryIds": ids}
+	// Existing v1.29 reviews fingerprinted the arguments without a concurrency field.
+	if concurrency != 0 {
+		args["concurrency"] = concurrency
+	}
 	p, e := s.GitPrepare(ctx, Change{Command: verb, WorkspaceID: ws, RequestID: domain.StableID("req", planID), RequestDigest: domain.Hash(args), Arguments: args}, false)
 	p.Plan.ID = planID
 	return p, e
@@ -156,7 +161,14 @@ func (s *Store) runUpdateGroup(ctx context.Context, p GitPlan, rows map[string]*
 	return nil
 }
 func (s *Store) PrepareWorkspaceUpdate(ctx context.Context, ws string, fetch bool) (WorkspaceUpdate, error) {
-	r := WorkspaceUpdate{Workspace: ws, State: "checked", Projects: []UpdateRow{}, Operations: []string{}}
+	return s.PrepareWorkspaceUpdateWithConcurrency(ctx, ws, fetch, 4)
+}
+
+func (s *Store) PrepareWorkspaceUpdateWithConcurrency(ctx context.Context, ws string, fetch bool, concurrency int) (WorkspaceUpdate, error) {
+	if concurrency < 1 || concurrency > 16 {
+		return WorkspaceUpdate{}, domain.Fail("INVALID_ARGUMENT", "Choose 1 to 16 parallel repositories.")
+	}
+	r := WorkspaceUpdate{Concurrency: concurrency, Workspace: ws, State: "checked", Projects: []UpdateRow{}, Operations: []string{}}
 	v, e := s.healthView(ctx)
 	if e != nil {
 		return r, e
@@ -185,7 +197,7 @@ func (s *Store) PrepareWorkspaceUpdate(ctx context.Context, ws string, fetch boo
 		r.State = "complete"
 	}
 	for part := range slices.Chunk(ids, gitPlanTargetLimit) {
-		p, e := s.updatePlan(ctx, ws, "repo.fetch", part, domain.ID("plan"))
+		p, e := s.updatePlan(ctx, ws, "repo.fetch", part, domain.ID("plan"), r.Concurrency)
 		if e != nil {
 			return r, e
 		}
@@ -212,13 +224,15 @@ func (s *Store) PrepareWorkspaceUpdate(ctx context.Context, ws string, fetch boo
 			continue
 		}
 		if len(eligible) != len(part) {
-			p, e = s.updatePlan(ctx, ws, "repo.fetch", eligible, domain.ID("plan"))
-			if e != nil {
+			// Reuse the inspected targets for this transient fetch plan. GitApply
+			// still recomputes the entire selection and verifies its fingerprint.
+			p.Targets = slices.DeleteFunc(p.Targets, func(t GitTarget) bool { return rows[t.Repository.ID].State == "held" })
+			p.Arguments["repositoryIds"] = eligible
+			p.Digest = domain.Hash(p.Arguments)
+			p.buildGitActions(nil)
+			if e = s.validateGitPlan(p); e != nil {
 				return r, e
 			}
-		}
-		if p.Plan.CatalogRevision != v.Snapshot.CatalogRevision() || p.Plan.LocalRevision != v.Snapshot.Local.Revision {
-			return r, domain.Fail("PLAN_STALE", "Workspace changed before fetch.")
 		}
 		if e = s.runUpdateGroup(gitclient.WithReviewedTips(ctx, nil), p, rows, &r); e != nil {
 			return r, e
@@ -232,7 +246,7 @@ func (s *Store) PrepareWorkspaceUpdate(ctx context.Context, ws string, fetch boo
 		if len(pulls) == 0 {
 			continue
 		}
-		pull, e := s.updatePlan(ctx, ws, "repo.pull", pulls, domain.ID("plan"))
+		pull, e := s.updatePlan(ctx, ws, "repo.pull", pulls, domain.ID("plan"), r.Concurrency)
 		if e != nil {
 			return r, e
 		}
@@ -312,7 +326,7 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 			}
 			tips[key] = row.Target
 		}
-		p, e := s.updatePlan(ctx, ws, "repo.pull", g.IDs, g.PlanID)
+		p, e := s.updatePlan(ctx, ws, "repo.pull", g.IDs, g.PlanID, r.Concurrency)
 		if e != nil {
 			return *r, e
 		}

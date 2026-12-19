@@ -292,13 +292,19 @@ Changing the network limit requires a new setup plan.
 
 ```sh
 wrgr workspace update -w WS_ID --check --json
-wrgr workspace update -w WS_ID --plan --json
+wrgr workspace update -w WS_ID --plan --concurrency 4 --json
 wrgr workspace update -w WS_ID --apply PLAN_ID --yes --json
 wrgr workspace update -w WS_ID --report PLAN_ID --json
 ```
 
 Overview and the CLI use `workspace.update` in execute mode with action
 `check`, `plan`, `apply` or `report`. The last two require `planId`.
+Check and plan accept `--concurrency` (JSON `concurrency`), from 1 to 16
+repositories at a time, default 4. The limit covers local Git inspection
+and Git batch execution. Apply always uses the reviewed limit, including
+the default of 4 for plans saved before v1.31. Apply and report reject
+overrides. The release check runs alongside workspace inspection.
+
 Check reads the app release source and connected catalog online. Git counts
 use local tracking refs. An unavailable release source does not block Git.
 Use `wrgr upgrade --check` for installation options and restart after upgrading.

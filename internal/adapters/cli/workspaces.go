@@ -45,6 +45,7 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	health.Flags().StringArrayVar(&names, "credential", nil, "Check a required vault entry name with --inspect (repeatable)")
 	group.AddCommand(health)
 	var checkUpdate, planUpdate bool
+	var updateConcurrency int
 	var applyUpdate, reportUpdate string
 	update := &cobra.Command{Use: "update", Short: "Check app and catalog, fetch for review, or apply reviewed fast-forwards", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		args := map[string]any{"action": "check"}
@@ -60,8 +61,12 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 		case cmd.Flags().Changed("report"):
 			args["action"], args["planId"] = "report", reportUpdate
 		}
+		if cmd.Flags().Changed("concurrency") {
+			args["concurrency"] = updateConcurrency
+		}
 		dispatch.run(cmd, "workspace.update", "execute", args)
 	}}
+	update.Flags().IntVar(&updateConcurrency, "concurrency", 4, "Maximum parallel repositories for check or plan (1–16). Apply uses the reviewed limit")
 	update.Flags().BoolVar(&checkUpdate, "check", false, "Check app and catalog online and inspect local Git state without fetching")
 	update.Flags().BoolVar(&planUpdate, "plan", false, "Fetch tracked branches and save a fast-forward review")
 	update.Flags().StringVar(&applyUpdate, "apply", "", "Apply the reviewed update ID with --yes")

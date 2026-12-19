@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"warigari/internal/adapters/discovery"
 	"warigari/internal/adapters/fileops"
@@ -146,31 +147,76 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			t.Identity, e = fileops.ID(root, t.Path)
 			if e != nil || !matchesNativeDirectoryIdentity(b, t.Identity) {
 				t.Error = gitProblem(domain.Fail("BINDING_AMBIGUOUS", "This directory no longer matches the recorded native identity."))
-			} else {
+			}
+		}
+		p.Targets = append(p.Targets, t)
+	}
+	if p.Command != "repo.clone" {
+		if err := s.inspectGitPlan(ctx, root, &p); err != nil {
+			return p, err
+		}
+	}
+	p.buildGitActions(seed)
+	p.Draft.Refresh()
+	p.Plan.TargetCatalogRevision = p.Draft.CatalogRevision()
+	p.Plan.TargetLocalRevision = p.Draft.Local.Revision
+	return p, s.validateGitPlan(p)
+}
+
+// Inspect independent checkouts concurrently. Each worker owns one target at
+// a time. Action order and preconditions are derived only after all reads finish.
+func (s *Store) inspectGitPlan(ctx context.Context, root *os.Root, p *GitPlan) error {
+	jobs := make(chan *GitTarget, len(p.Targets))
+	for i := range p.Targets {
+		if p.Targets[i].Error == nil {
+			jobs <- &p.Targets[i]
+		}
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	verb := strings.TrimPrefix(p.Command, "repo.")
+	for range min(len(jobs), gitConcurrency(p.Arguments)) {
+		workers.Go(func() {
+			for t := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				var observed discovery.Candidate
-				t.Status, e = s.inspectGitCheckout(ctx, root, t, nil, &observed)
-				t.Evidence = observed.Evidence
-				if e == nil {
+				st, err := s.inspectGitCheckout(ctx, root, *t, nil, &observed)
+				t.Status, t.Evidence = st, observed.Evidence
+				if err == nil {
 					if remotes := checkoutRemotes(observed); len(remotes) != 0 {
 						directory := filepath.Join(root.Name(), filepath.FromSlash(t.Path))
-						route, routeErr := s.gitClient().ReviewCheckoutRoute(ctx, directory, strings.TrimPrefix(change.Command, "repo."), t.Status,
-							remotes, gitremote.Key(t.Repository.GitHub, t.GitLab))
-						e = routeErr
-						if e == nil {
+						route, routeErr := s.gitClient().ReviewCheckoutRoute(ctx, directory, verb, st, remotes, gitremote.Key(t.Repository.GitHub, t.GitLab))
+						err = routeErr
+						if err == nil {
 							t.Route = &route
 						}
 					}
 				}
-				t.Error = gitProblem(e)
+				t.Error = gitProblem(err)
 			}
-		}
-		kind := "git-" + strings.TrimPrefix(change.Command, "repo.")
+		})
+	}
+	workers.Wait()
+	if ctx.Err() != nil {
+		return domain.Fail("CANCELLED", "Git plan inspection was cancelled.")
+	}
+	return nil
+}
+
+func (p *GitPlan) buildGitActions(seed *GitPlan) {
+	p.Plan.Actions = p.Plan.Actions[:0]
+	p.Plan.Preconditions = p.Plan.Preconditions[:0]
+	for _, t := range p.Targets {
+		id := t.Repository.ID
+		kind := "git-" + strings.TrimPrefix(p.Command, "repo.")
 		action := map[string]any{"id": fmt.Sprintf("act_%d", len(p.Plan.Actions)+1), "kind": kind, "dependsOn": []string{}, "entityId": id}
-		if change.Command == "repo.clone" {
+		if p.Command == "repo.clone" {
 			action["kind"] = "clone"
 			action["to"] = t.Path
 			p.Plan.Preconditions = append(p.Plan.Preconditions, map[string]any{"actionId": action["id"], "kind": "destination-absent", "evidence": domain.Hash(append([]string{t.Path, t.ParentIdentity}, t.CreateParents...))})
-		} else if change.Command == "repo.pull" || change.Command == "repo.push" {
+		} else if p.Command == "repo.pull" || p.Command == "repo.push" {
 			p.Plan.Preconditions = append(p.Plan.Preconditions, map[string]any{"actionId": action["id"], "kind": "git-head", "evidence": domain.Hash(t.Status.Head)})
 		}
 		if seed != nil && len(seed.Plan.Actions) > len(p.Plan.Actions) {
@@ -180,13 +226,9 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 			}
 		}
 		p.Plan.Actions = append(p.Plan.Actions, action)
-		p.Targets = append(p.Targets, t)
 	}
-	p.Draft.Refresh()
-	p.Plan.TargetCatalogRevision = p.Draft.CatalogRevision()
-	p.Plan.TargetLocalRevision = p.Draft.Local.Revision
-	return p, s.validateGitPlan(p)
 }
+
 func argParent(args map[string]any, key string) *string {
 	if value, ok := args[key].(string); ok && value != "" {
 		return &value

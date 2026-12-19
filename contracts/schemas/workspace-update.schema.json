@@ -96,6 +96,11 @@
     },
     "appState": {
       "type": "string"
+    },
+    "concurrency": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
     }
   },
   "required": [

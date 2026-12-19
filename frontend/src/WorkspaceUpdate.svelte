@@ -15,7 +15,7 @@
   };
   type State = keyof typeof labels;
   type Report = {
-    planId?: string; state: string; catalog: string; appState: string;
+    planId?: string; concurrency?: number; state: string; catalog: string; appState: string;
     runningVersion: string; latestVersion?: string;
     projects: {repositoryId: string; path: string; state: State; branch?: string;
       upstream?: string; incoming?: number; outgoing?: number; reason?: string; head?: string; target?: string}[];
@@ -25,6 +25,8 @@
   function saved() {
     try { return localStorage.getItem(key) ?? ''; } catch { return ''; }
   }
+  let concurrency = $state<number | undefined>(4);
+  const validLimit = $derived(concurrency !== undefined && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16);
   let last = $state(saved());
   let result = $state.raw<Report>();
   let archive = $state.raw<ArchiveUpdateActivity>();
@@ -40,14 +42,15 @@
   const restart = $derived(archive?.state === 'restart-required');
 
   async function run(action: 'check' | 'plan' | 'apply' | 'report') {
-    if (busy) return;
+    const planning = action === 'plan' || action === 'check';
+    if (busy || (planning && !validLimit)) return;
     busy = true;
     error = '';
     try {
       archive = await readArchiveUpdate(AbortSignal.timeout(5000)).catch(() => undefined);
       if (restart && action !== 'report') return;
       const planId = action === 'apply' ? result?.planId : action === 'report' ? last : undefined;
-      const data = await command<Report>('workspace.update', {action, planId}, workspaceId);
+      const data = await command<Report>('workspace.update', {action, planId, concurrency: planning ? concurrency : undefined}, workspaceId);
       result = data.appState === 'unchecked' && result?.planId === data.planId && result
         ? {...data, appState: result.appState, latestVersion: result.latestVersion} : data;
       if (data.planId) {
@@ -68,8 +71,11 @@
   <summary>{$i18n.t('ui:workspaceUpdate.title')}</summary>
   <p>{$i18n.t('ui:workspaceUpdate.hint')}</p>
   <div class="actions">
-    <button disabled={busy} onclick={() => run('plan')}>{$i18n.t('ui:workspaceUpdate.plan')}</button>
-    <button disabled={busy} onclick={() => run('check')}>{$i18n.t('ui:workspaceUpdate.check')}</button>
+    <label>{$i18n.t('ui:git.parallel')}
+      <input type="number" min="1" max="16" required bind:value={concurrency} disabled={busy} />
+    </label>
+    <button disabled={busy || !validLimit} onclick={() => run('plan')}>{$i18n.t('ui:workspaceUpdate.plan')}</button>
+    <button disabled={busy || !validLimit} onclick={() => run('check')}>{$i18n.t('ui:workspaceUpdate.check')}</button>
     {#if last}<button disabled={busy} onclick={() => run('report')}>{$i18n.t('ui:workspaceUpdate.report')}</button>{/if}
   </div>
   {#if busy}<p role="status">{$i18n.t('ui:discovery.working')}</p>{/if}
@@ -84,7 +90,10 @@
       <a href="#/catalog-sync">{result.catalog === 'review' ? $i18n.t('ui:workspaceUpdate.catalog') :
         result.catalog === 'disconnected' ? $i18n.t('ui:health.disconnected') : $i18n.t('ui:health.accepted')}</a>
     </p>
-    {#if result.planId}<code>{result.planId}</code>{/if}
+    {#if result.planId}
+      <code>{result.planId}</code>
+      <small> · {$i18n.t('ui:git.parallel')} {result.concurrency ?? 4}</small>
+    {/if}
     {#if result.state === 'checked'}<p>{$i18n.t('ui:git.trackingHint')}</p>{/if}
     {#if result.state === 'complete' && !groups.some(g => g.state === 'updated' || g.state === 'failed')}
       <p role="status">{$i18n.t('ui:workspaceUpdate.empty')}</p>
@@ -113,6 +122,7 @@
 
 <style>
   details { margin-block: .8rem; overflow-wrap: anywhere; }
+  input { inline-size: 5rem; margin-inline-start: .35rem; }
   summary { cursor: pointer; font-weight: 600; }
   .actions, article { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding-block: .45rem; }
   article { border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); }

@@ -72,6 +72,20 @@ func (s *Store) runGitBatch(ctx context.Context, b GitBatch) (GitBatch, error) {
 	})
 }
 
+func gitConcurrency(args map[string]any) int {
+	concurrency := 4
+	if v, ok := args["concurrency"].(float64); ok {
+		concurrency = int(v)
+	}
+	if v, ok := args["concurrency"].(int); ok {
+		concurrency = v
+	}
+	if concurrency < 1 || concurrency > 16 {
+		concurrency = 4
+	}
+	return concurrency
+}
+
 func (s *Store) executeGitBatch(ctx context.Context, b GitBatch, checkCancellation func(context.Context) (bool, error)) (GitBatch, error) {
 	workCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -82,16 +96,7 @@ func (s *Store) executeGitBatch(ctx context.Context, b GitBatch, checkCancellati
 		defer close(watchDone)
 		watchOperationCancellation(watchCtx, cancel, checkCancellation, explicitStop)
 	}()
-	concurrency := 4
-	if v, ok := b.Plan.Arguments["concurrency"].(float64); ok {
-		concurrency = int(v)
-	}
-	if v, ok := b.Plan.Arguments["concurrency"].(int); ok {
-		concurrency = v
-	}
-	if concurrency < 1 || concurrency > 16 {
-		concurrency = 4
-	}
+	concurrency := gitConcurrency(b.Plan.Arguments)
 	jobs := make(chan int)
 	// If an item result could not be recorded, retain it for the final write.
 	// Every worker owns a distinct index and finalization waits for all workers.

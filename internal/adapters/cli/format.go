@@ -149,6 +149,9 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 			return false, nil
 		}
 		fmt.Fprintf(w, "Warigari %s (%s %s) | Catalog %s | %s %s\n", r.RunningVersion, r.AppState, r.LatestVersion, r.Catalog, r.State, r.ID)
+		if r.Concurrency > 0 {
+			fmt.Fprintf(w, "Parallel repositories: %d\n", r.Concurrency)
+		}
 		if r.AppState == "available" {
 			fmt.Fprintln(w, "Review with wrgr upgrade --check.")
 		}
