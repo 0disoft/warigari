@@ -43,10 +43,16 @@ func (s *Store) PrivateCheckout(ctx context.Context, host, url, dest, expected s
 		return s.gitClient().Git(ctx, dir, append([]string{"-c", "http.followRedirects=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"}, args...)...)
 	}
 	resolved, err := git(parent, "ls-remote", "--get-url", "--", url)
-	if err != nil || string(resolved) != url {
+	if err != nil {
+		return out, err
+	}
+	if string(resolved) != url {
 		return out, domain.Fail("PLAN_BLOCKED", "Git must use the reviewed URL without rewriting it.")
 	}
 	ref, err := git(parent, "ls-remote", "--exit-code", "--", url, "HEAD")
+	if err != nil {
+		return out, err
+	}
 	// ls-remote also matches refs ending in /HEAD.
 	var sha string
 	for line := range strings.SplitSeq(string(ref), "\n") {
@@ -55,7 +61,7 @@ func (s *Store) PrivateCheckout(ctx context.Context, host, url, dest, expected s
 			break
 		}
 	}
-	if err != nil || !restoreCommit.MatchString(sha) {
+	if !restoreCommit.MatchString(sha) {
 		return out, domain.Fail("GIT_FAILED", "Could not verify the remote HEAD.")
 	}
 	out = PrivateCheckout{URL: url, Destination: filepath.Join(parent, name), Commit: sha}
@@ -76,7 +82,8 @@ func (s *Store) PrivateCheckout(ctx context.Context, host, url, dest, expected s
 	}
 	dir := filepath.Join(parent, stage)
 	if _, err = git(dir, "clone", "--no-local", "--no-checkout", "--no-recurse-submodules", "--template=", "--", url, "."); err != nil {
-		return out, domain.Fail("GIT_FAILED", "Clone failed. Staging folder preserved: "+stage)
+		problem := gitProblem(err)
+		return out, domain.Fail(problem.Code, problem.Message+" Staging folder preserved: "+stage)
 	}
 	if err = s.checkoutRestoreRevision(ctx, dir, sha); err != nil {
 		return out, err

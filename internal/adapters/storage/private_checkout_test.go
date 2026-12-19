@@ -5,10 +5,59 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
 )
+
+func TestPrivateCheckoutPreservesGitFailures(t *testing.T) {
+	const remote = "https://git.example.org/team/app.git"
+	for _, tc := range []struct{ step, code string }{
+		{"--get-url", "DEPENDENCY_MISSING"},
+		{"--exit-code", "NETWORK_FAILED"},
+		{"clone", "CANCELLED"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			store, _ := fixtureStore(t)
+			dest := filepath.Join(t.TempDir(), "checkout")
+			const message = "Git fixture stopped."
+			store.Git = &gitclient.Client{Run: func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+				switch {
+				case slices.Contains(args, tc.step):
+					return nil, domain.Fail(tc.code, message)
+				case slices.Contains(args, "--get-url"):
+					return []byte(remote), nil
+				case slices.Contains(args, "--exit-code"):
+					return []byte(strings.Repeat("a", 40) + "\tHEAD"), nil
+				default:
+					t.Fatalf("unexpected Git invocation: %v", args)
+					return nil, nil
+				}
+			}}
+			result, err := store.PrivateCheckout(t.Context(), "git.example.org", remote, dest, "")
+			if tc.step == "clone" {
+				if err != nil || result.Review == "" {
+					t.Fatal(result, err)
+				}
+				result, err = store.PrivateCheckout(t.Context(), "git.example.org", remote, dest, result.Review)
+			}
+			requireCode(t, err, tc.code)
+			if result.Applied || !strings.Contains(err.Error(), message) {
+				t.Fatal(result, err)
+			}
+			if _, statErr := os.Lstat(dest); !os.IsNotExist(statErr) {
+				t.Fatalf("unexpected destination after failure: %v", statErr)
+			}
+			if tc.step == "clone" {
+				entries, readErr := os.ReadDir(filepath.Dir(dest))
+				if readErr != nil || len(entries) != 1 || !entries[0].IsDir() || !strings.Contains(err.Error(), entries[0].Name()) {
+					t.Fatalf("missing staging folder or recovery hint: %v %v %v", entries, readErr, err)
+				}
+			}
+		})
+	}
+}
 
 func TestPrivateCheckoutReview(t *testing.T) {
 	store, _, ws, id, bare := handoffFixture(t)
