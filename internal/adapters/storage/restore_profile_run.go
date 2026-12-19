@@ -82,11 +82,12 @@ func (s *Store) reviewRestoreProfile(ctx context.Context, id string, inspectWork
 	}
 	placements := profilePlacements(catalog)
 	locations := map[string]int{}
+	paths := profileReviewPaths{}
 	for _, pin := range revision.Entries {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		row, location := s.inspectProfilePlacement(ctx, view, placements[pin.PlacementID], pin, inspectWorktree)
+		row, location := s.inspectProfilePlacement(ctx, view, paths, placements[pin.PlacementID], pin, inspectWorktree)
 		if location != "" {
 			if prior, exists := locations[location]; exists {
 				problem := gitProblem(domain.Fail("PATH_CONFLICT", "Multiple placements resolve to the same local directory."))
@@ -109,7 +110,15 @@ func (s *Store) reviewRestoreProfile(ctx context.Context, id string, inspectWork
 	return result, nil
 }
 
-func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placement profilePlacement, pin domain.RestoreProfileEntry, inspectWorktree bool) (RestoreProfileRow, string) {
+// Scoped to a single snapshot. Applying an item must inspect its newly loaded view.
+type profileReviewPaths map[string]*profileWorkspacePaths
+
+type profileWorkspacePaths struct {
+	desired    map[string]string
+	categories map[string]string
+}
+
+func (s *Store) inspectProfilePlacement(ctx context.Context, view View, paths profileReviewPaths, placement profilePlacement, pin domain.RestoreProfileEntry, inspectWorktree bool) (RestoreProfileRow, string) {
 	row := RestoreProfileRow{RestoreProfileEntry: pin, WorkspaceID: placement.Workspace, Action: "conflict"}
 	var location string
 	conflict := func(err error) (RestoreProfileRow, string) {
@@ -122,8 +131,12 @@ func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placemen
 	}
 	row.Origin, row.Remote = gitremote.ProjectKey(placement.Repo.Source.Origin), gitremote.ProjectKey(selected)
 	workspace, local := view.Snapshot.Find(placement.Workspace)
-	desired := domain.WorkspacePaths(*workspace)
-	row.Path = desired[pin.PlacementID]
+	layout := paths[workspace.ID]
+	if layout == nil {
+		layout = &profileWorkspacePaths{desired: domain.WorkspacePaths(*workspace)}
+		paths[workspace.ID] = layout
+	}
+	row.Path = layout.desired[pin.PlacementID]
 	if local == nil || local.Root == "" {
 		return conflict(domain.Fail("RESOURCE_NOT_FOUND", "Assign a local folder to this workspace before restoring."))
 	}
@@ -155,7 +168,10 @@ func (s *Store) inspectProfilePlacement(ctx context.Context, view View, placemen
 	}
 	_, err = root.Lstat(filepath.FromSlash(row.Path))
 	if errors.Is(err, os.ErrNotExist) && bound == nil {
-		_, _, problem := inspectCloneTarget(root, local, cloneCategoryPaths(workspace, desired), row.RootID, nil, row.Path, true)
+		if layout.categories == nil {
+			layout.categories = cloneCategoryPaths(workspace, layout.desired)
+		}
+		_, _, problem := inspectCloneTarget(root, local, layout.categories, row.RootID, nil, row.Path, true)
 		if problem != nil {
 			row.Problem = problem
 			return row, location
@@ -391,7 +407,7 @@ func (s *Store) restoreProfileItem(ctx context.Context, run RestoreProfileRun, i
 		return domain.Fail("PLAN_STALE", "The approved restore profile revision is no longer current.")
 	}
 	placement := profilePlacements(catalog)[item.PlacementID]
-	fresh, _ := s.inspectProfilePlacement(ctx, view, placement, item.RestoreProfileEntry, false)
+	fresh, _ := s.inspectProfilePlacement(ctx, view, profileReviewPaths{}, placement, item.RestoreProfileEntry, false)
 	if domain.Hash(fresh) != domain.Hash(item.RestoreProfileRow) {
 		return domain.Fail("PLAN_STALE", "This placement changed after approval. Review it again.")
 	}
