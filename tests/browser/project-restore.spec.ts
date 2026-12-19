@@ -163,6 +163,39 @@ for (const scan of ['complete', 'incomplete'] as const) {
   });
 }
 
+test('binding conflict uses the replacement checkout path from the resolution', async ({ page }) => {
+  const { fixture, runtime, project } = await restoreFixture(true, false, false, true);
+  try {
+    const checkout = path.join(runtime.workspaceRoot, 'alternate');
+    fixture.git(runtime.workspaceRoot, 'clone', fixture.project, checkout);
+    fixture.git(checkout, 'remote', 'set-url', 'origin', 'https://github.com/developer/project.git');
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', { name: 'Projects', exact: true }).first().click();
+    const row = page.locator(`[data-entity="${project.id}"]`);
+    await row.getByRole('button', { name: 'Edit repository', exact: true }).click();
+    await page.getByLabel('Change to prepare').selectOption('repo.bind');
+    await page.getByLabel('Existing repository path, relative to the workspace').fill('missing');
+    await page.getByRole('button', { name: 'Preview file change' }).click();
+    const review = page.locator('.plan-preview');
+    await review.getByRole('textbox').fill('alternate');
+    const resolved = commandResponse(page, 'plan.resolve', 'execute');
+    await review.getByRole('button', { name: 'Create resolved plan' }).click();
+    const response = await resolved;
+    expect(response.request().postDataJSON().arguments.resolutions[0].relativePath).toBe('alternate');
+    expect((await response.json()).data.plan.state).toBe('ready');
+    const applied = commandResponse(page, 'plan.apply', 'execute');
+    await review.getByRole('button', { name: 'Apply file change' }).click();
+    expect((await (await applied).json()).ok).toBe(true);
+    const snapshot = JSON.parse(readFileSync(path.join(runtime.dataDirectory, 'state.json'), 'utf8'));
+    expect(snapshot.localState.workspaces[0].bindings).toContainEqual(
+      expect.objectContaining({ entityId: project.id, actualRelativePath: 'alternate' })
+    );
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
 test('restore a chosen existing checkout with its branch and dirty files intact', async ({ page }) => {
   const { fixture, runtime, project } = await restoreFixture();
   try {

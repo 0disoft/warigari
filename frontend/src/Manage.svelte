@@ -70,7 +70,7 @@
   let risk = $state(false);
   let checkoutDeletion = $state<'recoverable' | 'permanent'>('recoverable');
   let preview = $state<Preview | null>(null);
-  let resolutionName = $state('');
+  let resolutionValue = $state('');
   let resolutionChoice = $state('choose-placement');
   let treeRevision = $state(0);
   let archiveRefresh = $state(0);
@@ -253,7 +253,7 @@
         return;
       }
       showPlan(await command<Preview>(mode, args, workspace.id, 'plan'));
-      resolutionName = name;
+      resolutionValue = mode === 'repo.bind' ? relative : name;
     } catch (cause) {
       error = describe(cause);
     } finally {
@@ -267,12 +267,16 @@
     error = '';
     const decision: Record<string, unknown> = { conflictId: conflict.id, choice: resolutionChoice };
     if (resolutionChoice === 'choose-placement') {
-      if (resolutionName) decision.name = resolutionName;
-      decision.parentId = parent === 'root' ? null : parent;
-      if (mode === 'repo.bind') decision.relativePath = relative;
+      if (mode === 'repo.bind') {
+        decision.relativePath = resolutionValue;
+      } else {
+        if (resolutionValue) decision.name = resolutionValue;
+        decision.parentId = parent === 'root' ? null : parent;
+      }
     }
     try {
       showPlan(await command<Preview>('plan.resolve', { planId: preview.plan.id, resolutions: [decision] }));
+      if (typeof decision.relativePath === 'string') relative = decision.relativePath;
     } catch (cause) {
       error = describe(cause);
     } finally {
@@ -486,11 +490,11 @@
                 </label>
                 {#if resolutionChoice === 'choose-placement'}
                   <label class="form-field">
-                    <span>{$i18n.t('ui:manage.newName')}</span>
-                    <input bind:value={resolutionName} disabled={busy} />
+                    <span>{$i18n.t(mode === 'repo.bind' ? 'ui:manage.existingPath' : 'ui:manage.newName')}</span>
+                    <input bind:value={resolutionValue} disabled={busy} />
                   </label>
                 {/if}
-                <button onclick={resolve} disabled={busy}>{$i18n.t('ui:manage.resolve')}</button>
+                <button onclick={resolve} disabled={busy || (mode === 'repo.bind' && resolutionChoice === 'choose-placement' && !resolutionValue)}>{$i18n.t('ui:manage.resolve')}</button>
               </div>
             {/if}
           {:else}
