@@ -220,15 +220,8 @@ func (s *Store) GitRetry(ctx context.Context, id string, ids []string, request, 
 			return GitPlan{}, domain.Fail("INVALID_ARGUMENT", "Retry cannot include successful or unselected items.")
 		}
 	}
-	args := map[string]any{"repositoryIds": ids}
-	if argString(b.Plan.Arguments, "checkoutRevision") != "" || argString(b.Plan.Arguments, "expectedRemote") != "" ||
-		argString(b.Plan.Arguments, "branch") != "" {
-		args = domain.Clone(b.Plan.Arguments)
-	}
-	if len(b.Items) == 1 && (b.Plan.Arguments["github"] != nil || b.Plan.Arguments["gitlab"] != nil) {
-		args = domain.Clone(b.Plan.Arguments)
-	}
-	if args["github"] != nil || args["gitlab"] != nil {
+	args := domain.Clone(b.Plan.Arguments)
+	if len(b.Items) == 1 && (args["github"] != nil || args["gitlab"] != nil) {
 		var result GitPlan
 		e := s.locked(ctx, persist, func(root *os.Root) error {
 			if e := s.guardOperations(root); e != nil {
@@ -266,6 +259,8 @@ func (s *Store) GitRetry(ctx context.Context, id string, ids []string, request, 
 		})
 		return result, e
 	}
+	delete(args, "all")
+	args["repositoryIds"] = ids
 	return s.GitPrepare(ctx, Change{Command: b.Plan.Command, WorkspaceID: b.Plan.Plan.WorkspaceID, RequestID: request, RequestDigest: digest, Arguments: args}, persist)
 }
 func (s *Store) GitCancelPlan(ctx context.Context, id string) error {
