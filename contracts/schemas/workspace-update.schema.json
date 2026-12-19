@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-update:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "planId": {
+      "type": "string"
+    },
+    "workspaceId": {
+      "type": "string"
+    },
+    "catalog": {
+      "enum": [
+        "current",
+        "disconnected",
+        "review"
+      ]
+    },
+    "remoteHead": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "checked",
+        "planned",
+        "complete",
+        "blocked"
+      ]
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "upstream": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "held",
+              "dirty",
+              "diverged",
+              "ahead",
+              "behind",
+              "current",
+              "ready",
+              "updated",
+              "failed"
+            ]
+          },
+          "incoming": {
+            "type": "integer"
+          },
+          "outgoing": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "repositoryId",
+          "path",
+          "state"
+        ]
+      }
+    },
+    "runningVersion": {
+      "type": "string"
+    },
+    "latestVersion": {
+      "type": "string"
+    },
+    "appState": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "workspaceId",
+    "catalog",
+    "state",
+    "operations",
+    "projects",
+    "runningVersion",
+    "appState"
+  ]
+}

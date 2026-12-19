@@ -1,0 +1,19 @@
+{
+  "workspaceId": "ws_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "state": "checked",
+  "catalog": "disconnected",
+  "runningVersion": "1.29.0",
+  "appState": "current",
+  "operations": [],
+  "projects": [
+    {
+      "repositoryId": "repo_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "path": "project",
+      "state": "dirty",
+      "branch": "main",
+      "upstream": "origin/main",
+      "incoming": 2,
+      "outgoing": 0
+    }
+  ]
+}

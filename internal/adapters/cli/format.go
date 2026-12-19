@@ -140,6 +140,32 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		}
 		_, err = io.WriteString(w, b.String())
 		return true, err
+	case "workspace.update":
+		var r struct {
+			storage.WorkspaceUpdate
+			RunningVersion, LatestVersion, AppState string
+		}
+		if json.Unmarshal(raw, &r) != nil {
+			return false, nil
+		}
+		fmt.Fprintf(w, "Warigari %s (%s %s) | Catalog %s | %s %s\n", r.RunningVersion, r.AppState, r.LatestVersion, r.Catalog, r.State, r.ID)
+		if r.AppState == "available" {
+			fmt.Fprintln(w, "Review with wrgr upgrade --check.")
+		}
+		if r.Catalog == "review" {
+			fmt.Fprintln(w, "Review catalog changes with wrgr sync download --plan before fetching.")
+		}
+		for _, row := range r.Projects {
+			branch := ""
+			if row.Branch != nil {
+				branch = *row.Branch
+			}
+			fmt.Fprintf(w, "%s [%s] %s %s %s\n", row.Path, branch, row.State, row.Reason, row.Target)
+		}
+		if r.State == "planned" {
+			fmt.Fprintf(w, "wrgr workspace update -w %s --apply %s --yes\n", r.Workspace, r.ID)
+		}
+		return true, nil
 	case "workspace.health":
 		var report struct {
 			Catalog, CheckedAt string

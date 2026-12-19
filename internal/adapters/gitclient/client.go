@@ -264,6 +264,13 @@ func (c *Client) WorkWithCheckoutRoute(ctx context.Context, directory, verb stri
 	})
 }
 
+type reviewedTipsKey struct{}
+
+// WithReviewedTips restricts a workspace pull to commits approved after Fetch.
+func WithReviewedTips(ctx context.Context, tips map[string]string) context.Context {
+	return context.WithValue(ctx, reviewedTipsKey{}, tips)
+}
+
 func (c *Client) work(ctx context.Context, directory, verb string, before Status, verify func(context.Context, Status) (*CheckoutRoute, error)) (Status, error) {
 	if before.Branch == nil {
 		return before, domain.Fail("GIT_DETACHED_HEAD", "A branch is required for this operation.")
@@ -279,7 +286,13 @@ func (c *Client) work(ctx context.Context, directory, verb string, before Status
 			return before, err
 		}
 	}
-	if _, err := c.Git(ctx, directory, "fetch", "--no-recurse-submodules", "--no-tags", "--", before.Remote); err != nil {
+	fetch := []string{"fetch", "--no-recurse-submodules", "--no-tags", "--", before.Remote}
+	tips, pinned := ctx.Value(reviewedTipsKey{}).(map[string]string)
+	if pinned {
+		// A default fetch can retain a stale tracking ref after remote deletion.
+		fetch = append(fetch, before.MergeRef)
+	}
+	if _, err := c.Git(ctx, directory, fetch...); err != nil {
 		return before, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -312,7 +325,24 @@ func (c *Client) work(ctx context.Context, directory, verb string, before Status
 		if current.Dirty {
 			return current, domain.Fail("GIT_DIRTY", "Worktree changes appeared during fetch.")
 		}
-		_, err = c.Git(ctx, directory, "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules", "--", current.Remote, current.MergeRef)
+		remote, ref := current.Remote, current.MergeRef
+		if pinned {
+			tip, e := c.Git(ctx, directory, "rev-parse", "--verify", "@{upstream}^{commit}")
+			if e != nil {
+				return current, e
+			}
+			fetched, e := c.Git(ctx, directory, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+			if e != nil {
+				return current, e
+			}
+			if len(tip) == 0 || string(fetched) != string(tip) || string(tip) != tips[before.RepositoryID] || current.Incoming == nil || *current.Incoming == 0 || current.Outgoing == nil || *current.Outgoing != 0 {
+				return current, domain.Fail("PLAN_STALE", "Upstream changed. Fetch and review again.")
+			}
+			// Fetch has just completed. Pull the immutable object locally so another
+			// remote change cannot advance HEAD beyond the reviewed commit.
+			remote, ref = ".", string(tip)
+		}
+		_, err = c.Git(ctx, directory, "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules", "--", remote, ref)
 	} else if verb == "push" {
 		_, err = c.Git(ctx, directory, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", pushRemote, current.Head+":"+pushRef)
 	} else {

@@ -29,6 +29,7 @@
         "workspace.handoff-check",
         "session.list",
         "session.save",
+        "workspace.update",
         "workspace.health",
         "workspace.activity",
         "environment.inspect",
@@ -755,6 +756,44 @@
         "mode": {
           "enum": [
             "plan",
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.update"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "check",
+                "plan",
+                "apply",
+                "report"
+              ]
+            },
+            "planId": {
+              "type": "string",
+              "pattern": "^plan_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "mode": {
+          "enum": [
             "execute"
           ]
         },

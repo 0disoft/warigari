@@ -44,6 +44,30 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	health.Flags().StringArrayVar(&ids, "repo", nil, "Limit to a repository ID (repeatable)")
 	health.Flags().StringArrayVar(&names, "credential", nil, "Check a required vault entry name with --inspect (repeatable)")
 	group.AddCommand(health)
+	var checkUpdate, planUpdate bool
+	var applyUpdate, reportUpdate string
+	update := &cobra.Command{Use: "update", Short: "Check app and catalog, fetch for review, or apply reviewed fast-forwards", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{"action": "check"}
+		switch {
+		case planUpdate:
+			args["action"] = "plan"
+		case cmd.Flags().Changed("apply"):
+			if !*yes {
+				dispatch.write(application.Failure(dispatch.effectiveRequestID(), "USER_SELECTION_REQUIRED", "Review the update and confirm --apply PLAN_ID with --yes."))
+				return
+			}
+			args["action"], args["planId"] = "apply", applyUpdate
+		case cmd.Flags().Changed("report"):
+			args["action"], args["planId"] = "report", reportUpdate
+		}
+		dispatch.run(cmd, "workspace.update", "execute", args)
+	}}
+	update.Flags().BoolVar(&checkUpdate, "check", false, "Check app and catalog online and inspect local Git state without fetching")
+	update.Flags().BoolVar(&planUpdate, "plan", false, "Fetch tracked branches and save a fast-forward review")
+	update.Flags().StringVar(&applyUpdate, "apply", "", "Apply the reviewed update ID with --yes")
+	update.Flags().StringVar(&reportUpdate, "report", "", "Read a saved workspace update ID")
+	update.MarkFlagsMutuallyExclusive("check", "plan", "apply", "report")
+	group.AddCommand(update)
 	addProjectTreeCommand(group, dispatch)
 	group.AddCommand(&cobra.Command{Use: "list", Short: "List configured workspaces without initializing storage", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "workspace.list", "execute", map[string]any{}, false) }})
 	for _, name := range []string{"create", "select", "set-root"} {

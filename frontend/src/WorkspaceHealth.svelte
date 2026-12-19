@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkspaceUpdate from './WorkspaceUpdate.svelte';
   import WorkspaceLocations from './WorkspaceLocations.svelte';
   import { onMount } from 'svelte';
   import { command, type AutoSyncActivity } from './api';
@@ -102,6 +103,9 @@
         <time datetime={latest.finishedAt}>{format.format(new Date(latest.finishedAt))}</time>
       {/if}
     </div>
+    {#if report.rootLinked}
+      {#key workspaceId}<WorkspaceUpdate {workspaceId} />{/key}
+    {/if}
     {#if report.total}
       <div class="line">
         {#each states as state}

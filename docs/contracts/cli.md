@@ -288,6 +288,32 @@ progress and setup progress packBytes fields estimate retained Git pack
 bytes, excluding loose objects, wire overhead and incomplete transfers.
 Changing the network limit requires a new setup plan.
 
+## Workspace update
+
+```sh
+wrgr workspace update -w WS_ID --check --json
+wrgr workspace update -w WS_ID --plan --json
+wrgr workspace update -w WS_ID --apply PLAN_ID --yes --json
+wrgr workspace update -w WS_ID --report PLAN_ID --json
+```
+
+Overview and the CLI use `workspace.update` in execute mode with action
+`check`, `plan`, `apply` or `report`. The last two require `planId`.
+Check reads the app release source and connected catalog online. Git counts
+use local tracking refs. An unavailable release source does not block Git.
+Use `wrgr upgrade --check` for installation options and restart after upgrading.
+Review a changed catalog with `wrgr sync download --plan` or Catalog Sync,
+then plan again. Disconnected workspaces can proceed locally.
+
+Plan explicitly fetches eligible repositories in groups of up to 128 and
+records Git operation IDs. It leaves working files untouched. Only ready rows
+can advance. Inspect each path, branch, upstream, HEAD and target before
+approval. Apply rechecks the catalog, workspace, local Git state and upstream
+commit. A stale plan requires a fresh review. No push, stash or rebase runs.
+Report reads the saved local result. Check individual rows for held work,
+failed operations and verified updates even when the run is complete.
+The UI remembers the last plan ID in browser storage for this workspace.
+
 ## Workspace health
 
 `wrgr workspace health --workspace WS_ID --json` reads the catalog baseline,

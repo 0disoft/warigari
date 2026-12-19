@@ -837,7 +837,9 @@ export async function commandOutcome<T>(
     }
     return result;
   } finally {
-    if (invalidatesWorkbench(name, mode)) {
+    if (name === 'workspace.update' && (args.action === 'plan' || args.action === 'apply')) {
+      refreshWorkbench(['git', 'gitStatus']);
+    } else if (invalidatesWorkbench(name, mode)) {
       const gitOnly = name === 'repo.fetch' || name === 'repo.pull' || name === 'repo.push';
       refreshWorkbench(gitOnly ? ['git', 'gitStatus'] : undefined);
     }

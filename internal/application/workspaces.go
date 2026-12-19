@@ -164,6 +164,8 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return repositoryGitLab(ctx, request, store)
 	case "environment.save", "environment.show", "environment.inventory", "environment.inspect", "environment.verify", "environment.plan", "environment.apply":
 		return s.environment(ctx, request, store)
+	case "workspace.update":
+		return s.workspaceUpdate(ctx, request, store)
 	case "workspace.health":
 		return s.workspaceHealth(ctx, request, store)
 	case "workspace.activity":

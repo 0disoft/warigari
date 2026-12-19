@@ -4,7 +4,11 @@ Warigari keeps a developer's project layout portable across laptops. Scan an
 existing folder, organize its repositories, upload the catalog to a private
 GitHub repository, and restore the layout on another computer.
 
-**Development version: v1.28.0.**
+**Development version: v1.29.0.**
+
+Open **Overview → Update workspace** to check Warigari and the catalog,
+fetch tracked branches and review clean fast-forwards. The same workflow is
+available with [workspace update](docs/contracts/cli.md#workspace-update).
 
 Open **Overview → Repository locations → Compare locations** to compare
 registered folders with other local checkouts of the same remote. Review

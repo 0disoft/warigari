@@ -561,6 +561,43 @@
       "replayPolicy": "inspect-before-retry"
     },
     {
+      "id": "workspace.update",
+      "words": "workspace update",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "check",
+              "plan",
+              "apply",
+              "report"
+            ]
+          },
+          "planId": {
+            "type": "string",
+            "pattern": "^plan_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "resultDataSchema": "urn:warigari:schema:workspace-update:1",
+      "executionConfirmation": "explicit-selection",
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "inspect-before-retry"
+    },
+    {
       "id": "workspace.health",
       "words": "workspace health",
       "scope": "workspace",
