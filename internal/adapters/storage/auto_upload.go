@@ -133,7 +133,7 @@ func checkAutomaticUpload(root *os.Root, snapshot domain.Snapshot, revision stri
 // for which the background worker observed a quiet period and current consent.
 func (s *Store) AutoUpload(ctx context.Context, revision string) (AutomaticCatalogCheck, error) {
 	change := Change{Command: "sync.upload", RequestID: domain.ID("req"), RequestDigest: automaticCatalogUploadDigest, Arguments: map[string]any{}}
-	plan, err := s.prepareSync(ctx, change, false, true, revision)
+	plan, err := s.prepareSync(ctx, change, syncPreparation{automatic: true, uploadRevision: revision})
 	outcome := AutomaticCatalogCheck{State: "failed", Commit: plan.RemoteHead}
 	if err != nil {
 		return outcome, err

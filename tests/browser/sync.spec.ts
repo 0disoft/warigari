@@ -154,6 +154,18 @@ test('the server pages pending placements and Overview opens the matching worksp
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('Folder 21');
     await expect(local.getByRole('button', { name: 'Review selected folders only' })).toBeVisible();
+    await expect(rows.first().getByRole('checkbox')).toBeDisabled();
+    await local.getByRole('button', { name: 'Clear selection' }).click();
+    await expect(rows.first().getByRole('checkbox')).toBeEnabled();
+    await local.getByRole('button', { name: 'Select visible' }).click();
+    await expect(rows.first().getByRole('checkbox')).toBeChecked();
+    await local.getByRole('button', { name: 'Review selected folders only' }).click();
+    const review = local.getByRole('region', { name: 'Review planned changes' });
+    await expect(review).toContainText('Folder 21');
+    await expect(review).not.toContainText('Folder 01');
+    await local.getByRole('button', { name: 'Clear selection' }).click();
+    await expect(review).toHaveCount(0);
+    expect(existsSync(path.join(runtime.directory, 'second', 'Folder 21'))).toBe(false);
 
     const search = local.getByRole('searchbox', { name: 'Search pending placements' });
     await search.fill('Folder 20');

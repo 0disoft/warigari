@@ -51,6 +51,35 @@ contracts/            schemas, command catalog, error catalog, and examples
 These directories describe phase-2+ ownership; empty runtime scaffolds are not
 needed to declare phase 1 complete.
 
+## Command and catalog boundaries in v1.30
+
+Both transports enter `internal/application/dispatch.go` for shared requests.
+`request.go` owns wire decoding. Dispatch validates typed requests before
+opening storage and computes the digest from the original command, workspace,
+mode and arguments. Restore approval keeps that digest when delegating to
+`plan.apply`. Workspace reads live in `workspace_queries.go`, while
+`workspaces.go` distinguishes preview, persistence and execution of changes.
+Catalog, restore and storage commands each have their own handlers.
+
+Within `internal/adapters/storage`, `sync.go` coordinates a catalog preview.
+It checks admission and replay under lock, releases the lock for remote
+inspection, then checks local revisions again before saving the plan.
+`sync_remote.go` owns remote Git operations, `sync_plan_store.go` owns
+persisted plan validation and lookup, and `sync_resolution.go` owns comparison
+and conflict decisions. Automatic transfers share this planning path.
+
+File operations use a separate journal. `file_journal.go` defines the record
+and event format. `file_execution.go` runs approved steps, `file_checkpoint.go`
+publishes verified progress, and `file_recovery.go` reconciles interrupted
+steps. `file_operations.go` handles explicit operation requests. This split
+preserves the journal format and checkpoint order.
+
+In `frontend/src`, `Sync.svelte` owns the active review, approval and focus.
+`catalog-placements.svelte.ts` owns paging, request cancellation and selection
+across pages. `CatalogConflicts.svelte` collects decisions for the next
+preview. `CatalogAutomation.svelte` and `CatalogTransferHistory.svelte`
+render automatic checks and transfer outcomes independently.
+
 ## Three kinds of state
 
 1. **Shared desired catalog:** portable classifications and repository identities.

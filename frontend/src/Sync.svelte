@@ -10,7 +10,10 @@
   import GitHub from './GitHub.svelte';
   import SyncRepositoryPicker from './SyncRepositoryPicker.svelte';
   import WorkspaceFolderField from './WorkspaceFolderField.svelte';
-  import CatalogCheckHistory from './CatalogCheckHistory.svelte';
+  import { CatalogPlacements, batchPlacementType } from './catalog-placements.svelte';
+  import CatalogAutomation from './CatalogAutomation.svelte';
+  import CatalogConflicts, { type Conflict, resolvable } from './CatalogConflicts.svelte';
+  import CatalogTransferHistory, { type Operation } from './CatalogTransferHistory.svelte';
   import CloneCompletion from './CloneCompletion.svelte';
   import WorkspaceTransfer from './WorkspaceTransfer.svelte';
   import MigrationRehearsal from './MigrationRehearsal.svelte';
@@ -25,27 +28,16 @@
   import type { Category } from './ProjectTree.svelte';
   import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, saveCatalogAutoUpload, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type WorkspaceRestoreOverview, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type PlacementPage, type SyncPlacements, type SyncStatus, type WorkspaceListing } from './api';
-  import type { CatalogAutomationIssue, CatalogTransferRecovery, RestoreOutcome } from './api';
+  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type WorkspaceRestoreOverview, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncPlacements, type SyncStatus, type WorkspaceListing } from './api';
+  import type { RestoreOutcome } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
   import { i18n } from './i18n';
-  import { feedback, label, renderFeedback, type Feedback } from './ui-text';
+  import { feedback, renderFeedback, type Feedback } from './ui-text';
   import { useToasts } from './toasts';
 
   interface Problem { code?: string; entityId?: string; message: string }
   type Configuration = NonNullable<SyncStatus['configuration']>;
-  interface Conflict {
-    id?: string;
-    code: string;
-    message?: string;
-    field?: string;
-    entityId?: string;
-    base?: unknown;
-    local?: unknown;
-    remote?: unknown;
-    choices?: string[];
-  }
   interface Preview {
     command: string;
     arguments?: { repositoryId?: string; alternateName?: string };
@@ -76,19 +68,6 @@
     name: string;
     category: string;
     categories: Category[];
-  }
-  interface Operation {
-    id: string;
-    command: string;
-    state: string;
-    metadataAccepted: boolean;
-    commit: string;
-    startedAt: string;
-    finishedAt: string | null;
-    trigger: 'automatic' | 'manual';
-    repository: { owner: string; name: string };
-    error: Problem | null;
-    recovery: CatalogTransferRecovery;
   }
   interface Review {
     slot: string;
@@ -168,31 +147,6 @@
   let busy = $state(false);
   let cloneAttempt = $state<{ workspaceId: string; planId: string } | null>(null);
   let restoreOutcome = $state<RestoreOutcome | null>(null);
-  let autoUploadSaving = $state(false);
-  let autoUploadError = $state<Feedback>('');
-  let autoUploadSaved = $state<{ connection: string; enabled: boolean } | null>(null);
-  const autoUpload = $derived(autoSync?.upload);
-  const autoUploadEnabled = $derived(autoUploadSaved && autoUploadSaved.connection === autoUpload?.connection
-    ? autoUploadSaved.enabled : autoUpload?.enabled === true);
-  $effect(() => {
-    if (autoUploadSaved && (autoUploadSaved.connection !== autoUpload?.connection || autoUploadSaved.enabled === autoUpload?.enabled)) {
-      autoUploadSaved = null;
-    }
-  });
-
-  async function changeAutomaticUpload() {
-    if (!autoUpload?.connection || autoUploadSaving) return;
-    autoUploadSaving = true;
-    autoUploadError = '';
-    try {
-      autoUploadSaved = await saveCatalogAutoUpload(autoUpload.connection, !autoUploadEnabled);
-    } catch (cause) {
-      autoUploadError = feedback('ui:sync.autoUploadSaveFailed', cause);
-    } finally {
-      autoUploadSaving = false;
-    }
-  }
-
   let restoreOutcomeError = $state<Feedback>('');
   let error = $state<Feedback>('');
   let errorPanel = $state<HTMLElement>();
@@ -216,20 +170,8 @@
   const transferTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'medium', timeStyle: 'short' }));
   let abort = $state<AbortController | null>(null);
   let refreshRequest = 0;
-  let placementInput = $state('');
-  let placementQuery = $state('');
-  let placementFilter = $state<PlacementType | ''>('');
-  let placementWorkspace = $state('');
-  let placementPage = $state(1);
-  let placementRecorded = $state(false);
-  let placementData = $state<{ page: PlacementPage; workspace: string } | null>(null);
-  let placementLoading = $state(false);
-  let placementError = $state<Feedback>('');
-  let placementRefresh = $state(0);
   const placementBatchSlot = 'placement-batch';
-  const placementBatchLimit = 128;
-  let selectedItems = $state<PendingPlacement[]>([]);
-  const selectedPlacements = $derived(selectedItems.map(item => item.entityId));
+  const placements = new CatalogPlacements(() => active, () => clearReview(placementBatchSlot));
   const workspaceNames = $derived(new Map((listing?.workspaces ?? []).map(ws => [ws.id, ws.name])));
   const placementWorkspaces = $derived(status?.workspaces.filter(ws => ws.pending || ws.recorded) ?? []);
   type RestoreEvidence = Pick<SavedRestoreReviewResult, 'catalogRevision' | 'localStateRevision'>;
@@ -515,39 +457,6 @@
     }
   }
 
-  const batchWorkspace = $derived(selectedItems[0]?.workspaceId);
-  const selectedCategories = $derived(selectedItems.filter(item => batchPlacementType(item) === 'category.place'));
-  const selectedClones = $derived(selectedItems.filter(item => batchPlacementType(item) === 'repo.clone'));
-
-  const placementPageCount = $derived(placementData?.page.pageCount ?? 1);
-  const placementStart = $derived(placementData ? (placementData.page.page - 1) * placementData.page.pageSize : 0);
-  const visiblePlacements = $derived(placementData?.page.rows ?? []);
-  const matchingPlacementCount = $derived(placementData?.page.total ?? 0);
-  const selectableVisiblePlacements = $derived.by(() => {
-    const targetWs = batchWorkspace ?? visiblePlacements.find(item => batchPlacementType(item))?.workspaceId;
-    if (!targetWs) return [];
-    return visiblePlacements.filter(item => item.workspaceId === targetWs && batchPlacementType(item));
-  });
-
-  function selectVisiblePlacements() {
-    if (!selectableVisiblePlacements.length) return;
-    const next = [...selectedItems];
-    for (const item of selectableVisiblePlacements) {
-      if (next.length >= placementBatchLimit) break;
-      if (!next.some(value => value.entityId === item.entityId)) next.push(item);
-    }
-    selectedItems = next;
-    clearReview(placementBatchSlot);
-  }
-
-  function applyBulkConflictChoice(conflicts: Conflict[], choice: 'keep-local' | 'use-remote') {
-    const next = { ...decisions };
-    for (const conflict of conflicts) {
-      if (conflict.id && conflict.choices?.includes(choice)) next[conflict.id] = choice;
-    }
-    decisions = next;
-  }
-
   function handleOwnerInput(value: string) {
     clearReview('connection');
     const trimmed = value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/^git@github\.com:/i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
@@ -557,34 +466,6 @@
       repository = parts[1];
     }
   }
-
-  $effect(() => {
-    const args = {
-      search: placementQuery, page: placementPage, recorded: placementRecorded,
-      ...(placementWorkspace ? { filterWorkspaceId: placementWorkspace } : {}),
-      ...(placementFilter ? { kind: placementFilter } : {})
-    };
-    const workspace = placementWorkspace;
-    if (!active || !placementRefresh) return;
-    const controller = new AbortController();
-    placementLoading = true;
-    placementError = '';
-    const timer = setTimeout(async () => {
-      try {
-        const result = await command<SyncPlacements>('sync.placements', args, undefined, 'execute', controller.signal);
-        if (controller.signal.aborted || !result.page) return;
-        placementData = { page: result.page, workspace };
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          placementData = null;
-          placementError = feedback('ui:sync.statusError', cause);
-        }
-      } finally {
-        if (!controller.signal.aborted) placementLoading = false;
-      }
-    }, 120);
-    return () => { clearTimeout(timer); controller.abort(); };
-  });
 
   function commandTitle(name: string) {
     const key = commandLabels[name as keyof typeof commandLabels];
@@ -610,31 +491,14 @@
     }
     let statusRead = false;
     try {
-      const requested = new Set(selectedPlacements);
+      const requested = new Set(placements.ids);
       const next = await command<SyncPlacements>('sync.placements', {
         summaryOnly: true, ...(requested.size ? { entityIds: [...requested] } : {})
       });
       statusRead = true;
       if (request !== refreshRequest) return;
       status = next.summary;
-      if (placementWorkspace && !placementWorkspaces.some(ws => ws.id === placementWorkspace)) {
-        placementWorkspace = '';
-        placementPage = 1;
-      }
-      if (placementRecorded && !status.recorded) {
-        placementRecorded = false;
-        placementPage = 1;
-      }
-      if (requested.size) {
-        const current = new Map(next.requested.filter(item => item.state === 'pending' && item.batchable)
-          .map(item => [item.entityId, item]));
-        selectedItems = selectedItems.flatMap(item => {
-          if (!requested.has(item.entityId)) return [item];
-          const pending = current.get(item.entityId);
-          return pending ? [pending] : [];
-        });
-      }
-      placementRefresh++;
+      placements.refresh(next, requested);
       if (includeHistory) await refreshHistory();
     } catch (cause) {
       if (request === refreshRequest) {
@@ -768,22 +632,12 @@
     return item.action;
   }
 
-  function batchPlacementType(item: PendingPlacement) {
-    return item.batchable && item.state === 'pending' ? item.action : null;
-  }
-
-  function selectPlacement(item: PendingPlacement, checked: boolean) {
-    if (checked) selectedItems = [...selectedItems, item];
-    else selectedItems = selectedItems.filter(value => value.entityId !== item.entityId);
-    clearReview(placementBatchSlot);
-  }
-
   function planBatch(kind: 'category.place' | 'repo.clone') {
-    if (busy || !batchWorkspace) return;
+    if (busy || !placements.batchWorkspace) return;
     const args = kind === 'category.place'
-      ? { categoryIds: selectedCategories.map(item => item.entityId) }
-      : { repositoryIds: selectedClones.map(item => item.entityId) };
-    void plan(kind, args, placementBatchSlot, batchWorkspace);
+      ? { categoryIds: placements.categories.map(item => item.entityId) }
+      : { repositoryIds: placements.clones.map(item => item.entityId) };
+    void plan(kind, args, placementBatchSlot, placements.batchWorkspace);
   }
 
   function planPlacement(item: PendingPlacement, slot: string) {
@@ -795,19 +649,6 @@
       case 'repo.clone':
         return plan('repo.clone', { repositoryIds: [item.entityId] }, slot, item.workspaceId);
     }
-  }
-
-  function searchPlacements(event: SubmitEvent) {
-    event.preventDefault();
-    placementQuery = placementInput.trim().replaceAll('\\', '/').toLocaleLowerCase();
-    placementPage = 1;
-  }
-
-  function clearPlacementFilters() {
-    placementInput = '';
-    placementQuery = '';
-    placementFilter = '';
-    placementPage = 1;
   }
 
   function cloneBlockingCategory(current: Review, target: CloneTarget) {
@@ -922,10 +763,10 @@
     }
     if (succeeded && current.clonePlacement) {
       if (current.clonePlacement.kind === 'alternate' && current.slot !== placementBatchSlot) {
-        placementInput = current.clonePlacement.path;
-        placementQuery = placementInput.toLocaleLowerCase();
-        placementFilter = 'repo.clone';
-        placementPage = 1;
+        placements.input = current.clonePlacement.path;
+        placements.query = placements.input.toLocaleLowerCase();
+        placements.filter = 'repo.clone';
+        placements.page = 1;
       }
       await plan('repo.clone', { repositoryIds: current.clonePlacement.repositoryIds }, current.slot, current.workspaceId);
     } else if (!succeeded && error) {
@@ -935,10 +776,6 @@
     } else {
       await restoreReviewFocus(current.slot);
     }
-  }
-
-  function resolvable(conflicts: Conflict[]) {
-    return conflicts.length > 0 && conflicts.every(c => c.id && c.choices?.includes('keep-local'));
   }
 
   async function resolve(current: Review) {
@@ -990,15 +827,15 @@
     const hasPlacementTarget = targetTask === 'placement' && placementWorkspaces.some(ws => ws.id === targetWorkspaceId);
     if (hasPlacementTarget && placementTarget !== key) {
       placementTarget = key;
-      clearPlacementFilters();
-      placementRecorded = false;
-      placementWorkspace = targetWorkspaceId;
-      placementData = null;
-      untrack(() => placementRefresh++);
+      placements.clearFilters();
+      placements.recorded = false;
+      placements.workspace = targetWorkspaceId;
+      placements.data = null;
+      untrack(() => placements.revision++);
       return;
     }
-    if (hasPlacementTarget && (placementLoading || placementData?.workspace !== targetWorkspaceId)) return;
-    const placement = hasPlacementTarget ? visiblePlacements[0] : undefined;
+    if (hasPlacementTarget && (placements.loading || placements.data?.workspace !== targetWorkspaceId)) return;
+    const placement = hasPlacementTarget ? placements.rows[0] : undefined;
     const id = targetTask === 'root'
       ? `sync-root-${targetWorkspaceId}`
       : placement && `sync-placement-${placement.workspaceId}-${placement.entityId}`;
@@ -1028,19 +865,6 @@
     if (active && scopes.includes('sync')) return refreshHistory();
   }, () => busy, undefined, ['state', 'sync', 'remotes', 'selection', 'git', 'files']));
 </script>
-
-{#snippet reviewValue(data: unknown, title: string)}
-  {#if data === null || data === undefined}
-    {$i18n.t('ui:sync.noPlanValue')}
-  {:else if typeof data === 'string' || typeof data === 'number'}
-    <span class="root-path">{data}</span>
-  {:else}
-    <details>
-      <summary>{$i18n.t('ui:sync.showPlanData')}</summary>
-      {@render reviewData(data, title)}
-    </details>
-  {/if}
-{/snippet}
 
 {#snippet reviewData(data: unknown, title: string)}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard scrolling in the bounded preview.) -->
@@ -1354,58 +1178,7 @@
         </ul>
       {/if}
       {#if preview.plan?.state === 'blocked'}
-        {#if resolvable(conflicts) && conflicts.length > 1}
-          <div class="sync-actions">
-            <button type="button" onclick={() => applyBulkConflictChoice(conflicts, 'keep-local')} disabled={busy}>
-              {$i18n.t('ui:sync.keepAllLocal')}
-            </button>
-            <button type="button" onclick={() => applyBulkConflictChoice(conflicts, 'use-remote')} disabled={busy}>
-              {$i18n.t('ui:sync.useAllRemote')}
-            </button>
-          </div>
-        {/if}
-        {#each conflicts as conflict}
-          <div class="sync-conflict">
-            <p class="error">{explainProblem(conflict)}</p>
-            {#if conflict.entityId}<code>{conflict.entityId} · {conflict.field ?? ''}</code>{/if}
-            {#if conflict.base !== undefined}
-              <details><summary>{$i18n.t('ui:sync.commonBase')}</summary>
-                {@render reviewValue(conflict.base, $i18n.t('ui:sync.commonBase'))}
-              </details>
-            {/if}
-            {#if conflict.local !== undefined || conflict.remote !== undefined}
-              <dl class="sync-values">
-                <div>
-                  <dt>{$i18n.t('ui:sync.thisComputer')}</dt>
-                  <dd>{@render reviewValue(conflict.local, $i18n.t('ui:sync.thisComputer'))}</dd>
-                </div>
-                <div>
-                  <dt>GitHub</dt>
-                  <dd>{@render reviewValue(conflict.remote, 'GitHub')}</dd>
-                </div>
-              </dl>
-            {/if}
-            {#if conflict.id && conflict.choices?.includes('keep-local')}
-              {@const conflictId = conflict.id}
-              <label class="form-field">
-                <span>{$i18n.t('ui:sync.conflict')}</span>
-                <select bind:value={decisions[conflictId]} disabled={busy}>
-                  <option value="">{$i18n.t('ui:sync.choose')}</option>
-                  {#each conflict.choices as choice}
-                    <option value={choice}>{choice === 'keep-local' ? $i18n.t('ui:sync.keepLocal') : $i18n.t('ui:sync.useRemote')}</option>
-                  {/each}
-                </select>
-              </label>
-            {/if}
-          </div>
-        {/each}
-        {#if resolvable(conflicts)}
-          <button onclick={() => resolve(current)} disabled={busy || conflicts.some(c => !decisions[c.id!])}>
-            {$i18n.t('ui:sync.resolve')}
-          </button>
-        {:else}
-          <p>{$i18n.t('ui:sync.blocked')}</p>
-        {/if}
+        <CatalogConflicts {conflicts} {busy} bind:decisions {explainProblem} {reviewData} resolve={() => resolve(current)} />
       {:else}
         {#if preview.command === 'category.place' && slot === placementBatchSlot && !current.clonePlacement}
           <h5>{$i18n.t('ui:sync.batchFoldersToCreate')}</h5>
@@ -1699,65 +1472,7 @@
               <button onclick={editConnection} disabled={busy}>{$i18n.t('ui:sync.changeConnection')}</button>
             {/if}
           </div>
-          {#if autoSync?.state === 'disabled'}
-            <p class="sync-copy">{$i18n.t('ui:sync.autoDisabled')}</p>
-          {:else if autoSync}
-            <p class="sync-copy">{$i18n.t('ui:sync.autoEnabled')}</p>
-            {#if autoSync.state === 'conflict'}
-              <p class="sync-notice error" role="status">{$i18n.t('ui:sync.autoConflict')}</p>
-            {:else if autoSync.state === 'failed'}
-              <p class="sync-notice error" role="status">{$i18n.t('ui:sync.autoFailed')}</p>
-            {:else if autoSync.state === 'applied'}
-              <p class="sync-notice success-message" role="status">{$i18n.t('ui:sync.autoApplied')}</p>
-            {/if}
-            <CatalogCheckHistory activity={autoSync} />
-            {@render automationRecovery(autoSync)}
-          {/if}
-          {#if autoUpload?.connection}
-            <div class="sync-auto-upload">
-              <label>
-                <input type="checkbox" checked={autoUploadEnabled} disabled={autoUploadSaving}
-                  aria-describedby="catalog-auto-upload-help" onchange={(event) => {
-                    event.currentTarget.checked = autoUploadEnabled;
-                    void changeAutomaticUpload();
-                  }} />
-                {$i18n.t('ui:sync.autoUploadLabel')}
-              </label>
-              <p id="catalog-auto-upload-help">{$i18n.t('ui:sync.autoUploadHint')}</p>
-              {#if autoUploadError}
-                <p class="error" role="alert">{renderFeedback($i18n, autoUploadError)}</p>
-              {:else if autoUploadEnabled}
-                <div role="status">
-                  {#if autoUpload.state === 'baseline-required'}
-                    <p>{$i18n.t('ui:sync.autoUploadBaseline')}</p>
-                  {:else if autoUpload.state === 'paused'}
-                    <p>{$i18n.t('ui:sync.autoUploadPaused')}</p>
-                  {:else if autoUpload.state === 'waiting'}
-                    <p>{$i18n.t('ui:sync.autoUploadWaiting')}</p>
-                  {:else if autoUpload.state === 'uploading'}
-                    <p>{$i18n.t('ui:sync.autoUploadSending')}</p>
-                  {:else if autoUpload.state === 'conflict'}
-                    <p class="error">{$i18n.t('ui:sync.autoUploadConflict')}</p>
-                  {:else if autoUpload.state === 'blocked'}
-                    <p class="error">{$i18n.t('ui:sync.checkBlocked')}</p>
-                  {:else if autoUpload.state === 'failed'}
-                    <p class="error">{$i18n.t('ui:sync.autoUploadFailed')}</p>
-                  {:else if autoUpload.state === 'uploaded' && autoUpload.commit}
-                    <p>{$i18n.t('ui:sync.autoUploadSent')} <CommitReference revision={'git:' + autoUpload.commit} repository={connected.repository} /></p>
-                  {:else if autoUpload.state === 'current' || autoUpload.state === 'idle'}
-                    <p>{$i18n.t('ui:sync.autoUploadCurrent')}</p>
-                  {/if}
-                  {#if autoUpload.errorCode}<p><code>{autoUpload.errorCode}</code></p>{/if}
-                  {#if autoUpload.nextAttemptAt}
-                    <p>{$i18n.t('ui:sync.nextUploadAttempt')} <time datetime={autoUpload.nextAttemptAt}>
-                      {transferTime.format(new Date(autoUpload.nextAttemptAt))}
-                    </time></p>
-                  {/if}
-                  {@render automationRecovery(autoUpload)}
-                </div>
-              {/if}
-            </div>
-          {/if}
+          <CatalogAutomation {autoSync} {connected} {transferTime} showHistory={() => transferHistoryHeading?.focus()} />
         {:else if status}
           <p class="sync-copy">{$i18n.t('ui:sync.noRemote')}</p>
           <a href="#/github">{$i18n.t('ui:app.github')}</a>
@@ -1811,13 +1526,13 @@
           {/if}
 
           {#if status.pending || status.recorded}
-            <form class="placement-controls" role="search" aria-label={$i18n.t('ui:sync.searchPlacements')} onsubmit={searchPlacements}>
+            <form class="placement-controls" role="search" aria-label={$i18n.t('ui:sync.searchPlacements')} onsubmit={placements.search}>
               <div class="placement-search">
-                <input type="search" bind:value={placementInput} aria-label={$i18n.t('ui:sync.searchPlacements')}
+                <input type="search" bind:value={placements.input} aria-label={$i18n.t('ui:sync.searchPlacements')}
                   placeholder={$i18n.t('ui:sync.placementSearchPlaceholder')}
                   oninput={event => {
-                    placementQuery = event.currentTarget.value.trim().toLocaleLowerCase();
-                    placementPage = 1;
+                    placements.query = event.currentTarget.value.trim().toLocaleLowerCase();
+                    placements.page = 1;
                   }} />
                 <button type="submit">
                   <Search size={17} aria-hidden="true" />
@@ -1827,74 +1542,74 @@
               <div class="placement-filters">
                 {#if status.recorded}
                   <label>
-                    <input type="checkbox" bind:checked={placementRecorded} onchange={() => placementPage = 1} />
+                    <input type="checkbox" bind:checked={placements.recorded} onchange={() => placements.page = 1} />
                     {$i18n.t('ui:sync.recordedPlacements', { count: status.recorded })}
                   </label>
                 {/if}
                 {#if placementWorkspaces.length > 1}
-                  <select bind:value={placementWorkspace} onchange={() => placementPage = 1} aria-label={$i18n.t('ui:sync.filterWorkspace')}>
+                  <select bind:value={placements.workspace} onchange={() => placements.page = 1} aria-label={$i18n.t('ui:sync.filterWorkspace')}>
                     <option value="">{$i18n.t('ui:sync.allWorkspaces')}</option>
                     {#each placementWorkspaces as ws (ws.id)}
                       <option value={ws.id}>{ws.name}</option>
                     {/each}
                   </select>
                 {/if}
-                <select bind:value={placementFilter} onchange={() => placementPage = 1} aria-label={$i18n.t('ui:sync.placementType')}>
+                <select bind:value={placements.filter} onchange={() => placements.page = 1} aria-label={$i18n.t('ui:sync.placementType')}>
                   <option value="">{$i18n.t('ui:sync.allPlacementTypes')}</option>
                   {#each Object.entries(placementTypes) as [value, { label }] (value)}
                     <option {value}>{$i18n.t(label)}</option>
                   {/each}
                 </select>
-                {#if selectableVisiblePlacements.length}
-                  <button type="button" onclick={selectVisiblePlacements} disabled={busy || placementLoading || selectedPlacements.length >= placementBatchLimit}>
+                {#if placements.selectable.length}
+                  <button type="button" onclick={placements.selectVisible} disabled={busy || placements.loading || placements.ids.length >= placements.limit}>
                     {$i18n.t('ui:sync.selectVisiblePlacements')}
                   </button>
                 {/if}
-                {#if placementInput || placementQuery || placementFilter || placementWorkspace}
-                  <button type="button" onclick={() => { placementWorkspace = ''; clearPlacementFilters(); }}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>
+                {#if placements.input || placements.query || placements.filter || placements.workspace}
+                  <button type="button" onclick={() => { placements.workspace = ''; placements.clearFilters(); }}>{$i18n.t('ui:sync.clearPlacementFilters')}</button>
                 {/if}
               </div>
             </form>
             <div class="placement-summary">
-              {#if placementLoading}
+              {#if placements.loading}
                 <p class="placement-count" role="status">{$i18n.t('ui:app.checking')}</p>
-              {:else if placementError}
-                <p class="error" role="alert">{renderFeedback($i18n, placementError)}</p>
-              {:else if placementData}
-                <p class="placement-count" role="status">{placementPageCount > 1
+              {:else if placements.error}
+                <p class="error" role="alert">{renderFeedback($i18n, placements.error)}</p>
+              {:else if placements.data}
+                <p class="placement-count" role="status">{placements.pageCount > 1
                 ? $i18n.t('ui:sync.placementRange', {
-                    start: placementStart + 1, end: placementStart + visiblePlacements.length, total: matchingPlacementCount
+                    start: placements.start + 1, end: placements.start + placements.rows.length, total: placements.total
                   })
-                : $i18n.t('ui:sync.placementCount', { shown: matchingPlacementCount, total: placementRecorded ? status.recorded : status.pending })}
+                : $i18n.t('ui:sync.placementCount', { shown: placements.total, total: placements.recorded ? status.recorded : status.pending })}
                 </p>
               {/if}
-              <Pagination page={placementData?.page.page ?? 1} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
-                onpage={page => placementPage = page} disabled={busy || placementLoading} />
+              <Pagination page={placements.data?.page.page ?? 1} pageCount={placements.pageCount} label={$i18n.t('ui:sync.placementPages')}
+                onpage={page => placements.page = page} disabled={busy || placements.loading} />
             </div>
-            {#if selectedItems.length}
+            {#if placements.items.length}
               <div class="placement-batch">
-                <p role="status">{$i18n.t('ui:sync.placementBatchSize', { folders: selectedCategories.length, repositories: selectedClones.length })}</p>
+                <p role="status">{$i18n.t('ui:sync.placementBatchSize', { folders: placements.categories.length, repositories: placements.clones.length })}</p>
                 <div class="sync-actions">
-                  {#if selectedCategories.length}
+                  {#if placements.categories.length}
                     <button type="button" onclick={() => planBatch('category.place')} disabled={busy}>
                       {$i18n.t('ui:sync.previewFolderBatch')}
                     </button>
                   {/if}
-                  {#if selectedClones.length}
+                  {#if placements.clones.length}
                     <button type="button" onclick={() => planBatch('repo.clone')} disabled={busy}>
                       {$i18n.t('ui:sync.previewCloneBatch')}
                     </button>
                   {/if}
-                  <button type="button" onclick={() => { selectedItems = []; clearReview(placementBatchSlot); }} disabled={busy}>
+                  <button type="button" onclick={() => placements.clear()} disabled={busy}>
                     {$i18n.t('ui:sync.clearPlacementSelection')}
                   </button>
                 </div>
               </div>
               {@render reviewAt(placementBatchSlot)}
             {/if}
-            {#if visiblePlacements.length}
+            {#if placements.rows.length}
               <ul class="sync-list sync-placements">
-                {#each visiblePlacements as item (`${item.workspaceId}:${item.entityId}`)}
+                {#each placements.rows as item (`${item.workspaceId}:${item.entityId}`)}
                   {@const slot = `place:${item.workspaceId}:${item.entityId}`}
                   {@const isRepository = item.kind === 'repository'}
                   {@const type = placementType(item)}
@@ -1902,12 +1617,12 @@
                   <li class="sync-row" id={`sync-placement-${item.workspaceId}-${item.entityId}`} tabindex="-1">
                     <div class="sync-placement">
                       {#if batchPlacementType(item)}
-                        <input type="checkbox" class="placement-checkbox" checked={selectedPlacements.includes(item.entityId)}
+                        <input type="checkbox" class="placement-checkbox" checked={placements.ids.includes(item.entityId)}
                           aria-label={$i18n.t(isRepository ? 'ui:sync.selectPendingRepository' : 'ui:sync.selectPendingFolder', { path: item.desiredPath })}
-                          title={batchWorkspace && batchWorkspace !== item.workspaceId ? $i18n.t('ui:sync.batchOneWorkspace') : undefined}
-                          disabled={busy || placementLoading || (!!batchWorkspace && batchWorkspace !== item.workspaceId) ||
-                            (selectedPlacements.length >= placementBatchLimit && !selectedPlacements.includes(item.entityId))}
-                          onchange={event => selectPlacement(item, event.currentTarget.checked)} />
+                          title={placements.batchWorkspace && placements.batchWorkspace !== item.workspaceId ? $i18n.t('ui:sync.batchOneWorkspace') : undefined}
+                          disabled={busy || placements.loading || (!!placements.batchWorkspace && placements.batchWorkspace !== item.workspaceId) ||
+                            (placements.ids.length >= placements.limit && !placements.ids.includes(item.entityId))}
+                          onchange={event => placements.select(item, event.currentTarget.checked)} />
                       {:else}
                         <span class="sync-icon">
                           {#if isRepository}<GitBranch size={21} strokeWidth={1.7} aria-hidden="true" />
@@ -1927,7 +1642,7 @@
                       {:else if item.state === 'needs-verification'}<p>{$i18n.t('ui:sync.placementNeedsVerification')}</p>{/if}
                     </div>
                     {#if previewLabel}
-                      <button onclick={() => planPlacement(item, slot)} disabled={busy || placementLoading}>
+                      <button onclick={() => planPlacement(item, slot)} disabled={busy || placements.loading}>
                         {$i18n.t(previewLabel)}
                       </button>
                     {/if}
@@ -1936,16 +1651,16 @@
                 </li>
               {/each}
             </ul>
-            {#if placementPageCount > 1}
+            {#if placements.pageCount > 1}
               <div class="placement-summary">
-                <Pagination page={placementData?.page.page ?? 1} pageCount={placementPageCount} label={$i18n.t('ui:sync.placementPages')}
-                  onpage={page => placementPage = page} disabled={busy || placementLoading} />
+                <Pagination page={placements.data?.page.page ?? 1} pageCount={placements.pageCount} label={$i18n.t('ui:sync.placementPages')}
+                  onpage={page => placements.page = page} disabled={busy || placements.loading} />
               </div>
             {/if}
-            {:else if placementData}
+            {:else if placements.data}
               <p class="sync-empty">{$i18n.t('ui:sync.noPlacementMatches')}</p>
             {/if}
-            {#if !placementRecorded && visiblePlacements.length && status.pending > 1 && status.pendingCategories}
+            {#if !placements.recorded && placements.rows.length && status.pending > 1 && status.pendingCategories}
               <p class="sync-copy sync-placement-hint">{$i18n.t('ui:sync.placementHint')}</p>
             {/if}
           {/if}
@@ -1994,52 +1709,9 @@
       </section>
     </div>
 
-    <section class="sync-history" aria-labelledby="sync-history-title">
-      <h2 id="sync-history-title" tabindex="-1" bind:this={transferHistoryHeading}>{$i18n.t('ui:sync.transferHistory')}</h2>
-      {#if history?.length}
-        <ul class="sync-list">
-          {#each history as item (item.id)}
-            {@const canResume = item.recovery.nextAction === 'verify-and-resume'}
-            {@const canStop = item.recovery.phase !== 'local-accepted' && (item.state === 'running' || item.state === 'interrupted')}
-            {@const observedAt = item.finishedAt ?? item.startedAt}
-            <li>
-              <div class="sync-history-row">
-                <strong>{commandTitle(item.command)}</strong>
-                <span>{$i18n.t(item.recovery.phase === 'local-accepted' ? 'ui:sync.metadataAccepted' : `ui:sync.recovery.${item.recovery.phase}`)}</span>
-                {#if item.recovery.phase !== 'local-accepted'}<span>{label($i18n.t, item.state)}</span>{/if}
-                <span>{$i18n.t(item.trigger === 'automatic' ? 'ui:sync.automaticTransfer' : 'ui:sync.manualTransfer')}</span>
-                {#if observedAt}<time datetime={observedAt}>{transferTime.format(new Date(observedAt))}</time>{/if}
-                {#if item.commit}<CommitReference revision={item.commit} repository={item.repository} />{/if}
-              </div>
-              {#if item.error || canResume || canStop}
-                <p class="root-path">{item.id}</p>
-              {/if}
-              {#if item.error}<p class="error">{item.error.code ? `[${item.error.code}] ` : ''}{item.error.message}</p>{/if}
-              {#if item.recovery.inspectionError}<p class="error">{item.recovery.inspectionError.message}</p>{/if}
-              {#if item.recovery.nextAction === 'fresh-review'}<p class="muted">{$i18n.t('ui:sync.recovery.fresh-review')}</p>{/if}
-              {#if item.recovery.nextAction === 'wait-or-stop'}<p class="muted">{$i18n.t('ui:sync.recovery.wait-or-stop')}</p>{/if}
-              {#if canResume || canStop}
-                <div class="sync-actions">
-                  {#if canResume}<button onclick={() => operate(item.id, 'resume')} disabled={busy}>{$i18n.t('ui:sync.verifyTransfer')}</button>{/if}
-                  {#if canStop}<button onclick={() => operate(item.id, 'cancel')} disabled={busy}>{$i18n.t('ui:sync.stopTransfer')}</button>{/if}
-                </div>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {:else if history}
-        <p class="sync-empty">{$i18n.t('ui:sync.noHistory')}</p>
-      {/if}
-    </section>
+    <CatalogTransferHistory {history} {busy} {commandTitle} {operate} {transferTime} bind:transferHistoryHeading />
   {/if}
 </section>
-
-{#snippet automationRecovery(issue: CatalogAutomationIssue)}
-  {#if issue.operationId && issue.recovery}
-    <p class="sync-copy">{$i18n.t(issue.recovery.phase === 'local-accepted' ? 'ui:sync.metadataAccepted' : `ui:sync.recovery.${issue.recovery.phase}`)} <code>{issue.operationId}</code></p>
-    <button type="button" onclick={() => transferHistoryHeading?.focus()}>{$i18n.t('ui:sync.transferHistory')}</button>
-  {/if}
-{/snippet}
 
 <style>
   .restore-selection { border: 1px solid var(--line); border-radius: .5rem; padding: .75rem; margin-block: 1rem; }
@@ -2069,10 +1741,6 @@
   .sync-local { border-inline-start: 1px solid var(--line); padding-inline-start: var(--column-gap); }
   h2 { font-size: 1.375rem; }
   h4, h5 { margin: 0; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
-  .sync-auto-upload { margin: 1rem 0; }
-  .sync-auto-upload label { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 650; }
-  .sync-auto-upload p { margin: 0.35rem 0; }
-  .sync-auto-upload p:not(.error) { color: var(--text-muted); }
   .sync-copy { margin: 0.625rem 0 1.25rem; color: var(--text-muted); }
   .sync-copy strong { display: block; margin-block-start: 0.25rem; color: var(--text); font-weight: 650; }
   .sync-notice { margin-block: 0 1rem; }
@@ -2150,16 +1818,9 @@
   .placement-count { margin: 0.625rem 0 0.5rem; color: var(--text-muted); font-size: var(--text-secondary); }
   .sync-placement-hint { margin-block: 0.125rem 0; }
   .sync-empty { margin: 1rem 0 0; color: var(--text-muted); }
-  .sync-history, .sync-group { border-block-start: 1px solid var(--line); padding-block-start: 1.25rem; }
-  .sync-history { margin-block-start: 2rem; padding-block-start: 1.5rem; }
-  .sync-history .sync-list { margin-block-start: 0.75rem; }
-  .sync-history li { padding-block: 0.625rem; }
-  .sync-history li + li { border-block-start: 1px solid var(--line); }
-  .sync-history-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.375rem 1rem; }
-  .sync-history-row > :is(span, time) { color: var(--text-muted); }
-  .sync-history-row > span { padding-inline-start: 1rem; border-inline-start: 1px solid var(--line); }
+  .sync-group { border-block-start: 1px solid var(--line); padding-block-start: 1.25rem; }
   .sync-connection-form { margin-block-start: 1.25rem; display: grid; gap: 0.875rem; }
-  .sync-fields, .sync-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  .sync-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
   .form-field { display: grid; gap: 0.375rem; }
   .form-field span { font-weight: 650; }
   .sync-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block-start: 0.75rem; }
@@ -2169,7 +1830,7 @@
   .sync-choice input { margin-block-start: 0.375rem; }
   .sync-row .sync-choice { margin-block-start: 0.625rem; }
   .sync-preview { padding: 1rem; margin-block-start: 0.875rem; }
-  .sync-preview :is(h5, .sync-conflict) { margin-block-start: 0.875rem; }
+  .sync-preview h5 { margin-block-start: 0.875rem; }
   .clone-placement-form { display: grid; gap: 0.75rem; margin-block: 0.75rem; }
   .catalog-changes {
     display: flex;
@@ -2192,8 +1853,6 @@
   }
   .preview-list { margin: 0.375rem 0 0.625rem; padding-inline-start: 1.25rem; }
 
-  .sync-values dd { margin: 0; }
-  .sync-conflict + button { margin-block-start: 0.75rem; }
 
   @media (max-width: 75rem) and (min-width: 62.5625rem), (max-width: 35rem) {
     .sync-connection:has(button) dl div:last-child { padding-inline-end: 0; }
@@ -2206,12 +1865,10 @@
   @media (max-width: 62.5rem) {
     .sync-columns { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
     .sync-local { border-inline-start: 0; border-block-start: 1px solid var(--line); padding: 1.25rem 0 0; }
-    .sync-history { margin-block-start: 1.5rem; }
   }
   @media (max-width: 35rem) {
     .sync-transfer, .sync-placement { grid-template-columns: auto minmax(0, 1fr); gap: 0.5rem 0.75rem; }
     :is(.sync-transfer, .sync-placement) button { grid-column: 2; justify-self: start; }
     .sync-connection dl div { grid-template-columns: 6.25rem minmax(0, 1fr); }
-    .sync-values { grid-template-columns: minmax(0, 1fr); }
   }
 </style>

@@ -3,11 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"github.com/gofrs/flock"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 	"warigari/internal/domain"
@@ -62,156 +58,6 @@ func (operation SyncOperation) Trigger() string {
 	return "manual"
 }
 
-func (s *Store) syncCache(ctx context.Context) (*flock.Flock, string, error) {
-	var lease *flock.Flock
-	var cache string
-	err := s.locked(ctx, true, func(root *os.Root) error {
-		var err error
-		lease, cache, err = s.syncCacheLocked(root)
-		return err
-	})
-	return lease, cache, err
-}
-
-// TryLock is nonblocking, so a lease owner waiting for the store lock cannot deadlock admission.
-func (s *Store) syncCacheLocked(root *os.Root) (*flock.Flock, string, error) {
-	if err := directory(root, "sync-cache"); err != nil {
-		return nil, "", err
-	}
-	path := filepath.Join(s.Directory, "sync-cache")
-	lock := flock.New(filepath.Join(path, ".lock"), flock.SetPermissions(0600))
-	ok, e := lock.TryLock()
-	if e != nil || !ok {
-		_ = lock.Close()
-		return nil, "", domain.Fail("STATE_LOCKED", "Another catalog transport operation owns the private object cache.")
-	}
-	return lock, filepath.Join(path, "objects.git"), nil
-}
-func syncURL(c domain.Sync) string {
-	if c.Transport == "ssh" {
-		return "git@github.com:" + c.Repository.Owner + "/" + c.Repository.Name + ".git"
-	}
-	return "https://github.com/" + c.Repository.Owner + "/" + c.Repository.Name + ".git"
-}
-
-var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
-
-func (s *Store) syncAccess(ctx context.Context, c domain.Sync, write bool) error {
-	selected, e := s.selectedGitHub(ctx)
-	if e != nil {
-		return e
-	}
-	if selected == "" || selected != c.Account {
-		return domain.Fail("ACCOUNT_CHANGED", "Select the catalog connection's GitHub account explicitly before transport.")
-	}
-	if _, e = s.gitClient().Active(ctx, c.Account); e != nil {
-		return e
-	}
-	repository, e := s.gitClient().PrivateRepository(ctx, c.Repository)
-	if e != nil {
-		return e
-	}
-	if write && repository.Permission != "ADMIN" && repository.Permission != "MAINTAIN" && repository.Permission != "WRITE" {
-		return domain.Fail("ACCESS_DENIED", "The selected account does not have confirmed write permission for this private repository.")
-	}
-	return nil
-}
-func (s *Store) observeCatalog(ctx context.Context, cache string, c domain.Sync, acceptedHead string) (string, domain.Catalog, bool, error) {
-	empty := domain.EmptyCatalog()
-	client := s.gitClient()
-	if _, e := client.CatalogGit(ctx, "", "check-ref-format", "refs/heads/"+c.Branch); e != nil {
-		return "", empty, false, domain.Fail("INVALID_ARGUMENT", "Select an ordinary Git branch name.")
-	}
-	if _, e := os.Lstat(cache); errors.Is(e, os.ErrNotExist) {
-		if _, e = client.CatalogGit(ctx, "", "init", "--bare", "--template=", cache); e != nil {
-			return "", empty, false, e
-		}
-	} else if e != nil {
-		return "", empty, false, e
-	} else {
-		info, e := os.Lstat(cache)
-		if e != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return "", empty, false, domain.Fail("IO_FAILED", "The private Git object cache must be an ordinary owned directory.")
-		}
-	}
-	root, e := os.OpenRoot(cache)
-	if e != nil {
-		return "", empty, false, e
-	}
-	_ = root.Close()
-	refs, e := client.CatalogGit(ctx, cache, "ls-remote", "--heads", "--", syncURL(c))
-	if e != nil {
-		return "", empty, false, e
-	}
-	head := ""
-	for _, line := range strings.Split(string(refs), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[1] == "refs/heads/"+c.Branch {
-			head = fields[0]
-		}
-	}
-	if head == "" {
-		if len(refs) > 0 {
-			return "", empty, false, domain.Fail("RESOURCE_NOT_FOUND", "The selected branch is missing from this nonempty repository. Choose its actual branch explicitly.")
-		}
-		return "", empty, false, nil
-	}
-	if !objectID.MatchString(head) {
-		return "", empty, false, domain.Fail("GIT_FAILED", "The remote branch observation is malformed.")
-	}
-	if head == acceptedHead {
-		return head, empty, false, nil
-	}
-	if _, e = client.CatalogGit(ctx, cache, "fetch", "--no-tags", "--no-recurse-submodules", "--", syncURL(c), "refs/heads/"+c.Branch); e != nil {
-		return "", empty, false, e
-	}
-	resolved, e := client.CatalogGit(ctx, cache, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
-	if e != nil {
-		return "", empty, false, e
-	}
-	head = string(resolved)
-	if !objectID.MatchString(head) {
-		return "", empty, false, domain.Fail("GIT_FAILED", "The fetched commit observation is malformed.")
-	}
-	entry, e := client.CatalogGit(ctx, cache, "ls-tree", head, "--", "catalog.json")
-	if e != nil {
-		return "", empty, false, e
-	}
-	if len(entry) == 0 {
-		return head, empty, false, nil
-	}
-	fields := strings.Fields(string(entry))
-	if len(fields) != 4 || fields[0] != "100644" || fields[1] != "blob" || fields[3] != "catalog.json" || !objectID.MatchString(fields[2]) {
-		return "", empty, false, domain.Fail("SCHEMA_INVALID", "catalog.json must be one ordinary non-executable blob; existing remote content was preserved.")
-	}
-	raw, e := client.CatalogGit(ctx, cache, "cat-file", "blob", fields[2])
-	if e != nil {
-		return "", empty, false, e
-	}
-	if e = s.checkDocument("catalog", raw); e != nil {
-		return "", empty, false, e
-	}
-	var catalog domain.Catalog
-	if json.Unmarshal(raw, &catalog) != nil {
-		return "", empty, false, domain.Fail("SCHEMA_INVALID", "The shared catalog cannot be decoded.")
-	}
-	if catalog.Version == 2 {
-		profiles, err := s.readCatalogProfiles(ctx, cache, head)
-		if err != nil {
-			return "", empty, false, err
-		}
-		if profiles != nil {
-			if len(catalog.Profiles) != 0 {
-				return "", empty, false, domain.Fail("SCHEMA_INVALID", "The remote contains both inline and separate restore profiles.")
-			}
-			catalog.Profiles = profiles
-			if err := s.Validator.CheckTyped("catalog", catalog, nil); err != nil {
-				return "", empty, false, err
-			}
-		}
-	}
-	return head, catalog.Canonical(), true, nil
-}
 func (s *Store) syncView(root *os.Root, persist bool) (View, error) {
 	view, e := s.load(root, true)
 	if e != nil {
@@ -243,211 +89,38 @@ func syncConnection(arguments map[string]any, previous *domain.Sync, account str
 	return configuration
 }
 
-func (p SyncPlan) compareCatalog(v *domain.Validator) (domain.Catalog, []domain.MergeConflict, error) {
-	if migrating, _ := p.Arguments["migrateCatalog"].(bool); migrating {
-		target, err := p.migrationTarget(v)
-		return target, []domain.MergeConflict{}, err
-	}
-	base := domain.EmptyCatalog()
-	if p.Before.SyncBase != nil {
-		base = *p.Before.SyncBase
-	} else {
-		base.Version = p.Before.Catalog.Version
-	}
-	if !p.RemotePresent {
-		p.Remote.Version = p.Before.Catalog.Version
-	}
-	return domain.MergeCatalog(base, p.Before.Catalog, p.Remote, p.Decisions, v)
-}
-
-func (p SyncPlan) migrationTarget(v *domain.Validator) (domain.Catalog, error) {
-	if len(p.Decisions) != 0 {
-		return domain.Catalog{}, domain.Fail("INVALID_ARGUMENT", "A catalog migration does not accept merge decisions.")
-	}
-	before := p.Before.Catalog
-	base := p.Before.SyncBase
-	if before.Version != 1 || !p.RemotePresent || (base != nil && domain.Hash(base.Canonical()) != p.Before.CatalogRevision()) {
-		return domain.Catalog{}, domain.Fail("PLAN_BLOCKED", "Finish ordinary catalog synchronization before reviewing a migration.")
-	}
-	if p.Command == "sync.download" && p.Remote.Version == 2 && (base != nil || len(before.Workspaces) == 0) {
-		return p.Remote.Canonical(), nil
-	}
-	if p.Command != "sync.upload" || base == nil || p.Remote.Version != 1 || p.Configuration.RemoteRevision == nil ||
-		*p.Configuration.RemoteRevision != "git:"+p.RemoteHead || domain.Hash(p.Remote.Canonical()) != p.Before.CatalogRevision() {
-		return domain.Catalog{}, domain.Fail("PLAN_BLOCKED", "Upload migration requires the exact accepted version 1 catalog commit.")
-	}
-	workspaces := catalogGitLabWorkspaces(before)
-	shared := map[string]string{}
-	for _, entry := range p.LegacyGitLab {
-		if workspaces[entry.RepositoryID] == entry.WorkspaceID {
-			shared[entry.RepositoryID] = entry.Project
-		}
-	}
-	target := domain.UpgradeCatalog(before, shared)
-	return target, v.CheckTyped("catalog", target, nil)
-}
-
-func (s *Store) validateSyncPlan(p SyncPlan) error {
-	if p.DeviceID != p.Before.Local.DeviceID || p.ID == "" {
-		return domain.Fail("SCHEMA_INVALID", "Sync plan device associations do not match.")
-	}
-	if _, e := s.snapshotBytes(p.Before); e != nil {
-		return e
-	}
-	if e := s.Validator.CheckTyped("request", map[string]any{"apiVersion": 1, "requestId": p.RequestID, "command": p.Command, "mode": "plan", "arguments": p.Arguments}, nil); e != nil {
-		return e
-	}
-	if e := validateCatalogGitLabPlan(p); e != nil {
-		return e
-	}
-	if len(p.LegacyGitLab) > 0 && (p.Command != "sync.upload" || p.Arguments["migrateCatalog"] != true || !validCatalogGitLabEntries(p.LegacyGitLab)) {
-		return domain.Fail("SCHEMA_INVALID", "Legacy shared mappings are only valid on a catalog migration upload.")
-	}
-	if p.Command == "sync.connect" {
-		expected := syncConnection(p.Arguments, p.Before.Local.Sync, p.Configuration.Account)
-		if domain.Hash(expected) != domain.Hash(p.Configuration) || p.Configuration.Repository != expected.Repository || p.Configuration.Branch != expected.Branch || p.Configuration.Transport != expected.Transport || p.Configuration.Account == "" || domain.Hash(p.Target) != domain.Hash(p.Before.Catalog.Canonical()) || len(p.Conflicts) != 0 {
-			return domain.Fail("SCHEMA_INVALID", "The connection plan does not match its typed intent.")
-		}
-		return nil
-	}
-	if p.Command != "sync.upload" && p.Command != "sync.download" {
-		return domain.Fail("SCHEMA_INVALID", "Unsupported catalog transfer command.")
-	}
-	if p.Before.Local.Sync == nil || domain.Hash(*p.Before.Local.Sync) != domain.Hash(p.Configuration) {
-		return domain.Fail("SCHEMA_INVALID", "The transfer configuration differs from its captured local state.")
-	}
-	target, conflicts, e := p.compareCatalog(s.Validator)
-	if e != nil {
-		return e
-	}
-	if domain.Hash(target) != domain.Hash(p.Target) || domain.Hash(conflicts) != domain.Hash(p.Conflicts) {
-		return domain.Fail("SCHEMA_INVALID", "The sync draft or conflict decisions differ from the baseline comparison.")
-	}
-	if (p.State == "blocked") != (len(p.Conflicts) > 0) && p.State != "cancelled" {
-		return domain.Fail("SCHEMA_INVALID", "The conflict state does not match the plan.")
-	}
-	return nil
-}
-func (s *Store) syncPlans(root *os.Root) ([]SyncPlan, error) {
-	out := []SyncPlan{}
-	if root == nil {
-		return out, nil
-	}
-	entries, e := list(root, "sync-plans")
-	if errors.Is(e, os.ErrNotExist) {
-		return out, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	for _, entry := range entries {
-		if !planFile.MatchString(entry.Name()) {
-			continue
-		}
-		raw, e := read(root, "sync-plans/"+entry.Name())
-		if e != nil {
-			return nil, e
-		}
-		if e = s.checkDocument("sync-plan", raw); e != nil {
-			return nil, e
-		}
-		var p SyncPlan
-		_ = json.Unmarshal(raw, &p)
-		if p.ID+".json" != entry.Name() {
-			return nil, domain.Fail("SCHEMA_INVALID", "A sync plan filename does not match its identity.")
-		}
-		if e = s.validateSyncPlan(p); e != nil {
-			return nil, e
-		}
-		out = append(out, p)
-	}
-	return out, nil
-}
-func (s *Store) saveSyncPlan(root *os.Root, p SyncPlan) error {
-	raw, _ := domain.Encode(p)
-	if e := s.checkDocument("sync-plan", raw); e != nil {
-		return e
-	}
-	if e := directory(root, "sync-plans"); e != nil {
-		return e
-	}
-	return atomic(root, "sync-plans/"+p.ID+".json", raw)
-}
 func (s *Store) SyncPrepare(ctx context.Context, c Change, persist bool) (SyncPlan, error) {
-	return s.prepareSync(ctx, c, persist, false, "")
+	return s.prepareSync(ctx, c, syncPreparation{persist: persist})
 }
 
-type AutomaticCatalogCheck struct {
-	State       string
-	Commit      string
-	OperationID string
+type syncPreparation struct {
+	persist        bool
+	automatic      bool
+	uploadRevision string
 }
 
-// AutoDownload accepts catalog metadata through the same guarded transfer as a manual download.
-func (s *Store) AutoDownload(ctx context.Context) (AutomaticCatalogCheck, error) {
-	change := Change{
-		Command:       "sync.download",
-		RequestID:     domain.ID("req"),
-		RequestDigest: automaticCatalogDownloadDigest,
-		Arguments:     map[string]any{},
-	}
-	plan, err := s.prepareSync(ctx, change, false, true, "")
-	outcome := AutomaticCatalogCheck{State: "failed", Commit: plan.RemoteHead}
-	if err != nil {
-		return outcome, err
-	}
-	if plan.ID == "" {
-		switch {
-		case plan.Configuration.Branch == "":
-			outcome.State = "unconfigured"
-		case !plan.RemotePresent:
-			outcome.State = "no-catalog"
-		default:
-			outcome.State = "current"
-		}
-		return outcome, nil
-	}
-	if plan.State == "blocked" {
-		outcome.State = "conflict"
-		return outcome, nil
-	}
-
-	op, err := s.SyncApply(ctx, plan, change.RequestID, change.RequestDigest)
-	outcome.OperationID = op.ID
-	if err != nil {
-		return outcome, err
-	}
-	if op.Error != nil {
-		return outcome, domain.Fail(op.Error.Code, op.Error.Message)
-	}
-	if !op.Accepted || op.State != "succeeded" {
-		return outcome, domain.Fail("INTERRUPTED", "The automatic catalog download was not accepted.")
-	}
-	outcome.State = "applied"
-	return outcome, nil
-}
-
-func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bool, uploadRevision string) (SyncPlan, error) {
+// Admission and replay checks share one lock. Remote inspection runs after release.
+func (s *Store) beginSyncPlan(ctx context.Context, c Change, options syncPreparation) (View, SyncPlan, error) {
 	var p SyncPlan
 	var view View
-	e := s.locked(ctx, persist, func(root *os.Root) error {
+	e := s.locked(ctx, options.persist, func(root *os.Root) error {
 		var e error
-		view, e = s.syncView(root, persist)
+		view, e = s.syncView(root, options.persist)
 		if e != nil {
 			return e
 		}
-		if automatic && c.Command == "sync.upload" {
-			if e = checkAutomaticUpload(root, view.Snapshot, uploadRevision); e != nil {
+		if options.automatic && c.Command == "sync.upload" {
+			if e = checkAutomaticUpload(root, view.Snapshot, options.uploadRevision); e != nil {
 				return e
 			}
 		}
-		if automatic && view.Snapshot.Local.Sync == nil {
+		if options.automatic && view.Snapshot.Local.Sync == nil {
 			return nil
 		}
 		if e = s.guardOperations(root); e != nil {
 			return e
 		}
-		if automatic {
+		if options.automatic {
 			// The background check uses a fresh request and keeps no preview.
 			return nil
 		}
@@ -471,6 +144,11 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 		}
 		return nil
 	})
+	return view, p, e
+}
+
+func (s *Store) prepareSync(ctx context.Context, c Change, options syncPreparation) (SyncPlan, error) {
+	view, p, e := s.beginSyncPlan(ctx, c, options)
 	if e != nil || p.ID != "" {
 		return p, e
 	}
@@ -486,7 +164,7 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 		}
 	} else {
 		if view.Snapshot.Local.Sync == nil {
-			if automatic {
+			if options.automatic {
 				return p, nil
 			}
 			return p, domain.Fail("USER_SELECTION_REQUIRED", "Connect a private catalog repository first.")
@@ -505,7 +183,7 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 	}
 	defer lock.Close()
 	acceptedHead := ""
-	autoDownload := automatic && c.Command == "sync.download"
+	autoDownload := options.automatic && c.Command == "sync.download"
 	if autoDownload && view.Snapshot.SyncBase != nil && configuration.RemoteRevision != nil {
 		acceptedHead = strings.TrimPrefix(*configuration.RemoteRevision, "git:")
 	}
@@ -548,8 +226,8 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 			p.State = "blocked"
 		}
 	}
-	e = s.locked(ctx, persist, func(root *os.Root) error {
-		current, e := s.syncView(root, persist)
+	e = s.locked(ctx, options.persist, func(root *os.Root) error {
+		current, e := s.syncView(root, options.persist)
 		if e != nil {
 			return e
 		}
@@ -563,197 +241,10 @@ func (s *Store) prepareSync(ctx context.Context, c Change, persist, automatic bo
 		if e = s.validateSyncPlan(p); e != nil {
 			return e
 		}
-		if persist {
+		if options.persist {
 			return s.saveSyncPlan(root, p)
 		}
 		return nil
 	})
 	return p, e
-}
-func (s *Store) SyncPlans(ctx context.Context) ([]SyncPlan, error) {
-	var out []SyncPlan
-	e := s.locked(ctx, false, func(root *os.Root) error { var e error; out, e = s.syncPlans(root); return e })
-	return out, e
-}
-func (s *Store) SyncPlan(ctx context.Context, id string) (*SyncPlan, error) {
-	plans, e := s.SyncPlans(ctx)
-	if e != nil {
-		return nil, e
-	}
-	for _, p := range plans {
-		if p.ID == id {
-			return &p, nil
-		}
-	}
-	return nil, nil
-}
-func (s *Store) SyncResolve(ctx context.Context, id, request, digest string, resolutions []map[string]any, persist bool) (SyncPlan, error) {
-	var result SyncPlan
-	e := s.locked(ctx, persist, func(root *os.Root) error {
-		if e := s.guardOperations(root); e != nil {
-			return e
-		}
-		view, e := s.syncView(root, persist)
-		if e != nil {
-			return e
-		}
-		plans, e := s.syncPlans(root)
-		if e != nil {
-			return e
-		}
-		for _, p := range plans {
-			if p.RequestID == request {
-				if p.Digest != digest {
-					return domain.Fail("REQUEST_ID_REUSED", "This resolution request has another body.")
-				}
-				result = p
-				return nil
-			}
-		}
-		for _, p := range plans {
-			if p.ID != id {
-				continue
-			}
-			if p.State != "blocked" {
-				return domain.Fail("PLAN_BLOCKED", "Only a blocked synchronization comparison can be resolved.")
-			}
-			if p.Before.CatalogRevision() != view.Snapshot.CatalogRevision() || p.Before.Local.Revision != view.Snapshot.Local.Revision {
-				return domain.Fail("PLAN_STALE", "Local state changed. Fetch a new comparison.")
-			}
-			p.ID = domain.ID("plan")
-			p.Created = time.Now().UTC().Format(time.RFC3339Nano)
-			p.RequestID = request
-			p.Digest = digest
-			for _, r := range resolutions {
-				conflictID := argString(r, "conflictId")
-				found := false
-				for _, conflict := range p.Conflicts {
-					found = found || conflict.ID == conflictID
-				}
-				if !found {
-					return domain.Fail("INVALID_ARGUMENT", "The selected conflict is not in this comparison.")
-				}
-				p.Decisions[conflictID] = argString(r, "choice")
-			}
-			p.Target, p.Conflicts, e = p.compareCatalog(s.Validator)
-			if e != nil {
-				return e
-			}
-			p.State = "ready"
-			if len(p.Conflicts) > 0 {
-				p.State = "blocked"
-			}
-			if e := validateCatalogGitLabPlan(p); e != nil {
-				return e
-			}
-			result = p
-			if persist {
-				return s.saveSyncPlan(root, p)
-			}
-			return nil
-		}
-		return domain.Fail("RESOURCE_NOT_FOUND", "The sync plan was not found.")
-	})
-	return result, e
-}
-
-// createSyncCommit writes the catalog object locally. The caller records its ID before pushing.
-func (s *Store) createSyncCommit(ctx context.Context, cache, head string, op SyncOperation) (string, error) {
-	catalog := op.Plan.Target.Canonical()
-	catalog.Profiles = nil
-	raw, err := domain.Encode(catalog)
-	if err != nil {
-		return "", err
-	}
-	if err := s.checkDocument("catalog", raw); err != nil {
-		return "", err
-	}
-	if _, e := s.gitClient().CatalogGit(ctx, cache, "read-tree", "--empty"); e != nil {
-		return "", e
-	}
-	if head != "" {
-		if _, e := s.gitClient().CatalogGit(ctx, cache, "read-tree", head); e != nil {
-			return "", e
-		}
-	}
-	if err := s.indexSyncFile(ctx, cache, op.ID, "catalog.json", raw); err != nil {
-		return "", err
-	}
-	if err := s.indexSessions(ctx, cache, head, op); err != nil {
-		return "", err
-	}
-	if err := s.indexCatalogProfiles(ctx, cache, head, op); err != nil {
-		return "", err
-	}
-	if len(op.Plan.GitLabMappings) > 0 {
-		mappings, err := s.mergeCatalogGitLab(ctx, cache, head, op.Plan.GitLabMappings)
-		if err != nil {
-			return "", err
-		}
-		if err := s.indexSyncFile(ctx, cache, op.ID, catalogGitLabFile, mappings); err != nil {
-			return "", err
-		}
-	}
-	tree, e := s.gitClient().CatalogGit(ctx, cache, "write-tree")
-	if e != nil || !objectID.Match(tree) {
-		if e == nil {
-			e = domain.Fail("GIT_FAILED", "Git returned an invalid tree identity.")
-		}
-		return "", e
-	}
-	args := []string{"commit-tree", string(tree), "-m", "Update Warigari catalog"}
-	if head != "" {
-		args = append(args, "-p", head)
-	}
-	commit, e := s.gitClient().CatalogGit(ctx, cache, args...)
-	if e != nil || !objectID.Match(commit) {
-		if e == nil {
-			e = domain.Fail("GIT_FAILED", "Git returned an invalid commit identity.")
-		}
-		return "", e
-	}
-	return string(commit), nil
-}
-
-func (s *Store) indexSyncFile(ctx context.Context, cache, operationID, name string, data []byte) error {
-	temporary := "sync-cache/" + operationID + "-" + name
-	if err := s.locked(ctx, true, func(root *os.Root) error { return atomic(root, temporary, data) }); err != nil {
-		return err
-	}
-	blob, err := s.gitClient().CatalogGit(ctx, cache, "hash-object", "-w", "--no-filters", "--", filepath.Join(s.Directory, temporary))
-	if err != nil {
-		return err
-	}
-	if !objectID.Match(blob) {
-		return domain.Fail("GIT_FAILED", "Git returned an invalid catalog object identity.")
-	}
-	_, err = s.gitClient().CatalogGit(ctx, cache, "update-index", "--add", "--cacheinfo", "100644,"+string(blob)+","+name)
-	return err
-}
-
-// pushSyncCommit reports whether a failure may have left a remote commit.
-func (s *Store) pushSyncCommit(ctx context.Context, cache string, op SyncOperation) (bool, error) {
-	if _, e := s.gitClient().CatalogGit(ctx, cache, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", syncURL(op.Plan.Configuration), op.Commit+":refs/heads/"+op.Plan.Configuration.Branch); e != nil {
-		problem := gitProblem(e)
-		if problem.Code == "GIT_DIVERGED" {
-			return false, domain.Fail("PLAN_STALE", "The remote rejected this catalog commit. Fetch and compare again; nothing was forced.")
-		}
-		return true, e
-	}
-	if s.Fault != nil {
-		if e := s.Fault("after-sync-push"); e != nil {
-			return true, e
-		}
-	}
-	latest, _, _, e := s.observeCatalog(ctx, cache, op.Plan.Configuration, "")
-	if e != nil {
-		return true, e
-	}
-	if latest == "" {
-		return true, domain.Fail("INTERRUPTED", "The pushed commit could not be confirmed.")
-	}
-	if _, e := s.gitClient().CatalogGit(ctx, cache, "merge-base", "--is-ancestor", op.Commit, latest); e != nil {
-		return true, domain.Fail("INTERRUPTED", "Remote acceptance could not be confirmed. Inspect the operation before proceeding.")
-	}
-	return false, nil
 }
