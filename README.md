@@ -2,7 +2,7 @@
 
 Warigari keeps developer project layouts portable across machines. It scans local project folders, organizes Git repositories safely without overwriting files, synchronizes the layout through a private GitHub repository or offline archives, and restores workspaces on another computer through reviewed plans.
 
-[Install](docs/install.md) · [UI guide](docs/ui-guide.md) · [CLI contract](docs/contracts/cli.md) · [Device migration](docs/device-migration.md) · [Automation](docs/automation-guide.md) · [Contributing](CONTRIBUTING.md)
+[한국어](docs/ko.md) · [简体中文](docs/zh-Hans.md) · [हिन्दी](docs/hi.md) · [Español](docs/es.md) · [Français](docs/fr.md) · [Install](docs/install.md) · [UI guide](docs/ui-guide.md) · [CLI contract](docs/contracts/cli.md) · [Device migration](docs/device-migration.md) · [Automation](docs/automation-guide.md) · [Contributing](CONTRIBUTING.md)
 
 Current version: `v1.33.0` (MIT). Targets Linux, macOS, and Windows on x64 and ARM64.
 
@@ -14,7 +14,7 @@ Current version: `v1.33.0` (MIT). Targets Linux, macOS, and Windows on x64 and A
 - **Catalog sync and device handoff** — Private GitHub catalog storage with manual upload/download, automatic downloads, optional automatic uploads, entry-level conflict review, work sessions, and shared restore profiles pinned to exact commits.
 - **Device setup and offline transfer** — Resumable device setup (up to 2,048 projects in groups of 128), workspace health and repository location comparison, workspace update checks with selective failure retry, migration rehearsal, `.repos` import/export, workspace bundles, and full or incremental offline Git transfer ZIPs.
 - **Environments and credential vault** — Runtime inspection (`node`, `python`, `bun`, `go`), isolated `mise` installations, `.warigari-environment.json` activation (`environment shell`/`exec`), and an encrypted credential vault backed by OS credential stores.
-- **CLI, local UI, and automation** — Equivalent `wrgr` and `warigari` commands, a bundled Svelte web UI (`wrgr ui`), strict JSON request execution backed by schemas, and verified upgrades for global npm, pnpm, Bun, and direct archive installs.
+- **CLI, local UI, and automation** — Equivalent `wrgr` and `warigari` commands, a bundled Svelte web UI (`wrgr ui`, localized in `en`, `ko`, `zh-Hans`, `hi`, `es`, and `fr`), strict JSON request execution backed by schemas, and verified upgrades for global npm, pnpm, Bun, and direct archive installs.
 
 Uncommitted file transfer between machines is out of scope.
 
