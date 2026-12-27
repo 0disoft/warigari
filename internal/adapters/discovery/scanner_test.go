@@ -125,13 +125,13 @@ func TestGitBoundariesClassificationsAndSecretRedaction(t *testing.T) {
 }
 
 func TestIgnoreRulesMatchGitForDirectoryPaths(t *testing.T) {
-	patterns := []string{"# comment", "/root-only/", "**/cache/", "a/**/z/", "build/", "!build/", "literal\\ space/", `\#name/`, `\!name/`, `trailing\ /`, "class[0-9]/", "not[!ab]/", "digit[[:digit:]]/", "[[]literal/", "parent/**", "!parent/keep/", `tmp[\]a]/`, `not-close[!\]]/`}
+	patterns := []string{"# comment", "/root-only/", "**/cache/", "a/**/z/", "build/", "!build/", "literal\\ space/", `\#name/`, `\!name/`, `trailing\ /`, "class[0-9]/", "not[!ab]/", "digit[[:digit:]]/", "[[]literal/", "parent/**", "!parent/keep/", `tmp[\]a]/`, `not-close[!\]]/`, `repo[\d]/`, `lib[\q]/`, `app[!\n]/`, `mark[a\-z]/`}
 	root := t.TempDir()
 	git(t, "init", "--template=", "--initial-branch=main", root)
 	text(t, root, ".gitignore", strings.Join(patterns, "\n")+"\n")
 	policy := Policy{Patterns: patterns}
 	rules := compileRules(policy)
-	for _, p := range []string{"root-only", "other/root-only", "cache", "x/cache", "a/z", "a/b/z", "a/b/c/z", "build", "literal space", "#name", "!name", "class2", "classx", "notc", "nota", "digit2", "[literal", "parent", "parent/skip", "parent/keep", "tmp]", "tmpa", "tmpb", "not-close]", "not-closea"} {
+	for _, p := range []string{"root-only", "other/root-only", "cache", "x/cache", "a/z", "a/b/z", "a/b/c/z", "build", "literal space", "#name", "!name", "class2", "classx", "notc", "nota", "digit2", "[literal", "parent", "parent/skip", "parent/keep", "tmp]", "tmpa", "tmpb", "not-close]", "not-closea", "repod", "repo1", "libq", "appn", "appx", "mark-", "markb"} {
 		directory(t, root, p)
 		cmd := exec.Command("git", "-C", root, "check-ignore", "--no-index", "--", p)
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)

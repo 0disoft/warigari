@@ -108,7 +108,17 @@ func segmentExpression(segment string) string {
 			if strings.HasPrefix(class, "[!") {
 				class = "[^" + class[2:]
 			}
-			out.WriteString(class)
+			// Git quotes the next character literally, whereas Go treats
+			// escapes such as \d as regex operators and rejects others.
+			for j := 0; j < len(class); j++ {
+				if class[j] == '\\' && j+1 < len(class) {
+					j++
+					if strings.ContainsRune(`\[]^-`, rune(class[j])) {
+						out.WriteByte('\\')
+					}
+				}
+				out.WriteByte(class[j])
+			}
 			i = end
 		default:
 			out.WriteString(regexp.QuoteMeta(segment[i : i+1]))
