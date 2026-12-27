@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test, after } from 'node:test';
+import { test, before, after } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -27,7 +27,7 @@ function invoke(executable, profile, args, input) {
   );
   assert.ok(processResult.stdout.endsWith('\n'));
   const result = JSON.parse(processResult.stdout); // Exactly one envelope, without scraping text.
-  if (checkResult) assert.equal(checkResult(result), true, JSON.stringify(checkResult.errors));
+  assert.equal(checkResult(result), true, JSON.stringify(checkResult.errors));
   const expected =
     result.status === 'partially-succeeded'
       ? 6
@@ -123,10 +123,19 @@ function planned(client, command, args = {}, workspaceId) {
   return client('plan.apply', { planId: preview.data.plan.id }, undefined, 'execute', { ok: true });
 }
 
-test('every advertised CLI command has clean help/errors and both aliases have completion scripts', () => {
+before(() => {
   const profile = temporary();
   try {
     bootstrap(profile);
+    assert.equal(typeof checkResult, 'function', metadata.automation.resultSchema);
+  } finally {
+    profile.stop();
+  }
+});
+
+test('every advertised CLI command has clean help/errors and both aliases have completion scripts', () => {
+  const profile = temporary();
+  try {
     const version = flags(profile, ['version']);
     for (const id of version.data.implementedCommands) {
       const definition = metadata.commands.commands.find((c) => c.id === id);
