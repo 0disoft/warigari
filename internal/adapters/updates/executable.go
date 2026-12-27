@@ -3,6 +3,7 @@ package updates
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,6 +29,18 @@ func InspectExecutable(ctx context.Context, path string) (Executable, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	raw, err := exec.CommandContext(ctx, path, "__verify-release", "--json").Output()
+	if err != nil {
+		switch ctx.Err() {
+		case context.Canceled:
+			return Executable{}, domain.Fail("CANCELLED", "Release executable verification was cancelled.")
+		case context.DeadlineExceeded:
+			return Executable{}, domain.Fail("IO_FAILED", "Release executable verification timed out.")
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			return Executable{}, domain.Fail("IO_FAILED", "The release verification process could not be run.")
+		}
+	}
 	if err != nil || json.Unmarshal(raw, &result) != nil || !result.OK {
 		return Executable{}, domain.Fail("SCHEMA_INVALID", "The release executable or its bundled UI could not be verified.")
 	}
