@@ -66,3 +66,24 @@ func BenchmarkSnapshotRefreshWithBindings(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkCatalogSemantics(b *testing.B) {
+	for _, n := range []int{114, 2000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			data, err := Encode(benchmarkCatalog(n))
+			if err != nil {
+				b.Fatal(err)
+			}
+			doc, err := Parse(data)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if issues := semantic("catalog", object(doc), nil); len(issues) != 0 {
+					b.Fatal(issues)
+				}
+			}
+		})
+	}
+}

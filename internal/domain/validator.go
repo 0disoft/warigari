@@ -153,7 +153,15 @@ func number(value any) float64 {
 	f, _ := value.(float64)
 	return f
 }
-func Fold(value string) string { return norm.NFC.String(cases.Fold().String(norm.NFC.String(value))) }
+func Fold(value string) string {
+	// ASCII is already NFC and its case fold is identical to lowercasing.
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 0x80 {
+			return norm.NFC.String(cases.Fold().String(norm.NFC.String(value)))
+		}
+	}
+	return strings.ToLower(value)
+}
 
 var deviceName = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)`)
 
