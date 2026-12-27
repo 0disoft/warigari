@@ -282,6 +282,48 @@ test('strict request files/stdin keep identity, confirmation, bounds, and previe
   }
 });
 
+test('strict request rejects duplicate keys and enforces command-specific byte limits', () => {
+  const profile = temporary();
+  try {
+    const created = planned(requestClient(binary, profile), 'workspace.create', {
+      name: 'Default',
+      root: profile.workspace
+    });
+    const workspaceId = created.data.receipt.workspaceId;
+    const submit = (input) => invoke(binary, profile, ['request', '--file', '-', '--json'], input);
+    const reject = (input) => {
+      const result = submit(input);
+      assert.equal(result.ok, false);
+      assert.equal(result.exit, 2);
+      assert.equal(result.errors[0].code, 'SCHEMA_INVALID');
+    };
+    for (const [command, limit, scope] of [
+      ['workspace.list', 65536, {}],
+      ['workspace.handoff-check', 131072, { workspaceId }]
+    ]) {
+      const requestId = `req_${randomUUID()}`;
+      const body = JSON.stringify({
+        apiVersion: 1,
+        requestId,
+        command,
+        mode: 'execute',
+        arguments: {},
+        ...scope
+      });
+      // Trailing JSON whitespace changes only the wire size, not the request.
+      const exact = body + ' '.repeat(limit - Buffer.byteLength(body));
+      const result = submit(exact);
+      assert.equal(result.ok, true, JSON.stringify(result.errors));
+      assert.equal(result.requestId, requestId);
+      validateData(command, 'execute', result);
+      reject(exact + ' ');
+      reject('{"apiVersion":1,' + body.slice(1));
+    }
+  } finally {
+    profile.stop();
+  }
+});
+
 test('a flag-only external script resolves placement, rejects stale plans, and selectively retries a partial Git batch', () => {
   const profile = temporary();
   const fixture = syncFixture();
