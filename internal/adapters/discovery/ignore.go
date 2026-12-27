@@ -132,6 +132,11 @@ func (r rule) matches(parts []string) bool {
 		// A parent exception must not reopen an excluded child.
 		return r.parts[0].MatchString(parts[len(parts)-1])
 	}
+	// In **/name the leading globstar can consume every ancestor.
+	// Only the last component can satisfy the final pattern.
+	if len(r.parts) == 2 && r.globstar[0] && !r.globstar[1] {
+		return r.parts[1].MatchString(parts[len(parts)-1])
+	}
 	seen := map[[2]int]bool{}
 	var visit func(int, int) bool
 	visit = func(pattern, position int) bool {
