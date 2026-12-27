@@ -174,3 +174,45 @@ func TestStatusPreservesUnicodeBranchSuffix(t *testing.T) {
 		t.Fatalf("expected exact tracking names for %q, got %+v: %v", branch, status, err)
 	}
 }
+
+func upstreamFixture(t *testing.T) (string, string) {
+	t.Helper()
+	base := t.TempDir()
+	remote, dir := filepath.Join(base, "remote.git"), filepath.Join(base, "checkout")
+	fixtureGit(t, base, "init", "--bare", "--initial-branch=main", remote)
+	fixtureGit(t, base, "clone", remote, dir)
+	fixtureGit(t, dir, "config", "user.name", "Fixture")
+	fixtureGit(t, dir, "config", "user.email", "fixture@example.invalid")
+	fixtureGit(t, dir, "commit", "--allow-empty", "-m", "base")
+	fixtureGit(t, dir, "push", "-u", "origin", "main")
+	return dir, remote
+}
+
+func TestWorkUsesTheUpstreamShownForMultipleMergeRefs(t *testing.T) {
+	dir, remote := upstreamFixture(t)
+	base := fixtureGit(t, dir, "rev-parse", "HEAD")
+	other := fixtureGit(t, dir, "commit-tree", "HEAD^{tree}", "-p", base, "-m", "other")
+	fixtureGit(t, dir, "push", "origin", other+":refs/heads/other")
+	fixtureGit(t, dir, "config", "--add", "branch.main.merge", "refs/heads/other")
+	c := New()
+	st, err := c.Status(t.Context(), dir, "repo_fixture", nil)
+	if err != nil || st.Upstream == nil || *st.Upstream != "origin/main" || st.Incoming == nil || *st.Incoming != 0 {
+		t.Fatal(st, err)
+	}
+	pulled, err := c.Work(t.Context(), dir, "pull", st)
+	if err != nil || pulled.Head != base || st.MergeRef != "refs/heads/main" {
+		t.Fatalf("pull followed %q for %s: HEAD=%s want %s, err=%v", st.MergeRef, *st.Upstream, pulled.Head, base, err)
+	}
+	fixtureGit(t, dir, "commit", "--allow-empty", "-m", "local")
+	st, err = c.Status(t.Context(), dir, "repo_fixture", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Work(t.Context(), dir, "push", st); err != nil {
+		t.Fatal(err)
+	}
+	if fixtureGit(t, remote, "rev-parse", "refs/heads/main") != st.Head ||
+		fixtureGit(t, remote, "rev-parse", "refs/heads/other") != other {
+		t.Fatal("push changed the wrong remote branch")
+	}
+}

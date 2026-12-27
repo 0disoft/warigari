@@ -233,10 +233,13 @@ func (c *Client) Status(ctx context.Context, directory, id string, fetchedAt *st
 	if !regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`).MatchString(st.Remote) {
 		return Unknown(id, domain.Fail("GIT_UPSTREAM_MISSING", "The upstream must reference a named remote, not an arbitrary URL.")), domain.Fail("GIT_UPSTREAM_MISSING", "A named remote is required.")
 	}
-	merge, e := c.Git(ctx, directory, "config", "--get", "branch."+*st.Branch+".merge")
+	// Git resolves @{upstream} from the first merge ref. A scalar
+	// config --get would select the last value for a multi-merge branch.
+	merges, e := c.Git(ctx, directory, "config", "--null", "--get-all", "branch."+*st.Branch+".merge")
 	if e != nil {
 		return st.probeFailure(e, nil)
 	}
+	merge, _, _ := bytes.Cut(merges, []byte{0})
 	st.MergeRef = string(merge)
 	return st.WithFetchTime(fetchedAt), nil
 }
