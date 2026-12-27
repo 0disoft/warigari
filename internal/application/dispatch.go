@@ -7,7 +7,7 @@ import (
 
 func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 	responseID := request.RequestID
-	if !validRequestID.MatchString(responseID) {
+	if !ValidRequestID(responseID) {
 		responseID = ID("req")
 	}
 	v, err := domain.DefaultValidator()

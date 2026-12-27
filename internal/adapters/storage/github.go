@@ -6,7 +6,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -225,7 +224,7 @@ func (s *Store) createGitHub(ctx context.Context, owner, name, account, request,
 		if e := s.guardOperations(root); e != nil {
 			return e
 		}
-		if !requestFile.MatchString(request + ".json") {
+		if !domain.ValidRequestID(request) {
 			return domain.Fail("INVALID_ARGUMENT", "A stable request ID is required for remote creation.")
 		}
 		raw, e := read(root, "github-writes/"+request+".json")
@@ -275,5 +274,3 @@ func (s *Store) createGitHub(ctx context.Context, owner, name, account, request,
 	}
 	return repository, nil
 }
-
-var requestFile = regexp.MustCompile(`^req_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$`)

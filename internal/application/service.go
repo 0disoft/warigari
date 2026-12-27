@@ -2,9 +2,7 @@
 package application
 
 import (
-	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,22 +35,14 @@ type Result struct {
 	Errors     []Problem `json:"errors"`
 }
 
-func ID(prefix string) string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic("system randomness is unavailable")
-	}
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%s_%x-%x-%x-%x-%x", prefix, b[:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
+func ID(prefix string) string { return domain.ID(prefix) }
 
 func Success(requestID string, data any) Result {
 	return Result{APIVersion, requestID, true, "succeeded", data, []Problem{}}
 }
 
 func Failure(requestID, code, message string) Result {
-	if !validRequestID.MatchString(requestID) {
+	if !ValidRequestID(requestID) {
 		requestID = ID("req")
 	}
 	return Result{APIVersion, requestID, false, "failed", map[string]any{}, []Problem{{code, message}}}
@@ -267,4 +257,4 @@ func (s *Service) Execute(requestID, command string) Result {
 }
 
 // ValidRequestID lets transport adapters correlate validation errors safely.
-func ValidRequestID(id string) bool { return validRequestID.MatchString(id) }
+func ValidRequestID(id string) bool { return domain.ValidRequestID(id) }

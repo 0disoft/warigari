@@ -42,7 +42,7 @@ func readAutoUploadPreference(root *os.Root) (autoUploadPreference, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if _, err := domain.Parse(raw); err != nil || decoder.Decode(&preference) != nil || preference.Version != 1 ||
-		preference.Connection == "" || (preference.Consent != "" && !requestFile.MatchString(preference.Consent+".json")) {
+		preference.Connection == "" || (preference.Consent != "" && !domain.ValidRequestID(preference.Consent)) {
 		return autoUploadPreference{}, domain.Fail("SCHEMA_INVALID", "The saved automatic catalog upload setting could not be read.")
 	}
 	return preference, nil

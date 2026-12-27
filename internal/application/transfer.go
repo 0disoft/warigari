@@ -14,7 +14,7 @@ type TransferOptions struct {
 
 // Transfer is local-only. Package and report paths must not be accepted over HTTP.
 func (s *Service) Transfer(ctx context.Context, id string, o TransferOptions) Result {
-	if !validRequestID.MatchString(id) || o.File == "" {
+	if !ValidRequestID(id) || o.File == "" {
 		return Failure(id, "INVALID_ARGUMENT", "Supply a valid request ID and a package file.")
 	}
 	if o.Confirmed != (o.Review != "") {

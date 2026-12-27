@@ -35,7 +35,7 @@ const (
 
 func (s *Store) readApprovedJob(root *os.Root, id string) (ApprovedJob, error) {
 	var job ApprovedJob
-	if !requestFile.MatchString(id + ".json") {
+	if !domain.ValidRequestID(id) {
 		return job, domain.Fail("INVALID_ARGUMENT", "Select an approved job ID.")
 	}
 	if root == nil {

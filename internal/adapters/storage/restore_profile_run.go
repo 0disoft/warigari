@@ -263,7 +263,7 @@ func (s *Store) restoreProfileRunFor(ctx context.Context, profileID, jobID strin
 
 func (s *Store) RestoreProfileRun(ctx context.Context, jobID string) (RestoreProfileRun, error) {
 	var run RestoreProfileRun
-	if !requestFile.MatchString(jobID + ".json") {
+	if !domain.ValidRequestID(jobID) {
 		return run, domain.Fail("INVALID_ARGUMENT", "Select an approved restore job ID.")
 	}
 	err := s.locked(ctx, false, func(root *os.Root) error {

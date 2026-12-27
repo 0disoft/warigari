@@ -3,7 +3,7 @@ package application
 import "context"
 
 func (s *Service) PrivateCheckout(ctx context.Context, id, host, url, destination, review string, yes bool) Result {
-	if !validRequestID.MatchString(id) || yes != (review != "") {
+	if !ValidRequestID(id) || yes != (review != "") {
 		return Failure(id, "INVALID_ARGUMENT", "Use --review and --yes together after preview.")
 	}
 	store, err := s.stateStore()
