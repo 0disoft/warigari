@@ -113,12 +113,9 @@ func segmentExpression(segment string) string {
 }
 func (r rule) matches(parts []string) bool {
 	if !r.anchored {
-		for _, part := range parts {
-			if r.parts[0].MatchString(part) {
-				return true
-			}
-		}
-		return false
+		// Callers have already checked each ancestor before descending.
+		// A parent exception must not reopen an excluded child.
+		return r.parts[0].MatchString(parts[len(parts)-1])
 	}
 	seen := map[[2]int]bool{}
 	var visit func(int, int) bool
@@ -129,7 +126,7 @@ func (r rule) matches(parts []string) bool {
 		}
 		seen[key] = true
 		if pattern == len(r.parts) {
-			return true
+			return position == len(parts)
 		}
 		if r.globstar[pattern] {
 			if pattern == len(r.parts)-1 {

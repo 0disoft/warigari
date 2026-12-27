@@ -247,3 +247,34 @@ func TestGitHubIdentityParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestReincludedParentDoesNotOverrideChildExclusions(t *testing.T) {
+	for _, allow := range []string{"!keep/", "!/keep/"} {
+		t.Run(allow, func(t *testing.T) {
+			root := t.TempDir()
+			text(t, root, ".warigariignore", "keep/\nsecret/\n"+allow+"\n")
+			for _, name := range []string{"keep/secret", "keep/visible", "keep/node_modules"} {
+				git(t, "init", "--template=", "--initial-branch=main", directory(t, root, name))
+			}
+			found := candidates(scan(t, root, Options{}))
+			if _, ok := found["keep/visible"]; !ok {
+				t.Fatal("the explicitly reopened directory should be traversed")
+			}
+			for _, name := range []string{"keep/secret", "keep/node_modules"} {
+				if _, ok := found[name]; ok {
+					t.Errorf("scan returned excluded repository %s", name)
+				}
+			}
+			fs, err := os.OpenRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fs.Close()
+			preferred := []string{"keep/secret", "keep/visible", "keep/node_modules"}
+			got, _, err := PreferredRestoreCheckouts(t.Context(), fs, domain.Workspace{}, domain.LocalWorkspace{}, preferred, nil)
+			if err != nil || len(got) != 1 || got[0].Path != "keep/visible" {
+				t.Fatalf("expected only the visible restore candidate, got %d, err=%v", len(got), err)
+			}
+		})
+	}
+}
