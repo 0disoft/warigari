@@ -84,6 +84,11 @@ func segmentExpression(segment string) string {
 			}
 			// POSIX classes remain inside their enclosing bracket expression.
 			for end < len(segment) {
+				// Escaped brackets are members, not class delimiters.
+				if segment[end] == '\\' && end+1 < len(segment) {
+					end += 2
+					continue
+				}
 				if segment[end] == '[' && end+1 < len(segment) && segment[end+1] == ':' {
 					if close := strings.Index(segment[end+2:], ":]"); close >= 0 {
 						end += close + 4
