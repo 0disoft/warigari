@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -174,6 +175,7 @@ func TestArchiveUpgradeWithReleaseZIPs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		observed := status
 		status, err = applyArchiveObservation(status, &next, func() (string, *string, error) {
 			backup, err := app.installArchiveUpdate(ctx, candidate, current, target, identity)
 			return candidate.Version(), backup, err
@@ -182,6 +184,9 @@ func TestArchiveUpgradeWithReleaseZIPs(t *testing.T) {
 			var fault *domain.Fault
 			if !errors.As(err, &fault) || fault.Code != "SCHEMA_INVALID" {
 				t.Fatalf("archive with bad checksum was not rejected: %+v, %v", status, err)
+			}
+			if !reflect.DeepEqual(status, observed) {
+				t.Fatalf("failed verification changed the observed release: before=%+v after=%+v", observed, status)
 			}
 			assertReleaseFile(t, target, oldExecutable)
 		} else if err != nil || status.State != "upgraded" || status.Installed != next || status.BackupID == nil || !status.RestartRequired {

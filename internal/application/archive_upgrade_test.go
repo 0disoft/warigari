@@ -2,6 +2,9 @@ package application
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 	"warigari/internal/adapters/updates"
 	"warigari/internal/domain"
@@ -63,4 +66,53 @@ func TestArchiveUpgradeReturnsTypedInstalledStatus(t *testing.T) {
 	if err := v.CheckTyped("update-status", applied, nil); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestArchiveUpgradePreservesObservationUntilReplacementSucceeds(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "installed.exe")
+	staged := filepath.Join(dir, "staged.exe")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(target, "old")
+	write(staged, "new")
+	identity, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the file after review while keeping the previous inode alive.
+	if err := os.Rename(target, target+".old"); err != nil {
+		t.Fatal(err)
+	}
+	write(target, "concurrent replacement")
+	latest := "1.2.1"
+	observed := updates.Status{Installed: "1.2.0", Latest: &latest, State: "available", CheckedAt: "2026-01-01T12:00:00Z"}
+	calls := 0
+	install := func() (string, *string, error) {
+		calls++
+		// applyArchiveCandidate returns the candidate version even on failure.
+		return latest, nil, updates.PublishExecutable(target, staged, identity, observed.Installed)
+	}
+	failed, err := applyArchiveObservation(observed, nil, install)
+	var fault *domain.Fault
+	if calls != 1 || !errors.As(err, &fault) || fault.Code != "PLAN_STALE" || !reflect.DeepEqual(failed, observed) {
+		t.Fatalf("failed replacement changed the observation: calls=%d status=%+v err=%v", calls, failed, err)
+	}
+	assertReleaseFile(t, target, []byte("concurrent replacement"))
+	assertReleaseFile(t, staged, []byte("new"))
+
+	identity, err = os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := applyArchiveObservation(failed, &latest, install)
+	if err != nil || calls != 2 || applied.State != "upgraded" || applied.Installed != latest ||
+		applied.Previous != observed.Installed || !applied.RestartRequired {
+		t.Fatalf("reviewed retry: calls=%d status=%+v err=%v", calls, applied, err)
+	}
+	assertReleaseFile(t, target, []byte("new"))
 }
