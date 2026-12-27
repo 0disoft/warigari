@@ -264,7 +264,7 @@ the reported revision is empty, or `--clear` to remove the current selection.
 
 ## Publish a project folder
 
-In **Projects**, select the workspace and open **Publish a project folder**.
+In **Projects**, select the workspace and open **Publish a project folder** below the repository list.
 Choose an existing folder inside that workspace or enter its relative path.
 Use a folder that has not been initialized with Git. Enter the GitHub
 repository name and optionally an owner. By default, the selected GitHub
@@ -357,7 +357,21 @@ operations, newest first, with up to 20 entries per page. Use **Previous** and
 **Next** beside the heading to browse older entries. Stopping an operation
 preserves completed moves.
 
+Select **Check stored copy** before deciding whether to delete a quarantined
+folder. A missing copy and a copy whose identity cannot be verified are
+different outcomes. Neither permits deletion. For a recoverable copy, read
+the warning, acknowledge the risk, select **Review deletion**, and check
+the original path and operation ID. **Permanently delete copy** destroys
+that copy, including unpushed work. A replacement at the original path
+and the OS trash remain untouched. After an interruption, inspect the
+existing operation before attempting to resume it.
+
 ## Connect and synchronize
+
+Automatic check times refer to the current process and catalog connection.
+A retry can run before the next regular check. The expanded history may
+contain older sessions and checks whose trigger is unknown. App release
+checks have a separate history.
 
 **GitHub account** checks GitHub CLI accounts when you open the page. If you need
 to sign in, run the displayed command in a terminal, then choose **Inspect GitHub
@@ -372,6 +386,10 @@ you switch accounts.
 Open **Catalog sync** to review transfers in **GitHub catalog repository** and device
 changes in **Local folder placement**. The connection form is visible on first
 use. Use **Change connection** to edit a connected repository.
+When connected, compare the repository, branch and accepted commit above
+the automatic checks. The upload and download previews are directly
+available below those checks. Compare the local and remote values before
+choosing how to resolve a conflict. Approve only after reviewing the result.
 
 Connect an existing private GitHub repository or preview the creation of a
 new one. Choose the repository's branch. The default is `main`. Start an upload
@@ -385,6 +403,18 @@ Warigari checks for updates at startup and every five minutes while the local
 UI process runs. It accepts conflict-free catalog changes and refreshes the
 project list. Use **Download preview** to review a reported conflict. Start
 the UI with `wrgr ui --no-auto-sync` for a manual-only session.
+
+The catalog and diagnostics views distinguish the latest attempt from the latest
+successful download or unchanged result for this running instance and connection.
+Changing the repository, branch, account, or transport changes that scope.
+A timed retry is shown separately from the regular deadline. Older interval
+records cannot reliably distinguish retries and are marked as unknown.
+The saved history lists up to twelve observations per kind. App release checks
+have their own schedule and are never counted as catalog checks.
+
+A catalog preview belongs to its current selection and workbench revisions.
+After navigation or a conflicting change from another tab, open a fresh preview
+before approving. Closing a preview restores keyboard focus when possible.
 
 Conflicting portable values require an explicit local/remote choice. Structural
 conflicts can require choosing a complete local or remote catalog. Accepting a
@@ -438,13 +468,34 @@ existing and already restored projects.
 
 On Overview, the primary linked workspace shows recorded status first. Compare
 the accepted catalog with the last automatic check and note the observation
-time next to each recorded Git branch. Filter by a count or expand Recommended
+time next to each recorded Git branch. Filter by a count or review Recommended
 next steps. Inspect a project or the workspace for a fresh checkout and runtime
 check. For more than 512 projects, inspect one page at a time. Enter optional
 vault entry names separated by commas or spaces to check availability.
 Ready applies only to the checks requested and can include a dirty checkout.
 Select Recorded data only to return from an inspection to all saved projects.
 Review the suggested action separately before making changes.
+
+### Update workspace
+
+The update controls are visible on Overview for linked workspaces.
+Choose **Check without fetching** to compare local tracking information.
+**Fetch and review** contacts the remotes. Check the verification time on
+each row. A matching tracking branch may be stale if no fetch succeeded.
+Review ready branches before approving the fast-forward. **Last update
+report** shows counts for the full run, even when a filter is active.
+Reports from older versions may lack verification details.
+
+If catalog review is required, review the download and use **Return to
+workspace update**. After a restart, open Overview for the same workspace.
+Compare changed paths, removals and device exclusions before confirming
+the remaining original targets. Newly added projects require a separate
+update. The previous approval does not carry over to a new plan.
+
+For a pending project, **Exclude on this device** keeps it out of default
+placement, restore and update selections. Review removal of a linked
+checkout separately first. **Return to pending** makes an excluded project
+eligible again without cloning it. Other devices retain their own choices.
 
 ## Git work and fresh views
 

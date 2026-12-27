@@ -265,6 +265,24 @@ func addFileCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 	restore.Flags().BoolVar(&restoreDry, "dry-run", false, "Preview without saving")
 	restore.MarkFlagsMutuallyExclusive("plan", "dry-run")
 	trash.AddCommand(restore)
+	trash.AddCommand(&cobra.Command{Use: "inspect", Short: "Verify local quarantine copies and show completed restorations and purges", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { dispatch.run(cmd, "trash.inspect", "execute", map[string]any{}) }})
+	var purgeAck, purgePlan, purgeDry bool
+	purge := &cobra.Command{Use: "purge OPERATION_ID ENTITY_ID", Short: "Review irreversible deletion of a quarantined copy, including local files and unpushed commits", Args: cobra.ExactArgs(2), Run: func(cmd *cobra.Command, values []string) {
+		if !purgeAck || (!purgePlan && !purgeDry) {
+			dispatch.write(application.Failure(application.ID("req"), "USER_SELECTION_REQUIRED", "Local files and unpushed commits will be lost permanently. Use --acknowledge-risk with --plan or --dry-run, then approve the reviewed plan separately."))
+			return
+		}
+		mode := "plan"
+		if purgeDry {
+			mode = "dry-run"
+		}
+		dispatch.run(cmd, "trash.purge", mode, map[string]any{"operationId": values[0], "entityId": values[1], "acknowledgeRisk": purgeAck})
+	}}
+	purge.Flags().BoolVar(&purgeAck, "acknowledge-risk", false, "Acknowledge irreversible loss of local files and unpushed commits")
+	purge.Flags().BoolVar(&purgePlan, "plan", false, "Save for explicit plan approval")
+	purge.Flags().BoolVar(&purgeDry, "dry-run", false, "Preview without saving")
+	purge.MarkFlagsMutuallyExclusive("plan", "dry-run")
+	trash.AddCommand(purge)
 	var conflictID, choice, newName, newParent, newPath string
 	var resolveDry bool
 	resolve := &cobra.Command{Use: "resolve PLAN_ID", Short: "Create a fresh plan from one explicit local conflict decision", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, values []string) {

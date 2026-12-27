@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:device-exclusions:1",
+  "title": "Warigari device exclusions v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "revision": {
+      "type": "string",
+      "pattern": "^(initial|sha256:[0-9a-f]{64})$"
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspaceId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+          },
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "workspaceName": {
+            "type": "string"
+          },
+          "path": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          },
+          "reason": {
+            "const": "device-excluded"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "repositoryId",
+          "workspaceName",
+          "path",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "revision",
+    "projects"
+  ]
+}

@@ -114,7 +114,7 @@ test('health opens the diverged repository instead of catalog placement', async 
     await page.goto(runtime.launchURL);
     await openView(page, 'Overview');
     const panel = page.locator('.workspace-health');
-    await panel.locator('summary').first().click();
+    await expect(panel.getByRole('heading', { name: /Recommended next steps/ })).toBeVisible();
     const link = panel.getByRole('link', { name: 'Resolve conflict' });
     await expect(link).toHaveAttribute('href', '#/projects?workspace=' + workspace + '&repository=' + repository);
     await link.click();

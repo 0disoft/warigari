@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DeviceExclusions from './DeviceExclusions.svelte';
   import OfflinePackage from './OfflinePackage.svelte';
   import NetworkLimit from './NetworkLimit.svelte';
   import { onMount } from 'svelte';
@@ -29,6 +30,7 @@
   const workspace = $derived(chosen || listing?.activeWorkspaceId || listing?.workspaces[0]?.id || '');
   const current = $derived(listing?.workspaces.find(w => w.id === workspace));
   let mode = $state<Mode>('all');
+  let policyVersion = $state(0);
   let selected = $state<string[]>([]);
   let independent = $state(false);
   let networkLimit = $state(2);
@@ -56,6 +58,7 @@
   onMount(() => { void run(inspect); });
 
   $effect(() => {
+    void policyVersion;
     const id = workspace;
     const controller = new AbortController();
     projects = [];
@@ -131,7 +134,7 @@
 
 <section id="setup" aria-busy={busy}>
   <p>{$i18n.t('ui:setup.intro')}</p>
-  <OfflinePackage />
+  <DeviceExclusions {workspace} disabled={busy} changed={() => { policyVersion++; reset(); }} />
   <ol>
     <li>{inspection?.git && inspection.github ? '✓' : '○'} <a href="#/github">{$i18n.t('ui:setup.auth')}</a>
       {#if inspection} · Git {inspection.git ? '✓' : '○'} · GitHub {inspection.github ? '✓' : '○'}{/if}
@@ -251,6 +254,7 @@
       {/each}
     </div>
   {/if}
+  <OfflinePackage />
 </section>
 
 <style>

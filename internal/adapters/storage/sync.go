@@ -169,6 +169,10 @@ func (s *Store) prepareSync(ctx context.Context, c Change, options syncPreparati
 			}
 			return p, domain.Fail("USER_SELECTION_REQUIRED", "Connect a private catalog repository first.")
 		}
+		if options.automatic && c.Command == "sync.download" {
+			// Attribute access and network failures to the actual plan input, not a later configuration.
+			p.Configuration = *view.Snapshot.Local.Sync
+		}
 		if view.Snapshot.Local.Sync.AcceptedRevision != nil && view.Snapshot.SyncBase == nil {
 			return p, domain.Fail("SCHEMA_INVALID", "The accepted baseline content is missing. Existing state was preserved.")
 		}

@@ -12,6 +12,11 @@ import (
 const autoSyncInterval = 5 * time.Minute
 
 type autoSyncActivity struct {
+	NextRegularAt *time.Time           `json:"nextRegularAt,omitempty"`
+	NextRetryAt   *time.Time           `json:"nextRetryAt,omitempty"`
+	LastAttempt   *storage.CheckRecord `json:"lastAttempt,omitempty"`
+	LastSuccess   *storage.CheckRecord `json:"lastSuccess,omitempty"`
+	Connection    string               `json:"connection,omitempty"`
 	application.CatalogAutomationIssue
 	Upload             application.CatalogUploadActivity `json:"upload"`
 	State              string                            `json:"state"`
@@ -80,6 +85,8 @@ func (s *Server) checkCatalog(ctx context.Context, diagnostics io.Writer, histor
 	s.autoSync.Checks = history
 	s.autoSync.Checking = true
 	s.autoSync.NextCheckAt = &next
+	s.autoSync.NextRegularAt = &next
+	s.autoSync.NextRetryAt = nil
 	s.mu.Unlock()
 
 	if traceCheck {
@@ -99,10 +106,12 @@ func (s *Server) checkCatalog(ctx context.Context, diagnostics io.Writer, histor
 	}
 	// A timed retry is an interval check in the existing history contract.
 	// The login trace still records only the first regular five-minute check.
+	trigger := source
 	if source == "retry" {
 		source = "interval"
 	}
 	check := storage.CheckRecord{
+		Trigger: trigger, Connection: outcome.Connection,
 		StartedAt: started, FinishedAt: time.Now().UTC(), State: outcome.State, Commit: outcome.Commit,
 		ErrorCode: issue.ErrorCode, ErrorMessage: issue.Message, InstanceID: s.instance, Source: source,
 	}
@@ -132,6 +141,12 @@ func (s *Server) checkCatalog(ctx context.Context, diagnostics io.Writer, histor
 	s.autoSync.State = outcome.State
 	s.autoSync.CatalogAutomationIssue = issue
 	s.autoSync.NextCheckAt = &nextCheck
+	if !retry.IsZero() && retry.Before(next) {
+		s.autoSync.NextRetryAt = &retry
+	}
+	if check.State == "current" || check.State == "applied" {
+		s.autoSync.LastSuccess = &check
+	}
 	s.autoSync.HistoryWriteFailed = saveErr != nil
 	if outcome.State == "applied" {
 		s.autoSync.AppliedDownloads++
@@ -148,4 +163,65 @@ func (s *Server) persistCheck(ctx context.Context, diagnostics io.Writer, kind s
 		_, _ = fmt.Fprintf(diagnostics, "Warigari could not save the %s check history: %v\n", kind, err)
 	}
 	return history, err
+}
+
+// catalogView reads the destination after long polling: the worker may have
+// observed another connection, even when its process ID has not changed.
+func (s *Server) catalogView(ctx context.Context, live autoSyncActivity, detailed bool) autoSyncActivity {
+	preference, err := s.app.CatalogAutoUpload(ctx)
+	if err != nil {
+		preference.Connection = ""
+	}
+	return scopeCatalogChecks(live, preference.Connection, detailed)
+}
+
+func scopeCatalogChecks(live autoSyncActivity, connection string, detailed bool) autoSyncActivity {
+	live.Connection = connection
+	live.LastAttempt = nil
+	live.Checks = append([]storage.CheckRecord(nil), live.Checks...)
+	matches := func(c *storage.CheckRecord) bool {
+		return c != nil && connection != "" && c.Connection == connection && c.InstanceID == live.InstanceID
+	}
+	if !matches(live.LastSuccess) {
+		live.LastSuccess = nil
+	}
+	for i := range live.Checks {
+		c := &live.Checks[i]
+		// Older interval entries could have been timed retries.
+		if c.Trigger == "" {
+			switch c.Source {
+			case "manual", "startup":
+				c.Trigger = c.Source
+			default:
+				c.Trigger = "unknown"
+			}
+		}
+		if !matches(c) {
+			continue
+		}
+		if live.LastAttempt == nil {
+			live.LastAttempt = c
+		}
+		if live.LastSuccess == nil && (c.State == "current" || c.State == "applied") {
+			live.LastSuccess = c
+		}
+	}
+	// Do not attribute a retry, error, or success from a different destination
+	// to the currently connected repository.
+	if live.State != "disabled" && (len(live.Checks) == 0 || !matches(&live.Checks[0])) {
+		if live.State != "unconfigured" || connection != "" {
+			live.State = "waiting"
+		}
+		live.NextRetryAt = nil
+		live.NextCheckAt = live.NextRegularAt
+		live.CatalogAutomationIssue = application.CatalogAutomationIssue{}
+	}
+	if !detailed {
+		live.LastSuccess, live.LastAttempt, live.NextRegularAt, live.NextRetryAt = nil, nil, nil, nil
+		live.Connection = ""
+		for i, c := range live.Checks {
+			live.Checks[i] = c.Legacy()
+		}
+	}
+	return live
 }

@@ -44,7 +44,19 @@ func (s *Store) RestoreInventory(ctx context.Context, workspaceID, search string
 		return RestoreInventory{}, domain.Fail("RESOURCE_NOT_FOUND", "The workspace was not found on this device.")
 	}
 	bindings := bindingsByID(local)
-	result := selectRestorePage(*workspace, bindings, search, page, onlySelected, ids)
+	policy, err := s.policy(view)
+	if err != nil {
+		return RestoreInventory{}, err
+	}
+	omit := policy.omitted(workspace, local)
+	visible := *workspace
+	visible.Repositories = nil
+	for _, repo := range workspace.Repositories {
+		if omit[repo.ID] == "" {
+			visible.Repositories = append(visible.Repositories, repo)
+		}
+	}
+	result := selectRestorePage(visible, bindings, search, page, onlySelected, ids)
 	result.WorkspaceID, result.Root = workspace.ID, local.Root
 	result.CatalogRevision, result.LocalRevision = view.Snapshot.CatalogRevision(), view.Snapshot.Local.Revision
 	root, _ := os.OpenRoot(local.Root)

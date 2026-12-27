@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
-import { openView } from '../support/browser-navigation';
+import { openView, openCatalogActions } from '../support/browser-navigation';
 
 test('mixed conflict choices require a second review and leave local folders in place', async ({ page }) => {
   test.setTimeout(150_000);
@@ -35,6 +35,7 @@ test('mixed conflict choices require a second review and leave local folders in 
     await page.goto(runtime.launchURL);
     await openView(page, 'Catalog sync');
     const sync = page.locator('#catalog-sync');
+    await openCatalogActions(page);
     await sync.getByRole('button', { name: 'Preview download', exact: true }).click();
     const review = sync.getByRole('region', { name: 'Review planned changes' });
     const decisions = review.getByRole('combobox', { name: 'Conflict decision' });

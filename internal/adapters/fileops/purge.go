@@ -13,6 +13,9 @@ import (
 // Purge only accepts a directory that was already moved under an operation's
 // reserved parent. Every descent stays rooted and checks the mount boundary.
 func Purge(ctx context.Context, workspace *os.Root, staged, parentID, checkoutID string) error {
+	return PurgeReviewed(ctx, workspace, staged, parentID, checkoutID, nil)
+}
+func PurgeReviewed(ctx context.Context, workspace *os.Root, staged, parentID, checkoutID string, review Manifest) error {
 	if err := Relative(staged, true); err != nil {
 		return err
 	}
@@ -33,10 +36,13 @@ func Purge(ctx context.Context, workspace *os.Root, staged, parentID, checkoutID
 	if err != nil {
 		return domain.Fail("PRECONDITION_FAILED", "The staging filesystem boundary could not be verified.")
 	}
-	return purgeDirectory(ctx, parent, path.Base(staged), checkoutID, mount)
+	return purgeDirectory(ctx, parent, path.Base(staged), checkoutID, mount, review, ".")
 }
 
-func purgeDirectory(ctx context.Context, parent *os.Root, name, expectedID string, mount uint64) error {
+func purgeDirectory(ctx context.Context, parent *os.Root, name, expectedID string, mount uint64, review Manifest, relative string) error {
+	if err := review.verify(parent, name, relative, mount); err != nil {
+		return err
+	}
 	info, err := parent.Lstat(name)
 	if err != nil {
 		return err
@@ -93,9 +99,13 @@ func purgeDirectory(ctx context.Context, parent *os.Root, name, expectedID strin
 			break
 		}
 		for _, entry := range entries {
+			child := path.Join(relative, entry.Name())
 			if entry.IsDir() {
-				err = purgeDirectory(ctx, dir, entry.Name(), "", mount)
+				err = purgeDirectory(ctx, dir, entry.Name(), "", mount, review, child)
 			} else {
+				if err = review.verify(dir, entry.Name(), child, mount); err != nil {
+					return err
+				}
 				err = dir.Remove(entry.Name())
 			}
 			if err != nil {

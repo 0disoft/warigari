@@ -86,8 +86,21 @@ Git status/upstream counts remain phase-6 work. Any repository found in a
 quarantine subtree therefore has `status-unknown` risk and needs explicit
 `acknowledgeRisk` / `--acknowledge-risk`. Generic confirmation cannot supply it.
 Completed quarantine steps produce local receipts with original paths, native
-identity evidence, acknowledged risks, and restore state. No automatic pruning,
-permanent purge, or cross-device deletion instruction is implemented.
+identity evidence, acknowledged risks, and restore state. There is no automatic pruning or cross-device deletion.
+The v1 list excludes purged copies. Use `trash inspect` for live directory
+identity checks and terminal restoration or purge outcomes. Missing entries
+are distinct from inaccessible or replaced entries. Recoverable identifies
+the stored directory and does not guarantee an available restore destination.
+
+As of v1.35, `trash purge` only prepares a review. Applying that saved plan
+moves the selected copy into operation-owned staging and deletes it there.
+Links, special files, unreadable content, unverified mount boundaries and
+trees exceeding 20,000 entries block review. Hashed relative names, identities,
+modes and file contents are compared before staging and before deletion.
+An interrupted deletion may resume with a subset of those entries. New or
+changed content blocks resumption. Do not modify the private staging area
+during a deletion. The checkout path, catalog, backups and OS trash are
+outside the purge target.
 
 Restore accepts an operation/entity receipt, never an arbitrary reserved source.
 It verifies recorded identities and restores to an absent original or explicitly

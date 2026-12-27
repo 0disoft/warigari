@@ -4,7 +4,7 @@
 
 Warigari mantiene portátil la estructura de proyectos de desarrollo entre equipos. Escanea carpetas locales, organiza repositorios Git sin sobrescribir archivos, sincroniza el catálogo mediante un repositorio privado de GitHub o archivos sin conexión y restaura los espacios de trabajo en otro equipo mediante planes revisados.
 
-Versión actual: `v1.33.0` (MIT). Plataformas: Linux, macOS y Windows (x64 y ARM64).
+Versión actual: `v1.38.0` (MIT). Plataformas: Linux, macOS y Windows (x64 y ARM64).
 
 ## Características principales
 

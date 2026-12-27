@@ -561,6 +561,115 @@
       "replayPolicy": "inspect-before-retry"
     },
     {
+      "id": "workspace.update-flow",
+      "words": "workspace update-flow",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "compact": { "type": "boolean" },
+          "repositoryIds": {
+            "type": "array", "uniqueItems": true, "maxItems": 12,
+            "items": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" }
+          },
+          "action": {
+            "enum": [
+              "inspect",
+              "start",
+              "resume",
+              "report"
+            ]
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "fetch": {
+            "type": "boolean"
+          },
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          },
+          "intentId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          },
+          "review": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchema": "urn:warigari:schema:workspace-update-flow:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:workspace-update-flow:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "review-required"
+    },
+    {
+      "id": "workspace.update-page",
+      "words": "workspace update-page",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "includeFlow": {
+            "type": "boolean"
+          },
+          "planId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "enum": [
+              "held",
+              "dirty",
+              "diverged",
+              "ahead",
+              "behind",
+              "current",
+              "ready",
+              "updated",
+              "failed"
+            ]
+          },
+          "revision": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          }
+        }
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:workspace-update-page:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:workspace-update-page:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
       "id": "workspace.update",
       "words": "workspace update",
       "scope": "workspace",
@@ -603,6 +712,71 @@
         "execute"
       ],
       "replayPolicy": "inspect-before-retry"
+    },
+    {
+      "id": "workspace.exclusions",
+      "words": "workspace exclusions",
+      "scope": "global",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "executionConfirmation": "none",
+      "resultDataSchema": "urn:warigari:schema:device-exclusions:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:device-exclusions:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "workspace.exclude",
+      "words": "workspace exclude",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "excluded": {
+            "type": "boolean"
+          },
+          "expectedRevision": {
+            "type": "string",
+            "pattern": "^(initial|sha256:[0-9a-f]{64})$"
+          }
+        },
+        "required": [
+          "repositoryId",
+          "excluded",
+          "expectedRevision"
+        ]
+      },
+      "executionConfirmation": "explicit-selection",
+      "resultDataSchema": "urn:warigari:schema:device-exclusions:1",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:device-exclusions:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "compare-and-set"
     },
     {
       "id": "workspace.health",
@@ -3309,6 +3483,7 @@
           "kind": { "enum": ["category.place", "repo.place", "repo.clone", "local-binding"] },
           "page": { "type": "integer", "minimum": 1 },
           "recorded": { "type": "boolean" },
+          "includeExcluded": { "type": "boolean" },
           "summaryOnly": { "type": "boolean" },
           "entityIds": {
             "type": "array",
@@ -4061,6 +4236,73 @@
       },
       "requestModes": [
         "execute",
+        "plan",
+        "dry-run"
+      ],
+      "replayPolicy": "durable-outcome"
+    },
+    {
+      "id": "trash.inspect",
+      "words": "trash inspect",
+      "scope": "workspace",
+      "effect": "read",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultDataSchema": "urn:warigari:schema:trash-inspect:1",
+      "executionConfirmation": "none",
+      "resultDataSchemas": {
+        "execute": "urn:warigari:schema:trash-inspect:1"
+      },
+      "requestModes": [
+        "execute"
+      ],
+      "replayPolicy": "new-observation"
+    },
+    {
+      "id": "trash.purge",
+      "words": "trash purge",
+      "scope": "workspace",
+      "effect": "mutation",
+      "transports": [
+        "cli",
+        "http"
+      ],
+      "argumentsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          },
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          },
+          "acknowledgeRisk": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "operationId",
+          "entityId",
+          "acknowledgeRisk"
+        ]
+      },
+      "executionConfirmation": "required",
+      "resultDataSchema": "urn:warigari:schema:plan-preview:1",
+      "resultDataSchemas": {
+        "plan": "urn:warigari:schema:plan-preview:1",
+        "dry-run": "urn:warigari:schema:plan-preview:1"
+      },
+      "requestModes": [
         "plan",
         "dry-run"
       ],

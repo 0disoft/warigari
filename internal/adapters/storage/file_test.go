@@ -760,3 +760,143 @@ func TestFileFailureReportsJournalWriteFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestReceiptPurge(t *testing.T) {
+	for _, scenario := range []string{"complete", "link", "parent", "permission", "changed", "missing", "before-file-purge", "after-file-purge", "purge-authorized", "workspace"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, root, w := registeredFixture(t)
+			ctx := context.Background()
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := addCategory(t, s, w, "Saved", nil)
+			other := addCategory(t, s, w, "Other", nil)
+			original := filepath.Join(root, "Saved")
+			must(os.WriteFile(filepath.Join(original, "item"), []byte("old"), 0600))
+			q := func(id string) string {
+				receipt, err := s.Execute(ctx, change("category.remove", w, map[string]any{"categoryId": id, "removalPolicy": "quarantine"}))
+				must(err)
+				return receipt.OperationID
+			}
+			otherPath := filepath.Join(root, quarantinePath(q(other), other))
+			var op string
+			if scenario == "workspace" {
+				receipt, err := s.Execute(ctx, change("workspace.remove", w, map[string]any{"removalPolicy": "quarantine"}))
+				must(err)
+				op = receipt.OperationID
+			} else {
+				op = q(id)
+			}
+			saved := filepath.Join(root, quarantinePath(op, id))
+			item := filepath.Join(saved, "item")
+			must(os.Mkdir(original, 0700))
+			must(os.WriteFile(filepath.Join(original, "item"), []byte("new"), 0600))
+			before, err := s.Load(ctx)
+			must(err)
+			status := func(want string) {
+				t.Helper()
+				rows, err := s.InspectTrash(ctx, w)
+				must(err)
+				for _, r := range rows {
+					if r["operationId"] == op && r["status"] == want {
+						return
+					}
+				}
+				t.Fatalf("want %s, got %v", want, rows)
+			}
+			status("recoverable")
+			req := change("trash.purge", w, map[string]any{"operationId": op, "entityId": id, "acknowledgeRisk": true})
+			plan, err := s.Prepare(ctx, req, true)
+			must(err)
+			apply := func() error { _, err := s.Apply(ctx, plan.Plan.ID, domain.ID("req"), domain.Hash("purge")); return err }
+			switch scenario {
+			case "link":
+				if err := os.Symlink(original, filepath.Join(saved, "link")); err != nil {
+					t.Skip(err)
+				}
+			case "parent":
+				p := filepath.Dir(saved)
+				must(os.Rename(p, p+"-old"))
+				must(os.Mkdir(p, 0700))
+				must(os.Rename(filepath.Join(p+"-old", id), saved))
+				status("unknown")
+			case "permission":
+				if runtime.GOOS == "windows" {
+					t.Skip("POSIX permissions")
+				}
+				must(os.Chmod(filepath.Dir(saved), 0))
+				defer os.Chmod(filepath.Dir(saved), 0700)
+				if _, err := os.Stat(item); err == nil {
+					t.Skip("privileged user")
+				}
+				status("unknown")
+			case "changed":
+				must(os.WriteFile(item, []byte("bad"), 0600))
+			case "missing":
+				must(os.Rename(saved, saved+"-moved"))
+				status("missing")
+			case "before-file-purge", "after-file-purge", "purge-authorized":
+				s.Fault = func(point string) error {
+					if point == scenario {
+						return errors.New("interrupt")
+					}
+					return nil
+				}
+				if apply() == nil {
+					t.Fatal("expected interruption")
+				}
+				s.Fault = nil
+				if scenario == "purge-authorized" {
+					staged := filepath.Join(root, plan.File.Steps[1].From)
+					must(os.Remove(filepath.Join(staged, "item")))
+					extra := filepath.Join(staged, "unexpected")
+					must(os.WriteFile(extra, []byte("keep"), 0600))
+					if _, err = s.Operate(ctx, plan.File.OperationID, "resume"); err == nil {
+						t.Fatal("deleted an unreviewed file")
+					}
+					must(os.Remove(extra))
+				}
+				_, err = s.Operate(ctx, plan.File.OperationID, "resume")
+				must(err)
+			case "complete", "workspace":
+				must(apply())
+				must(apply())
+			}
+			switch scenario {
+			case "complete", "workspace", "before-file-purge", "after-file-purge", "purge-authorized":
+				status("purged")
+				if _, err := os.Stat(saved); !os.IsNotExist(err) {
+					t.Fatal("copy remains")
+				}
+				req.RequestID = domain.ID("req")
+				if _, err := s.Prepare(ctx, req, false); err == nil {
+					t.Fatal("purged twice")
+				}
+				rows, err := s.Trash(ctx, w)
+				must(err)
+				if len(rows) != 1 || rows[0]["entityId"] != other {
+					t.Fatal(rows)
+				}
+			default:
+				if apply() == nil {
+					t.Fatal("unsafe plan applied")
+				}
+			}
+			_, err = os.Stat(otherPath)
+			must(err)
+			b, err := os.ReadFile(filepath.Join(original, "item"))
+			must(err)
+			if string(b) != "new" {
+				t.Fatal("original path changed")
+			}
+			after, err := s.Load(ctx)
+			must(err)
+			if before.Snapshot.CatalogRevision() != after.Snapshot.CatalogRevision() || domain.Hash(before.Snapshot.Local) != domain.Hash(after.Snapshot.Local) {
+				t.Fatal("metadata changed")
+			}
+		})
+	}
+}

@@ -44,12 +44,14 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     const update = (...args: string[]) => cli('workspace', 'update', '-w', workspaceId, ...args);
     const checked = update('--check', '--concurrency', '1');
     expect(checked.projects[0].state).toBe('current');
+    expect(() => cli('workspace', 'exclude', checked.projects[0].repositoryId, '-w', workspaceId, '--expect-revision', 'initial')).toThrow();
+    expect(cli('workspace', 'exclusions').projects).toEqual([]);
     expect(checked.concurrency).toBe(1);
     expect(() => update('--plan', '--concurrency', '17')).toThrow();
     await page.goto(runtime.launchURL);
     await openView(page, 'Overview');
     const panel = page.locator('.workspace-update');
-    await panel.locator('summary').click();
+    await expect(panel.getByRole('button', { name: 'Fetch and review' })).toBeVisible();
     const limit = panel.getByRole('spinbutton', { name: 'Parallel repositories' });
     await expect(limit).toHaveValue('4');
     await limit.fill('0');
@@ -66,7 +68,7 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     expect(() => update('--apply', id)).toThrow();
     await page.reload();
     await openView(page, 'Overview');
-    await panel.locator('summary').click();
+    await expect(panel.getByRole('button', { name: 'Fetch and review' })).toBeVisible();
     await panel.getByRole('button', { name: 'Last update report' }).click();
     await panel.getByRole('button', { name: /Pull .*only/ }).click();
     await expect(panel.locator('article')).toContainText('Updated', { timeout: 25000 });
@@ -75,6 +77,15 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     expect(result.concurrency).toBe(2);
     expect(result.operations).toHaveLength(2);
     expect(result.projects[0].state).toBe('updated');
+    expect(cli('workspace', 'update-flow', '-w', workspaceId, '--report', id)).toMatchObject({
+      runningVersion: expect.any(String), installedVersion: expect.any(String),
+      projects: [{ remote: 'verified', remoteCheckedAt: expect.any(String), beforeHead: before, afterHead: next }]
+    });
+    const pageArgs = ['workspace', 'update-page', '-w', workspaceId, '--report', id];
+    expect(cli(...pageArgs)).not.toHaveProperty('flow');
+    expect(cli(...pageArgs, '--include-flow').flow.projects).toEqual(
+      cli('workspace', 'update-flow', '-w', workspaceId, '--report', id).projects
+    );
     expect(() => update('--retry-failed', id)).toThrow();
 
     // A CLI fetch fails while the upstream is missing. A fresh browser
@@ -107,4 +118,46 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
   } finally {
     await runtime.stop();
   }
+});
+
+test('a runtime restart returns to the original selection without cloning added projects', async ({ page }) => {
+  test.setTimeout(60_000);
+  const options = { environment: { WARIGARI_UPDATE_REGISTRY: 'http://127.0.0.1:1' }, uiArgs: ['--no-auto-sync'] };
+  let runtime = await startRuntime(options);
+  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json', '--non-interactive'], {
+    encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  })).data;
+  try {
+    const { workspaceId: ws } = cli('workspace', 'create', '--root', runtime.workspaceRoot, '--yes').receipt;
+    const add = (name: string) => {
+      const directory = path.join(runtime.workspaceRoot, name);
+      mkdirSync(directory);
+      execFileSync('git', ['init', '--quiet', '--initial-branch=main'], { cwd: directory });
+      if (name === 'exclude') execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/example/exclude.git'], { cwd: directory });
+      cli('repo', 'add', '--workspace', ws, '--path', name, '--category', 'root', '--yes');
+      return cli('repo', 'list', '--workspace', ws).repositories.find((row: { directoryName: string }) => row.directoryName === name).id;
+    };
+    const keep = add('keep');
+    const remove = add('remove');
+    const exclude = add('exclude');
+    cli('repo', 'remove-checkout', exclude, '-w', ws, '--acknowledge-risk', '--yes');
+    const first = cli('workspace', 'update-flow', '-w', ws, '--start', '--fetch', '--concurrency', '2');
+    await runtime.stop({ keepDirectory: true });
+    cli('repo', 'remove', remove, '-w', ws, '--keep-files', '--yes');
+    cli('workspace', 'exclude', exclude, '-w', ws, '--expect-revision', 'initial');
+    const extra = add('new-project');
+    expect(cli('workspace', 'update-flow', '-w', ws).changed).toEqual([]);
+    runtime = await startRuntime({ ...options, directory: runtime.directory });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Overview');
+    const panel = page.locator('.workspace-update');
+    await expect(panel.locator('.resume-update')).toContainText('Device exclusions changed.');
+    for (const id of [extra, remove, exclude]) await expect(panel.locator('.resume-update').locator('[title="' + id + '"]')).toBeVisible();
+    await expect(panel.locator('article')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Fetch original targets for review' }).click();
+    await expect(panel.locator('article')).toHaveCount(1);
+    const report = cli('workspace', 'update-flow', '-w', ws);
+    expect(report).toMatchObject({ intentId: first.intentId, concurrency: 2, projects: [{ repositoryId: keep, remote: 'unchecked' }] });
+    expect(JSON.stringify(report)).not.toContain(runtime.workspaceRoot);
+  } finally { await runtime.stop(); }
 });

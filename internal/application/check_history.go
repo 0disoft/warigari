@@ -11,6 +11,11 @@ func (s *Service) CheckHistory(ctx context.Context, id string) Result {
 	if err != nil {
 		return failResult(id, err)
 	}
+	for _, records := range [][]storage.CheckRecord{history.Catalog, history.Archive} {
+		for i := range records {
+			records[i] = records[i].Legacy()
+		}
+	}
 	return Success(id, history)
 }
 

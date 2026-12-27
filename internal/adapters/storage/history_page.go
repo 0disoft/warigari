@@ -137,7 +137,7 @@ func gitHistoryActions(batch GitBatch) []string {
 	return []string{}
 }
 
-func (page *HistoryPage) fileHistory(op FileOperation, files []FileOperation, all bool) (HistoryRow, bool) {
+func (page *HistoryPage) fileHistory(op FileOperation, files receiptIndex, all bool) (HistoryRow, bool) {
 	entry := indexFileHistory(op)
 	row := entry.row()
 	row.paths = nil
@@ -202,14 +202,16 @@ func (s *Store) HistoryPage(ctx context.Context, q HistoryQuery) (HistoryPage, e
 		return page, err
 	}
 	var files []FileOperation
+	var index receiptIndex
 	if needsFiles {
 		result, err := s.operate(ctx, "", "list", func(ops []FileOperation) { files = ops })
 		if err != nil {
 			return page, err
 		}
 		page.RecoveryIssue = result["recoveryIssue"]
+		index = indexReceipts(files)
 		for i := range files {
-			row, include := page.fileHistory(files[i], files, q.all)
+			row, include := page.fileHistory(files[i], index, q.all)
 			if include {
 				row.file = &files[i]
 				rows = append(rows, row)
@@ -271,7 +273,7 @@ func (s *Store) HistoryPage(ctx context.Context, q HistoryQuery) (HistoryPage, e
 			continue
 		}
 		if row.file != nil && row.Row == nil {
-			row.Row = operationData(*row.file, files)
+			row.Row = operationData(*row.file, index)
 		}
 		page.Finished = append(page.Finished, row)
 	}

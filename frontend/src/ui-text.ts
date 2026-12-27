@@ -6,6 +6,14 @@ type Snapshot = StoreSnapshot<AppSchema>;
 type PlainCall = Extract<TypedCall<AppSchema>, [string]>;
 type PlainKey = PlainCall[0];
 
+export const checkSourceLabels = {
+  startup: 'ui:runtime.checkStartup',
+  interval: 'ui:runtime.checkInterval',
+  manual: 'ui:runtime.checkManual',
+  retry: 'ui:runtime.checkRetry',
+  unknown: 'ui:runtime.checkUnknown',
+} as const;
+
 export const catalogCheckLabels = {
   unconfigured: 'ui:sync.checkUnconfigured',
   'no-catalog': 'ui:sync.checkNoCatalog',

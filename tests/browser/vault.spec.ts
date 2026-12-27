@@ -125,3 +125,16 @@ test('the vault reviews each conflict and applies locally only after a choice', 
     await runtime.stop();
   }
 });
+
+test('a disconnected vault directs the user to catalog setup without exposing a raw error', async ({page}) => {
+  const runtime = await startRuntime({ uiArgs: ['--no-auto-sync'] });
+  try {
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Credential vault');
+    const vault = page.getByRole('region', { name: 'Credential vault' });
+    await expect(vault.getByRole('heading', { name: 'Connect a catalog repository' })).toBeVisible();
+    await expect(vault.getByRole('alert')).toHaveCount(0);
+    await vault.getByRole('link', { name: 'Catalog sync' }).click();
+    await expect(page.locator('#catalog-sync').getByLabel('Catalog GitHub owner')).toBeVisible();
+  } finally { await runtime.stop(); }
+});

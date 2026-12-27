@@ -94,7 +94,11 @@ func readCatalog(ctx context.Context, request Request, store *storage.Store) Res
 }
 
 func listTrash(ctx context.Context, request Request, store *storage.Store) Result {
-	rows, err := store.Trash(ctx, request.WorkspaceID)
+	read := store.Trash
+	if request.Command == "trash.inspect" {
+		read = store.InspectTrash
+	}
+	rows, err := read(ctx, request.WorkspaceID)
 	if err != nil {
 		return failResult(request.RequestID, err)
 	}

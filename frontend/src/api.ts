@@ -86,6 +86,8 @@ export interface SyncPlacements {
 }
 
 export interface AutoSyncCheck {
+  trigger?: CheckSource | 'retry';
+  connection?: string;
   startedAt: string;
   finishedAt: string;
   state: 'unconfigured' | 'no-catalog' | 'current' | 'applied' | 'conflict' | 'failed' | 'waiting' | 'blocked';
@@ -126,6 +128,11 @@ export interface AutoSyncActivity extends CatalogAutomationIssue {
   instanceId: string;
   checking?: boolean;
   nextCheckAt?: string;
+  nextRegularAt?: string;
+  nextRetryAt?: string;
+  connection?: string;
+  lastAttempt?: AutoSyncCheck;
+  lastSuccess?: AutoSyncCheck;
   checks?: AutoSyncCheck[];
   revisions?: WorkbenchRevisions;
   historyWriteFailed?: boolean;
@@ -185,9 +192,9 @@ export type VaultAction =
 async function read<T>(response: Response): Promise<T> {
   const result = (await response.json()) as Envelope<T>;
   if (!response.ok || !result.ok)
-    throw new Error(
+    throw Object.assign(new Error(
       result.errors?.[0]?.message ?? 'The local service could not complete this request.'
-    );
+    ), { code: result.errors?.[0]?.code });
   return result.data;
 }
 
@@ -547,7 +554,7 @@ export async function requestWorkspaceFolder<T>(
 let observedRevision = '';
 export async function readAutoSync(signal: AbortSignal, wait = false): Promise<AutoSyncActivity | null> {
   const response = await fetch('/api/v1/auto-sync', {
-    credentials: 'same-origin', signal, headers: { 'X-Warigari-Observe': '1', 'X-Warigari-After': wait ? observedRevision : '' },
+    credentials: 'same-origin', signal, headers: { 'X-Warigari-Check-Details': '1', 'X-Warigari-Observe': '1', 'X-Warigari-After': wait ? observedRevision : '' },
   });
   observedRevision = response.headers.get('X-Warigari-Revision') ?? '';
   return response.status === 401 ? null : read(response);

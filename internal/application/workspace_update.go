@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 	"warigari"
 	"warigari/internal/adapters/storage"
@@ -16,6 +17,7 @@ type WorkspaceUpdateResult struct {
 }
 
 func (s *Service) workspaceUpdate(ctx context.Context, r Request, store *storage.Store) Result {
+	ctx = updateContext(ctx)
 	action, _ := r.Arguments["action"].(string)
 	id, _ := r.Arguments["planId"].(string)
 	if (action == "apply" || action == "report" || action == "retry-failed") != (id != "") {
@@ -62,4 +64,78 @@ func (s *Service) workspaceUpdate(ctx context.Context, r Request, store *storage
 		return failResult(r.RequestID, err)
 	}
 	return Success(r.RequestID, out)
+}
+
+// Only saved reports are pageable. Check, plan, retry and apply keep their
+// original contracts and never accept a filtered list as an approval.
+func (s *Service) workspaceUpdatePage(ctx context.Context, r Request, store *storage.Store) Result {
+	var q storage.UpdatePageQuery
+	data, err := json.Marshal(r.Arguments)
+	if err != nil || json.Unmarshal(data, &q) != nil {
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Invalid update page query.")
+	}
+	page, err := store.WorkspaceUpdatePage(updateContext(ctx), r.WorkspaceID, q)
+	if err != nil {
+		return failResult(r.RequestID, err)
+	}
+	return Success(r.RequestID, struct {
+		storage.UpdatePage
+		Running  string `json:"runningVersion"`
+		AppState string `json:"appState"`
+	}{page, warigari.Version(), "unchecked"})
+}
+
+type updateProcessKey struct{}
+
+func WithUpdateProcess(ctx context.Context, instance, installed string) context.Context {
+	return context.WithValue(ctx, updateProcessKey{}, storage.UpdateRuntime{Process: instance, Installed: installed})
+}
+func updateContext(ctx context.Context) context.Context {
+	rt, _ := ctx.Value(updateProcessKey{}).(storage.UpdateRuntime)
+	rt.Running = warigari.Version()
+	if rt.Installed == "" {
+		rt.Installed = rt.Running
+	}
+	return storage.WithUpdateRuntime(ctx, rt)
+}
+
+func (s *Service) workspaceUpdateFlow(ctx context.Context, r Request, store *storage.Store) Result {
+	ctx = updateContext(ctx)
+	a := r.Arguments
+	action, _ := a["action"].(string)
+	plan, _ := a["planId"].(string)
+	id, _ := a["intentId"].(string)
+	review, _ := a["review"].(string)
+	_, hasLimit := a["concurrency"]
+	fetch, hasFetch := a["fetch"].(bool)
+	if (action == "report") != (plan != "") || (action == "resume") != (id != "") || (action == "resume") != (review != "") || (action != "start" && (hasLimit || hasFetch)) {
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Select a saved report or resume one explicitly reviewed update.")
+	}
+	var flow storage.UpdateFlow
+	var err error
+	switch action {
+	case "start":
+		n := 4
+		switch value := a["concurrency"].(type) {
+		case int:
+			n = value
+		case float64:
+			n = int(value)
+		}
+		flow, err = store.StartUpdate(ctx, r.WorkspaceID, fetch, n)
+	case "resume":
+		flow, err = store.ResumeUpdate(ctx, r.WorkspaceID, id, review)
+	default:
+		flow, err = store.UpdateFlow(ctx, r.WorkspaceID, plan)
+	}
+	if err != nil {
+		return failResult(r.RequestID, err)
+	}
+	if compact, _ := a["compact"].(bool); compact {
+		var ids []string
+		raw, _ := json.Marshal(a["repositoryIds"])
+		_ = json.Unmarshal(raw, &ids)
+		flow.Compact(ids)
+	}
+	return Success(r.RequestID, flow)
 }

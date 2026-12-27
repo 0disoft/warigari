@@ -80,6 +80,10 @@ func validateFlags(cmd *cobra.Command, workspace, requestID string, jsonMode boo
 	if meta, ok := commandMetaByWords[name]; ok {
 		scope, effect = meta.Scope, meta.Effect
 	}
+	// Approved jobs use the v2 envelope outside the v1 command catalog.
+	if name == "job submit" {
+		scope, effect = "workspace", "mutation"
+	}
 	optionalWorkspace := name == "plan apply" || name == "plan show" || name == "plan cancel" || name == "plan resolve"
 	if scope == "global" && !optionalWorkspace && cmd.Flags().Changed("workspace") {
 		return domain.Fail("INVALID_ARGUMENT", "This command is global; omit --workspace.")

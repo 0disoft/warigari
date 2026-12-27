@@ -63,7 +63,7 @@ func (s *Store) WorkspaceReadinessWithVersions(ctx context.Context, workspaceID 
 			repos[repo.ID] = repo
 		}
 		if len(ids) == 0 {
-			saved, _, err := readRestoreSelection(data, "restore-projects-"+workspace.ID+".json", workspace.ID)
+			saved, _, err := readRestoreSelection(data, view.Snapshot, workspace.ID)
 			if err != nil {
 				return err
 			}

@@ -93,7 +93,7 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for automatic catalog status.")
 			return
 		}
-		s.write(w, 200, application.Success(application.ID("req"), s.catalogAutomationStatus()))
+		s.write(w, 200, application.Success(application.ID("req"), s.catalogAutomationStatus(r.Context())))
 	case "/api/v1/control/status":
 		if r.Method != http.MethodGet {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use GET for control status.")

@@ -80,12 +80,24 @@ func (s *Store) reviewRestoreProfile(ctx context.Context, id string, inspectWork
 			result.branches = sessions[0].Branches
 		}
 	}
+	policy, err := s.policy(view)
+	if err != nil {
+		return result, err
+	}
+	omitted := map[string]map[string]string{}
+	for _, w := range catalog.Workspaces {
+		_, local := view.Snapshot.Find(w.ID)
+		omitted[w.ID] = policy.omitted(&w, local)
+	}
 	placements := profilePlacements(catalog)
 	locations := map[string]int{}
 	paths := profileReviewPaths{}
 	for _, pin := range revision.Entries {
 		if err := ctx.Err(); err != nil {
 			return result, err
+		}
+		if omitted[placements[pin.PlacementID].Workspace][pin.PlacementID] != "" {
+			return result, excludedError()
 		}
 		row, location := s.inspectProfilePlacement(ctx, view, paths, placements[pin.PlacementID], pin, inspectWorktree)
 		if location != "" {
@@ -106,7 +118,14 @@ func (s *Store) reviewRestoreProfile(ctx context.Context, id string, inspectWork
 	if current.Digest == nil || *current.Digest != *view.Digest {
 		return result, domain.Fail("PLAN_STALE", "Local metadata changed during the restore profile review.")
 	}
-	result.Review = domain.Hash([]any{view.Snapshot.Local.DeviceID, *view.Digest, id, result.Revision, result.Rows})
+	latest, err := s.policy(current)
+	if err != nil {
+		return result, err
+	}
+	if latest.Revision != policy.Revision {
+		return result, policyChanged()
+	}
+	result.Review = domain.Hash([]any{policy.Revision, view.Snapshot.Local.DeviceID, *view.Digest, id, result.Revision, result.Rows})
 	return result, nil
 }
 

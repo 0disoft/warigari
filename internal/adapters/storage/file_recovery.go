@@ -20,6 +20,9 @@ func (s *Store) workspaceForOperation(op FileOperation, snapshot domain.Snapshot
 	if err != nil {
 		return nil, err
 	}
+	if op.Plan.Command == "trash.purge" && canonical != op.Plan.File.Root {
+		return nil, domain.Fail("PLAN_STALE", "The recorded workspace path changed.")
+	}
 	root, err := os.OpenRoot(canonical)
 	if err != nil {
 		return nil, err
@@ -46,6 +49,9 @@ func (s *Store) inferStep(root *os.Root, op *FileOperation) error {
 			return domain.Fail("PLAN_STALE", "The deletion staging directory changed.")
 		}
 		if errors.Is(se, os.ErrNotExist) {
+			if op.Plan.Command == "trash.purge" && !op.PurgeStarted {
+				return domain.Fail("PLAN_STALE", "The staged quarantine disappeared before deletion began.")
+			}
 			step.Done = true
 			s.event(op, op.Pending, "succeeded", "")
 		} else if se != nil || source != step.Identity {

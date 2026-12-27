@@ -27,10 +27,13 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 	sync := group("sync")
 	var search, filterWorkspace, kind string
 	var page int
-	var recorded, summaryOnly bool
+	var recorded, summaryOnly, includeExcluded bool
 	var entityIDs []string
 	placements := &cobra.Command{Use: "placements", Short: "Search local catalog placements or inspect a page of recorded bindings", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		args := map[string]any{"page": page, "recorded": recorded, "summaryOnly": summaryOnly, "search": search}
+		if includeExcluded {
+			args["includeExcluded"] = true
+		}
 		if filterWorkspace != "" {
 			args["filterWorkspaceId"] = filterWorkspace
 		}
@@ -47,6 +50,7 @@ func addSyncCommands(root *cobra.Command, dispatch commandDispatcher, yes, nonIn
 	placements.Flags().StringVar(&kind, "kind", "", "Filter by placement action: category.place, repo.place, repo.clone, or local-binding")
 	placements.Flags().IntVar(&page, "page", 1, "Page number, with 20 rows per page")
 	placements.Flags().BoolVar(&recorded, "recorded", false, "Inspect recorded rather than pending placements")
+	placements.Flags().BoolVar(&includeExcluded, "include-excluded", false, "Show the full catalog without applying device exclusions")
 	placements.Flags().BoolVar(&summaryOnly, "summary", false, "Return counts and requested metadata without inspecting folders")
 	placements.Flags().StringArrayVar(&entityIDs, "entity", nil, "Also return metadata for this entity ID (repeatable)")
 	sync.AddCommand(placements)

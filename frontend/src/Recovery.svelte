@@ -41,7 +41,7 @@
   interface RestorePlan { plan: { id: string; state: string; conflicts: Problem[] } }
   interface RetryPlan { plan: { id: string }; targets: { path: string; error: Problem | null }[] }
   type Review =
-    | { kind: 'restore'; key: string; workspaceId: string; destination: string; data: RestorePlan }
+    | { kind: 'restore' | 'purge'; key: string; workspaceId: string; destination: string; data: RestorePlan }
     | { kind: 'retry'; key: string; workspaceId: string; repositoryIds: string[]; data: RetryPlan };
 
   let { active = false, requestedOperation = null, showBackups = false }: {
@@ -55,6 +55,9 @@
   let history = $state<History | null>(null);
   let selected = $state<Record<string, string[]>>({});
   let destinations = $state<Record<string, string>>({});
+  type CopyState = 'recoverable' | 'missing' | 'unknown' | 'restored' | 'purged';
+  let checked = $state<{ key: string; status: CopyState } | null>(null);
+  let acknowledged = $state(false);
   let review = $state<Review | null>(null);
   let busy = $state(false);
   let error = $state<Feedback>('');
@@ -170,7 +173,7 @@
     if (review?.kind === 'retry') {
       const planned = review;
       if (!planned.repositoryIds.every(id => selected[planned.key]?.includes(id))) review = null;
-    } else if (review?.kind === 'restore') {
+    } else if (review) {
       const key = review.key;
       if (!next.operations.some(row => row.quarantine.some(receipt => receiptKey(receipt) === key && receipt.state === 'quarantined'))) review = null;
     }
@@ -197,6 +200,28 @@
     });
   }
 
+  function inspectCopy(receipt: Receipt) {
+    return perform('ui:operations.previewError', async () => {
+      review = null;
+      checked = null;
+      acknowledged = false;
+      const { receipts } = await command<{ receipts: { operationId: string; entityId: string; status: CopyState }[] }>('trash.inspect', {}, receipt.workspaceId);
+      const item = receipts.find(row => row.operationId === receipt.operationId && row.entityId === receipt.entityId);
+      checked = { key: receiptKey(receipt), status: item?.status ?? 'unknown' };
+    });
+  }
+
+  function preparePurge(receipt: Receipt) {
+    const key = receiptKey(receipt);
+    if (!acknowledged || checked?.key !== key || checked.status !== 'recoverable') return;
+    return perform('ui:operations.previewError', async () => {
+      review = null;
+      const args = { operationId: receipt.operationId, entityId: receipt.entityId, acknowledgeRisk: true };
+      const data = await command<RestorePlan>('trash.purge', args, receipt.workspaceId, 'plan');
+      review = { kind: 'purge', key, workspaceId: receipt.workspaceId, destination: receipt.originalRelativePath, data };
+    });
+  }
+
   function prepareRestore(receipt: Receipt) {
     return perform('ui:operations.previewError', async () => {
       review = null;
@@ -219,11 +244,12 @@
   }
 
   function applyReview() {
-    if (!review || (review.kind === 'restore' && review.data.plan.state === 'blocked')) return;
+    if (!review || (review.kind !== 'retry' && review.data.plan.state !== 'ready')) return;
     const planned = review;
-    return perform(planned.kind === 'restore' ? 'ui:operations.restoreError' : 'ui:gitHistory.applyError', async () => {
+    return perform(planned.kind === 'purge' ? 'ui:operations.purgeError' : planned.kind === 'restore' ? 'ui:operations.restoreError' : 'ui:gitHistory.applyError', async () => {
       review = null;
-      const finish = toasts.start(planned.kind === 'restore' ? 'trash.restore' : 'operation.retry');
+      checked = null;
+      const finish = toasts.start(planned.kind === 'purge' ? 'trash.purge' : planned.kind === 'restore' ? 'trash.restore' : 'operation.retry');
       const result = await commandOutcome('plan.apply', { planId: planned.data.plan.id }, planned.workspaceId)
         .catch(cause => {
           finish('unconfirmed');
@@ -357,13 +383,19 @@
         {/each}
         {#each quarantined as receipt (receiptKey(receipt))}
           {@const key = receiptKey(receipt)}
+          {@const state = checked?.key === key ? checked.status : null}
           <li class="recovery-entry">
             <div class="recovery-row">
               <div class="recovery-summary">
                 <Folder size={24} aria-hidden="true" />
                 <div class="recovery-content">
                   <div class="recovery-name"><h3>{receipt.originalRelativePath}</h3>{@render status(receipt.state)}</div>
-                  <p>{$i18n.t('ui:operations.recoverable')}</p>
+                  <small class="root-path">{receipt.operationId}</small>
+                  <p aria-live="polite">{state === 'recoverable' ? $i18n.t('ui:operations.recoverable')
+                    : state === 'missing' ? $i18n.t('ui:operations.missingCopy')
+                    : state === 'purged' ? $i18n.t('ui:operations.purgedCopy')
+                    : state === 'restored' ? $i18n.t('ui:operations.restored', { path: receipt.originalRelativePath })
+                    : state ? $i18n.t('ui:operations.unknownCopy') : $i18n.t('ui:operations.uncheckedCopy')}</p>
                 </div>
               </div>
               <form class="recovery-actions restore-actions" onsubmit={event => { event.preventDefault(); void prepareRestore(receipt); }}>
@@ -371,9 +403,21 @@
                   <label for={`restore-${key}`}>{$i18n.t('ui:operations.newDestination')}</label>
                   <input id={`restore-${key}`} bind:value={destinations[key]} oninput={() => clearReview(key)} disabled={busy} placeholder={$i18n.t('ui:operations.originalDestination')} />
                 </div>
-                <button type="submit" disabled={busy}>{$i18n.t('ui:operations.previewRestore')}</button>
+                <button type="button" disabled={busy} onclick={() => inspectCopy(receipt)}>{$i18n.t('ui:operations.inspectCopy')}</button>
+                <button type="submit" disabled={busy || !!state && state !== 'recoverable'}>{$i18n.t('ui:operations.previewRestore')}</button>
               </form>
             </div>
+            {#if state === 'recoverable' && (!review || review.kind === 'purge' && review.key === key)}
+              <div class="plan-preview" aria-live="polite">
+                <label><input type="checkbox" disabled={busy} bind:checked={acknowledged} onchange={() => clearReview(key)} /> {$i18n.t('ui:operations.purgeRisk')}</label>
+                {#if review?.kind === 'purge'}
+                  <p class="root-path">{review.destination} · {receipt.operationId}</p>
+                  <button class="danger" onclick={applyReview} disabled={busy || !acknowledged || review.data.plan.state !== 'ready'}>{$i18n.t('ui:operations.applyPurge')}</button>
+                {:else}
+                  <button onclick={() => preparePurge(receipt)} disabled={busy || !acknowledged}>{$i18n.t('ui:operations.reviewPurge')}</button>
+                {/if}
+              </div>
+            {/if}
             {#if review?.kind === 'restore' && review.key === key}
               <div class="plan-preview" aria-live="polite">
                 <h3>{$i18n.t('ui:operations.reviewRestore')}</h3>

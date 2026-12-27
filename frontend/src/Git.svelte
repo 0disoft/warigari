@@ -703,7 +703,6 @@
   {/if}
   {#if !cloning && !paused}{@render outcome()}{/if}
   {#if statusError}<p class="error" role="alert">{renderFeedback($i18n, statusError)}</p>{/if}
-  {@render children(selection, select, prepareRepositoryClone, id => void quickFetch([id]))}
   <div class="project-meta">
     <div>
       {#if latestGitObservation}
@@ -721,14 +720,15 @@
       {/if}
       <p>{$i18n.t('ui:projects.trackingHint')}</p>
     </div>
-    <div class="project-git-settings">
-      <label class="operation-select">
-        <span>{$i18n.t('ui:git.parallel')}</span>
-        <input type="number" min="1" max="16" bind:value={concurrency}
-          oninput={() => preview = null} disabled={busy || paused} />
-      </label>
-      {@render refreshPaths()}
-    </div>
+  </div>
+  {@render children(selection, select, prepareRepositoryClone, id => void quickFetch([id]))}
+  <div class="project-git-settings">
+    <label class="operation-select">
+      <span>{$i18n.t('ui:git.parallel')}</span>
+      <input type="number" min="1" max="16" bind:value={concurrency}
+        oninput={() => preview = null} disabled={busy || paused} />
+    </label>
+    {@render refreshPaths()}
   </div>
 </section>
 

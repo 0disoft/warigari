@@ -397,6 +397,9 @@ func (s *Store) apply(ctx context.Context, root *os.Root, view View, plan Worksp
 }
 
 func (s *Store) Execute(ctx context.Context, change Change) (domain.Receipt, error) {
+	if change.Command == "trash.purge" {
+		return domain.Receipt{}, domain.Fail("USER_SELECTION_REQUIRED", "Review and explicitly apply a saved purge plan.")
+	}
 	var receipt domain.Receipt
 	err := s.locked(ctx, true, func(root *os.Root) error {
 		view, err := s.load(root, true)

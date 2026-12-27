@@ -688,6 +688,10 @@ func (s *Store) SyncStatus(ctx context.Context) (map[string]any, error) {
 	if e != nil {
 		return nil, e
 	}
+	policy, e := s.policy(view)
+	if e != nil {
+		return nil, e
+	}
 	pending := []any{}
 	unconfigured := []domain.Workspace{}
 	locals := make(map[string]*domain.LocalWorkspace, len(view.Snapshot.Local.Workspaces))
@@ -703,19 +707,20 @@ func (s *Store) SyncStatus(ctx context.Context) (map[string]any, error) {
 		}
 		paths := domain.WorkspacePaths(w)
 		bindings := bindingsByID(local)
+		omit := policy.omitted(&w, local)
 		workspaceRoot, rootErr := os.OpenRoot(local.Root)
 		isPending := func(b *domain.Binding, p string) bool {
 			return !hasRecordedPlacement(b, p) || !placementIdentityVerified(workspaceRoot, b)
 		}
 		for _, c := range w.Categories {
 			b := bindings[c.ID]
-			if isPending(b, paths[c.ID]) {
+			if omit[c.ID] == "" && isPending(b, paths[c.ID]) {
 				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": c.ID, "kind": "category", "desiredPath": paths[c.ID], "hasBinding": b != nil})
 			}
 		}
 		for _, r := range w.Repositories {
 			b := bindings[r.ID]
-			if isPending(b, paths[r.ID]) {
+			if omit[r.ID] == "" && isPending(b, paths[r.ID]) {
 				pending = append(pending, map[string]any{"workspaceId": w.ID, "entityId": r.ID, "kind": "repository", "desiredPath": paths[r.ID], "clonable": r.GitHub != nil || gitlab[r.ID], "hasBinding": b != nil})
 			}
 		}

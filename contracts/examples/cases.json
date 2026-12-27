@@ -733,9 +733,33 @@
       "valid": true
     },
     {
+      "name": "workspace-update-flow",
+      "schema": "workspace-update-flow",
+      "file": "workspace-update-flow.json",
+      "valid": true
+    },
+    {
+      "name": "workspace-update-page",
+      "schema": "workspace-update-page",
+      "file": "workspace-update-page.json",
+      "valid": true
+    },
+    {
+      "name": "device-exclusions",
+      "schema": "device-exclusions",
+      "file": "device-exclusions.json",
+      "valid": true
+    },
+    {
       "name": "trash-list-empty",
       "schema": "trash-list",
       "file": "trash-list-empty.json",
+      "valid": true
+    },
+    {
+      "name": "trash-inspect-empty",
+      "schema": "trash-inspect",
+      "file": "trash-inspect-empty.json",
       "valid": true
     },
     {

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,8 @@ const checkHistoryFile = "automatic-checks.json"
 const CheckHistoryLimit = 12
 
 type CheckRecord struct {
+	Trigger      string    `json:"trigger,omitempty"`
+	Connection   string    `json:"connection,omitempty"`
 	StartedAt    time.Time `json:"startedAt"`
 	FinishedAt   time.Time `json:"finishedAt"`
 	State        string    `json:"state"`
@@ -26,6 +29,12 @@ type CheckRecord struct {
 	Version      string    `json:"version,omitempty"`
 	ErrorCode    string    `json:"errorCode,omitempty"`
 	ErrorMessage string    `json:"errorMessage,omitempty"`
+}
+
+// Legacy preserves the closed ui-check-history:1 record schema.
+func (c CheckRecord) Legacy() CheckRecord {
+	c.Trigger, c.Connection = "", ""
+	return c
 }
 
 type CheckHistory struct {
@@ -89,7 +98,9 @@ func readCheckHistory(root *os.Root, legacyDirectory string) (CheckHistory, erro
 		raw, err := read(root, checkHistoryFile)
 		if err == nil {
 			var document checkHistoryDocument
-			if json.Unmarshal(raw, &document) != nil || document.Version != 1 || document.Archive == nil ||
+			dec := json.NewDecoder(bytes.NewReader(raw))
+			dec.DisallowUnknownFields()
+			if _, parseErr := domain.Parse(raw); parseErr != nil || dec.Decode(&document) != nil || document.Version != 1 || document.Archive == nil ||
 				document.Catalog == nil || len(document.Catalog) > CheckHistoryLimit || len(document.Archive) > CheckHistoryLimit {
 				return CheckHistory{}, domain.Fail("SCHEMA_INVALID", "The automatic check history could not be read.")
 			}

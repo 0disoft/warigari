@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
-	"strings"
-	"time"
 
 	"warigari/internal/domain"
 )
@@ -90,61 +87,9 @@ func (s *Store) RetryFailedUpdate(ctx context.Context, ws, id string) (Workspace
 	if limit == 0 {
 		limit = 4
 	}
-	return s.prepareUpdate(ctx, ws, true, limit, id, failed)
-}
-
-// Read the latest local checkpoint, including reports created by another
-// browser or the CLI. File times order reports but never authorize execution.
-func (s *Store) LatestWorkspaceUpdate(ctx context.Context, ws string) (WorkspaceUpdate, error) {
-	type candidate struct {
-		id       string
-		modified time.Time
-	}
-	var candidates []candidate
-	err := s.locked(ctx, false, func(root *os.Root) error {
-		if root == nil {
-			return nil
-		}
-		entries, err := list(root, "workspace-updates")
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			id, ok := strings.CutSuffix(entry.Name(), ".json")
-			if !ok || !updateID.MatchString(id) {
-				continue
-			}
-			info, err := root.Lstat("workspace-updates/" + entry.Name())
-			if err != nil {
-				return err
-			}
-			if !info.Mode().IsRegular() {
-				return domain.Fail("IO_FAILED", "Invalid workspace update file.")
-			}
-			candidates = append(candidates, candidate{id, info.ModTime()})
-		}
-		return nil
-	})
+	i, proof, err := s.beginUpdate(ctx, ws, true, limit, "", "", id, failed)
 	if err != nil {
 		return WorkspaceUpdate{}, err
 	}
-	slices.SortFunc(candidates, func(a, b candidate) int {
-		if diff := b.modified.Compare(a.modified); diff != 0 {
-			return diff
-		}
-		return strings.Compare(b.id, a.id)
-	})
-	for _, entry := range candidates {
-		r, err := s.WorkspaceUpdateResult(ctx, ws, entry.id, false)
-		if err == nil {
-			return r, nil
-		}
-		if gitProblemCode(err) != "RESOURCE_NOT_FOUND" {
-			return WorkspaceUpdate{}, err
-		}
-	}
-	return WorkspaceUpdate{}, domain.Fail("RESOURCE_NOT_FOUND", "No saved update for this workspace.")
+	return s.prepareIntent(ctx, i, proof)
 }

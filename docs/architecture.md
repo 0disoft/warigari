@@ -491,3 +491,100 @@ The uploader adds the matching file to the same Git tree as the pins. Other
 clients preserve unrelated tree entries. Readers validate the optional metadata
 against the current revision using the accepted commit in the local sync cache.
 Only the approved restore profile controls filesystem changes.
+
+## Catalog check evidence in v1.34
+
+The authenticated workbench requests expanded evidence on GET /api/v1/auto-sync
+with the X-Warigari-Check-Details header set to 1. Each catalog record carries
+a trigger (startup, interval, retry, manual or unknown) and, when known, a
+connection digest. The digest uses the upload preference's destination identity
+and excludes the accepted and remote revisions. The live response scopes
+lastAttempt and lastSuccess to the current instance and destination. The latter
+means current or applied. nextRegularAt and nextRetryAt are independent.
+A historical interval without a trigger is ambiguous. The legacy source field
+still reports interval for scheduled retries. The default response and the
+closed ui.check-history v1 contract omit new evidence fields.
+
+The sync review controller ties a preview to its request, route, selected
+entities, connection and revisions. The server still revalidates approvals.
+Importing .repos metadata refreshes the parent view before requesting pinned
+checkout plans.
+
+## Device placement policy in v1.36
+
+The private, versioned `placement-policy.json` file is scoped to a device.
+Each entry identifies a workspace and repository placement by stable IDs.
+Catalog migration, upload, export and backup of shared definitions never read
+the file. A policy change atomically replaces only this document and rotates
+its revision. Missing policy means an empty set. Invalid, foreign or newer
+documents block policy-dependent operations without being rewritten.
+
+The default placement view prunes unbound ancestors only when all their
+children are omitted. Existing bindings, empty folders and shared parents
+remain visible. The unfiltered placement query preserves the v1 result shape.
+Saved restore selections are projected through the current policy on read.
+Approvals incorporate its revision, including an exclude/undo cycle. A pin
+or explicit restore request for an excluded repository requires new review.
+
+## Saved workspace updates in v1.37
+
+The private `workspace-update-index.json` stores disposable per-workspace
+candidate IDs. A successful checkpoint invalidates the process cache. The
+next latest lookup rebuilds its hint under the store lock. For at least
+128 entries on Linux and macOS, a directory-relative pass fingerprints
+names, native file identities, sizes and change and modification times.
+This remains linear in the number of journals. A match avoids sorting
+and decoding other workspaces. An unreadable entry, directory replacement,
+unsupported platform or missing evidence uses the original scan, ordered
+by descending modification time and then descending plan ID. Unknown
+index versions remain untouched. Every selected journal is read again.
+
+`workspace.update-page` reads the latest or specified saved report. It
+returns counts across all states and up to 12 matching rows in source
+order. Supply the returned plan ID and revision to continue. A changed
+revision resets the filter and page. The process retains one decoded
+report without pending groups and verifies its source bytes on every
+read. Reports with pending groups use the existing Git journal recovery
+path. Only the full journal can authorize apply or retry. Live checks,
+planning, apply and retries retain their full result contracts.
+
+Starting in v1.38, `includeFlow: true` requests verification evidence from
+the same journal used for the page. Project observations follow the
+filter and page, while counts cover the run. The default response and
+legacy journals omit `flow`. The projection copies observations before
+merging recovered outcomes, so filtered reads cannot change cached data.
+Only inspection of the current intent returns a resumable review token.
+Unknown fields in saved update journals or automatic check history block
+rewrites to protect data written by newer versions.
+
+For local measurements set `WARIGARI_MEASURE_UPDATES=1` for the storage
+tests and `WARIGARI_UPDATE_BASELINE` to a trusted v1.36 executable for
+the saved update browser test. Both use five warmups and 30 samples.
+
+## Workspace update continuation in v1.38
+
+An update stores one current intent per workspace under the private
+`workspace-intents` directory. The intent records the device, original target
+IDs, placement fingerprints, network limit, application version and policy
+and connection fingerprints. Catalog checks and installed application changes
+can interrupt planning. The navigation link carries only the workspace ID.
+Reopening a workspace inspects the intent without fetching or pulling.
+
+A review digest binds the local version and UI instance, intent generation,
+operation mode, current revisions and selected target IDs. Resume consumes
+that generation under the store lock and plans only the intersection of
+the saved selection and the currently eligible repositories. New projects
+require a separate run. The resumed review keeps the original concurrency
+limit. Application installation, catalog acceptance and fast-forward approval
+remain independent. A fresh UI process must review an older UI plan again.
+A CLI invocation still requires explicit apply and checks the saved version,
+configuration, policy, branch, checkout and pinned upstream evidence.
+
+The separate `workspace.update-flow` result distinguishes local observations,
+successful fetches and failed checks. A saved plan retains its original
+observations. Its recovery path merges finalized Git batches without replaying
+them. The summary links retries by parent plan ID and omits checkout roots,
+raw Git errors, remote URLs and credentials. A missing observation is unknown.
+Version 1.37 journals without intent evidence remain readable through the
+original report commands. Starting a separate update replaces the pending
+selection for that workspace, but keeps prior plan journals.

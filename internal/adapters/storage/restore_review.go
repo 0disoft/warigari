@@ -57,7 +57,7 @@ func (s *Store) loadRestoreReview(ctx context.Context, workspaceID, expected str
 			return nil
 		}
 		var revision string
-		saved, revision, err = readRestoreSelection(data, "restore-projects-"+workspaceID+".json", workspaceID)
+		saved, revision, err = readRestoreSelection(data, view.Snapshot, workspaceID)
 		if err != nil {
 			return err
 		}
@@ -107,6 +107,16 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 			return result, err
 		}
 	}
+	policy, err := s.policy(view)
+	if err != nil {
+		return result, err
+	}
+	omit := policy.omitted(w, local)
+	for _, item := range saved.Projects {
+		if omit[item.ID] != "" {
+			return result, excludedError()
+		}
+	}
 	data, err := os.OpenRoot(s.Directory)
 	if err != nil {
 		return result, err
@@ -133,6 +143,13 @@ func (s *Store) reviewRestore(ctx context.Context, workspaceID, expected string,
 	current, _, err := s.loadRestoreReview(ctx, workspaceID, expected)
 	if err != nil {
 		return result, err
+	}
+	latest, err := s.policy(current)
+	if err != nil {
+		return result, err
+	}
+	if latest.Revision != policy.Revision {
+		return result, policyChanged()
 	}
 	_, observed, err := VerifyRoot(local.Root, s.Directory, nil)
 	if err != nil || evidence != observed ||

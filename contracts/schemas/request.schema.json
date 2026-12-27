@@ -29,7 +29,11 @@
         "workspace.handoff-check",
         "session.list",
         "session.save",
+        "workspace.update-flow",
+        "workspace.update-page",
         "workspace.update",
+        "workspace.exclusions",
+        "workspace.exclude",
         "workspace.health",
         "workspace.activity",
         "environment.inspect",
@@ -100,6 +104,8 @@
         "operation.cancel",
         "trash.list",
         "trash.restore",
+        "trash.inspect",
+        "trash.purge",
         "auth.status",
         "auth.login",
         "doctor",
@@ -334,7 +340,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "continueIndependent": { "type": "boolean" },
+            "continueIndependent": {
+              "type": "boolean"
+            },
             "networkLimit": {
               "type": "integer",
               "minimum": 1,
@@ -769,6 +777,117 @@
       "type": "object",
       "properties": {
         "command": {
+          "const": "workspace.update-flow"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "compact": {
+              "type": "boolean"
+            },
+            "repositoryIds": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 12,
+              "items": {
+                "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+              }
+            },
+            "action": {
+              "enum": [
+                "inspect",
+                "start",
+                "resume",
+                "report"
+              ]
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            },
+            "fetch": {
+              "type": "boolean"
+            },
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            },
+            "intentId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            },
+            "review": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.update-page"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "includeFlow": {
+              "type": "boolean"
+            },
+            "planId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "state": {
+              "enum": [
+                "held",
+                "dirty",
+                "diverged",
+                "ahead",
+                "behind",
+                "current",
+                "ready",
+                "updated",
+                "failed"
+              ]
+            },
+            "revision": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+            }
+          }
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
           "const": "workspace.update"
         },
         "arguments": {
@@ -797,6 +916,72 @@
           },
           "required": [
             "action"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.exclusions"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        }
+      },
+      "not": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {}
+        },
+        "required": [
+          "workspaceId"
+        ]
+      }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "workspace.exclude"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositoryId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            },
+            "excluded": {
+              "type": "boolean"
+            },
+            "expectedRevision": {
+              "type": "string",
+              "pattern": "^(initial|sha256:[0-9a-f]{64})$"
+            }
+          },
+          "required": [
+            "repositoryId",
+            "excluded",
+            "expectedRevision"
           ]
         },
         "mode": {
@@ -3335,6 +3520,9 @@
             "recorded": {
               "type": "boolean"
             },
+            "includeExcluded": {
+              "type": "boolean"
+            },
             "summaryOnly": {
               "type": "boolean"
             },
@@ -4281,6 +4469,68 @@
         "mode": {
           "enum": [
             "execute",
+            "plan",
+            "dry-run"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "trash.inspect"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        },
+        "mode": {
+          "enum": [
+            "execute"
+          ]
+        },
+        "workspaceId": {}
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "const": "trash.purge"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operationId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+            },
+            "entityId": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+            },
+            "acknowledgeRisk": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "operationId",
+            "entityId",
+            "acknowledgeRisk"
+          ]
+        },
+        "mode": {
+          "enum": [
             "plan",
             "dry-run"
           ]

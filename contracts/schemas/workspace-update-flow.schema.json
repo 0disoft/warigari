@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-update-flow:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "names": { "type": "object", "additionalProperties": { "type": "string" } },
+    "requiresReview": { "type": "boolean" },
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "intentId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+    },
+    "planId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+    },
+    "retryOf": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/planId"
+    },
+    "review": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "state": {
+      "enum": [
+        "none",
+        "pending",
+        "blocked",
+        "planned",
+        "complete",
+        "checked"
+      ]
+    },
+    "runningVersion": {
+      "type": "string"
+    },
+    "installedVersion": {
+      "type": "string"
+    },
+    "startedVersion": {
+      "type": "string"
+    },
+    "restartRequired": {
+      "type": "boolean"
+    },
+    "concurrency": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "fetch": {
+      "type": "boolean"
+    },
+    "policyChanged": {
+      "type": "boolean"
+    },
+    "connectionChanged": {
+      "type": "boolean"
+    },
+    "checkedSHA": {
+      "type": "string"
+    },
+    "acceptedSHA": {
+      "type": "string"
+    },
+    "catalogCheckedAt": {
+      "type": "string"
+    },
+    "selected": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+      },
+      "uniqueItems": true
+    },
+    "added": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+      },
+      "uniqueItems": true
+    },
+    "removed": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+      },
+      "uniqueItems": true
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+      },
+      "uniqueItems": true
+    },
+    "excluded": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+      },
+      "uniqueItems": true
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "state": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "beforeHead": {
+            "type": "string"
+          },
+          "afterHead": {
+            "type": "string"
+          },
+          "remoteCheckedAt": {
+            "type": "string"
+          },
+          "remote": {
+            "enum": [
+              "unchecked",
+              "failed",
+              "verified"
+            ]
+          }
+        },
+        "required": [
+          "repositoryId",
+          "state",
+          "remote"
+        ]
+      }
+    }
+  },
+  "required": [
+    "workspaceId",
+    "state",
+    "runningVersion",
+    "installedVersion",
+    "restartRequired",
+    "fetch",
+    "policyChanged",
+    "connectionChanged",
+    "selected",
+    "added",
+    "removed",
+    "changed",
+    "excluded",
+    "counts",
+    "projects"
+  ]
+}

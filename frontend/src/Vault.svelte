@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LockKeyhole from '@lucide/svelte/icons/lock-keyhole';
   import { onMount } from 'svelte';
   import { manageVault, readVault, type VaultAction, type VaultMergePreview, type VaultMergeSide, type VaultStatus } from './api';
   import { i18n } from './i18n';
@@ -22,6 +23,7 @@
     deleted: 'ui:vault.mergeDeleted',
   } as const;
   let busy = $state(false);
+  let needsCatalog = $state(false);
   let error = $state<Feedback>('');
   let message = $state<Feedback>('');
   const controller = new AbortController();
@@ -50,7 +52,13 @@
 
   function loadStatus() {
     return operate(async () => {
-      const next = await readVault(controller.signal);
+      needsCatalog = false;
+      const next = await readVault(controller.signal).catch(cause => {
+        if (cause?.code !== 'USER_SELECTION_REQUIRED') throw cause;
+        needsCatalog = true;
+        return null;
+      });
+      if (!next) return;
       updateStatus(next);
       if (next.initialized && next.remembered) {
         updateStatus(await manageVault({ action: 'list' }, undefined, controller.signal));
@@ -131,6 +139,7 @@
 <section class="workspace-section vault" aria-label={$i18n.t('ui:vault.title')}>
   {#if status}
     <div class="vault-scope">
+      <LockKeyhole size={30} color="var(--accent-edge)" aria-hidden="true" />
       <code>{status.scope}</code>
       {#if status.localChanges}<span>{$i18n.t('ui:vault.unpublished')}</span>{/if}
     </div>
@@ -162,7 +171,16 @@
       {/if}
     </div>
   {:else}
+    <div class="vault-entry">
+    {#if needsCatalog}
+      <div class="vault-connect" role="status">
+        <h2>{$i18n.t('ui:overview.connectCatalog')}</h2>
+        <p>{$i18n.t('ui:vault.connectHint')}</p>
+        <a class="button-link primary-button" href="#/catalog-sync">{$i18n.t('ui:app.catalogSync')}</a>
+      </div>
+    {/if}
     <button type="button" disabled={busy} onclick={loadStatus}>{$i18n.t('ui:vault.refresh')}</button>
+    </div>
   {/if}
 
   {#if error}<p class="error" role="alert">{renderFeedback($i18n, error)}</p>{/if}

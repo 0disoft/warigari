@@ -28,18 +28,19 @@ type GitTarget struct {
 	Error          *domain.Diagnostic       `json:"error"`
 }
 type GitPlan struct {
-	Offline      bool            `json:"offline,omitempty"`
-	Format       string          `json:"format"`
-	Version      int             `json:"schemaVersion"`
-	Plan         Plan            `json:"plan"`
-	Command      string          `json:"command"`
-	Arguments    map[string]any  `json:"arguments"`
-	RequestID    string          `json:"requestId"`
-	Digest       string          `json:"requestDigest"`
-	Root         string          `json:"root"`
-	RootIdentity string          `json:"rootIdentity"`
-	Targets      []GitTarget     `json:"targets"`
-	Draft        domain.Snapshot `json:"draft"`
+	PolicyRevision string          `json:"policyRevision,omitempty"`
+	Offline        bool            `json:"offline,omitempty"`
+	Format         string          `json:"format"`
+	Version        int             `json:"schemaVersion"`
+	Plan           Plan            `json:"plan"`
+	Command        string          `json:"command"`
+	Arguments      map[string]any  `json:"arguments"`
+	RequestID      string          `json:"requestId"`
+	Digest         string          `json:"requestDigest"`
+	Root           string          `json:"root"`
+	RootIdentity   string          `json:"rootIdentity"`
+	Targets        []GitTarget     `json:"targets"`
+	Draft          domain.Snapshot `json:"draft"`
 }
 type GitItem struct {
 	EntityID              string             `json:"entityId"`

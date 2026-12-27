@@ -1,0 +1,17 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "state": "none",
+  "runningVersion": "1.38.0",
+  "installedVersion": "1.38.0",
+  "restartRequired": false,
+  "fetch": false,
+  "policyChanged": false,
+  "connectionChanged": false,
+  "selected": [],
+  "added": [],
+  "removed": [],
+  "changed": [],
+  "excluded": [],
+  "counts": {},
+  "projects": []
+}

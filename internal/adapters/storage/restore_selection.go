@@ -45,12 +45,12 @@ type RestoreSelection struct {
 	Entries     []RestoreSelectionEntry `json:"entries"`
 }
 
-func readRestoreSelection(root *os.Root, name, workspaceID string) (savedRestoreSelection, string, error) {
+func readRestoreSelection(root *os.Root, snapshot domain.Snapshot, workspaceID string) (savedRestoreSelection, string, error) {
 	empty := savedRestoreSelection{Version: 1, WorkspaceID: workspaceID, Projects: []savedRestoreProject{}}
 	if root == nil {
 		return empty, "", nil
 	}
-	raw, err := read(root, name)
+	raw, err := read(root, "restore-projects-"+workspaceID+".json")
 	if errors.Is(err, os.ErrNotExist) {
 		return empty, "", nil
 	}
@@ -71,7 +71,23 @@ func readRestoreSelection(root *os.Root, name, workspaceID string) (savedRestore
 		}
 		seen[item.ID] = true
 	}
-	return saved, domain.Digest(raw), nil
+	policy, err := readPolicy(root, snapshot.Local.DeviceID)
+	if err != nil {
+		return empty, "", err
+	}
+	w, local := snapshot.Find(workspaceID)
+	if w == nil {
+		return empty, "", domain.Fail("RESOURCE_NOT_FOUND", "The restore workspace was not found.")
+	}
+	omitted := policy.omitted(w, local)
+	saved.Projects = slices.DeleteFunc(saved.Projects, func(item savedRestoreProject) bool { return omitted[item.ID] != "" })
+	return saved, policy.selectionRevision(raw), nil
+}
+func (p placementPolicy) selectionRevision(raw []byte) string {
+	if p.Revision == "" {
+		return domain.Digest(raw)
+	}
+	return domain.Hash([]string{domain.Digest(raw), p.Revision})
 }
 
 // RestoreProjects reads or replaces only this device's saved selection.
@@ -101,7 +117,7 @@ func (s *Store) restoreProjects(ctx context.Context, workspaceID string, expecte
 			return domain.Fail("RESOURCE_NOT_FOUND", "The workspace for this restore selection was not found.")
 		}
 		name := "restore-projects-" + workspace.ID + ".json"
-		saved, revision, err := readRestoreSelection(root, name, workspace.ID)
+		saved, revision, err := readRestoreSelection(root, view.Snapshot, workspace.ID)
 		if err != nil {
 			return err
 		}
@@ -117,7 +133,19 @@ func (s *Store) restoreProjects(ctx context.Context, workspaceID string, expecte
 		for _, repo := range workspace.Repositories {
 			repositories[repo.ID] = repo
 		}
+		var policy placementPolicy
 		if expected != nil {
+			policy, err = readPolicy(root, view.Snapshot.Local.DeviceID)
+			if err != nil {
+				return err
+			}
+			omit := policy.omitted(workspace, local)
+			for _, id := range ids {
+				if omit[id] != "" {
+					return excludedError()
+				}
+			}
+
 			saved.Projects, err = selectRestoreProjects(saved.Projects, repositories, paths, ids)
 			if err != nil {
 				return err
@@ -138,11 +166,11 @@ func (s *Store) restoreProjects(ctx context.Context, workspaceID string, expecte
 			if err != nil {
 				return err
 			}
-			if revision != domain.Digest(raw) {
+			if revision != policy.selectionRevision(raw) {
 				if err := atomic(root, name, raw); err != nil {
 					return err
 				}
-				revision = domain.Digest(raw)
+				revision = policy.selectionRevision(raw)
 			}
 		}
 		result = RestoreSelection{WorkspaceID: workspace.ID, Revision: revision, Limit: restoreSelectionLimit}

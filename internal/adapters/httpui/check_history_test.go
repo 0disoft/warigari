@@ -99,3 +99,53 @@ func TestCatalogManualCheckIsNotRecordedAsScheduled(t *testing.T) {
 		t.Fatalf("an unconfigured check initialized catalog data: %v", err)
 	}
 }
+
+func TestCatalogCheckEvidenceIsScopedAndPreservesLegacyRecords(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	target := domain.Sync{Branch: "main", Account: "private-account", Transport: "https"}
+	connection := storage.CatalogConnection(target)
+	sha := "git:updated"
+	target.RemoteRevision = &sha
+	if connection == "" || storage.CatalogConnection(target) != connection {
+		t.Fatal("commit movement changed the destination")
+	}
+	target.Branch = "other"
+	other := storage.CatalogConnection(target)
+	if connection == other {
+		t.Fatal("branch change reused a connection")
+	}
+	live := autoSyncActivity{InstanceID: "run", State: "failed"}
+	for i, source := range []string{"startup", "retry", "interval"} {
+		at := start.Add([]time.Duration{0, time.Minute, 5 * time.Minute}[i])
+		row := storage.CheckRecord{StartedAt: at, FinishedAt: at, Source: source, Trigger: source, InstanceID: "run", Connection: connection, State: "waiting"}
+		if source == "retry" {
+			row.Source = "interval"
+			row.State = "current"
+		}
+		if source == "interval" {
+			row.State = "failed"
+		}
+		live.Checks = append([]storage.CheckRecord{row}, live.Checks...)
+	}
+	live.Checks = append(live.Checks, storage.CheckRecord{InstanceID: "run", State: "current", Source: "interval"})
+	view := scopeCatalogChecks(live, connection, true)
+	if view.LastAttempt == nil || view.LastSuccess == nil || view.LastAttempt.State != "failed" ||
+		view.LastSuccess.Trigger != "retry" || view.LastSuccess.Source != "interval" ||
+		view.Checks[3].Trigger != "unknown" || live.Checks[3].Trigger != "" {
+		t.Fatalf("wrong detailed evidence: %+v", view)
+	}
+	for _, id := range []string{other, ""} {
+		v := scopeCatalogChecks(live, id, true)
+		if v.LastSuccess != nil || v.LastAttempt != nil || v.State != "waiting" {
+			t.Fatal("prior connection leaked into the current result")
+		}
+	}
+	live.InstanceID = "restarted"
+	if v := scopeCatalogChecks(live, connection, true); v.LastAttempt != nil || v.LastSuccess != nil {
+		t.Fatal("inherited the prior process's result")
+	}
+	legacy := scopeCatalogChecks(live, connection, false)
+	if legacy.Connection != "" || legacy.Checks[1].Trigger != "" || legacy.Checks[1].Connection != "" || legacy.Checks[1].Source != "interval" {
+		t.Fatal("v1 evidence changed")
+	}
+}

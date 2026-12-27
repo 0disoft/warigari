@@ -6,6 +6,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import Activity from '@lucide/svelte/icons/activity';
+  import MonitorCog from '@lucide/svelte/icons/monitor-cog';
   import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import CircleUserRound from '@lucide/svelte/icons/circle-user-round';
@@ -80,7 +81,7 @@
   const iconSize = 18;
   const navigation = [
     { id: 'overview', label: 'ui:app.overview', icon: LayoutDashboard },
-    { id: 'setup', label: 'ui:setup.title', icon: Layers },
+    { id: 'setup', label: 'ui:setup.title', icon: MonitorCog },
     { id: 'workspaces', label: 'ui:app.workspaces', icon: Layers },
     { id: 'projects', label: 'ui:app.projects', icon: FolderTree },
     { id: 'catalog-sync', label: 'ui:app.catalogSync', icon: ArrowLeftRight },
@@ -543,7 +544,7 @@
             <p role="alert">{$i18n.t('ui:health.failed')}</p>
           {/await}
         {/if}
-        <div id="overview" hidden={section !== 'overview'}><Overview visible={section === 'overview'} {listing} {syncStatus} {autoSync} /></div>
+        <div id="overview" hidden={section !== 'overview'}><Overview updateWorkspace={routeParams.get('update')} visible={section === 'overview'} {listing} {syncStatus} {autoSync} /></div>
         <div id="workspaces" hidden={section !== 'workspaces'}><Workspaces bind:this={workspacePanel} bind:listing active={section === 'workspaces'} /></div>
         <div id="projects" hidden={section !== 'projects'}><Projects active={section === 'projects'} {listing} {requestedWorkspaceId} {requestedRepository} onchanged={() => workspacePanel?.refresh(false) ?? Promise.resolve()} /></div>
         {#if visited.has('catalog-sync')}
@@ -551,7 +552,7 @@
             {#await import('./Sync.svelte')}
               {@render loadingView()}
             {:then { default: Sync }}
-              <Sync bind:status={syncStatus} {listing} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} {offlineRestore} active={section === 'catalog-sync'} />
+              <Sync updateWorkspace={routeParams.get('update')} bind:status={syncStatus} {listing} {autoSync} targetWorkspaceId={syncWorkspaceId} targetTask={syncTask} {restoring} {offlineRestore} active={section === 'catalog-sync'} />
             {:catch}
               {@render failedView()}
             {/await}

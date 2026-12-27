@@ -125,7 +125,7 @@ func (s *Store) RecordRestoreApproval(ctx context.Context, workspaceID, revision
 		if workspace == nil || local == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "Select a workspace with a local folder.")
 		}
-		selection, current, err := readRestoreSelection(root, "restore-projects-"+workspaceID+".json", workspaceID)
+		selection, current, err := readRestoreSelection(root, view.Snapshot, workspaceID)
 		if err != nil {
 			return err
 		}
@@ -218,7 +218,7 @@ func (s *Store) restoreProgress(ctx context.Context, workspaceID, revision strin
 		if workspace == nil {
 			return domain.Fail("RESOURCE_NOT_FOUND", "The restore workspace was not found.")
 		}
-		selection, current, err := readRestoreSelection(root, "restore-projects-"+workspaceID+".json", workspaceID)
+		selection, current, err := readRestoreSelection(root, view.Snapshot, workspaceID)
 		if err != nil {
 			return err
 		}

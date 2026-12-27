@@ -54,6 +54,7 @@
     "root": {
       "type": "string"
     },
+    "policyRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
     "offline": { "type": "boolean" },
     "rootIdentity": {
       "type": "string"

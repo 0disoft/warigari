@@ -52,6 +52,7 @@
               "repo.remove-checkout",
               "workspace.remove",
               "trash.restore",
+              "trash.purge",
               "sync.connect",
               "sync.upload",
               "sync.download",

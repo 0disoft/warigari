@@ -32,6 +32,9 @@ type FileCheck struct {
 	Evidence string `json:"evidence"`
 }
 type FileDraft struct {
+	PolicyRevision       string            `json:"policyRevision,omitempty"`
+	Manifest             fileops.Manifest  `json:"manifest,omitempty"`
+	OriginalPath         string            `json:"originalPath,omitempty"`
 	OrphanCatalog        *domain.Catalog   `json:"orphanCatalog,omitempty"`
 	OrphanSource         *domain.Workspace `json:"orphanSource,omitempty"`
 	Root                 string            `json:"root"`
@@ -60,7 +63,7 @@ func (draft FileDraft) inspect(ctx context.Context, root *os.Root, source string
 
 func fileCommand(command string) bool {
 	switch command {
-	case "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "repo.remove-checkout", "workspace.remove", "trash.restore", "category.place", "repo.place", "orphan.remove":
+	case "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "repo.remove-checkout", "workspace.remove", "trash.restore", "trash.purge", "category.place", "repo.place", "orphan.remove":
 		return true
 	}
 	return false
@@ -196,7 +199,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			draft.NewID = domain.ID("repo")
 		}
 	}
-	if change.Command == "trash.restore" && w == nil {
+	if (change.Command == "trash.restore" || change.Command == "trash.purge") && w == nil {
 		var err error
 		base, err = s.restoreWorkspaceBase(root, base, change)
 		if err != nil {
@@ -249,6 +252,18 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 		selected = draft.NewID
 	}
 	draft.SelectedID = selected
+	var omitted map[string]string
+	if change.Command == "category.place" || change.Command == "repo.place" || change.Command == "repo.bind" || change.Command == "trash.restore" {
+		policy, e := readPolicy(root, view.Snapshot.Local.DeviceID)
+		if e != nil {
+			return WorkspacePlan{}, e
+		}
+		draft.PolicyRevision = policy.Revision
+		omitted = policy.omitted(w, local)
+		if omitted[selected] != "" {
+			return WorkspacePlan{}, excludedError()
+		}
+	}
 	var removal any
 	policy := argString(change.Arguments, "removalPolicy")
 	if change.Command == "repo.remove-checkout" {
@@ -259,6 +274,13 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 		draft.StructuralInspection = true
 	}
 	ack, _ := change.Arguments["acknowledgeRisk"].(bool)
+	if change.Command == "trash.purge" {
+		if !ack || draft.Skip {
+			return WorkspacePlan{}, domain.Fail("USER_SELECTION_REQUIRED", "Acknowledge irreversible loss of local files and unpushed commits.")
+		}
+		policy = "permanent-delete"
+		draft.StructuralInspection = true
+	}
 	if policy != "" {
 		removal = map[string]any{"policy": policy, "acknowledgeRisk": ack}
 	}
@@ -272,6 +294,11 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 				payload, _ := json.Marshal(raw)
 				if err := json.Unmarshal(payload, &selectedIDs); err != nil || len(selectedIDs) < 1 || len(selectedIDs) > 128 {
 					return WorkspacePlan{}, domain.Fail("INVALID_ARGUMENT", "Select between one and 128 categories.")
+				}
+				for _, id := range selectedIDs {
+					if omitted[id] != "" {
+						return WorkspacePlan{}, excludedError()
+					}
 				}
 				draft.SelectedID = selectedIDs[0]
 				conflict = s.prepareCategoryBatch(ctx, fsRoot, &draft, w, local, tl, desired, selectedIDs)
@@ -422,12 +449,25 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 			if wholeWorkspace {
 				removePlannedWorkspace(&target, change.WorkspaceID)
 			}
+		case "trash.purge":
+			target = domain.Clone(view.Snapshot)
+			if err := s.preparePurge(ctx, root, fsRoot, target, change, &draft); err != nil {
+				return WorkspacePlan{}, err
+			}
 		case "trash.restore":
 			var e error
 			target, draft, source, destination, e = s.restoreTarget(ctx, root, fsRoot, target, change, draft)
 			if e != nil {
 				conflict = e
 			} else {
+				_, after := target.Find(change.WorkspaceID)
+				if after != nil {
+					for _, b := range after.Bindings {
+						if omitted[b.EntityID] != "" {
+							return WorkspacePlan{}, excludedError()
+						}
+					}
+				}
 				actionKind = "restore"
 			}
 			tw, tl = target.Find(change.WorkspaceID)
@@ -508,7 +548,7 @@ func (s *Store) prepareFiles(ctx context.Context, root *os.Root, view View, chan
 	target.Refresh()
 	revision := target.CatalogRevision()
 	_, tl = target.Find(change.WorkspaceID)
-	if tl != nil && conflict == nil && !draft.Skip && !metadataOnly {
+	if change.Command != "trash.purge" && tl != nil && conflict == nil && !draft.Skip && !metadataOnly {
 		paths := map[string]string{}
 		if tw, _ := target.Find(change.WorkspaceID); tw != nil {
 			paths = domain.WorkspacePaths(*tw)
@@ -725,7 +765,7 @@ func (s *Store) destination(root *os.Root, draft *FileDraft, to, source string) 
 }
 func (s *Store) observeMove(ctx context.Context, root *os.Root, draft *FileDraft, id, from, to, kind string, ack bool) (FileStep, error) {
 	step := FileStep{Kind: kind, EntityID: id, From: from, To: to}
-	if err := fileops.Relative(from, kind == "restore"); err != nil {
+	if err := fileops.Relative(from, kind == "restore" || (kind == "discard" && draft.RestoreOperation != "" && from == quarantinePath(draft.RestoreOperation, id))); err != nil {
 		return step, err
 	}
 	observation, err := draft.inspect(ctx, root, from)
@@ -795,7 +835,11 @@ func fileActions(base domain.Snapshot, plan *WorkspacePlan, command string) ([]m
 		case "quarantine":
 			add(map[string]any{"kind": "quarantine", "entityId": step.EntityID, "path": step.From}, []string{"source-identity"})
 		case "discard":
-			add(map[string]any{"kind": "purge", "entityId": step.EntityID, "path": step.From}, []string{"source-identity", "destination-absent"})
+			original := step.From
+			if command == "trash.purge" {
+				original = draft.OriginalPath
+			}
+			add(map[string]any{"kind": "purge", "entityId": step.EntityID, "path": original}, []string{"source-identity", "destination-absent"})
 		case "purge":
 			// Staging and recursive deletion appear as one removal in the review.
 		case "restore":

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { startRuntime } from '../support/runtime.mjs';
 import { fixture } from '../support/git-fixture.mjs';
@@ -333,5 +333,106 @@ test('project status filters distinguish outgoing, incoming, and uncommitted wor
     await expect(panel.getByRole('button', { name: 'Tools 펼치기', exact: true })).toBeVisible();
   } finally {
     await runtime.stop();
+  }
+});
+
+function savedReport(directory: string, workspaceId: string, size: number) {
+  const planId = 'plan_00000000-0000-4000-8000-000000000001';
+  const folder = path.join(directory, 'workspace-updates');
+  mkdirSync(folder, { recursive: true });
+  const report = {
+    planId, workspaceId, state: 'complete', catalog: 'disconnected', operations: [], concurrency: 4,
+    projects: Array.from({ length: size }, (_, i) => ({
+      repositoryId: 'repo_00000000-0000-4000-8000-' + String(i).padStart(12, '0'),
+      path: 'development/project-' + i, state: i % 2 ? 'current' : 'updated',
+      branch: 'main', upstream: 'origin/main', head: i.toString(16).padStart(40, '0'), outgoing: 0, incoming: 0
+    }))
+  };
+  writeFileSync(path.join(folder, planId + '.json'), JSON.stringify({ Version: 1, Report: report, Groups: [] }));
+}
+
+test('saved update pages use full counts, keep source order and reset on revision change', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    const f = fixture(runtime);
+    savedReport(runtime.dataDirectory, f.workspace, 500);
+    const first = f.cli(['workspace', 'update-page', '-w', f.workspace]).data;
+    expect(first.counts).toEqual({ updated: 250, current: 250 });
+    const second = f.cli(['workspace', 'update-page', '-w', f.workspace, '--report', first.planId,
+      '--revision', first.revision, '--page', '2', '--state', 'updated']).data;
+    expect(second.projects[0].path).toBe('development/project-24');
+    expect(f.cli(['workspace', 'update', '-w', f.workspace, '--latest']).data.projects).toHaveLength(500);
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Overview');
+    const panel = page.locator('.workspace-update');
+    await expect(panel.getByRole('button', { name: 'Fetch and review' })).toBeVisible();
+    await panel.getByRole('button', { name: 'Last update report' }).click();
+    await expect(panel.locator('article')).toHaveCount(12);
+    await expect(panel.locator('article').nth(1)).toContainText('project-1');
+    await panel.getByRole('button', { name: 'Updated (250)' }).click();
+    await expect(panel.locator('article').nth(1)).toContainText('project-2');
+    await panel.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(panel.locator('article').first()).toContainText('project-24');
+    savedReport(runtime.dataDirectory, f.workspace, 100);
+    await panel.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(panel.locator('article').nth(1)).toContainText('project-1');
+    await expect(panel.getByRole('button', { name: 'Updated (50)' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(panel.getByRole('button', { name: 'Previous', exact: true })).toBeDisabled();
+  } finally { await runtime.stop(); }
+});
+
+test('measure click to first saved update row against a baseline executable', async ({ browser }) => {
+  test.skip(!process.env.WARIGARI_UPDATE_BASELINE, 'Set WARIGARI_UPDATE_BASELINE to a local v1.36 executable.');
+  test.setTimeout(120_000);
+  const runs = [];
+  try {
+    for (const executable of [process.env.WARIGARI_UPDATE_BASELINE, undefined]) {
+      const runtime = await startRuntime({ executable, uiArgs: ['--no-auto-sync'] });
+      const page = await browser.newPage();
+      const f = fixture(runtime);
+      await page.goto(runtime.launchURL);
+      await openView(page, 'Overview');
+      const panel = page.locator('.workspace-update');
+      if (executable) await panel.locator('summary').click();
+      await expect(panel.getByRole('button', { name: 'Fetch and review' })).toBeVisible();
+      const button = panel.getByRole('button', { name: 'Last update report' });
+      await expect(button).toBeEnabled();
+      runs.push({ runtime, page, button, workspace: f.workspace, times: [] as number[], requests: 0, bytes: 0 });
+      const run = runs.at(-1)!;
+      page.on('response', async response => {
+        if (!response.url().endsWith('/api/v1/commands')) return;
+        if (!['workspace.update', 'workspace.update-page'].includes(response.request().postDataJSON().command)) return;
+        run.requests++;
+        run.bytes = (await response.body()).length;
+      });
+    }
+    for (const size of [100, 500, 2000]) {
+      for (const r of runs) {
+        r.times = []; r.requests = 0; r.bytes = 0;
+        savedReport(r.runtime.dataDirectory, r.workspace, size);
+      }
+      for (let i = 0; i < 35; i++) {
+        for (const run of i % 2 ? runs : [...runs].reverse()) {
+          const elapsed = await run.button.evaluate(node => new Promise<number>(resolve => {
+            const button = node as HTMLButtonElement;
+            const panel = button.closest('.workspace-update')!;
+            const observer = new MutationObserver(() => {
+              if (button.disabled || !panel.querySelector('article a')?.textContent) return;
+              observer.disconnect();
+              resolve(performance.now() - start);
+            });
+            observer.observe(panel, { attributes: true, childList: true, subtree: true });
+            const start = performance.now();
+            button.click();
+          }));
+          if (i >= 5) run.times.push(elapsed);
+        }
+      }
+      for (const r of runs) { expect(r.requests).toBe(35); expect(r.bytes).toBeGreaterThan(0); }
+      const [full, paged] = runs.map(r => r.times.sort((a,b) => a-b)[28]);
+      console.log(JSON.stringify({ size, full, paged, improvement: 100*(1-paged/full), bytes: runs.map(r => r.bytes), requests: runs.map(r => r.requests) }));
+    }
+  } finally {
+    for (const { runtime, page } of runs) { await page.close(); await runtime.stop(); }
   }
 });

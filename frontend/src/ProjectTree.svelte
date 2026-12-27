@@ -545,9 +545,9 @@
               {#if branch?.state === 'stale' && (branch.error?.code === 'GIT_DETACHED_HEAD' || branch.error?.code === 'GIT_UPSTREAM_MISSING')}
                 <span>{label($i18n.t, 'stale')}</span>
               {/if}
-              {#if branch?.dirty}<span>{$i18n.t('ui:git.localChanges')}</span>{/if}
+              {#if branch?.dirty}<span class="needs-review">{$i18n.t('ui:git.localChanges')}</span>{/if}
               {#if diverged}
-                <span>{$i18n.t('ui:projects.diverged')}</span>
+                <span class="needs-review">{$i18n.t('ui:projects.diverged')}</span>
               {/if}
               {#if !item.unapplied && !statusText && !branch?.dirty && !diverged}
                 <span>{$i18n.t(branch ? 'ui:projects.clean' : 'ui:git.unknown')}</span>
@@ -671,7 +671,7 @@
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { padding: 0.5rem 0.5rem; text-align: start; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
   thead th { padding-block: 0.625rem; font-weight: 650; }
-  tbody .row-select, .git-repository .row-name { vertical-align: top; }
+  tbody .row-select, .git-repository .row-name { vertical-align: middle; }
   .row-leading { display: flex; flex: none; align-items: center; min-block-size: 1lh; }
   .project-title { display: block; }
   .select-column { width: 2.875rem; }
@@ -708,7 +708,7 @@
   .project-info { grid-column: 3; }
   .project-name :global(svg) { flex-shrink: 0; }
   .project-name strong { font-weight: 650; }
-  .git-repository .project-name { align-items: flex-start; }
+  .git-repository .project-name { align-items: center; }
   .folder-toggle {
     width: 100%;
     min-height: 2.75rem;

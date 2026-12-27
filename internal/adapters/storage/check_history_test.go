@@ -108,3 +108,30 @@ func TestCheckHistoryDoesNotReplaceUnreadableDocument(t *testing.T) {
 		t.Fatalf("unsupported history was altered: %s, %v", raw, err)
 	}
 }
+
+func TestCheckHistoryPreservesUnrecognizedData(t *testing.T) {
+	validator, err := domain.DefaultValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	store, err := New(dir, validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, checkHistoryFile)
+	for _, raw := range []string{
+		`{"version":1,"catalog":[],"archive":[],"future":true}`,
+		`{"version":1,"catalog":[{"future":true}],"archive":[]}`,
+		`{"version":2,"catalog":[],"archive":[]}`,
+	} {
+		if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := store.AppendCheck(t.Context(), "", "catalog", CheckRecord{})
+		requireCode(t, err, "SCHEMA_INVALID")
+		if data, err := os.ReadFile(file); err != nil || string(data) != raw {
+			t.Fatal("automatic check history overwritten", err)
+		}
+	}
+}

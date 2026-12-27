@@ -49,8 +49,8 @@
     <a class="button-link primary-button" href="#/workspaces">{$i18n.t('ui:overview.setupWorkspace')}</a>
   {:else if workspace.root}
     {#key workspace.id}
-      <PublishProject {workspace} />
       <Manage {workspace} requestedRepository={workspace.id === requestedWorkspaceId ? requestedRepository : null} {workspacePicker} {onchanged} />
+      <PublishProject {workspace} />
     {/key}
   {:else}
     {@render workspacePicker(false)}

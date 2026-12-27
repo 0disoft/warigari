@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"warigari/internal/adapters/discovery"
@@ -24,14 +26,8 @@ func (s *Store) sourceOperation(root *os.Root, operationID, workspaceID, entityI
 			if step.Kind != "quarantine" || step.EntityID != entityID || !step.Done {
 				continue
 			}
-			for _, later := range ops {
-				if later.Plan.File.RestoreOperation == operationID && later.Plan.File.RestoreEntity == entityID {
-					for _, restore := range later.Steps {
-						if restore.Kind == "restore" && restore.Done {
-							return op, step, domain.Fail("RESOURCE_NOT_FOUND", "This quarantine receipt has already been restored.")
-						}
-					}
-				}
+			if indexReceipts(ops)[receiptKey{operationID, entityID}].Kind != "" {
+				return op, step, domain.Fail("RESOURCE_NOT_FOUND", "This quarantine receipt has already been restored or purged.")
 			}
 			return op, step, nil
 		}
@@ -316,24 +312,40 @@ func (s *Store) restoreTarget(ctx context.Context, root, workspace *os.Root, tar
 	return target, draft, step.To, destination, nil
 }
 
-func quarantineReceipts(op FileOperation, ops []FileOperation) []map[string]any {
+type receiptKey struct{ operation, entity string }
+type receiptIndex map[receiptKey]FileStep
+
+func indexReceipts(ops []FileOperation) receiptIndex {
+	index := receiptIndex{}
+	for i := range ops {
+		file := ops[i].Plan.File
+		if file == nil || file.RestoreOperation == "" {
+			continue
+		}
+		for _, step := range ops[i].Steps {
+			if step.Done && step.EntityID == file.RestoreEntity && (step.Kind == "restore" || step.Kind == "purge") {
+				index[receiptKey{file.RestoreOperation, step.EntityID}] = step
+			}
+		}
+	}
+	return index
+}
+
+func quarantineReceipts(op FileOperation, index receiptIndex) []map[string]any {
 	rows := []map[string]any{}
 	for _, step := range op.Steps {
 		if step.Kind != "quarantine" || !step.Done {
 			continue
 		}
+		outcome := index[receiptKey{op.Operation.ID, step.EntityID}]
+		if outcome.Kind == "purge" {
+			continue
+		}
 		state := "quarantined"
 		var restored *string
-		for _, later := range ops {
-			if later.Plan.File.RestoreOperation == op.Operation.ID && later.Plan.File.RestoreEntity == step.EntityID {
-				for _, item := range later.Steps {
-					if item.Kind == "restore" && item.Done {
-						state = "restored"
-						value := item.To
-						restored = &value
-					}
-				}
-			}
+		if outcome.Kind == "restore" {
+			state = "restored"
+			restored = &outcome.To
 		}
 		ack := false
 		if removal, ok := op.Plan.Plan.Removal.(map[string]any); ok {
@@ -346,21 +358,127 @@ func quarantineReceipts(op FileOperation, ops []FileOperation) []map[string]any 
 	return rows
 }
 func (s *Store) Trash(ctx context.Context, workspaceID string) ([]map[string]any, error) {
+	return s.trash(ctx, workspaceID, false)
+}
+func (s *Store) InspectTrash(ctx context.Context, workspaceID string) ([]map[string]any, error) {
+	return s.trash(ctx, workspaceID, true)
+}
+func (s *Store) trash(ctx context.Context, workspaceID string, detailed bool) ([]map[string]any, error) {
 	rows := []map[string]any{}
 	err := s.locked(ctx, false, func(root *os.Root) error {
-		if _, err := s.load(root, true); err != nil {
+		view, err := s.load(root, true)
+		if err != nil {
 			return err
 		}
 		ops, err := s.operations(root)
 		if err != nil {
 			return err
 		}
+		index := indexReceipts(ops)
+		staged := map[receiptKey]bool{}
+		if detailed {
+			for i := range ops {
+				op := &ops[i]
+				if op.Plan.Command == "trash.purge" && mustFinishDiscard(*op) {
+					staged[receiptKey{op.Plan.File.RestoreOperation, op.Plan.File.RestoreEntity}] = true
+				}
+			}
+		}
 		for _, op := range ops {
-			if op.Operation.WorkspaceID == workspaceID {
-				rows = append(rows, quarantineReceipts(op, ops)...)
+			if op.Operation.WorkspaceID != workspaceID {
+				continue
+			}
+			if !detailed {
+				rows = append(rows, quarantineReceipts(op, index)...)
+				continue
+			}
+			for _, step := range op.Steps {
+				if step.Kind != "quarantine" || !step.Done {
+					continue
+				}
+				var status string
+				switch index[receiptKey{op.Operation.ID, step.EntityID}].Kind {
+				case "restore":
+					status = "restored"
+				case "purge":
+					status = "purged"
+				default:
+					status = "unknown"
+					if !staged[receiptKey{op.Operation.ID, step.EntityID}] {
+						status = receiptStatus(view.Snapshot, op, step)
+					}
+				}
+				rows = append(rows, map[string]any{"operationId": op.Operation.ID, "entityId": step.EntityID, "originalRelativePath": step.From, "status": status})
 			}
 		}
 		return nil
 	})
 	return rows, err
+}
+
+func quarantinePath(operation, entity string) string {
+	return ".warigari/trash/" + operation + "/" + entity
+}
+
+func receiptStatus(snapshot domain.Snapshot, op FileOperation, step FileStep) string {
+	_, local := snapshot.Find(op.Operation.WorkspaceID)
+	if snapshot.Local.DeviceID != op.Operation.DeviceID || (local != nil && local.Root != op.Plan.File.Root) || step.To != quarantinePath(op.Operation.ID, step.EntityID) {
+		return "unknown"
+	}
+	canonical, err := filepath.EvalSymlinks(op.Plan.File.Root)
+	if err != nil || canonical != op.Plan.File.Root {
+		return "unknown"
+	}
+	root, err := os.OpenRoot(op.Plan.File.Root)
+	if err != nil {
+		return "unknown"
+	}
+	defer root.Close()
+	id, err := fileops.ID(root, ".")
+	if err != nil || id != op.Plan.File.RootIdentity {
+		return "unknown"
+	}
+	parent := path.Dir(step.To)
+	id, err = fileops.ID(root, parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return "missing"
+	}
+	if err != nil || id != op.Parents[parent] {
+		return "unknown"
+	}
+	id, err = fileops.ID(root, step.To)
+	if errors.Is(err, os.ErrNotExist) {
+		return "missing"
+	}
+	if err != nil || id != step.Identity {
+		return "unknown"
+	}
+	return "recoverable"
+}
+
+func (s *Store) preparePurge(ctx context.Context, root, workspace *os.Root, snapshot domain.Snapshot, change Change, draft *FileDraft) error {
+	operation, id := argString(change.Arguments, "operationId"), argString(change.Arguments, "entityId")
+	op, source, err := s.sourceOperation(root, operation, change.WorkspaceID, id)
+	if err != nil {
+		return err
+	}
+	if op.Plan.File.Root != draft.Root || op.Plan.File.RootIdentity != draft.RootIdentity || receiptStatus(snapshot, op, source) != "recoverable" {
+		return domain.Fail("PLAN_STALE", "The quarantined copy or its parent cannot be verified.")
+	}
+	draft.RestoreOperation, draft.RestoreEntity, draft.SelectedID = operation, id, id
+	draft.OriginalPath = source.From
+	destination := checkoutDeletionPath(draft.OperationID, id)
+	step, err := s.observeMove(ctx, workspace, draft, id, source.To, destination, "discard", true)
+	if err != nil {
+		return err
+	}
+	if step.Identity != source.Identity || draft.Parents[path.Dir(source.To)] != op.Parents[path.Dir(source.To)] {
+		return domain.Fail("PLAN_STALE", "The quarantine receipt no longer matches.")
+	}
+	draft.Manifest, err = fileops.ReviewTree(ctx, workspace, source.To)
+	if err != nil {
+		return err
+	}
+	draft.Steps = []FileStep{step, {Kind: "purge", From: destination, To: destination, EntityID: id, Identity: step.Identity}}
+	return nil
 }

@@ -162,6 +162,9 @@ func indexFileHistory(op FileOperation) historyIndexEntry {
 		Time: historyTime(op.Operation.Started, op.Operation.Finished), Actions: fileHistoryActions(op)},
 		Inspect: active(op), Attention: op.Operation.State != "succeeded" && op.Operation.State != "cancelled",
 		Restores: op.Plan.File.RestoreOperation}
+	if op.Plan.Command == "trash.purge" {
+		entry.Paths = append(entry.Paths, op.Plan.File.OriginalPath)
+	}
 	if len(op.Operation.Errors) > 0 {
 		entry.Summary.Error = &op.Operation.Errors[len(op.Operation.Errors)-1]
 	}
@@ -249,6 +252,7 @@ func (s *Store) collectIndexedHistory(ctx context.Context, all bool, page *Histo
 				related = append(related, op)
 			}
 		}
+		outcomes := indexReceipts(related)
 		fileDetails := make(map[string]FileOperation, len(related))
 		for _, op := range related {
 			fileDetails[op.Operation.ID] = op
@@ -263,7 +267,7 @@ func (s *Store) collectIndexedHistory(ctx context.Context, all bool, page *Histo
 				if !all {
 					entry.Paths = nil
 					if op, ok := fileDetails[entry.Summary.ID]; ok && entry.Attention {
-						row, ended := page.fileHistory(op, related, false)
+						row, ended := page.fileHistory(op, outcomes, false)
 						if ended {
 							rows = append(rows, row)
 						}

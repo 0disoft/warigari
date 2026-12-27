@@ -227,6 +227,7 @@ test('mobile notifications occupy one in-flow row and leave form controls usable
     await expect(root).toBeFocused();
     await expect(root).toHaveValue(runtime.workspaceRoot);
   } finally {
+    await page.unrouteAll({ behavior: 'wait' });
     await runtime.stop();
   }
 });

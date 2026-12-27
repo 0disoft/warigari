@@ -14,6 +14,18 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 		dispatch.run(cmd, command, mode, arguments)
 	}
 	group := &cobra.Command{Use: "workspace", Short: "Configure workspaces and their device-local roots"}
+	group.AddCommand(&cobra.Command{Use: "exclusions", Short: "List this device's excluded projects and policy revision", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		dispatch.run(cmd, "workspace.exclusions", "execute", map[string]any{})
+	}})
+	var undo bool
+	var policyRevision string
+	exclude := &cobra.Command{Use: "exclude REPOSITORY_ID", Short: "Skip an unlinked repository on this device without changing shared files", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
+		dispatch.run(cmd, "workspace.exclude", "execute", map[string]any{"repositoryId": args[0], "excluded": !undo, "expectedRevision": policyRevision})
+	}}
+	exclude.Flags().BoolVar(&undo, "undo", false, "Return to pending without cloning")
+	exclude.Flags().StringVar(&policyRevision, "expect-revision", "", "Revision from workspace exclusions")
+	_ = exclude.MarkFlagRequired("expect-revision")
+	group.AddCommand(exclude)
 	addEnvironmentCommands(root, dispatch, yes)
 	addTransferCommands(root, dispatch, yes)
 	addSetupCommands(root, dispatch, yes)
@@ -79,6 +91,59 @@ func addWorkspaceCommands(root *cobra.Command, dispatch commandDispatcher, yes *
 	update.Flags().StringVar(&retryUpdate, "retry-failed", "", "Fetch only failed projects from a completed update for a new review")
 	update.MarkFlagsMutuallyExclusive("check", "plan", "apply", "report", "latest", "retry-failed")
 	group.AddCommand(update)
+	var begin, fetch bool
+	var resumeID, flowReview, flowPlan string
+	var parallel int
+	flow := &cobra.Command{Use: "update-flow", Short: "Inspect a device-local update, capture targets or explicitly replan a reviewed selection", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{"action": "inspect"}
+		switch {
+		case begin:
+			args["action"] = "start"
+			args["fetch"] = fetch
+			args["concurrency"] = parallel
+		case cmd.Flags().Changed("resume"):
+			args["action"] = "resume"
+			args["intentId"] = resumeID
+			args["review"] = flowReview
+		case cmd.Flags().Changed("report"):
+			args["action"] = "report"
+			args["planId"] = flowPlan
+		}
+		if (!begin && (fetch || cmd.Flags().Changed("concurrency"))) || (resumeID == "") != (flowReview == "") {
+			dispatch.write(application.Failure(dispatch.effectiveRequestID(), "INVALID_ARGUMENT", "Use --fetch and --concurrency with --start. Resume requires --resume and --review."))
+			return
+		}
+		dispatch.run(cmd, "workspace.update-flow", "execute", args)
+	}}
+	flow.Flags().BoolVar(&begin, "start", false, "Save the original selection without running Git")
+	flow.Flags().BoolVar(&fetch, "fetch", false, "Request a fetch preview when explicitly resumed")
+	flow.Flags().IntVar(&parallel, "concurrency", 4, "Maximum parallel repositories for the saved selection")
+	flow.Flags().StringVar(&resumeID, "resume", "", "Intent ID to recheck or fetch for fresh review")
+	flow.Flags().StringVar(&flowReview, "review", "", "Current review digest for the original targets")
+	flow.Flags().StringVar(&flowPlan, "report", "", "Evidence for a saved plan ID")
+	flow.MarkFlagsMutuallyExclusive("start", "resume", "report")
+	group.AddCommand(flow)
+	var reportID, reportState, reportRevision string
+	var reportPage int
+	var includeFlow bool
+	pages := &cobra.Command{Use: "update-page", Short: "Read a page of the latest or specified saved update", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
+		args := map[string]any{"page": reportPage}
+		if includeFlow {
+			args["includeFlow"] = true
+		}
+		for key, value := range map[string]string{"planId": reportID, "state": reportState, "revision": reportRevision} {
+			if value != "" {
+				args[key] = value
+			}
+		}
+		dispatch.run(cmd, "workspace.update-page", "execute", args)
+	}}
+	pages.Flags().BoolVar(&includeFlow, "include-flow", false, "Include verification evidence for the visible projects")
+	pages.Flags().IntVar(&reportPage, "page", 1, "Page number, with 12 projects per page")
+	pages.Flags().StringVar(&reportID, "report", "", "Saved plan ID (defaults to latest)")
+	pages.Flags().StringVar(&reportState, "state", "", "Filter by project state")
+	pages.Flags().StringVar(&reportRevision, "revision", "", "Reset paging if this report revision changed")
+	group.AddCommand(pages)
 	addProjectTreeCommand(group, dispatch)
 	group.AddCommand(&cobra.Command{Use: "list", Short: "List configured workspaces without initializing storage", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) { run(cmd, "workspace.list", "execute", map[string]any{}, false) }})
 	for _, name := range []string{"create", "select", "set-root"} {

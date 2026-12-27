@@ -67,6 +67,11 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 		return nil, err
 	}
 	defer data.Close()
+	policy, err := s.policy(view)
+	if err != nil {
+		return nil, err
+	}
+	omit := policy.omitted(w, local)
 	paths := domain.WorkspacePaths(*w)
 	index := make(map[string]domain.Repository, len(w.Repositories))
 	for _, repo := range w.Repositories {
@@ -84,6 +89,9 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 		seen[folded] = true
 		row := PinnedRestoreRow{RestorePin: entry, Action: "missing-entry"}
 		repo, ok := index[folded]
+		if ok && omit[repo.ID] != "" {
+			return nil, excludedError()
+		}
 		if ok {
 			source, err := repositorySource(data, repo)
 			if err != nil && gitProblem(err).Code != "PLAN_BLOCKED" {

@@ -2,10 +2,14 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
@@ -170,5 +174,354 @@ func TestWorkspaceUpdateRetryAndCheckpointRecovery(t *testing.T) {
 	prior, err := s.WorkspaceUpdateResult(ctx, ws, plan.ID, false)
 	if err != nil || domain.Hash(prior) != domain.Hash(result) {
 		t.Fatal("original report changed", err)
+	}
+}
+
+// Read the latest local checkpoint, including reports created by another
+// browser or the CLI. File times order reports but never authorize execution.
+func (s *Store) referenceLatestUpdate(ctx context.Context, ws string) (WorkspaceUpdate, error) {
+	type candidate struct {
+		id       string
+		modified time.Time
+	}
+	var candidates []candidate
+	err := s.locked(ctx, false, func(root *os.Root) error {
+		if root == nil {
+			return nil
+		}
+		entries, err := list(root, "workspace-updates")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			id, ok := strings.CutSuffix(entry.Name(), ".json")
+			if !ok || !updateID.MatchString(id) {
+				continue
+			}
+			info, err := root.Lstat("workspace-updates/" + entry.Name())
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return domain.Fail("IO_FAILED", "Invalid workspace update file.")
+			}
+			candidates = append(candidates, candidate{id, info.ModTime()})
+		}
+		return nil
+	})
+	if err != nil {
+		return WorkspaceUpdate{}, err
+	}
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if diff := b.modified.Compare(a.modified); diff != 0 {
+			return diff
+		}
+		return strings.Compare(b.id, a.id)
+	})
+	for _, entry := range candidates {
+		r, err := s.WorkspaceUpdateResult(ctx, ws, entry.id, false)
+		if err == nil {
+			return r, nil
+		}
+		if gitProblemCode(err) != "RESOURCE_NOT_FOUND" {
+			return WorkspaceUpdate{}, err
+		}
+	}
+	return WorkspaceUpdate{}, domain.Fail("RESOURCE_NOT_FOUND", "No saved update for this workspace.")
+}
+
+func updateHistoryFixture(t *testing.T, n int) (*Store, []string, []string) {
+	t.Helper()
+	s, _ := fixtureStore(t)
+	dir := filepath.Join(s.Directory, updateDir)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ws := make([]string, 10)
+	for i := range ws {
+		ws[i] = domain.ID("ws")
+	}
+	ids := make([]string, n)
+	stamp := time.Now().Add(-time.Hour)
+	for i := range ids {
+		id := fmt.Sprintf("plan_00000000-0000-4000-8000-%012d", i)
+		ids[i] = id
+		j := updateJournal{Version: 1, Report: WorkspaceUpdate{ID: id, Workspace: ws[i%10], State: "complete", Catalog: "current", Projects: []UpdateRow{}, Operations: []string{}}}
+		raw, err := domain.Encode(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := filepath.Join(dir, id+".json")
+		if err = os.WriteFile(name, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Chtimes(name, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s, ws, ids
+}
+func TestLatestUpdateEvidence(t *testing.T) {
+	s, ws, ids := updateHistoryFixture(t, 1000)
+	ctx := t.Context()
+	check := func(i int) {
+		t.Helper()
+		got, err := s.LatestWorkspaceUpdate(ctx, ws[i])
+		want, e := s.referenceLatestUpdate(ctx, ws[i])
+		if err != nil || e != nil || domain.Hash(got) != domain.Hash(want) {
+			t.Fatalf("%d got %v %v, want %v %v", i, got.ID, err, want.ID, e)
+		}
+	}
+	for i := range ws {
+		check(i)
+	}
+	if s.updates.hints != nil {
+		restarted, err := New(s.Directory, s.Validator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := restarted.LatestWorkspaceUpdate(ctx, ws[0])
+		if err != nil || r.ID != ids[990] || len(restarted.updates.hints) != 10 {
+			t.Fatal("cross-process hint lookup", r.ID, err)
+		}
+		indexFile := filepath.Join(s.Directory, updateIndexFile)
+		if err = os.WriteFile(indexFile, []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		restarted.updates.invalidate()
+		r, err = restarted.LatestWorkspaceUpdate(ctx, ws[0])
+		if err != nil || r.ID != ids[990] {
+			t.Fatal("damaged disk index", r.ID, err)
+		}
+		if content, e := os.ReadFile(indexFile); e != nil || string(content) != "{" {
+			t.Fatal("unreadable document overwritten")
+		}
+	}
+	if s.updates.hints != nil {
+		s.updates.hints[ws[0]] = updateHint{ids[0], "damaged"}
+	}
+	check(0)
+	name := filepath.Join(s.Directory, updateDir, ids[0]+".json")
+	stamp := time.Now()
+	if err := os.Chtimes(name, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	// Rewrite an unrelated candidate in place with the same modification time.
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(name, []byte(strings.Replace(string(raw), ws[0], ws[1], 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chtimes(name, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	check(0)
+	if err = os.WriteFile(name, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.LatestWorkspaceUpdate(ctx, ws[0])
+	requireCode(t, err, "SCHEMA_INVALID")
+	if err = os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	failures := make(chan error, 10)
+	for i := range ws {
+		go func() {
+			j := updateJournal{Version: 1, Report: WorkspaceUpdate{ID: domain.ID("plan"), Workspace: ws[i], State: "complete"}}
+			if e := s.saveUpdate(ctx, j); e != nil {
+				failures <- e
+				return
+			}
+			r, e := s.LatestWorkspaceUpdate(ctx, ws[i])
+			if e == nil && r.ID != j.Report.ID {
+				e = fmt.Errorf("stale workspace %d", i)
+			}
+			failures <- e
+		}()
+	}
+	for range ws {
+		if e := <-failures; e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestUpdateFlowTenProjects(t *testing.T) {
+	s, ws, _ := updateCheckouts(t, 10)
+	ctx := WithUpdateRuntime(t.Context(), UpdateRuntime{Running: "1.38.0", Installed: "1.38.0", Process: "first"})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := s.Load(ctx)
+	must(err)
+	_, local := view.Snapshot.Find(ws)
+	dir := func(n int) string {
+		if n == 0 {
+			return filepath.Join(local.Root, "project")
+		}
+		return filepath.Join(local.Root, fmt.Sprintf("project-%02d", n))
+	}
+	remote := gitFixture(t, dir(0), "remote", "get-url", "origin")
+	author := t.TempDir()
+	gitFixture(t, local.Root, "clone", remote, author)
+	gitFixture(t, author, "push", "origin", "HEAD:refs/heads/next")
+	for _, n := range []int{4, 5, 8} {
+		gitFixture(t, dir(n), "fetch", "origin")
+		gitFixture(t, dir(n), "branch", "--set-upstream-to=origin/next")
+	}
+	commit := func(directory, msg string) {
+		gitFixture(t, directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", msg)
+	}
+	commit(author, "advance")
+	gitFixture(t, author, "push", "origin", "HEAD:refs/heads/next")
+	must(os.WriteFile(filepath.Join(dir(6), "uncommitted"), []byte("keep"), 0600))
+	commit(dir(7), "ahead")
+	commit(dir(8), "diverged")
+	s.Git = &gitclient.Client{Run: func(ctx context.Context, tool, cwd string, args ...string) ([]byte, error) {
+		if filepath.Base(cwd) == "project-09" && slices.Contains(args, "fetch") {
+			return nil, domain.Fail("GIT_FAILED", "secret fixture "+local.Root)
+		}
+		return gitclient.Execute(ctx, tool, cwd, args...)
+	}}
+	_, err = s.PrepareWorkspaceUpdate(ctx, ws, false)
+	must(err)
+	checked, err := s.UpdateFlow(ctx, ws, "")
+	must(err)
+	for _, row := range checked.Projects {
+		if row.Remote != "unchecked" || row.RemoteAt != "" {
+			t.Fatal("local status reported as verified")
+		}
+	}
+	plan, err := s.PrepareWorkspaceUpdateWithConcurrency(ctx, ws, true, 2)
+	must(err)
+	summary, err := s.UpdateFlow(ctx, ws, plan.ID)
+	must(err)
+	expected := map[string]int{"current": 4, "ready": 2, "dirty": 1, "ahead": 1, "diverged": 1, "failed": 1}
+	if domain.Hash(summary.Counts) != domain.Hash(expected) || len(summary.Projects) != 10 {
+		t.Fatalf("unexpected totals %v %+v", summary.Counts, plan.Projects)
+	}
+	raw, err := domain.Encode(summary)
+	must(err)
+	if strings.Contains(string(raw), local.Root) || strings.Contains(string(raw), "secret fixture") {
+		t.Fatal("local data leaked")
+	}
+	seen := map[string]bool{}
+	failed := ""
+	for _, item := range summary.Projects {
+		if seen[item.ID] {
+			t.Fatal("duplicate row")
+		}
+		seen[item.ID] = true
+		if item.State == "failed" {
+			failed = item.ID
+			if item.Remote != "failed" {
+				t.Fatal(item)
+			}
+		} else if item.Remote != "verified" || item.RemoteAt == "" {
+			t.Fatal(item)
+		}
+	}
+	restarted := WithUpdateRuntime(ctx, UpdateRuntime{Running: "1.38.0", Installed: "1.38.0", Process: "second"})
+	page, err := s.WorkspaceUpdatePage(restarted, ws, UpdatePageQuery{ID: plan.ID, State: "ready", IncludeFlow: true})
+	must(err)
+	if page.Flow == nil || !page.Flow.RequiresReview || page.Flow.Review != "" || len(page.Flow.Projects) != 2 || page.Flow.Counts["current"] != 4 {
+		t.Fatalf("invalid stale page evidence: %+v", page.Flow)
+	}
+	_, err = s.WorkspaceUpdateResult(restarted, ws, plan.ID, true)
+	requireCode(t, err, "PLAN_STALE")
+	_, err = s.WorkspaceUpdateResult(ctx, ws, plan.ID, true)
+	must(err)
+	done, err := s.UpdateFlow(ctx, ws, plan.ID)
+	must(err)
+	if done.Counts["updated"] != 2 || done.ID != summary.ID {
+		t.Fatal(done.Counts)
+	}
+	for _, row := range done.Projects {
+		if row.State == "updated" && (row.After == "" || row.Before == row.After) {
+			t.Fatal(row)
+		}
+	}
+	s.Git = nil
+	retry, err := s.RetryFailedUpdate(ctx, ws, plan.ID)
+	must(err)
+	if retry.RetryOf != plan.ID || len(retry.Projects) != 1 || retry.Projects[0].ID != failed {
+		t.Fatal(retry)
+	}
+}
+
+func TestUpdateIntentCannotExpand(t *testing.T) {
+	s, root, ws, repo := gitWorkspace(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := WithUpdateRuntime(t.Context(), UpdateRuntime{Running: "1.37.0", Installed: "1.38.0", Process: "before"})
+	first, err := s.StartUpdate(old, ws, true, 2)
+	must(err)
+	if !first.Restart || first.StartedVersion != "1.37.0" {
+		t.Fatal(first)
+	}
+	ctx := WithUpdateRuntime(t.Context(), UpdateRuntime{Running: "1.38.0", Installed: "1.38.0", Process: "after"})
+	_, err = s.ResumeUpdate(ctx, ws, first.ID, first.Review)
+	requireCode(t, err, "PLAN_STALE")
+	second, err := s.UpdateFlow(ctx, ws, "")
+	must(err)
+	added := domain.ID("repo")
+	must(s.locked(ctx, true, func(data *os.Root) error {
+		v, err := s.loadBase(data, false)
+		if err != nil {
+			return err
+		}
+		snap := domain.Clone(v.Snapshot)
+		w, _ := snap.Find(ws)
+		w.Repositories = append(w.Repositories, domain.Repository{ID: added, DirectoryName: "new"})
+		return s.commit(data, v, snap)
+	}))
+	_, err = s.ResumeUpdate(ctx, ws, first.ID, second.Review)
+	requireCode(t, err, "PLAN_STALE")
+	diff, err := s.UpdateFlow(ctx, ws, "")
+	must(err)
+	if !slices.Equal(diff.Added, []string{added}) || !slices.Equal(diff.Selected, []string{repo}) {
+		t.Fatal(diff)
+	}
+	dir := filepath.Join(root, "project")
+	before := gitFixture(t, dir, "rev-parse", "HEAD")
+	tip := gitFixture(t, dir, "commit-tree", "HEAD^{tree}", "-p", before, "-m", "update")
+	gitFixture(t, dir, "push", "origin", tip+":refs/heads/main")
+	resumed, err := s.ResumeUpdate(ctx, ws, diff.ID, diff.Review)
+	must(err)
+	if resumed.Concurrency != 2 || resumed.ID != first.ID || len(resumed.Projects) != 1 || resumed.Projects[0].ID != repo {
+		t.Fatal(resumed)
+	}
+	_, err = s.ResumeUpdate(ctx, ws, diff.ID, diff.Review)
+	requireCode(t, err, "PLAN_STALE")
+	if resumed.RequiresReview || resumed.State != "planned" || gitFixture(t, dir, "rev-parse", "HEAD") != before {
+		t.Fatalf("reviewed additions must not block a fresh plan or trigger automatic apply: %+v", resumed)
+	}
+	page, err := s.WorkspaceUpdatePage(ctx, ws, UpdatePageQuery{ID: resumed.PlanID, IncludeFlow: true})
+	must(err)
+	if page.Flow == nil || page.Flow.RequiresReview || len(page.Projects) != 1 || page.Projects[0].ID != repo {
+		t.Fatal(page)
+	}
+	_, err = s.WorkspaceUpdateResult(ctx, ws, resumed.PlanID, true)
+	must(err)
+	if gitFixture(t, dir, "rev-parse", "HEAD") != tip {
+		t.Fatal("explicit apply did not advance the original target")
+	}
+	if _, err = os.Stat(filepath.Join(root, "new")); !os.IsNotExist(err) {
+		t.Fatal("unexpected checkout")
 	}
 }

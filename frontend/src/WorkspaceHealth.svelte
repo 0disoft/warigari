@@ -22,12 +22,11 @@
     acceptedCommit?: string; checkedAt?: string; total: number;
     counts: Record<State, number>; projects: Row[];
   };
-  let { workspaceId, autoSync }: { workspaceId: string; autoSync: AutoSyncActivity | null } = $props();
+  let { workspaceId, autoSync, returning }: { returning: boolean; workspaceId: string; autoSync: AutoSyncActivity | null } = $props();
   let report = $state.raw<Report>();
   let busy = $state(false);
   let failed = $state(false);
   let filter = $state<State>();
-  let expanded = $state(false);
   let offset = $state(0);
   let names = $state('');
   let subset = $state(false);
@@ -35,7 +34,7 @@
   const rows = $derived(report?.projects.filter(row => !filter || row.state === filter) ?? []);
   const page = $derived(rows.slice(offset, offset + size));
   const locationIds = $derived(subset || (report?.total ?? 0) > 512 ? page.map(p => p.repositoryId) : undefined);
-  const latest = $derived(autoSync?.checks?.find(c => c.instanceId === autoSync?.instanceId));
+  const latest = $derived(autoSync?.lastAttempt);
   const format = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
   const controller = new AbortController();
 
@@ -51,7 +50,6 @@
       subset = !!repositoryIds;
       filter = undefined;
       offset = 0;
-      if (inspect) expanded = true;
     } catch {
       failed = true;
     } finally {
@@ -104,24 +102,19 @@
       {/if}
     </div>
     {#if report.rootLinked}
-      {#key workspaceId}<WorkspaceUpdate {workspaceId} />{/key}
+      {#key workspaceId}<WorkspaceUpdate {returning} {workspaceId} />{/key}
     {/if}
     {#if report.total}
-      <div class="line">
+      <div class="line health-totals">
         {#each states as state}
           <button aria-pressed={filter === state} disabled={!report.counts[state] || busy}
-            onclick={() => { filter = filter === state ? undefined : state; expanded = true; offset = 0; }}>
+            onclick={() => { filter = filter === state ? undefined : state; offset = 0; }}>
             {$i18n.t(`ui:health.${state}`)} <strong>{report.counts[state]}</strong>
           </button>
         {/each}
       </div>
-      {#if report.rootLinked && (!locationIds || locationIds.length)}
-        {#key JSON.stringify([workspaceId, locationIds])}
-          <WorkspaceLocations {workspaceId} repositoryIds={locationIds} />
-        {/key}
-      {/if}
-      <details bind:open={expanded}>
-        <summary>{$i18n.t('ui:health.details')} ({rows.length})</summary>
+      <div class="recommendations">
+        <h3>{$i18n.t('ui:health.details')} ({rows.length})</h3>
         <div class="line">
           <label>{$i18n.t('ui:health.names')} <input disabled={busy} bind:value={names} placeholder="API_KEY, TOKEN" /></label>
           <button disabled={busy} onclick={() => read(true, subset || (report?.total ?? 0) > 512 ? page.map(p => p.repositoryId) : undefined)}>
@@ -129,15 +122,17 @@
           </button>
         </div>
         {#each page as row (row.repositoryId)}
-          <div class="line project">
+          <div class="line project" data-state={row.state}>
             <strong>{row.path}</strong>
             <span>{$i18n.t(`ui:health.${row.state}`)}</span>
-            {#if row.recordedGit?.observedAt}
-              <small>Git · {row.recordedGit.branch ?? ''} · {format.format(new Date(row.recordedGit.observedAt))}</small>
-            {/if}
-            {#if row.recordedGit?.incoming}<small>{$i18n.t('ui:projects.incoming')} {row.recordedGit.incoming}</small>{/if}
-            {#if row.recordedGit?.outgoing}<small>{$i18n.t('ui:projects.outgoing')} {row.recordedGit.outgoing}</small>{/if}
-            {#if row.check ? row.check.dirty : row.recordedGit?.dirty}<small>{$i18n.t('ui:rehearsal.dirty')}</small>{/if}
+            <div class="git-evidence">
+              {#if row.recordedGit?.observedAt}
+                <small>Git · {row.recordedGit.branch ?? ''} · {format.format(new Date(row.recordedGit.observedAt))}</small>
+              {/if}
+              {#if row.recordedGit?.incoming}<small>{$i18n.t('ui:projects.incoming')} {row.recordedGit.incoming}</small>{/if}
+              {#if row.recordedGit?.outgoing}<small>{$i18n.t('ui:projects.outgoing')} {row.recordedGit.outgoing}</small>{/if}
+              {#if row.check ? row.check.dirty : row.recordedGit?.dirty}<small>{$i18n.t('ui:rehearsal.dirty')}</small>{/if}
+            </div>
             {#if row.next === 'verify'}
               <button disabled={busy} onclick={() => read(true, [row.repositoryId])}>{$i18n.t('ui:health.verify')}</button>
             {:else if row.next === 'install-runtime' || row.next === 'review-runtime'}
@@ -159,7 +154,12 @@
             <button disabled={busy || offset + size >= rows.length} onclick={() => offset += size}>{$i18n.t('ui:pagination.next')}</button>
           </div>
         {/if}
-      </details>
+      </div>
+      {#if report.rootLinked && (!locationIds || locationIds.length)}
+        {#key JSON.stringify([workspaceId, locationIds])}
+          <WorkspaceLocations {workspaceId} repositoryIds={locationIds} />
+        {/key}
+      {/if}
     {/if}
   {/if}
 </div>
@@ -172,5 +172,5 @@
   .project strong { flex: 1 1 14rem; }
   button[aria-pressed=true] { outline: 2px solid currentColor; }
   input { max-width: 100%; }
-  summary { cursor: pointer; }
+
 </style>

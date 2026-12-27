@@ -138,10 +138,17 @@ func (s *Store) workspaceHealth(ctx context.Context, workspaceID string, ids, na
 			}
 		}
 	}
+	policy, err := s.policy(view)
+	if err != nil {
+		return out, err
+	}
+	omit := policy.omitted(w, local)
 	paths := domain.WorkspacePaths(*w)
 	if len(ids) == 0 {
 		for _, repo := range w.Repositories {
-			ids = append(ids, repo.ID)
+			if omit[repo.ID] == "" {
+				ids = append(ids, repo.ID)
+			}
 		}
 	}
 	if (inspect || locations) && len(ids) > restoreSelectionLimit {

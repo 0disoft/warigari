@@ -36,7 +36,7 @@ func (s *Store) operate(ctx context.Context, id, action string, visit func([]Fil
 					continue
 				}
 				if op.Operation.State == "cancelled" || op.Operation.State == "succeeded" {
-					result = operationData(*op, ops)
+					result = operationData(*op, indexReceipts(ops))
 					return nil
 				}
 				if op.Published || op.Pending >= 0 {
@@ -53,7 +53,7 @@ func (s *Store) operate(ctx context.Context, id, action string, visit func([]Fil
 					if err = s.saveOperation(root, *op); err != nil {
 						return err
 					}
-					result = operationData(*op, ops)
+					result = operationData(*op, indexReceipts(ops))
 					return nil
 				}
 			}
@@ -102,9 +102,10 @@ func (s *Store) operate(ctx context.Context, id, action string, visit func([]Fil
 				visit(ops)
 				return nil
 			}
+			index := indexReceipts(ops)
 			rows := []any{}
 			for _, op := range ops {
-				rows = append(rows, operationData(op, ops))
+				rows = append(rows, operationData(op, index))
 			}
 			result["operations"] = rows
 			return nil
@@ -115,16 +116,16 @@ func (s *Store) operate(ctx context.Context, id, action string, visit func([]Fil
 				continue
 			}
 			if action == "show" {
-				result = operationData(*op, ops)
+				result = operationData(*op, indexReceipts(ops))
 				return nil
 			}
 			if op.Operation.State == "succeeded" {
-				result = operationData(*op, ops)
+				result = operationData(*op, indexReceipts(ops))
 				return nil
 			}
 			if action == "cancel" {
 				if mustFinishDiscard(*op) {
-					return domain.Fail("PRECONDITION_FAILED", "The checkout already left its original path. Resume the permanent deletion to finish it.")
+					return domain.Fail("PRECONDITION_FAILED", "The selected directory has already moved to deletion staging. Resume the permanent deletion to finish it.")
 				}
 				now := time.Now().UTC().Format(time.RFC3339Nano)
 				op.Operation.State = "cancelled"
@@ -132,7 +133,7 @@ func (s *Store) operate(ctx context.Context, id, action string, visit func([]Fil
 				if err = s.saveOperation(root, *op); err != nil {
 					return err
 				}
-				result = operationData(*op, ops)
+				result = operationData(*op, indexReceipts(ops))
 				return nil
 			}
 			if action == "resume" {
@@ -140,7 +141,7 @@ func (s *Store) operate(ctx context.Context, id, action string, visit func([]Fil
 				if err != nil {
 					return err
 				}
-				result = operationData(*op, ops)
+				result = operationData(*op, indexReceipts(ops))
 				return nil
 			}
 		}
@@ -148,7 +149,7 @@ func (s *Store) operate(ctx context.Context, id, action string, visit func([]Fil
 	})
 	return result, err
 }
-func operationData(op FileOperation, ops []FileOperation) map[string]any {
+func operationData(op FileOperation, ops receiptIndex) map[string]any {
 	done := 0
 	for _, step := range op.Steps {
 		if step.Done {

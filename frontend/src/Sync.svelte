@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DeviceExclusions from './DeviceExclusions.svelte';
+  import { SyncReview } from './sync-review.svelte';
   import CatalogPreview from './CatalogPreview.svelte';
   import type { CatalogWorkspace } from './catalog-preview';
   import EnvironmentPanel from './EnvironmentPanel.svelte';
@@ -11,6 +13,7 @@
   import SyncRepositoryPicker from './SyncRepositoryPicker.svelte';
   import WorkspaceFolderField from './WorkspaceFolderField.svelte';
   import { CatalogPlacements, batchPlacementType } from './catalog-placements.svelte';
+  import CatalogCheckHistory from './CatalogCheckHistory.svelte';
   import CatalogAutomation from './CatalogAutomation.svelte';
   import CatalogConflicts, { type Conflict, resolvable } from './CatalogConflicts.svelte';
   import CatalogTransferHistory, { type Operation } from './CatalogTransferHistory.svelte';
@@ -116,7 +119,8 @@
   } as const;
   type PlacementType = keyof typeof placementTypes;
   const toasts = useToasts();
-  let { status = $bindable(null), listing = null, autoSync, targetWorkspaceId, targetTask, restoring, offlineRestore, active }: {
+  let { updateWorkspace, status = $bindable(null), listing = null, autoSync, targetWorkspaceId, targetTask, restoring, offlineRestore, active }: {
+    updateWorkspace: string | null;
     status: SyncStatus | null;
     listing?: WorkspaceListing | null;
     autoSync: AutoSyncActivity | null;
@@ -158,11 +162,21 @@
   let branch = $state('main');
   let transport = $state('https');
   let creating = $state(false);
-  let review = $state<Review | null>(null);
-  let reviewPanel = $state<HTMLElement>();
-  let reviewOrigin: HTMLElement | null = null;
+  const reviews = new SyncReview<Review>(slot => JSON.stringify([
+    active, restoring, offlineRestore, targetWorkspaceId, targetTask,
+    status?.configuration, status?.catalogRevision, status?.localRevision,
+    slot === placementBatchSlot ? placements.ids : null,
+    slot === 'connection' ? [owner, repository, branch, transport, creating] : null,
+    slot === 'restore-project' ? [restoreWorkspace?.id, restoreProjectId] : null,
+    slot === restoreBatchSlot ? [restoreWorkspace?.id, selectedRestoreIDs, savedSelection?.revision] : null,
+    slot === 'pinned-restore' ? restoreWorkspace?.id : null
+  ]), () => {
+    alternate = null;
+    if (active && !abort) error = feedback('ui:sync.diagnosticStale');
+  });
+  let exclusions = $state<DeviceExclusions>();
+  const review = $derived(reviews.current);
   let alternate = $state<AlternatePlacement | null>(null);
-  let decisions = $state<Record<string, string>>({});
   let roots = $state<Record<string, string>>({});
   let orphanPolicies = $state<Record<string, string>>({});
   let orphanRisk = $state<Record<string, boolean>>({});
@@ -172,7 +186,8 @@
   let refreshRequest = 0;
   const placementBatchSlot = 'placement-batch';
   const placements = new CatalogPlacements(() => active, () => clearReview(placementBatchSlot));
-  const workspaceNames = $derived(new Map((listing?.workspaces ?? []).map(ws => [ws.id, ws.name])));
+  const showPlacementTools = $derived(!!status?.pending || placements.recorded || !!placements.items.length);
+  const placementRoots = $derived(new Map((listing?.workspaces ?? []).map(ws => [ws.id, ws])));
   const placementWorkspaces = $derived(status?.workspaces.filter(ws => ws.pending || ws.recorded) ?? []);
   type RestoreEvidence = Pick<SavedRestoreReviewResult, 'catalogRevision' | 'localStateRevision'>;
   let checkoutSearch = $state<{
@@ -511,30 +526,12 @@
   }
 
   function clearReview(slot: string) {
-    if (review?.slot === slot) {
-      review = null;
-      alternate = null;
-      decisions = {};
-    }
-  }
-
-  async function focusReview() {
-    await tick();
-    reviewPanel?.focus();
-  }
-
-  async function restoreReviewFocus(slot: string) {
-    const origin = reviewOrigin;
-    reviewOrigin = null;
-    await tick();
-    if (origin?.isConnected && !origin.closest('[hidden]') && !origin.matches(':disabled')) origin.focus();
-    else document.getElementById(restoring ? 'restore-step-title'
-      : slot === 'connection' || slot.startsWith('sync.') ? 'sync-title' : 'sync-local-title')?.focus();
+    if (reviews.clear(slot)) alternate = null;
   }
 
   function dismissReview(slot: string) {
     clearReview(slot);
-    void restoreReviewFocus(slot);
+    void reviews.restoreFocus(slot, restoring);
   }
 
   const diagnosticKeys = {
@@ -570,21 +567,20 @@
   }
 
   async function plan(name: string, args: Record<string, unknown>, slot = name, workspaceId?: string, clonePlacement?: ClonePlacement, restoreEvidence?: RestoreEvidence) {
-    const activeElement = document.activeElement;
-    if (activeElement instanceof HTMLElement && !activeElement.closest('.sync-preview')) reviewOrigin = activeElement;
+    if (!active) return;
+    const ticket = reviews.begin(slot);
     busy = true;
     if (name === 'sync.upload') {
       selectedGitLab = Array.isArray(args.gitLabRepositoryIds) ? args.gitLabRepositoryIds : [];
     }
     error = '';
     message = '';
-    review = null;
     alternate = null;
-    decisions = {};
     const batchReview = slot === restoreBatchSlot ? savedReview : null;
     const expected = batchReview ?? restoreEvidence;
     try {
       const preview = await command<Preview>(name, args, workspaceId, 'plan');
+      if (!reviews.pending(ticket)) return;
       if (slot === restoreBatchSlot && (!batchReview || batchReview !== savedReview)) return;
       if (expected && (preview.plan || batchReview) && (preview.plan?.catalogRevision !== expected.catalogRevision ||
           preview.plan?.localStateRevision !== expected.localStateRevision)) {
@@ -602,12 +598,13 @@
         ? (await command<SyncPlacements>('sync.placements', { summaryOnly: true, filterWorkspaceId: workspaceId, entityIds: relatedIds })).requested
         : undefined;
       if (batchReview && batchReview !== savedReview) return;
-      review = { slot, preview, workspaceId, clonePlacement, relatedPlacements,
-        restoreRevision: batchReview?.selectionRevision };
-      void focusReview();
+      reviews.present(ticket, { slot, preview, workspaceId, clonePlacement, relatedPlacements,
+        createArgs: name === 'sync.create' ? { owner, name: repository, branch, transport } : undefined,
+        restoreRevision: batchReview?.selectionRevision });
     } catch (cause) {
-      error = feedback('ui:sync.planError', cause);
+      if (reviews.pending(ticket)) error = feedback('ui:sync.planError', cause);
     } finally {
+      if (reviews.pending(ticket) && !reviews.current) reviews.clear(slot);
       busy = false;
     }
   }
@@ -618,7 +615,6 @@
     const args = { owner, name: repository, branch, transport };
     if (creating && !guided) {
       await plan('sync.create', args, 'connection');
-      if (review?.slot === 'connection') review.createArgs = args;
     } else {
       await plan('sync.connect', {
         repository: { host: 'github.com', owner, name: repository },
@@ -704,8 +700,16 @@
     return observed.clone.items.every(item => item.state === 'connected');
   }
 
+  function canApprove(current: Review) {
+    const { preview, slot } = current;
+    if (!cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)) return false;
+    const mappings = preview.gitLabMappings ?? [];
+    return slot !== 'sync.upload' || (selectedGitLab.length === mappings.length &&
+      selectedGitLab.every(id => mappings.some(mapping => mapping.repositoryId === id)));
+  }
+
   async function apply(current: Review) {
-    if (busy || current !== review || !cloneCanApply(current.preview)) return;
+    if (busy || !reviews.accepts(current) || !canApprove(current)) return;
     busy = true;
     error = '';
     message = '';
@@ -761,7 +765,7 @@
       if (current.slot === 'rehearsal') rehearsalGeneration++;
       if (current.slot === 'pinned-restore') pinnedReviewGeneration++;
     }
-    if (succeeded && current.clonePlacement) {
+    if (active && succeeded && current.clonePlacement) {
       if (current.clonePlacement.kind === 'alternate' && current.slot !== placementBatchSlot) {
         placements.input = current.clonePlacement.path;
         placements.query = placements.input.toLocaleLowerCase();
@@ -770,29 +774,27 @@
       }
       await plan('repo.clone', { repositoryIds: current.clonePlacement.repositoryIds }, current.slot, current.workspaceId);
     } else if (!succeeded && error) {
-      reviewOrigin = null;
+      reviews.forgetOrigin();
       await tick();
-      errorPanel?.focus();
+      if (active) errorPanel?.focus();
     } else {
-      await restoreReviewFocus(current.slot);
+      if (active) await reviews.restoreFocus(current.slot, restoring);
     }
   }
 
   async function resolve(current: Review) {
     const pending = current.preview.plan;
-    if (!pending || !resolvable(pending.conflicts)) return;
+    if (busy || !reviews.accepts(current) || !pending || !resolvable(pending.conflicts)) return;
     busy = true;
     error = '';
     try {
       const preview = await command<Preview>('plan.resolve', {
         planId: pending.id,
-        resolutions: pending.conflicts.map(c => ({ conflictId: c.id, choice: decisions[c.id!] }))
+        resolutions: pending.conflicts.map(c => ({ conflictId: c.id, choice: reviews.decisions[c.id!] }))
       });
-      review = { ...current, preview };
-      decisions = {};
-      void focusReview();
+      reviews.replace(current, { ...current, preview });
     } catch (cause) {
-      error = feedback('ui:sync.conflictError', cause);
+      if (reviews.accepts(current)) error = feedback('ui:sync.conflictError', cause);
     } finally {
       busy = false;
     }
@@ -899,7 +901,7 @@
     {:else if restoreInventory?.workspaceId === workspaceId}
       <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: restoreInventory.root })}</p>
       {#key workspaceId}
-        <PinnedRestore {workspaceId} selected={selectedRestoreIDs} disabled={busy}
+        <PinnedRestore {workspaceId} onimport={() => refresh(true, false)} selected={selectedRestoreIDs} disabled={busy}
           bundle={offlineRestore && bundleRestore?.workspaceId === workspaceId ? bundleRestore?.source : undefined}
           generation={pinnedReviewGeneration}
           onplan={(name, args, evidence) => plan(name, args, 'pinned-restore', workspaceId, undefined, evidence)}
@@ -1059,7 +1061,7 @@
     {@const batchParents = slot === placementBatchSlot
       ? [...new Set(preview.targets?.flatMap(target => target.createParents ?? []) ?? [])]
       : []}
-    <section class="plan-preview sync-preview" aria-label={$i18n.t('ui:sync.reviewPlan')} bind:this={reviewPanel} tabindex="-1">
+    <section class="plan-preview sync-preview" aria-label={$i18n.t('ui:sync.reviewPlan')} bind:this={reviews.panel} tabindex="-1">
       <h4>{current.clonePlacement?.kind === 'verify'
         ? $i18n.t('ui:sync.verifyCloneParent')
         : commandTitle(preview.command)}</h4>
@@ -1087,15 +1089,15 @@
           <div><dt>{$i18n.t('ui:sync.conflicts')}</dt><dd>{conflicts.length}</dd></div>
         </dl>
         {#if preview.catalogDetails?.length}
-          <details>
-            <summary>{$i18n.t('ui:sync.catalogChanges')} ({preview.catalogDetails.length} / {changes.added + changes.removed + changes.changed})</summary>
+          <div class="catalog-diff">
+            <h4>{$i18n.t('ui:sync.catalogChanges')} ({preview.catalogDetails.length} / {changes.added + changes.removed + changes.changed})</h4>
             {#each preview.catalogDetails as row (row.entityId)}
-              <p>{$i18n.t(`ui:sync.${row.change}`)} · <code>{row.entityId}</code>
+              <p data-change={row.change}>{$i18n.t(`ui:sync.${row.change}`)} · <code>{row.entityId}</code>
                 {#if row.before || row.after}{row.before ?? '∅'} → {row.after ?? '∅'}{/if}
                 {row.fields.join(', ')}
               </p>
             {/each}
-          </details>
+          </div>
         {/if}
         {#if conflicts.length}<p class="directory-note">{$i18n.t('ui:sync.provisionalChanges')}</p>{/if}
       {/if}
@@ -1178,7 +1180,7 @@
         </ul>
       {/if}
       {#if preview.plan?.state === 'blocked'}
-        <CatalogConflicts {conflicts} {busy} bind:decisions {explainProblem} {reviewData} resolve={() => resolve(current)} />
+        <CatalogConflicts {conflicts} {busy} bind:decisions={reviews.decisions} {explainProblem} {reviewData} resolve={() => resolve(current)} />
       {:else}
         {#if preview.command === 'category.place' && slot === placementBatchSlot && !current.clonePlacement}
           <h5>{$i18n.t('ui:sync.batchFoldersToCreate')}</h5>
@@ -1236,9 +1238,7 @@
         <div class="workspace-actions">
           {#if slot !== 'restore-project' || preview.command !== 'repo.clone' || cloneCanApply(preview)}
             <button class="primary-button" onclick={() => apply(current)}
-              disabled={busy || !cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs) ||
-                (slot === 'sync.upload' && (selectedGitLab.length !== (preview.gitLabMappings?.length ?? 0) ||
-                  selectedGitLab.some(id => !preview.gitLabMappings?.some(mapping => mapping.repositoryId === id))))}>
+              disabled={busy || !canApprove(current)}>
               {preview.command === 'repo.clone'
                 ? $i18n.t('ui:sync.applyClone', { count: preview.targets?.length ?? 1 })
                 : current.clonePlacement?.kind === 'verify'
@@ -1436,14 +1436,15 @@
       </div>
     </section>
   {:else}
-    {@render migrationRehearsal()}
-    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} bind:rehearsalImport onrestoreBundle={openBundleRestore} catalogMappings={!!connected?.remoteRevision} />
-    <RestoreProfiles workspaces={listing?.workspaces ?? []} />
     <div class="sync-columns">
       <section aria-labelledby="sync-title">
+        {#if updateWorkspace && updateWorkspace === targetWorkspaceId}
+          <a class="button-link" href={'#/overview?' + new URLSearchParams({ update: updateWorkspace })}>
+            {$i18n.t('ui:flow.return')}
+          </a>
+        {/if}
         <h2 id="sync-title" tabindex="-1">{$i18n.t('ui:sync.repository')}</h2>
         {#if connected}
-          <p class="sync-copy">{$i18n.t('ui:sync.repositoryHint')}</p>
           <div class="sync-connection">
             <dl>
               <div>
@@ -1455,7 +1456,7 @@
               </div>
               <div>
                 <dt>{$i18n.t('ui:sync.branchLabel')}</dt>
-                <dd>{connected.branch}</dd>
+                <dd><GitBranch size={16} aria-hidden="true" />{connected.branch}</dd>
               </div>
               <div>
                 <dt>{$i18n.t('ui:sync.commitLabel')}</dt>
@@ -1468,9 +1469,6 @@
                 </dd>
               </div>
             </dl>
-            {#if !editing}
-              <button onclick={editConnection} disabled={busy}>{$i18n.t('ui:sync.changeConnection')}</button>
-            {/if}
           </div>
           <CatalogAutomation {autoSync} {connected} {transferTime} showHistory={() => transferHistoryHeading?.focus()} />
         {:else if status}
@@ -1478,41 +1476,43 @@
           <a href="#/github">{$i18n.t('ui:app.github')}</a>
         {/if}
 
-        {#if status && (!connected || editing)}
-          {@render connectionForm(false)}
-        {/if}
-
         {#if connected}
-          <ul class="sync-list sync-transfers">
-            {#each transfers as transfer (transfer.command)}
-              <li class="sync-row">
-                <div class="sync-transfer">
-                  <h3>{$i18n.t(transfer.title)}</h3>
-                  <div>
-                    <p>{$i18n.t(transfer.direction)}</p>
-                    <p>{$i18n.t('ui:sync.catalogOnly')}</p>
+          <div class="transfer-menu">
+            <h3>{$i18n.t('ui:sync.upload')} · {$i18n.t('ui:sync.download')}</h3>
+            {#if !editing}
+              <button onclick={editConnection} disabled={busy}>{$i18n.t('ui:sync.changeConnection')}</button>
+            {:else}
+              {@render connectionForm(false)}
+            {/if}
+            <p class="sync-copy">{$i18n.t('ui:sync.catalogOnly')}</p>
+            <ul class="sync-list sync-transfers">
+              {#each transfers as transfer (transfer.command)}
+                <li class="sync-row">
+                  <div class="sync-transfer">
+                    <h3>{$i18n.t(transfer.title)}</h3>
+                    <div>
+                      <p>{$i18n.t(transfer.direction)}</p>
+                    </div>
+                    <button onclick={() => plan(transfer.command, {})} disabled={busy}>{$i18n.t(transfer.button)}</button>
                   </div>
-                  <button onclick={() => plan(transfer.command, {})} disabled={busy}>{$i18n.t(transfer.button)}</button>
-                </div>
-                {@render reviewAt(transfer.command)}
-              </li>
-            {/each}
-          </ul>
+                  {@render reviewAt(transfer.command)}
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {:else if status}
+          {@render connectionForm(false)}
         {/if}
       </section>
 
-      <section class="sync-local" aria-labelledby="sync-local-title">
-        <h2 id="sync-local-title" tabindex="-1">{$i18n.t('ui:sync.applyStructure')}</h2>
-        <p class="sync-copy">
-          {$i18n.t('ui:sync.localHint')}
-          <strong>{$i18n.t('ui:sync.separateReview')}</strong>
-        </p>
-        {#if restoreWorkspace}
-          <details bind:open={restoreOpen}>
-            <summary>{$i18n.t('ui:restore.project')}</summary>
-            {#if restoreOpen}{@render restorePicker()}{/if}
-          </details>
-        {/if}
+      <section class="sync-local" class:compact={!showPlacementTools && !status?.unconfiguredWorkspaces.length && !status?.orphanBindings.length} aria-labelledby="sync-local-title">
+        <h2 id="sync-local-title" title={$i18n.t('ui:sync.localHint')} tabindex="-1">{$i18n.t('ui:sync.applyStructure')}</h2>
+        <DeviceExclusions bind:this={exclusions} {active} disabled={busy} changed={() => {
+          placements.clear();
+          if (review) clearReview(review.slot);
+          selectionReload++;
+          void refresh(true, false);
+        }} />
         {#if restoreOutcomeError}<p class="error" role="alert">{renderFeedback($i18n, restoreOutcomeError)}</p>{/if}
         {#if cloneCompletion}
           {#key cloneCompletion}
@@ -1526,7 +1526,7 @@
           {/if}
 
           {#if status.pending || status.recorded}
-            <form class="placement-controls" role="search" aria-label={$i18n.t('ui:sync.searchPlacements')} onsubmit={placements.search}>
+            <form class="placement-controls" class:recorded-only={!showPlacementTools} role="search" aria-label={$i18n.t('ui:sync.searchPlacements')} onsubmit={placements.search}>
               <div class="placement-search">
                 <input type="search" bind:value={placements.input} aria-label={$i18n.t('ui:sync.searchPlacements')}
                   placeholder={$i18n.t('ui:sync.placementSearchPlaceholder')}
@@ -1575,7 +1575,7 @@
                 <p class="placement-count" role="status">{$i18n.t('ui:app.checking')}</p>
               {:else if placements.error}
                 <p class="error" role="alert">{renderFeedback($i18n, placements.error)}</p>
-              {:else if placements.data}
+              {:else if placements.data && showPlacementTools}
                 <p class="placement-count" role="status">{placements.pageCount > 1
                 ? $i18n.t('ui:sync.placementRange', {
                     start: placements.start + 1, end: placements.start + placements.rows.length, total: placements.total
@@ -1586,33 +1586,13 @@
               <Pagination page={placements.data?.page.page ?? 1} pageCount={placements.pageCount} label={$i18n.t('ui:sync.placementPages')}
                 onpage={page => placements.page = page} disabled={busy || placements.loading} />
             </div>
-            {#if placements.items.length}
-              <div class="placement-batch">
-                <p role="status">{$i18n.t('ui:sync.placementBatchSize', { folders: placements.categories.length, repositories: placements.clones.length })}</p>
-                <div class="sync-actions">
-                  {#if placements.categories.length}
-                    <button type="button" onclick={() => planBatch('category.place')} disabled={busy}>
-                      {$i18n.t('ui:sync.previewFolderBatch')}
-                    </button>
-                  {/if}
-                  {#if placements.clones.length}
-                    <button type="button" onclick={() => planBatch('repo.clone')} disabled={busy}>
-                      {$i18n.t('ui:sync.previewCloneBatch')}
-                    </button>
-                  {/if}
-                  <button type="button" onclick={() => placements.clear()} disabled={busy}>
-                    {$i18n.t('ui:sync.clearPlacementSelection')}
-                  </button>
-                </div>
-              </div>
-              {@render reviewAt(placementBatchSlot)}
-            {/if}
             {#if placements.rows.length}
               <ul class="sync-list sync-placements">
                 {#each placements.rows as item (`${item.workspaceId}:${item.entityId}`)}
                   {@const slot = `place:${item.workspaceId}:${item.entityId}`}
                   {@const isRepository = item.kind === 'repository'}
                   {@const type = placementType(item)}
+                  {@const local = placementRoots.get(item.workspaceId)}
                   {@const previewLabel = item.state === 'verified' ? null : placementTypes[type].preview}
                   <li class="sync-row" id={`sync-placement-${item.workspaceId}-${item.entityId}`} tabindex="-1">
                     <div class="sync-placement">
@@ -1629,18 +1609,29 @@
                           {:else}<Folder size={21} strokeWidth={1.7} aria-hidden="true" />{/if}
                         </span>
                       {/if}
-                    <div>
+                    <div class="placement-target">
                       <strong>{item.desiredPath}</strong>
                       <p>
                         {$i18n.t(isRepository ? 'ui:sync.repositoryKind' : 'ui:sync.folderKind')}
-                        {#if placementWorkspaces.length > 1 && workspaceNames.get(item.workspaceId)} · {workspaceNames.get(item.workspaceId)}{/if}
+                        {#if local} · {local.name}{/if}
+                        {#if local?.root} · <span class="root-path">{local.root}</span>{/if}
                       </p>
+                      {#if isRepository && item.state === 'pending'}
+                        {#if item.action === 'repo.place'}
+                          <p>{$i18n.t('ui:devicePolicy.bound')}</p>
+                        {:else}
+                          <button disabled={busy || placements.loading} onclick={() => exclusions?.change(item.workspaceId, item.entityId, true)}>
+                            {$i18n.t('ui:devicePolicy.exclude')}
+                          </button>
+                        {/if}
+                      {/if}
                       {#if type === 'local-binding'}
                         <p>{$i18n.t('ui:sync.localOnly')}</p>
                       {/if}
                       {#if item.state === 'verified'}<p>{$i18n.t('ui:sync.placementVerified')}</p>
                       {:else if item.state === 'needs-verification'}<p>{$i18n.t('ui:sync.placementNeedsVerification')}</p>{/if}
                     </div>
+                    <span class="placement-kind">{$i18n.t(placementTypes[type].label)}</span>
                     {#if previewLabel}
                       <button onclick={() => planPlacement(item, slot)} disabled={busy || placements.loading}>
                         {$i18n.t(previewLabel)}
@@ -1657,11 +1648,32 @@
                   onpage={page => placements.page = page} disabled={busy || placements.loading} />
               </div>
             {/if}
-            {:else if placements.data}
+            {:else if placements.data && showPlacementTools}
               <p class="sync-empty">{$i18n.t('ui:sync.noPlacementMatches')}</p>
             {/if}
+            {#if placements.items.length}
+              <div class="placement-batch">
+                <p role="status">{$i18n.t('ui:sync.placementBatchSize', { folders: placements.categories.length, repositories: placements.clones.length })}</p>
+                <div class="sync-actions">
+                  {#if placements.categories.length}
+                    <button type="button" class="primary-button" onclick={() => planBatch('category.place')} disabled={busy}>
+                      {$i18n.t('ui:sync.previewFolderBatch')}
+                    </button>
+                  {/if}
+                  {#if placements.clones.length}
+                    <button type="button" class:primary-button={!placements.categories.length} onclick={() => planBatch('repo.clone')} disabled={busy}>
+                      {$i18n.t('ui:sync.previewCloneBatch')}
+                    </button>
+                  {/if}
+                  <button type="button" onclick={() => placements.clear()} disabled={busy}>
+                    {$i18n.t('ui:sync.clearPlacementSelection')}
+                  </button>
+                </div>
+              </div>
+              {@render reviewAt(placementBatchSlot)}
+            {/if}
             {#if !placements.recorded && placements.rows.length && status.pending > 1 && status.pendingCategories}
-              <p class="sync-copy sync-placement-hint">{$i18n.t('ui:sync.placementHint')}</p>
+              <p class="sync-copy sync-placement-hint" title={$i18n.t('ui:sync.separateReview')}>{$i18n.t('ui:sync.placementHint')}</p>
             {/if}
           {/if}
 
@@ -1709,6 +1721,18 @@
       </section>
     </div>
 
+    {#if connected && autoSync && autoSync.state !== 'disabled'}
+      <CatalogCheckHistory activity={autoSync} />
+    {/if}
+    {#if restoreWorkspace}
+      <details bind:open={restoreOpen}>
+        <summary>{$i18n.t('ui:restore.project')}</summary>
+        {#if restoreOpen}{@render restorePicker()}{/if}
+      </details>
+    {/if}
+    {@render migrationRehearsal()}
+    <WorkspaceTransfer workspaces={listing?.workspaces ?? []} bind:rehearsalImport onrestoreBundle={openBundleRestore} catalogMappings={!!connected?.remoteRevision} />
+    <RestoreProfiles workspaces={listing?.workspaces ?? []} />
     <CatalogTransferHistory {history} {busy} {commandTitle} {operate} {transferTime} bind:transferHistoryHeading />
   {/if}
 </section>
@@ -1730,37 +1754,46 @@
   .restore-step h3 { margin-block: 0 0.75rem; }
   .restore-step > p { margin-block: 0.5rem 1rem; }
   .sync-page { font-size: 1rem; }
+  .sync-page .sync-toolbar details, .sync-page .transfer-menu { border: 0; padding: 0; margin: 0; }
+  .sync-page .sync-toolbar { margin-block-end: .75rem; align-items: center; }
+  .sync-toolbar > button { margin-inline-end: auto; }
+  .sync-page .transfer-menu { font-size: var(--text-secondary); }
+  .sync-page .transfer-menu { padding-block: 1rem; border-top: 1px solid var(--line); }
+  .sync-local .sync-placement-hint { font-size: var(--text-secondary); margin-bottom: 0; }
   .sync-page button { min-height: 2.625rem; font-size: var(--text-body); }
   .sync-toolbar { display: flex; gap: .8rem; align-items: baseline; flex-wrap: wrap; justify-content: flex-end; margin-block-end: 1.125rem; }
   .sync-columns {
-    --column-gap: 1.875rem;
+    --column-gap: .5rem;
     display: grid;
-    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--column-gap);
   }
-  .sync-local { border-inline-start: 1px solid var(--line); padding-inline-start: var(--column-gap); }
+  .sync-local { padding-block: 1rem; }
+  .sync-connection dt { font-size: var(--text-small); margin-bottom: .25rem; color: var(--text-muted); }
+  .transfer-menu > h3 { display: inline-block; margin-inline-end: 1rem; }
+
+  .sync-local.compact { padding-block: .875rem; }
+  .sync-local .placement-controls { margin-top: 1rem; }
+  .placement-target .root-path { font-size: var(--text-small); overflow-wrap: anywhere; }
+  .sync-local.compact h2 { font-size: 1.125rem; }
+  .sync-local h2 { font-size: clamp(1.25rem, 2vw, 1.75rem); letter-spacing: -.025em; }
+  .sync-placements .sync-row { padding: .875rem .75rem; border-bottom: 1px solid var(--line); }
+  .sync-placements .sync-row:has(.placement-checkbox:checked) { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent-edge); }
+  .sync-placements .sync-placement strong { font-size: 1rem; }
+  .sync-placement button { background: transparent; }
+  .placement-batch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+  .placement-batch .sync-actions { margin: 0; }
   h2 { font-size: 1.375rem; }
   h4, h5 { margin: 0; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
   .sync-copy { margin: 0.625rem 0 1.25rem; color: var(--text-muted); }
-  .sync-copy strong { display: block; margin-block-start: 0.25rem; color: var(--text); font-weight: 650; }
+
   .sync-notice { margin-block: 0 1rem; }
   .sync-notice p { margin-block-end: 0; color: var(--text-muted); }
-  .sync-connection {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    margin-block-end: 1.375rem;
-  }
-  .sync-connection dl { display: block; grid-area: 1 / 1 / 2 / -1; margin: 0; font-size: inherit; }
-  .sync-connection dl div {
-    display: grid;
-    grid-template-columns: 9.625rem minmax(0, 1fr);
-    gap: 0.625rem;
-    align-items: baseline;
-    padding-block: 0.1875rem;
-  }
-  .sync-connection:has(button) dl div:last-child { padding-inline-end: 10rem; }
-  .sync-connection dt { font-size: var(--text-body); font-weight: 500; }
-  .sync-connection button { grid-area: 1 / 2; align-self: end; justify-self: end; }
+  .sync-connection { padding: .625rem 1rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--surface); }
+  .sync-connection dl { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; margin: 0; }
+  .sync-connection dl div { min-width: 0; }
+  .sync-connection dl div:last-child { margin-inline-start: auto; }
+  .sync-connection dl div:nth-child(2) dd { display: flex; gap: .375rem; align-items: center; }
   .sync-connection dd { margin: 0; font: inherit; overflow-wrap: anywhere; }
   .sync-badge {
     display: inline-block;
@@ -1793,8 +1826,16 @@
   .sync-transfer h3, .sync-transfer button { align-self: start; }
   .sync-transfer button { min-inline-size: 8.75rem; }
   .sync-transfer p, .sync-placement p { margin: 0; color: var(--text-muted); }
-  .sync-transfer p + p, .sync-placement p + p { margin-block-start: 0.1875rem; }
+  .sync-placement p + p { margin-block-start: 0.1875rem; }
   .sync-placement { align-items: center; }
+  .placement-kind { color: var(--text-muted); overflow-wrap: anywhere; }
+  .placement-target strong { font-family: monospace; }
+  .sync-placements .sync-placement { grid-template-columns: 2.625rem minmax(0, 1fr) minmax(7rem, 20%) minmax(10rem, 24%); }
+  .sync-placements .sync-placement button { min-inline-size: 0; justify-self: end; }
+  @media (max-width: 48rem) {
+    .sync-placements .sync-placement { grid-template-columns: auto minmax(0, 1fr); }
+    .sync-placements .sync-placement button, .placement-kind { grid-column: 2; justify-self: start; }
+  }
   .sync-placement button { min-inline-size: 9.25rem; }
   .sync-placement strong { font-size: 1.125rem; overflow-wrap: anywhere; }
   .sync-icon {
@@ -1806,8 +1847,15 @@
     background: var(--subtle);
   }
   .sync-placements .sync-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  .sync-placements .sync-row:first-child { border-block-start: 0; padding-block-start: 0.5rem; }
+  .sync-placements .sync-row:first-child { border-block-start: 1px solid var(--line); }
   .placement-controls { display: grid; gap: 0.625rem; }
+  @media (min-width: 64rem) {
+    .placement-controls { grid-template-columns: minmax(15rem, 1fr) minmax(0, 2fr); align-items: center; }
+    .placement-filters { justify-content: flex-end; align-items: center; }
+  }
+  .placement-controls.recorded-only { display: block; }
+  .recorded-only .placement-filters { justify-content: flex-start; }
+  .recorded-only .placement-search, .recorded-only .placement-filters select { display: none; }
   .placement-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
   .placement-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .placement-controls .placement-filters select { width: auto; max-inline-size: 100%; }
@@ -1854,10 +1902,6 @@
   .preview-list { margin: 0.375rem 0 0.625rem; padding-inline-start: 1.25rem; }
 
 
-  @media (max-width: 75rem) and (min-width: 62.5625rem), (max-width: 35rem) {
-    .sync-connection:has(button) dl div:last-child { padding-inline-end: 0; }
-    .sync-connection button { grid-area: 2 / 1; justify-self: start; margin-block-start: 0.5rem; }
-  }
   @media (max-width: 75rem) and (min-width: 62.5625rem) {
     .sync-transfer { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; }
     .sync-transfer button { grid-column: 2; justify-self: start; }
@@ -1869,6 +1913,9 @@
   @media (max-width: 35rem) {
     .sync-transfer, .sync-placement { grid-template-columns: auto minmax(0, 1fr); gap: 0.5rem 0.75rem; }
     :is(.sync-transfer, .sync-placement) button { grid-column: 2; justify-self: start; }
-    .sync-connection dl div { grid-template-columns: 6.25rem minmax(0, 1fr); }
+    .sync-connection dl div:last-child { margin-inline-start: 0; flex-basis: 100%; }
+    .sync-toolbar { justify-content: flex-start; gap: .5rem 1rem; }
+    .sync-toolbar > button { margin-inline-end: 0; }
+    .sync-transfers .sync-transfer { grid-template-columns: minmax(5.25rem,auto) minmax(0,1fr); }
   }
 </style>

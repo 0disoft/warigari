@@ -6,6 +6,7 @@ import (
 )
 
 type AutomaticCatalogCheck struct {
+	Connection  string
 	State       string
 	Commit      string
 	OperationID string
@@ -20,7 +21,7 @@ func (s *Store) AutoDownload(ctx context.Context) (AutomaticCatalogCheck, error)
 		Arguments:     map[string]any{},
 	}
 	plan, err := s.prepareSync(ctx, change, syncPreparation{automatic: true})
-	outcome := AutomaticCatalogCheck{State: "failed", Commit: plan.RemoteHead}
+	outcome := AutomaticCatalogCheck{State: "failed", Commit: plan.RemoteHead, Connection: CatalogConnection(plan.Configuration)}
 	if err != nil {
 		return outcome, err
 	}

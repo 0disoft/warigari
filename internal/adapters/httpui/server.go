@@ -279,6 +279,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				activity = s.autoSyncStatus()
 			}
 		}
+		activity = s.catalogView(r.Context(), activity, r.Header.Get("X-Warigari-Check-Details") == "1")
 		s.write(w, 200, application.Success(application.ID("req"), activity))
 	case "/api/v1/auto-upload":
 		s.catalogAutoUploadHandler(w, r)
@@ -557,7 +558,11 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, 503, "IO_FAILED", "The local command response could not be prepared.")
 		return
 	}
-	s.writeCommandResult(w, s.app.Dispatch(r.Context(), body))
+	ctx := r.Context()
+	if body.Command == "workspace.update" || body.Command == "workspace.update-flow" || body.Command == "workspace.update-page" {
+		ctx = application.WithUpdateProcess(ctx, s.instance, s.archiveUpdateStatus().InstalledVersion)
+	}
+	s.writeCommandResult(w, s.app.Dispatch(ctx, body))
 }
 
 func (s *Server) writeCommandResult(w http.ResponseWriter, result application.Result) {

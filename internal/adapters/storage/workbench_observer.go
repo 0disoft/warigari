@@ -82,6 +82,14 @@ func (o *workbenchObserver) observe(ctx context.Context, dataDirectory string, n
 	if err != nil {
 		return WorkbenchRevisions{}, err
 	}
+	policyStamp, err := workbenchPathRevision(root, policyFile, false)
+	if err != nil {
+		return WorkbenchRevisions{}, err
+	}
+	if policyStamp != "" {
+		revisions.State = domain.Hash([]string{revisions.State, policyStamp})
+		revisions.Placements = domain.Hash([]string{revisions.Placements, policyStamp})
+	}
 	revisions.Profile, err = workbenchPathRevision(root, "github-profile.json", false)
 	if err != nil {
 		return WorkbenchRevisions{}, err

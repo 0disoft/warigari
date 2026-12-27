@@ -7,14 +7,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { binary, startRuntime } from './support/runtime.mjs';
 import { validateContract } from '../scripts/contract-validator.mjs';
 
-function cli(runtime, args) {
+function cli(runtime, args, schema = 'result') {
   const output = spawnSync(binary, [...args, '--json', '--non-interactive'], {
     encoding: 'utf8',
     env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
   });
   assert.equal(output.error, undefined);
   const result = JSON.parse(output.stdout);
-  assert.deepEqual(validateContract('result', result), []);
+  assert.deepEqual(validateContract(schema, result), []);
   return { ...result, exit: output.status };
 }
 
@@ -227,6 +227,32 @@ test('CLI and HTTP perform reviewed edits, resolve collisions, keep files, and r
       assert.deepEqual(validateContract('operation-view', row), []);
     }
     assert.equal(run(['trash', 'list']).data.receipts[0].state, 'restored');
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('quarantine purge requires review and explicit job approval on migrated catalogs', async () => {
+  const runtime = await startRuntime();
+  try {
+    const workspace = cli(runtime, ['workspace', 'create', '--root', runtime.workspaceRoot, '--yes']).data.receipt.workspaceId;
+    const run = (...args) => cli(runtime, [...args, '--workspace', workspace]);
+    run('category', 'add', '--name', 'Saved', '--yes');
+    const entity = run('category', 'list').data.categories[0].id;
+    const source = run('category', 'remove', entity, '--quarantine', '--yes').data.receipt.operationId;
+    const review = cli(runtime, ['catalog', 'migrate']).data.review;
+    assert.equal(cli(runtime, ['catalog', 'migrate', '--expect-review', review, '--yes']).ok, true);
+    const purge = ['trash', 'purge', source, entity];
+    assert.equal(run(...purge, '--plan').ok, false);
+    assert.equal(run(...purge, '--acknowledge-risk', '--yes').ok, false);
+    const plan = run(...purge, '--acknowledge-risk', '--plan').data.plan;
+    assert.equal(plan.actions.find(action => action.kind === 'purge').path, 'Saved');
+    assert.equal(run('job', 'submit', plan.id, '--wait').ok, false);
+    assert.equal(run('trash', 'inspect').data.receipts[0].status, 'recoverable');
+    const job = cli(runtime, ['job', 'submit', plan.id, '--workspace', workspace, '--yes', '--wait'], 'job-result');
+    assert.equal(job.data.result.ok, true);
+    assert.equal(run('trash', 'inspect').data.receipts[0].status, 'purged');
+    assert.deepEqual(run('trash', 'list').data.receipts, []);
   } finally {
     await runtime.stop();
   }

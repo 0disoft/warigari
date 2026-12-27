@@ -6,6 +6,7 @@ import '@fontsource-variable/noto-sans-kr';
 import '@fontsource-variable/noto-sans-devanagari';
 import '@fontsource-variable/noto-sans-sc';
 import './style.css';
+import './workbench.css';
 
 let app: ReturnType<typeof mount> | undefined;
 let disposed = false;

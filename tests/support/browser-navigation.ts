@@ -12,3 +12,10 @@ export async function openView(page: Page, name: string) {
   await link.click();
   await expect(link).toHaveAttribute('aria-current', 'page');
 }
+
+export async function openCatalogActions(page: Page) {
+  const menu = page.locator('#catalog-sync .transfer-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu.locator('.sync-transfer button')).toHaveCount(2);
+  for (const button of await menu.locator('.sync-transfer button').all()) await expect(button).toBeVisible();
+}

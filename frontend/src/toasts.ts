@@ -14,6 +14,7 @@ export const toastActions = {
   'repo.push': 'ui:toast.push',
   'scan': 'ui:toast.scan',
   'scan.register': 'ui:toast.registration',
+  'trash.purge': 'ui:label.trash.purge',
   'trash.restore': 'ui:toast.restore',
   'operation.retry': 'ui:toast.gitRetry',
   'tool.preferences': 'ui:toast.toolPreferences',

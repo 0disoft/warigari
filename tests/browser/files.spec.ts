@@ -326,3 +326,47 @@ test('finished history pages contain up to 20 operations and keep recovery actio
     await runtime.stop();
   }
 });
+
+test('purge requires separate review and leaves a replacement at the original path intact', async ({ page }) => {
+  const runtime = await startRuntime();
+  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json'], {
+    encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  })).data;
+  try {
+    const { workspaceId } = cli('workspace', 'create', '--root', runtime.workspaceRoot, '--yes').receipt;
+    cli('category', 'add', '--workspace', workspaceId, '--name', 'Archive', '--yes');
+    const folder = cli('category', 'list', '--workspace', workspaceId).categories[0];
+    const original = path.join(runtime.workspaceRoot, 'Archive');
+    writeFileSync(path.join(original, 'note'), 'old');
+    const { operationId } = cli('category', 'remove', folder.id, '--workspace', workspaceId, '--quarantine', '--yes').receipt;
+    const saved = path.join(runtime.workspaceRoot, '.warigari', 'trash', operationId, folder.id);
+    mkdirSync(original);
+    writeFileSync(path.join(original, 'note'), 'new');
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Recovery & history');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Check stored copy' }).click();
+    const preview = page.getByRole('button', { name: 'Review deletion' });
+    await expect(preview).toBeDisabled();
+    await page.getByRole('checkbox', { name: /unpushed commits/ }).check();
+    await preview.click();
+    const approve = page.getByRole('button', { name: 'Permanently delete copy' });
+    await expect(approve).toBeVisible();
+    expect(readFileSync(path.join(saved, 'note'), 'utf8')).toBe('old');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    writeFileSync(path.join(saved, 'note'), 'bad');
+    await approve.click();
+    await expect(page.getByRole('button', { name: 'Check stored copy' })).toBeEnabled();
+    expect(readFileSync(path.join(saved, 'note'), 'utf8')).toBe('bad');
+    await page.getByRole('button', { name: 'Check stored copy' }).click();
+    await page.getByRole('checkbox', { name: /unpushed commits/ }).check();
+    await preview.click();
+    await approve.click();
+    await expect.poll(() => existsSync(saved)).toBe(false);
+    await expect(page.getByRole('button', { name: 'Check stored copy' })).toHaveCount(0);
+    expect(readFileSync(path.join(original, 'note'), 'utf8')).toBe('new');
+    expect(cli('trash', 'inspect', '--workspace', workspaceId).receipts[0].status).toBe('purged');
+  } finally {
+    await runtime.stop();
+  }
+});

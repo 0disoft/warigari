@@ -44,10 +44,7 @@
   {:else if typeof data === 'string' || typeof data === 'number'}
     <span class="root-path">{data}</span>
   {:else}
-    <details>
-      <summary>{$i18n.t('ui:sync.showPlanData')}</summary>
-      {@render reviewData(data, title)}
-    </details>
+    {@render reviewData(data, title)}
   {/if}
 {/snippet}
 
@@ -66,9 +63,9 @@
     <p class="error">{explainProblem(conflict)}</p>
     {#if conflict.entityId}<code>{conflict.entityId} · {conflict.field ?? ''}</code>{/if}
     {#if conflict.base !== undefined}
-      <details><summary>{$i18n.t('ui:sync.commonBase')}</summary>
+      <div class="common-base"><strong>{$i18n.t('ui:sync.commonBase')}</strong>
         {@render reviewValue(conflict.base, $i18n.t('ui:sync.commonBase'))}
-      </details>
+      </div>
     {/if}
     {#if conflict.local !== undefined || conflict.remote !== undefined}
       <dl class="sync-values">

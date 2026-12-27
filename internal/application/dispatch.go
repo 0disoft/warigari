@@ -53,8 +53,25 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return repositoryGitLab(ctx, request, store)
 	case "environment.save", "environment.show", "environment.inventory", "environment.inspect", "environment.verify", "environment.plan", "environment.apply":
 		return s.environment(ctx, request, store)
+	case "workspace.update-flow":
+		return s.workspaceUpdateFlow(ctx, request, store)
+	case "workspace.update-page":
+		return s.workspaceUpdatePage(ctx, request, store)
 	case "workspace.update":
 		return s.workspaceUpdate(ctx, request, store)
+	case "workspace.exclusions":
+		result, e := store.Exclusions(ctx)
+		if e != nil {
+			return failResult(request.RequestID, e)
+		}
+		return Success(request.RequestID, result)
+	case "workspace.exclude":
+		args := request.Arguments
+		result, e := store.SetExclusion(ctx, request.WorkspaceID, args["repositoryId"].(string), args["expectedRevision"].(string), args["excluded"].(bool))
+		if e != nil {
+			return failResult(request.RequestID, e)
+		}
+		return Success(request.RequestID, result)
 	case "workspace.health":
 		return s.workspaceHealth(ctx, request, store)
 	case "workspace.activity":
@@ -83,13 +100,13 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return projectTreeRequest(ctx, request, store)
 	case "category.list", "repo.list":
 		return readCatalog(ctx, request, store)
-	case "trash.list":
+	case "trash.list", "trash.inspect":
 		return listTrash(ctx, request, store)
 	case "workspace.list":
 		return listWorkspaces(ctx, request, store)
 	case "scan":
 		return scanWorkspace(ctx, request, store)
-	case "workspace.create", "workspace.select", "workspace.set-root", "workspace.attach", "category.place", "repo.place", "orphan.remove", "scan.register", "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "repo.remove-checkout", "workspace.remove", "trash.restore":
+	case "workspace.create", "workspace.select", "workspace.set-root", "workspace.attach", "category.place", "repo.place", "orphan.remove", "scan.register", "category.add", "category.rename", "category.move", "category.edit", "category.remove", "repo.add", "repo.rename", "repo.move", "repo.edit", "repo.bind", "repo.remove", "repo.remove-checkout", "workspace.remove", "trash.restore", "trash.purge":
 		return dispatchWorkspaceChange(ctx, request, store, digest)
 	case "storage.status":
 		return storageStatus(ctx, request, store)

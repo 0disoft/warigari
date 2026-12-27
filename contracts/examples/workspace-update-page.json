@@ -1,0 +1,15 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "catalog": "current",
+  "state": "complete",
+  "projects": [],
+  "operations": [],
+  "runningVersion": "1.37.0",
+  "appState": "unchecked",
+  "revision": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "page": 1,
+  "pageSize": 12,
+  "pageCount": 1,
+  "total": 0,
+  "counts": {}
+}

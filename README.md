@@ -4,7 +4,7 @@ Warigari keeps developer project layouts portable across machines. It scans loca
 
 [한국어](docs/ko.md) · [简体中文](docs/zh-Hans.md) · [हिन्दी](docs/hi.md) · [Español](docs/es.md) · [Français](docs/fr.md) · [Install](docs/install.md) · [UI guide](docs/ui-guide.md) · [CLI contract](docs/contracts/cli.md) · [Device migration](docs/device-migration.md) · [Automation](docs/automation-guide.md) · [Contributing](CONTRIBUTING.md)
 
-Current version: `v1.33.0` (MIT). Targets Linux, macOS, and Windows on x64 and ARM64.
+Current version: `v1.38.0` (MIT). Targets Linux, macOS, and Windows on x64 and ARM64.
 
 ## Features
 
@@ -79,6 +79,65 @@ bun run cli operation resume op_<uuid> --json
 
 Repeat `--candidate` to register multiple projects; parent categories are included automatically. Blocked placements offer explicit alternatives and never overwrite existing folders. Catalog removal can keep files or move selected items into recoverable quarantine; local checkout removal keeps the catalog entry and supports quarantine or separately confirmed permanent deletion.
 
+### Continue a workspace update
+
+Open **Overview → Update workspace** to review a paused selection after
+restarting or accepting a catalog. **Return to workspace update** keeps
+the workspace selected. Check additions, removals and device exclusions
+before fetching the remaining original targets. Pull requires a new approval.
+
+```sh
+wrgr workspace update-flow -w WORKSPACE_ID --start --fetch --concurrency 4 --json
+wrgr workspace update-flow -w WORKSPACE_ID --json
+wrgr workspace update-flow -w WORKSPACE_ID --resume INTENT_ID --review REVIEW_DIGEST --json
+wrgr workspace update-flow -w WORKSPACE_ID --report PLAN_ID --json
+```
+
+Use `workspace update-page --include-flow` to read verification evidence for
+only the visible rows with the same journal revision. Older journals omit
+this evidence. A matching tracking branch only describes the local Git refs.
+Check the fetch status and timestamp before treating the remote as verified.
+
+The first command saves a selection without contacting Git. Resume uses the
+latest inspection digest. Omit `--fetch` at start to check local tracking
+information only. The shared summary reports verified fetch times, checked
+and accepted catalog commits, local HEAD transitions and retry origins.
+To approve a reviewed fast-forward plan, use
+`wrgr workspace update -w WORKSPACE_ID --apply PLAN_ID --yes --json`.
+
+### Choose projects for this device
+
+In Catalog sync, choose **Exclude on this device** for an unlinked repository.
+Overview, Catalog sync and Set up this computer show the excluded count and
+**Return to pending**. Neither action clones or removes files. For a linked
+checkout, review local checkout removal separately. Other devices retain
+their own choices. A changed policy requires a fresh placement or restore review.
+
+```sh
+wrgr workspace exclusions --json
+wrgr workspace exclude REPOSITORY_ID --workspace WORKSPACE_ID --expect-revision REVISION --json
+wrgr sync placements --summary --json
+wrgr sync placements --summary --include-excluded --json
+wrgr workspace exclude REPOSITORY_ID --workspace WORKSPACE_ID --expect-revision NEW_REVISION --undo --json
+```
+
+Use the returned revision for each change. The initial token is `initial`.
+
+### Delete a quarantined copy
+
+To permanently delete one quarantined copy, verify the receipt and review
+the original path first. **Local files and unpushed commits in that copy
+will be lost irreversibly.** Only apply the saved plan after checking it.
+
+```sh
+wrgr trash inspect --workspace ws_<uuid> --json
+wrgr trash purge op_<uuid> <entity-id> --workspace ws_<uuid> --acknowledge-risk --plan --json
+wrgr plan apply plan_<uuid> --json
+```
+
+For a migrated v2 catalog, use `wrgr job submit plan_<uuid> --workspace ws_<uuid> --yes --wait --json` for the final approval.
+
+
 ### Work with Git
 
 ```sh
@@ -117,6 +176,8 @@ Select your GitHub account explicitly before connecting. On a new device, downlo
 ```sh
 wrgr setup inspect --json                                      # Local readiness and checkpoints
 wrgr workspace update -w ws_<uuid> --check --json              # Check app, catalog, and tracked branches
+wrgr workspace update-page -w ws_<uuid> --include-flow --json              # Latest saved report, counts and 12 rows
+wrgr workspace update-page -w ws_<uuid> --report plan_<uuid> --state failed --page 2 --revision sha256:<digest> --json
 wrgr workspace health --workspace ws_<uuid> --locations --json # Compare registered paths with local checkouts
 wrgr transfer export --workspace ws_<uuid> --repo repo_<uuid> --output dev.warigari --json
 wrgr environment inspect --workspace ws_<uuid> --repo repo_<uuid> --json

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { openView } from '../support/browser-navigation';
@@ -60,6 +60,18 @@ test('a shared restore profile binds a pinned checkout and records its approved 
     const plan = page.getByRole('region', { name: 'Review profile restore' });
     await expect(plan).toContainText('Bind existing checkout');
     await expect(plan).toContainText('Profile fixture');
+
+    const savedProfile = cli('profile', 'list').profiles[0];
+    const original = cli('profile', 'restore-overview', savedProfile.id);
+    const policy = cli('workspace', 'exclude', placement, '--workspace', workspace, '--expect-revision', 'initial');
+    const blocked = spawnSync(binary, ['profile', 'restore-overview', savedProfile.id, '--json'], {
+      encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    });
+    expect(JSON.parse(blocked.stdout).errors[0]).toMatchObject({ code: 'PLAN_BLOCKED', message: expect.stringContaining('excluded on this device') });
+    cli('workspace', 'exclude', placement, '--workspace', workspace, '--undo', '--expect-revision', policy.revision);
+    expect(cli('profile', 'restore-overview', savedProfile.id).review).not.toBe(original.review);
+    await page.getByRole('button', { name: 'Review profile restore' }).click();
+    await expect(plan).toContainText('Bind existing checkout');
 
     let skippedStatus = false;
     let starts = 0;

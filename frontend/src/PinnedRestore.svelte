@@ -38,7 +38,7 @@
     'repository-at-parent': 'ui:pin.reposRepositoryParent'
   } as const;
 
-  let { workspaceId, selected, disabled, bundle, generation, onplan, onclear }: {
+  let { workspaceId, selected, disabled, bundle, generation, onplan, onclear, onimport }: {
     workspaceId: string;
     selected: string[];
     disabled: boolean;
@@ -46,6 +46,7 @@
     generation: number;
     onplan: (command: string, args: Record<string, unknown>, evidence: Pick<WorkspaceRestoreOverview, 'catalogRevision' | 'localStateRevision'>) => void;
     onclear: () => void;
+    onimport: () => Promise<void>;
   } = $props();
   let file = $state<File>();
   let captureTransport = $state<'https' | 'ssh'>('https');
@@ -170,7 +171,11 @@
       const { document } = current;
       const review = await command<ReposReview>('workspace.repos-import', { document, review: current.review.review }, workspaceId);
       repos = { document, review };
-      if (review.applied) refreshWorkbench();
+      if (review.applied) {
+        // The next clone plan must be based on the newly imported metadata.
+        await onimport();
+        refreshWorkbench();
+      }
       if (review.manifest) await reviewManifest(review.manifest);
     });
   }

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"time"
 	"warigari/internal/adapters/gitclient"
 	"warigari/internal/domain"
 )
@@ -40,9 +42,13 @@ type updateGroup struct {
 	PlanID, Fingerprint string
 }
 type updateJournal struct {
-	Version int
-	Report  WorkspaceUpdate
-	Groups  []updateGroup
+	Intent *updateIntent `json:"intent,omitempty"`
+
+	sourceDigest   string
+	PolicyRevision string `json:"policyRevision,omitempty"`
+	Version        int
+	Report         WorkspaceUpdate
+	Groups         []updateGroup
 }
 
 var updateID = regexp.MustCompile("^plan_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -56,34 +62,59 @@ func (s *Store) saveUpdate(ctx context.Context, j updateJournal) error {
 		if err != nil {
 			return err
 		}
-		return atomic(root, "workspace-updates/"+j.Report.ID+".json", data)
+		if err := atomic(root, "workspace-updates/"+j.Report.ID+".json", data); err != nil {
+			return err
+		}
+		// Publish only after the durable checkpoint. Rebuild on the next read.
+		s.updates.invalidate()
+		return nil
 	})
 }
 func (s *Store) loadUpdate(ctx context.Context, ws, id string) (updateJournal, error) {
 	var j updateJournal
 	err := s.locked(ctx, false, func(root *os.Root) error {
-		missing := domain.Fail("RESOURCE_NOT_FOUND", "Workspace update not found.")
-		if root == nil || !updateID.MatchString(id) {
-			return missing
-		}
-		data, e := read(root, "workspace-updates/"+id+".json")
-		if errors.Is(e, os.ErrNotExist) {
-			return missing
-		}
-		if e != nil {
-			return e
-		}
-		if json.Unmarshal(data, &j) != nil || j.Version != 1 || j.Report.ID != id {
-			return domain.Fail("SCHEMA_INVALID", "Unreadable workspace update.")
-		}
-		if j.Report.Workspace != ws {
-			return missing
-		}
-		return nil
+		var e error
+		j, e = readUpdate(root, ws, id, nil)
+		return e
 	})
 	return j, err
 }
 
+// The read-only page cache never supplies a journal to apply or retry.
+func readUpdate(root *os.Root, ws, id string, memo *updateReadCache) (updateJournal, error) {
+	var j updateJournal
+	missing := domain.Fail("RESOURCE_NOT_FOUND", "Workspace update not found.")
+	if root == nil || !updateID.MatchString(id) {
+		return j, missing
+	}
+	data, e := read(root, "workspace-updates/"+id+".json")
+	if errors.Is(e, os.ErrNotExist) {
+		return j, missing
+	}
+	if e != nil {
+		return j, e
+	}
+	if memo != nil {
+		j.sourceDigest = domain.Digest(data)
+		if memo.digest == j.sourceDigest && memo.journal.Report.ID == id && memo.journal.Report.Workspace == ws {
+			return memo.journal, nil
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if !json.Valid(data) || dec.Decode(&j) != nil || j.Version != 1 || j.Report.ID != id ||
+		(j.Intent != nil && (j.Intent.Version != 1 || j.Intent.Workspace != j.Report.Workspace || !updateID.MatchString(j.Intent.ID))) {
+		return j, domain.Fail("SCHEMA_INVALID", "Unreadable workspace update.")
+	}
+	if j.Report.Workspace != ws {
+		return j, missing
+	}
+	if memo != nil && len(j.Groups) == 0 {
+		memo.digest = j.sourceDigest
+		memo.journal = j
+	}
+	return j, nil
+}
 func (s *Store) updateCatalog(ctx context.Context, v View) (string, string, error) {
 	c := v.Snapshot.Local.Sync
 	if c == nil {
@@ -133,10 +164,26 @@ func (s *Store) updatePlan(ctx context.Context, ws, verb string, ids []string, p
 	p.Plan.ID = planID
 	return p, e
 }
-func (s *Store) runUpdateGroup(ctx context.Context, p GitPlan, rows map[string]*UpdateRow, r *WorkspaceUpdate) error {
+func (s *Store) runUpdateGroup(ctx context.Context, p GitPlan, rows map[string]*UpdateRow, r *WorkspaceUpdate, observations map[string]UpdateObservation) error {
 	b, e := s.GitApply(ctx, p, domain.StableID("req", []string{"apply", p.Plan.ID}), gitFingerprint(p))
 	if e != nil {
 		return e
+	}
+	if observations != nil {
+		for _, item := range b.Items {
+			a := observations[item.EntityID]
+			if item.State == "succeeded" && item.Status != nil {
+				a.Remote = "verified"
+				if item.Status.FetchedAt != nil {
+					a.RemoteAt = *item.Status.FetchedAt
+				} else if b.Finished != nil {
+					a.RemoteAt = *b.Finished
+				}
+			} else {
+				a.Remote = "failed"
+			}
+			observations[item.EntityID] = a
+		}
 	}
 	return recordUpdateBatch(b, rows, r)
 }
@@ -173,10 +220,14 @@ func (s *Store) PrepareWorkspaceUpdate(ctx context.Context, ws string, fetch boo
 }
 
 func (s *Store) PrepareWorkspaceUpdateWithConcurrency(ctx context.Context, ws string, fetch bool, concurrency int) (WorkspaceUpdate, error) {
-	return s.prepareUpdate(ctx, ws, fetch, concurrency, "", nil)
+	i, proof, err := s.beginUpdate(ctx, ws, fetch, concurrency, "", "", "", nil)
+	if err != nil {
+		return WorkspaceUpdate{}, err
+	}
+	return s.prepareIntent(ctx, i, proof)
 }
 
-func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concurrency int, retryOf string, selection map[string]bool) (WorkspaceUpdate, error) {
+func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concurrency int, retryOf string, selection map[string]bool, intent *updateIntent, proof string) (WorkspaceUpdate, error) {
 	if concurrency < 1 || concurrency > 16 {
 		return WorkspaceUpdate{}, domain.Fail("INVALID_ARGUMENT", "Choose 1 to 16 parallel repositories.")
 	}
@@ -189,17 +240,30 @@ func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concur
 	if w == nil || local == nil {
 		return r, domain.Fail("RESOURCE_NOT_FOUND", "Select a configured workspace.")
 	}
+	policy, e := s.policy(v)
+	if e != nil {
+		return r, e
+	}
+	if proof != domain.Hash([]any{v.Snapshot.CatalogRevision(), v.Snapshot.Local.Revision, policy.Revision}) {
+		return r, policyChanged()
+	}
+	observations := map[string]UpdateObservation{}
+	omit := policy.omitted(w, local)
 	r.Catalog, r.RemoteHead, e = s.updateCatalog(ctx, v)
 	if e != nil {
 		return r, e
 	}
+	if r.Catalog != "disconnected" {
+		intent.CatalogCheckedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	if r.Catalog == "review" {
 		r.State = "blocked"
+		observeUpdate(intent, r, observations)
 		return r, nil
 	}
 	ids := []string{}
 	for _, repo := range w.Repositories {
-		if selection == nil || selection[repo.ID] {
+		if omit[repo.ID] == "" && (selection == nil || selection[repo.ID]) {
 			ids = append(ids, repo.ID)
 		}
 	}
@@ -218,6 +282,9 @@ func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concur
 		if e != nil {
 			return r, e
 		}
+		if p.PolicyRevision != policy.Revision {
+			return r, policyChanged()
+		}
 		if p.Plan.CatalogRevision != v.Snapshot.CatalogRevision() || p.Plan.LocalRevision != v.Snapshot.Local.Revision {
 			return r, domain.Fail("PLAN_STALE", "Workspace changed during inspection.")
 		}
@@ -225,6 +292,7 @@ func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concur
 		for _, t := range p.Targets {
 			row := UpdateRow{ID: t.Repository.ID, Path: t.Path}
 			updateStatus(&row, t.Status, t.Error)
+			observations[row.ID] = UpdateObservation{Before: row.Head, Remote: "unchecked"}
 			if row.Reason == "GIT_UPSTREAM_MISSING" && t.Identity != "" {
 				remotes, err := s.gitClient().Git(ctx, filepath.Join(p.Root, t.Path), "remote")
 				if err == nil && len(remotes) == 0 {
@@ -251,7 +319,7 @@ func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concur
 				return r, e
 			}
 		}
-		if e = s.runUpdateGroup(gitclient.WithReviewedTips(ctx, nil), p, rows, &r); e != nil {
+		if e = s.runUpdateGroup(gitclient.WithReviewedTips(ctx, nil), p, rows, &r, observations); e != nil {
 			return r, e
 		}
 		pulls := []string{}
@@ -266,6 +334,9 @@ func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concur
 		pull, e := s.updatePlan(ctx, ws, "repo.pull", pulls, domain.ID("plan"), r.Concurrency)
 		if e != nil {
 			return r, e
+		}
+		if pull.PolicyRevision != policy.Revision {
+			return r, policyChanged()
 		}
 		if pull.Plan.LocalRevision != v.Snapshot.Local.Revision || pull.Plan.CatalogRevision != v.Snapshot.CatalogRevision() {
 			return r, domain.Fail("PLAN_STALE", "Workspace changed during fetch.")
@@ -289,8 +360,9 @@ func (s *Store) prepareUpdate(ctx context.Context, ws string, fetch bool, concur
 		groups = append(groups, updateGroup{pulls, pull.Plan.ID, gitFingerprint(pull)})
 		r.State = "planned"
 	}
+	observeUpdate(intent, r, observations)
 	if fetch {
-		e = s.saveUpdate(ctx, updateJournal{1, r, groups})
+		e = s.saveUpdate(ctx, updateJournal{Intent: intent, Version: 1, Report: r, Groups: groups, PolicyRevision: policy.Revision})
 	}
 	return r, e
 }
@@ -330,11 +402,39 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 		}
 	}
 	if r.State == "complete" {
-		return *r, nil
+		return *r, s.finishUpdate(ctx, j)
 	}
 	v, e := s.healthView(ctx)
 	if e != nil {
 		return *r, e
+	}
+	rt := currentRuntime(ctx)
+	if rt.Running != rt.Installed || (j.Intent != nil && j.Intent.restarted(rt)) {
+		return *r, domain.Fail("PLAN_STALE", "Review the update again after restart.")
+	}
+	if j.Intent != nil {
+		if err := s.locked(ctx, false, func(root *os.Root) error {
+			current, err := readIntent(root, ws, v.Snapshot.Local.DeviceID)
+			if err != nil {
+				return err
+			}
+			if current.ID == j.Intent.ID && current.Nonce != j.Intent.Nonce {
+				return domain.Fail("PLAN_STALE", "This update was replanned. Review the new plan.")
+			}
+			return nil
+		}); err != nil {
+			return *r, err
+		}
+	}
+	if j.Intent != nil && j.Intent.Connection != updateConnection(v.Snapshot) {
+		return *r, domain.Fail("PLAN_STALE", "The catalog connection changed.")
+	}
+	policy, e := s.policy(v)
+	if e != nil {
+		return *r, e
+	}
+	if policy.Revision != j.PolicyRevision {
+		return *r, policyChanged()
 	}
 	catalog, head, e := s.updateCatalog(ctx, v)
 	if e != nil {
@@ -361,7 +461,7 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 		if gitFingerprint(p) != g.Fingerprint {
 			return *r, domain.Fail("PLAN_STALE", "Checkout changed. Fetch and review again.")
 		}
-		if e = s.runUpdateGroup(gitclient.WithReviewedTips(ctx, tips), p, rows, r); e != nil {
+		if e = s.runUpdateGroup(gitclient.WithReviewedTips(ctx, tips), p, rows, r, nil); e != nil {
 			return *r, e
 		}
 		j.finishGroup()
@@ -369,5 +469,5 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 			return *r, e
 		}
 	}
-	return *r, nil
+	return *r, s.finishUpdate(ctx, j)
 }

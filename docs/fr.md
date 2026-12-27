@@ -4,7 +4,7 @@
 
 Warigari rend l’organisation des projets portable entre plusieurs machines. L’outil analyse les dossiers locaux, organise les dépôts Git sans écraser de fichiers, synchronise le catalogue via un dépôt GitHub privé ou des archives hors ligne et restaure les espaces de travail sur un autre poste à partir de plans vérifiés.
 
-Version actuelle : `v1.33.0` (MIT). Plateformes : Linux, macOS et Windows (x64, ARM64).
+Version actuelle : `v1.38.0` (MIT). Plateformes : Linux, macOS et Windows (x64, ARM64).
 
 ## Fonctionnalités principales
 

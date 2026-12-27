@@ -48,15 +48,22 @@ func readAutoUploadPreference(root *os.Root) (autoUploadPreference, error) {
 	return preference, nil
 }
 
+// CatalogConnection identifies the destination without retaining credentials or mutable revisions.
+func CatalogConnection(target domain.Sync) string {
+	if target.Branch == "" {
+		return ""
+	}
+	target.AcceptedRevision, target.RemoteRevision = nil, nil
+	return domain.Hash(target)
+}
+
 func catalogAutoUpload(snapshot domain.Snapshot, preference autoUploadPreference) CatalogAutoUpload {
 	connection := snapshot.Local.Sync
 	if connection == nil {
 		return CatalogAutoUpload{}
 	}
 	// An accepted remote commit changes during ordinary synchronization; the destination does not.
-	target := *connection
-	target.AcceptedRevision, target.RemoteRevision = nil, nil
-	status := CatalogAutoUpload{Connection: domain.Hash(target), HasBase: snapshot.SyncBase != nil && connection.AcceptedRevision != nil}
+	status := CatalogAutoUpload{Connection: CatalogConnection(*connection), HasBase: snapshot.SyncBase != nil && connection.AcceptedRevision != nil}
 	status.Enabled = preference.Connection == status.Connection && preference.Consent != ""
 	if status.Enabled && status.HasBase {
 		if catalog := snapshot.CatalogRevision(); catalog != *connection.AcceptedRevision {

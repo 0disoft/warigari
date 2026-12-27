@@ -249,6 +249,9 @@ func (s *Store) publishCheckpoint(root *os.Root, view View, op *FileOperation) (
 	if !ok {
 		return view, domain.Fail("STATE_LOCKED", "Workspace metadata changed outside the journal's authorized checkpoints. No recovery overwrite was attempted.")
 	}
+	if op.Plan.Command == "trash.purge" {
+		return view, nil
+	}
 	id := op.Operation.WorkspaceID
 	planned := checkpoint(*op)
 	w, local := planned.Find(id)

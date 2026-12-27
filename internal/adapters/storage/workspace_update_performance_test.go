@@ -2,9 +2,12 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	syncatomic "sync/atomic"
@@ -184,5 +187,153 @@ func TestWorkspaceUpdateLegacyFingerprint(t *testing.T) {
 	result, err := s.WorkspaceUpdateResult(ctx, ws, r.ID, true)
 	if err != nil || result.State != "complete" || result.Projects[0].State != "updated" || gitFixture(t, dir, "rev-parse", "HEAD") != tip {
 		t.Fatalf("legacy review: %+v %v", result, err)
+	}
+}
+
+// Five warmups and 30 interleaved observations per path. Timing is reported,
+// not asserted on shared CI hosts.
+func measureUpdateReads(t *testing.T, legacy, current func()) {
+	t.Helper()
+	samples := [2][]time.Duration{}
+	for i := range 35 {
+		for k := range 2 {
+			index := (i + k) % 2
+			start := time.Now()
+			if index == 0 {
+				legacy()
+			} else {
+				current()
+			}
+			if i >= 5 {
+				samples[index] = append(samples[index], time.Since(start))
+			}
+		}
+	}
+	for _, s := range samples {
+		slices.Sort(s)
+	}
+	a, b := samples[0][28], samples[1][28]
+	t.Logf("p95 full=%v optimized=%v reduction=%.2f%%", a, b, 100*(1-float64(b)/float64(a)))
+}
+func TestUpdateReadMeasurements(t *testing.T) {
+	if os.Getenv("WARIGARI_MEASURE_UPDATES") != "1" {
+		t.Skip("opt in to local I/O timing")
+	}
+	for _, size := range []int{1000, 10000} {
+		t.Run(fmt.Sprintf("latest-%d", size), func(t *testing.T) {
+			s, ws, _ := updateHistoryFixture(t, size)
+			run := func(f func(context.Context, string) (WorkspaceUpdate, error)) func() {
+				return func() {
+					r, e := f(t.Context(), ws[0])
+					if e != nil || r.Workspace != ws[0] {
+						t.Fatal(r.ID, e)
+					}
+				}
+			}
+			measureUpdateReads(t, run(s.referenceLatestUpdate), run(s.LatestWorkspaceUpdate))
+		})
+	}
+}
+
+func TestSavedReportPages(t *testing.T) {
+	for _, size := range []int{100, 500, 2000} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			s, _ := fixtureStore(t)
+			ctx := t.Context()
+			ws, id := domain.ID("ws"), domain.ID("plan")
+			var calls syncatomic.Int32
+			s.Git = &gitclient.Client{Run: func(context.Context, string, string, ...string) ([]byte, error) {
+				calls.Add(1)
+				return nil, fmt.Errorf("unexpected Git read")
+			}}
+			states := []string{"current", "updated", "dirty", "held", "ahead", "behind", "diverged", "failed", "ready"}
+			rows := map[string][]UpdateRow{}
+			r := WorkspaceUpdate{ID: id, Workspace: ws, Catalog: "current", State: "planned", Operations: []string{}, Projects: []UpdateRow{}}
+			for i := range size {
+				state := states[i%len(states)]
+				row := UpdateRow{ID: domain.ID("repo"), Path: fmt.Sprintf("development/project-%d", i), State: state, Head: fmt.Sprintf("%040x", i)}
+				if state == "ready" {
+					row.Target = fmt.Sprintf("%040x", i+1)
+				}
+				rows[state] = append(rows[state], row)
+				r.Projects = append(r.Projects, row)
+			}
+			if err := s.saveUpdate(ctx, updateJournal{Version: 1, Report: r}); err != nil {
+				t.Fatal(err)
+			}
+			original, err := s.WorkspaceUpdateResult(ctx, ws, id, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows[""] = original.Projects
+			page := func(q UpdatePageQuery) UpdatePage {
+				t.Helper()
+				p, e := s.WorkspaceUpdatePage(ctx, ws, q)
+				if e != nil {
+					t.Fatal(e)
+				}
+				return p
+			}
+			first := page(UpdatePageQuery{})
+			for state, want := range rows {
+				var got []UpdateRow
+				for n := 1; ; n++ {
+					p := page(UpdatePageQuery{ID: id, Page: n, State: state, Revision: first.Revision})
+					if p.Total != len(want) || p.Page != n || len(p.Projects) > updatePageSize || p.Counts["ready"] != len(rows["ready"]) {
+						t.Fatalf("bad counts or page: %s %d", state, n)
+					}
+					got = append(got, p.Projects...)
+					if p.PageCount == n {
+						break
+					}
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("order or targets changed: %s", state)
+				}
+			}
+			full, _ := json.Marshal(original)
+			part, _ := json.Marshal(first)
+			if size >= 500 && len(part)*10 > len(full)*4 {
+				t.Fatal("page too large")
+			}
+			t.Logf("projects=%d bytes=%d/%d Git calls=%d", size, len(full), len(part), calls.Load())
+			if os.Getenv("WARIGARI_MEASURE_UPDATES") == "1" {
+				for _, paged := range []bool{false, true} {
+					var start, end runtime.MemStats
+					for i := range 35 {
+						if i == 5 {
+							runtime.ReadMemStats(&start)
+						}
+						if paged {
+							_, err = json.Marshal(page(UpdatePageQuery{ID: id}))
+						} else {
+							loaded, e := s.WorkspaceUpdateResult(ctx, ws, id, false)
+							if e != nil {
+								t.Fatal(e)
+							}
+							_, err = json.Marshal(loaded)
+						}
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+					runtime.ReadMemStats(&end)
+					t.Logf("paged=%t mean allocated bytes/read+encode=%d", paged, (end.TotalAlloc-start.TotalAlloc)/30)
+				}
+			}
+			if calls.Load() != 0 {
+				t.Fatal("reading a report started Git")
+			}
+			r.Projects[0].State = "failed"
+			if err := s.saveUpdate(ctx, updateJournal{Version: 1, Report: r}); err != nil {
+				t.Fatal(err)
+			}
+			changed := page(UpdatePageQuery{ID: id, Page: 2, State: "ready", Revision: first.Revision})
+			if changed.Revision == first.Revision || changed.Page != 1 || changed.Total != size || changed.Projects[0].State != "failed" {
+				t.Fatal("stale page")
+			}
+			_, err = s.WorkspaceUpdatePage(ctx, domain.ID("ws"), UpdatePageQuery{ID: id})
+			requireCode(t, err, "RESOURCE_NOT_FOUND")
+		})
 	}
 }

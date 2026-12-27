@@ -23,6 +23,13 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 	if w == nil || local == nil {
 		return p, domain.Fail("RESOURCE_NOT_FOUND", "Select an explicitly configured workspace.")
 	}
+	policy, err := s.policy(view)
+	if err != nil {
+		return p, err
+	}
+	omit := policy.omitted(w, local)
+	p.PolicyRevision = policy.Revision
+
 	p.Root = local.Root
 	root, e := os.OpenRoot(local.Root)
 	if e != nil {
@@ -75,7 +82,9 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 	}
 	if all {
 		for _, r := range w.Repositories {
-			ids = append(ids, r.ID)
+			if omit[r.ID] == "" {
+				ids = append(ids, r.ID)
+			}
 		}
 	}
 	revision := argString(change.Arguments, "checkoutRevision")
@@ -99,6 +108,9 @@ func (s *Store) makeGitPlan(ctx context.Context, view View, change Change, seed 
 	desired := domain.WorkspacePaths(*w)
 	categories := cloneCategoryPaths(w, desired)
 	for _, id := range ids {
+		if omit[id] != "" {
+			return p, excludedError()
+		}
 		if seen[id] {
 			return p, domain.Fail("INVALID_ARGUMENT", "Duplicate repository selection.")
 		}
@@ -295,6 +307,13 @@ func (s *Store) GitPrepare(ctx context.Context, c Change, persist bool) (GitPlan
 		if prior.Plan.ID != "" {
 			result = prior
 			return nil
+		}
+		policy, e := readPolicy(root, current.Snapshot.Local.DeviceID)
+		if e != nil {
+			return e
+		}
+		if policy.Revision != result.PolicyRevision {
+			return policyChanged()
 		}
 		if result.Plan.DeviceID != current.Snapshot.Local.DeviceID ||
 			result.Plan.CatalogRevision != current.Snapshot.CatalogRevision() ||

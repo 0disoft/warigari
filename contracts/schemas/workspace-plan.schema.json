@@ -34,6 +34,7 @@
         "repo.remove-checkout",
         "workspace.remove",
         "trash.restore",
+        "trash.purge",
         "workspace.attach",
         "category.place",
         "repo.place",
@@ -83,6 +84,13 @@
         "adopt": {
           "type": "boolean"
         },
+        "originalPath": { "$ref": "urn:warigari:schema:common:1#/$defs/relativePath" },
+        "manifest": {
+          "type": "object", "minProperties": 1, "maxProperties": 20000,
+          "propertyNames": { "pattern": "^sha256:[a-f0-9]{64}$" },
+          "additionalProperties": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        },
+        "policyRevision": { "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision" },
         "structuralInspection": {
           "type": "boolean"
         },

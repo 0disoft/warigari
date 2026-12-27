@@ -34,6 +34,7 @@ type Operation struct {
 	Errors      []domain.Diagnostic `json:"errors"`
 }
 type FileOperation struct {
+	PurgeStarted  bool              `json:"purgeStarted,omitempty"`
 	Parents       map[string]string `json:"parents"`
 	Format        string            `json:"format"`
 	Version       int               `json:"schemaVersion"`
@@ -156,6 +157,9 @@ func (s *Store) decodeFileOperation(raw []byte, name string, validated bool) (Fi
 	if op.Operation.DeviceID != op.Base.Local.DeviceID || op.Operation.DeviceID != op.Plan.Plan.DeviceID || op.Plan.RootEvidence != domain.Hash(op.Plan.File) || len(op.Steps) != len(op.Plan.File.Steps) {
 		return op, domain.Fail("SCHEMA_INVALID", "The file journal's identities, draft, or action count changed.")
 	}
+	if op.Plan.Command == "trash.purge" && (len(op.Steps) != 2 || op.Steps[0].Kind != "discard" || op.Steps[1].Kind != "purge" || (op.PurgeStarted && !op.Steps[0].Done) || (op.Steps[1].Done && !op.PurgeStarted)) {
+		return op, domain.Fail("SCHEMA_INVALID", "Invalid quarantine purge sequence.")
+	}
 	pendingFound := false
 	for i, step := range op.Steps {
 		original := op.Plan.File.Steps[i]
@@ -171,7 +175,12 @@ func (s *Store) decodeFileOperation(raw []byte, name string, validated bool) (Fi
 		if step.Kind == "discard" || step.Kind == "purge" {
 			permanent, _ := op.Plan.Arguments["permanent"].(bool)
 			destination := checkoutDeletionPath(op.Operation.ID, step.EntityID)
-			if op.Plan.Command != "repo.remove-checkout" || !permanent || len(op.Steps) != 2 ||
+			ack, _ := op.Plan.Arguments["acknowledgeRisk"].(bool)
+			trash := op.Plan.Command == "trash.purge" && ack && len(op.Plan.File.Manifest) > 0 &&
+				op.Plan.File.RestoreOperation == argString(op.Plan.Arguments, "operationId") &&
+				op.Plan.File.RestoreEntity == step.EntityID && step.EntityID == argString(op.Plan.Arguments, "entityId") &&
+				op.Steps[0].From == quarantinePath(op.Plan.File.RestoreOperation, step.EntityID)
+			if (!trash && (op.Plan.Command != "repo.remove-checkout" || !permanent)) || len(op.Steps) != 2 ||
 				step.EntityID != op.Plan.File.SelectedID || step.To != destination ||
 				op.Steps[0].Kind != "discard" || op.Steps[1].Kind != "purge" ||
 				op.Steps[0].Identity != op.Steps[1].Identity ||
@@ -179,7 +188,7 @@ func (s *Store) decodeFileOperation(raw []byte, name string, validated bool) (Fi
 				return op, domain.Fail("SCHEMA_INVALID", "A permanent deletion must target its own staged checkout.")
 			}
 			if step.Kind == "discard" {
-				if err = fileops.Relative(step.From, false); err != nil {
+				if err = fileops.Relative(step.From, trash); err != nil {
 					return op, err
 				}
 			}

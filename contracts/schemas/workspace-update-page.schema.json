@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:workspace-update-page:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "flow": {
+      "$ref": "urn:warigari:schema:workspace-update-flow:1"
+    },
+    "retryOf": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/retryOf"
+    },
+    "planId": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/planId"
+    },
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/workspaceId"
+    },
+    "catalog": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/catalog"
+    },
+    "remoteHead": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/remoteHead"
+    },
+    "state": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/state"
+    },
+    "operations": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/operations"
+    },
+    "projects": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "$ref": "urn:warigari:schema:workspace-update:1#/properties/projects/items"
+      }
+    },
+    "runningVersion": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/runningVersion"
+    },
+    "latestVersion": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/latestVersion"
+    },
+    "appState": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/appState"
+    },
+    "concurrency": {
+      "$ref": "urn:warigari:schema:workspace-update:1#/properties/concurrency"
+    },
+    "revision": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+    },
+    "counts": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "held",
+          "dirty",
+          "diverged",
+          "ahead",
+          "behind",
+          "current",
+          "ready",
+          "updated",
+          "failed"
+        ]
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "page": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "pageCount": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "pageSize": {
+      "const": 12
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "workspaceId",
+    "catalog",
+    "state",
+    "operations",
+    "projects",
+    "runningVersion",
+    "appState",
+    "revision",
+    "counts",
+    "page",
+    "pageCount",
+    "pageSize",
+    "total"
+  ]
+}

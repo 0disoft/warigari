@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:trash-inspect:1",
+  "title": "Warigari trash-inspect v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "receipts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/operationId"
+          },
+          "entityId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/entityId"
+          },
+          "originalRelativePath": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          },
+          "status": {
+            "enum": [
+              "recoverable",
+              "restored",
+              "purged",
+              "missing",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "entityId",
+          "originalRelativePath",
+          "status"
+        ]
+      }
+    }
+  },
+  "required": [
+    "receipts"
+  ]
+}

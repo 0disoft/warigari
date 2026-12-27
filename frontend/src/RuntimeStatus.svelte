@@ -1,7 +1,8 @@
 <script lang="ts">
   import { command, readArchiveUpdate, readLoginStartup, type ArchiveUpdateActivity, type AutoSyncActivity, type CheckHistory, type CheckRecord, type LoginStartupStatus } from './api';
   import { i18n } from './i18n';
-  import { catalogCheckLabel } from './ui-text';
+  import { catalogCheckLabel, checkSourceLabels } from './ui-text';
+  import CatalogCheckSummary from './CatalogCheckSummary.svelte';
 
   let { active, autoSync, runningVersion }: { active: boolean; autoSync: AutoSyncActivity | null; runningVersion: string } = $props();
   let archive = $state<ArchiveUpdateActivity | null>(null);
@@ -15,12 +16,6 @@
   const lastStage = $derived(timeline?.stages?.at(-1));
   const format = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'short' }));
   const historyTime = $derived(new Intl.DateTimeFormat($i18n.locale, { dateStyle: 'short', timeStyle: 'medium' }));
-  const sources = {
-    startup: 'ui:runtime.checkStartup',
-    interval: 'ui:runtime.checkInterval',
-    manual: 'ui:runtime.checkManual',
-    unknown: 'ui:runtime.checkUnknown',
-  } as const;
   const archiveResults = {
     current: 'ui:updates.current',
     ahead: 'ui:updates.ahead',
@@ -112,14 +107,19 @@
     <ul class="check-records">
       {#each records as check (check.instanceId + check.startedAt)}
         {@const label = kind === 'catalog' ? catalogCheckLabel(check.state) : archiveResults[check.state as keyof typeof archiveResults]}
+        {@const detailed = kind === 'catalog' ? autoSync?.checks?.find(c => c.instanceId === check.instanceId && c.startedAt === check.startedAt) : undefined}
+        {@const trigger = kind === 'archive' ? check.source : detailed?.trigger ?? (check.source === 'interval' ? 'unknown' : check.source)}
         <li>
           <time datetime={check.startedAt}>{historyTime.format(new Date(check.startedAt))}</time>
           <span aria-hidden="true"> → </span>
           <time datetime={check.finishedAt}>{historyTime.format(new Date(check.finishedAt))}</time>
-          · {$i18n.t(sources[check.source] ?? sources.unknown)} · {label ? $i18n.t(label) : check.state}
+          · {$i18n.t(checkSourceLabels[trigger] ?? checkSourceLabels.unknown)} · {label ? $i18n.t(label) : check.state}
           {#if check.commit}<code title={check.commit}>{check.commit.slice(0, 12)}</code>{/if}
           {#if check.version}<code>{check.version}</code>{/if}
           {#if check.errorCode}<code title={check.errorMessage}>{check.errorCode}</code>{/if}
+          {#if kind === 'catalog' && (!detailed?.connection || detailed.connection !== autoSync?.connection)}
+            <small>{$i18n.t('ui:sync.otherConnection')}</small>
+          {/if}
           <small>{$i18n.t('ui:runtime.checkInstance')} <code>{check.instanceId}</code></small>
         </li>
       {/each}
@@ -154,6 +154,7 @@
           {$i18n.t('ui:runtime.loginDisabled')}
         {:else if autoSync}
           {$i18n.t('ui:runtime.syncInterval')}
+          <CatalogCheckSummary activity={autoSync} />
         {:else}
           {$i18n.t('ui:runtime.unavailable')}
         {/if}

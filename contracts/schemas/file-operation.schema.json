@@ -73,6 +73,7 @@
         ]
       }
     },
+    "purgeStarted": { "type": "boolean" },
     "pendingStep": {
       "type": "integer",
       "minimum": -1

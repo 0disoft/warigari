@@ -14,6 +14,7 @@ import (
 const syncPlacementPageSize = 20
 
 type SyncPlacementQuery struct {
+	IncludeExcluded   bool     `json:"includeExcluded"`
 	Search            string   `json:"search"`
 	FilterWorkspaceID string   `json:"filterWorkspaceId"`
 	Kind              string   `json:"kind"`
@@ -92,21 +93,23 @@ type syncPlacementIndex struct {
 }
 
 type syncPlacementCache struct {
-	mu     sync.Mutex
-	digest string
-	gitlab map[string]bool
-	index  *syncPlacementIndex
+	mu             sync.Mutex
+	digest         string
+	policyRevision string
+	gitlab         map[string]bool
+	index          *syncPlacementIndex
 }
 
-func (c *syncPlacementCache) describe(view View, gitlab map[string]bool) *syncPlacementIndex {
+func (c *syncPlacementCache) describe(view View, gitlab map[string]bool, policy placementPolicy) *syncPlacementIndex {
 	if view.Digest == nil {
-		return indexSyncPlacements(view.Snapshot, gitlab)
+		return indexDevicePlacements(view.Snapshot, gitlab, policy)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.index == nil || c.digest != *view.Digest || !maps.Equal(c.gitlab, gitlab) {
+	if c.index == nil || c.policyRevision != policy.Revision || c.digest != *view.Digest || !maps.Equal(c.gitlab, gitlab) {
 		c.gitlab = gitlab
-		c.index = indexSyncPlacements(view.Snapshot, gitlab)
+		c.index = indexDevicePlacements(view.Snapshot, gitlab, policy)
+		c.policyRevision = policy.Revision
 		c.digest = *view.Digest
 	}
 	return c.index
@@ -143,6 +146,9 @@ func (s *Store) placementGitLabOrigins(view View) (map[string]bool, error) {
 	return available, nil
 }
 func indexSyncPlacements(snapshot domain.Snapshot, gitlab map[string]bool) *syncPlacementIndex {
+	return indexDevicePlacements(snapshot, gitlab, placementPolicy{})
+}
+func indexDevicePlacements(snapshot domain.Snapshot, gitlab map[string]bool, policy placementPolicy) *syncPlacementIndex {
 	index := &syncPlacementIndex{
 		summary: SyncPlacementSummary{
 			Connected: snapshot.Local.Sync != nil, Configuration: snapshot.Local.Sync,
@@ -171,7 +177,11 @@ func indexSyncPlacements(snapshot domain.Snapshot, gitlab map[string]bool) *sync
 		index.roots[w.ID] = local.Root
 		counts := SyncPlacementCounts{SyncPlacementWorkspace: workspace}
 		paths, bindings := domain.WorkspacePaths(w), bindingsByID(local)
+		omit := policy.omitted(&w, local)
 		add := func(id, kind string, clonable bool) {
+			if omit[id] != "" {
+				return
+			}
 			b, desired := bindings[id], paths[id]
 			row := SyncPlacementRow{WorkspaceID: w.ID, EntityID: id, Kind: kind, DesiredPath: desired, State: "pending"}
 			switch {
@@ -232,7 +242,14 @@ func (s *Store) SyncPlacements(ctx context.Context, query SyncPlacementQuery) (S
 	if err != nil {
 		return SyncPlacementResult{}, err
 	}
-	return s.syncPlacements.describe(view, gitlab).page(ctx, query, placementIdentityVerified)
+	var policy placementPolicy
+	if !query.IncludeExcluded {
+		policy, err = s.policy(view)
+		if err != nil {
+			return SyncPlacementResult{}, err
+		}
+	}
+	return s.syncPlacements.describe(view, gitlab, policy).page(ctx, query, placementIdentityVerified)
 }
 
 func (index *syncPlacementIndex) page(ctx context.Context, query SyncPlacementQuery, verify func(*os.Root, *domain.Binding) bool) (SyncPlacementResult, error) {

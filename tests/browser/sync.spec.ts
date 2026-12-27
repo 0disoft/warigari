@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
-import { openView } from '../support/browser-navigation';
+import { openView, openCatalogActions } from '../support/browser-navigation';
 
 test('manual synchronization shows connection setup alongside separate local placement', async ({ page }) => {
   const runtime = await startRuntime();
@@ -71,9 +71,14 @@ test('startup downloads the catalog and presents placement for separate review',
     const sync = page.locator('#catalog-sync');
     await expect(sync.getByText('Catalog updates were downloaded and applied.', { exact: false })).toBeVisible();
     await expect(sync.getByText('Last automatic check')).toBeVisible();
-    await expect(sync.getByText('Next automatic check')).toBeVisible();
-    await sync.getByText('Recent automatic checks').click();
-    const completed = sync.locator('details li').filter({ hasText: 'Changes applied' });
+    await expect(sync.getByText('Last successful check')).toBeVisible();
+    const summary = await sync.locator('.check-summary').innerText();
+    await openView(page, 'Diagnostics & updates');
+    await expect(page.locator('#environment .check-summary')).toHaveText(summary);
+    await openView(page, 'Catalog sync');
+    await expect(sync.getByText('Next scheduled check')).toBeVisible();
+    await expect(sync.getByRole('heading', { name: 'Recent automatic checks' })).toBeVisible();
+    const completed = sync.locator('.check-journal li').filter({ hasText: 'Changes applied' });
     await expect(completed.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
     await expect(completed.locator('code')).toHaveAttribute('title', /^[a-f0-9]{40}$/);
     const sha = (await completed.locator('code').getAttribute('title'))!;
@@ -250,6 +255,7 @@ test('selected GitLab mappings travel with a catalog upload and need separate ap
     await page.goto(source.launchURL);
     page.setDefaultTimeout(15000);
     await openView(page, 'Catalog sync');
+    await openCatalogActions(page);
     await page.getByRole('button', { name: 'Preview upload', exact: true }).click();
     const share = page.getByRole('region', { name: 'Share selected GitLab mappings' });
     const select = share.getByLabel('Select repositories with a local GitLab mapping (up to 48)');
@@ -289,5 +295,170 @@ test('selected GitLab mappings travel with a catalog upload and need separate ap
     await receiver?.stop();
     await source?.stop();
     fixture.stop();
+  }
+});
+
+test('catalog journal shows the latest three checks and expands without running a transfer', async ({ page }) => {
+  const fixture = syncFixture();
+  const runtime = await startRuntime({
+    ...fixture,
+    prepare({ dataDirectory }) {
+      const env = { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: dataDirectory };
+      for (const args of [['auth', 'select', '--account', 'developer'], ['sync', 'connect', '--repository', 'developer/catalog']]) {
+        execFileSync(fixture.executable, [...args, '--yes', '--json'], { env });
+      }
+    }
+  });
+  try {
+    const checks = [25, 20, 15, 10].map(minute => {
+      const startedAt = new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString();
+      return { startedAt, finishedAt: startedAt, state: 'current', source: 'interval' };
+    });
+    await page.route('**/api/v1/auto-sync', async route => {
+      if (route.request().headers()['x-warigari-after']) return route.continue();
+      const response = await route.fetch();
+      const result = await response.json();
+      result.data.checks = checks.map(check => ({ ...check, instanceId: result.data.instanceId }));
+      await route.fulfill({ response, json: result });
+    });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Catalog sync');
+    const journal = page.locator('.check-journal');
+    const toggle = journal.getByRole('button', { name: /Recent automatic checks/ });
+    await expect(journal.locator('li')).toHaveCount(3);
+    await expect(journal.locator('time').last()).toHaveAttribute('datetime', checks[2].startedAt);
+    await toggle.click();
+    await expect(journal.locator('li')).toHaveCount(4);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.click();
+    await expect(journal.locator('li')).toHaveCount(3);
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('catalog review ignores a late plan after navigation and invalidates approval after another tab writes', async ({ page, context }) => {
+  test.setTimeout(60_000);
+  const fixture = syncFixture();
+  const runtime = await startRuntime({
+    ...fixture, uiArgs: ['--no-auto-sync'],
+    prepare({ dataDirectory, workspaceRoot }) {
+      const env = { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: dataDirectory };
+      for (const args of [
+        ['workspace', 'create', '--name', 'Initial', '--root', workspaceRoot],
+        ['auth', 'select', '--account', 'developer'],
+        ['sync', 'connect', '--repository', 'developer/catalog']
+      ]) execFileSync(fixture.executable, [...args, '--yes', '--json'], { env });
+    }
+  });
+  const held = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  let first = true;
+  let approvals = 0;
+  const other = await context.newPage();
+  try {
+    await page.route('**/api/v1/commands', async route => {
+      const command = route.request().postDataJSON().command;
+      if (command === 'plan.apply') approvals++;
+      if (command !== 'sync.upload' || !first) return route.continue();
+      first = false;
+      const response = await route.fetch();
+      ready.resolve();
+      await held.promise;
+      await route.fulfill({ response });
+    });
+    const observed = page.waitForResponse(r => r.url().endsWith('/api/v1/auto-sync') && r.ok());
+    await page.goto(runtime.launchURL);
+    await observed;
+    await openView(page, 'Catalog sync');
+    await openCatalogActions(page);
+    const preview = page.getByRole('button', { name: 'Preview upload', exact: true });
+    const review = page.getByRole('region', { name: 'Review planned changes' });
+    await expect(preview).toBeEnabled();
+    await preview.press('Enter');
+    await ready.promise;
+    await openView(page, 'Overview');
+    await page.goBack();
+    await expect(page.locator('#catalog-sync')).toBeVisible();
+    held.resolve();
+    await expect(preview).toBeEnabled();
+    await expect(review).toHaveCount(0);
+
+    await preview.press('Enter');
+    await expect(review).toBeFocused();
+    await review.getByRole('button', { name: 'Close preview' }).press('Enter');
+    await expect(preview).toBeFocused();
+    await preview.press('Enter');
+    await expect(review).toBeVisible();
+
+    await other.goto(runtime.result.data.url + '/#/workspaces');
+    await other.getByRole('button', { name: 'Add workspace', exact: true }).click();
+    await other.getByLabel('Workspace name', { exact: true }).fill('Another workspace');
+    const root = path.join(runtime.directory, 'another');
+    mkdirSync(root);
+    await other.getByLabel('Workspace root', { exact: true }).fill(root);
+    await other.getByRole('button', { name: 'Preview workspace' }).click();
+    await other.getByRole('button', { name: 'Apply plan' }).click();
+    await expect(other.getByText('Workspace settings saved.', { exact: true })).toBeVisible();
+    await expect(review).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByText('The reviewed state changed. Open a new preview.')).toBeVisible();
+    expect(approvals).toBe(0);
+    await preview.press('Enter');
+    const approve = review.getByRole('button', { name: 'Upload project catalog', exact: true });
+    await expect(approve).toBeEnabled();
+    // Two activation events before Svelte flushes the disabled attribute.
+    await approve.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    await expect(review).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByText('Catalog upload complete.', { exact: true }).first()).toBeVisible();
+    expect(approvals).toBe(1);
+  } finally {
+    held.resolve();
+    await other.close();
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('device exclusions round-trip across placement, overview and setup without cloning', async ({ page }) => {
+  const runtime = await startRuntime();
+  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json'], {
+    encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  })).data;
+  try {
+    const ws = 'ws_00000000-0000-4000-8000-000000000001';
+    const repo = 'repo_00000000-0000-4000-8000-000000000001';
+    const file = path.join(runtime.directory, 'device.json');
+    writeFileSync(file, JSON.stringify({
+      format: 'warigari.workspace-transfer', schemaVersion: 1,
+      catalog: { format: 'warigari.catalog', schemaVersion: 1, workspaces: [{
+        id: ws, name: 'Development', scan: { defaultExclusionsDisabled: [], ignorePatterns: [] },
+        categories: [], repositories: [{ id: repo, categoryId: null, directoryName: 'fairyc', github: null }]
+      }] }
+    }));
+    const { review } = cli('workspace', 'import', file);
+    cli('workspace', 'import', file, '--expect-review', review, '--yes');
+    cli('workspace', 'attach', '--workspace', ws, '--root', runtime.workspaceRoot, '--yes');
+    await page.goto(runtime.launchURL);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openView(page, 'Catalog sync');
+    await page.getByRole('button', { name: 'Exclude on this device' }).click();
+    const count = page.getByRole('heading', { name: 'Excluded on this device · 1' });
+    await expect(count).toBeVisible();
+    await expect(page.locator('.sync-placements > li')).toHaveCount(0);
+    expect(cli('sync', 'placements', '--summary').summary.pending).toBe(0);
+    expect(cli('sync', 'placements', '--summary', '--include-excluded').summary.pending).toBe(1);
+    await openView(page, 'Overview');
+    await expect(count).toBeVisible();
+    await openView(page, 'Set up this computer');
+    await expect(count).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('button', { name: 'Return to pending' }).click();
+    await expect(count).toHaveCount(0);
+    await openView(page, 'Catalog sync');
+    await expect(page.locator('.sync-placements > li')).toHaveCount(1);
+    expect(existsSync(path.join(runtime.workspaceRoot, 'fairyc'))).toBe(false);
+  } finally {
+    await runtime.stop();
   }
 });

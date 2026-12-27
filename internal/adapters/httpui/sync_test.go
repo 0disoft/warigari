@@ -220,6 +220,20 @@ func TestHTTPCatalogSetupUploadAndPeriodicCheck(t *testing.T) {
 	if retry.IsZero() || len(historyAfterLock) == 0 || historyAfterLock[0].State != "waiting" || historyAfterLock[0].ErrorCode != "STATE_LOCKED" {
 		t.Fatalf("cache contention should defer the check: %+v, retry %v", historyAfterLock, retry)
 	}
+	view := server.catalogView(t.Context(), server.autoSyncStatus(), true)
+	if view.LastSuccess == nil || view.LastAttempt == nil || view.LastAttempt.State != "waiting" ||
+		view.NextRegularAt == nil || view.NextRetryAt == nil || !view.NextRetryAt.Before(*view.NextRegularAt) {
+		t.Fatalf("lost the last success or the regular deadline: %+v", view)
+	}
+	historyAfterRetry, _ := server.checkCatalog(t.Context(), io.Discard, historyAfterLock, "retry", *view.NextRegularAt, false)
+	if historyAfterRetry[0].Trigger != "retry" || historyAfterRetry[0].Source != "interval" || historyAfterRetry[0].Connection != view.Connection {
+		t.Fatalf("retry classification lost: %+v", historyAfterRetry[0])
+	}
+	legacyHistory := server.app.CheckHistory(t.Context(), domain.ID("req")).Data.(storage.CheckHistory)
+	if legacyHistory.Catalog[0].Trigger != "" || legacyHistory.Catalog[0].Connection != "" ||
+		legacyHistory.Catalog[0].Source != "interval" {
+		t.Fatal("extended fields escaped into ui.check-history v1")
+	}
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
 	}

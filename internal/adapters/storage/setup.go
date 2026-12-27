@@ -196,17 +196,24 @@ func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools Environmen
 	if tools.Available["git"] != "available" {
 		return block("git")
 	}
+	policy, err := s.policy(v)
+	if err != nil {
+		return out, err
+	}
+	omit := policy.omitted(w, local)
 	ids := slices.Clone(r.IDs)
 	if r.Mode == "all" || r.Mode == "reconnect" {
 		for _, repo := range w.Repositories {
-			ids = append(ids, repo.ID)
+			if omit[repo.ID] == "" {
+				ids = append(ids, repo.ID)
+			}
 		}
 	}
 	approve := func(action, evidence string) (SetupReport, error) {
 		out.Stage = out.Pending[0]
 		out.Approval = action
 		out.evidence = evidence
-		out.Review = r.ID + ":" + domain.Hash([]any{r.SetupInput, rootID, v.Digest, action, evidence, out.Items})
+		out.Review = r.ID + ":" + domain.Hash([]any{r.SetupInput, rootID, v.Digest, policy.Revision, action, evidence, out.Items})
 		return out, nil
 	}
 	if r.Mode == "session" {
@@ -261,6 +268,11 @@ func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools Environmen
 			return approve("profile", active)
 		}
 	} else {
+		if len(ids) == 0 && len(omit) > 0 {
+			out.Stage = "complete"
+			out.Pending = []string{}
+			return out, nil
+		}
 		if len(ids) == 0 || len(ids) > setupProjectLimit {
 			return out, domain.Fail("INVALID_ARGUMENT", "Choose 1 to 2048 projects for setup.")
 		}

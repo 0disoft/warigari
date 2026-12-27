@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSy
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
-import { openView } from '../support/browser-navigation';
+import { openView, openCatalogActions } from '../support/browser-navigation';
 
 async function selectAccount(page: Page) {
   await openView(page, 'GitHub account');
@@ -21,6 +21,7 @@ async function connectCatalog(page: Page) {
   await panel.getByRole('button', { name: 'Preview catalog connection' }).click();
   await panel.getByRole('button', { name: 'Save catalog connection' }).click();
   await expect(panel.getByText('Connected', { exact: true })).toBeVisible();
+  await openCatalogActions(page);
   await panel.getByRole('button', { name: 'Change connection' }).click();
   await expect(panel.getByLabel('Catalog repository name')).toHaveValue('catalog');
   await panel.getByRole('button', { name: 'Cancel changes' }).click();
@@ -36,6 +37,7 @@ async function transfer(
   const history = panel.getByRole('region', { name: 'Transfer history' });
   const accepted = history.getByRole('listitem').filter({ hasText: title }).getByText('Catalog accepted');
   const previous = await accepted.count();
+  await openCatalogActions(page);
   await github.getByRole('button', { name: `Preview ${verb}`, exact: true }).click();
   const review = github.getByRole('region', { name: 'Review planned changes' });
   await expect(review.getByRole('heading', { name: title, exact: true })).toBeVisible();
@@ -101,6 +103,7 @@ test('catalog previews explain an empty workspace, and upload shows portable pat
     await connectCatalog(page);
 
     const review = page.getByRole('region', { name: 'Review planned changes' });
+    await openCatalogActions(page);
     const preview = page.getByRole('button', { name: 'Preview upload', exact: true });
     await preview.click();
     await expect(review.getByText('Development: 0 categories, 0 repositories')).toBeVisible();
@@ -130,6 +133,7 @@ test('catalog previews explain an empty workspace, and upload shows portable pat
     await expect(completed).toHaveCount(0);
     await page.unroute(commands);
     await openView(page, 'Catalog sync');
+    await openCatalogActions(page);
     await page.getByRole('button', { name: 'Preview download', exact: true }).click();
     await expect(review.locator('.catalog-changes').getByText('0', { exact: true })).toHaveCount(4);
     await review.getByText('Show full catalog', { exact: true }).click();
@@ -760,6 +764,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await transfer(page, 'upload');
     await openView(second, 'Catalog sync');
     const sync = second.locator('#catalog-sync');
+    await openCatalogActions(page);
     await sync.getByRole('button', { name: 'Preview download', exact: true }).click();
     await expect(sync.getByLabel('Conflict decision')).toBeVisible();
     await expect(sync.locator('.catalog-changes div').filter({ hasText: 'Conflicts' }).locator('dd')).toHaveText('1');
@@ -827,4 +832,48 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await b.stop();
     fixture.stop();
   }
+});
+
+test('reviewing a catalog returns to the same workspace update without approving a fetch', async ({ page }) => {
+  test.setTimeout(65_000);
+  const fixture = syncFixture();
+  const runtime = await startRuntime({ ...fixture, environment: { ...fixture.environment, WARIGARI_UPDATE_REGISTRY: 'http://127.0.0.1:1' } });
+  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json', '--non-interactive'], {
+    encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
+  })).data;
+  try {
+    const { workspaceId: ws } = cli('workspace', 'create', '--name', 'Development', '--root', runtime.workspaceRoot, '--yes').receipt;
+    fixture.git(runtime.workspaceRoot, 'clone', fixture.project, 'project');
+    cli('repo', 'add', '-w', ws, '--path', 'project', '--category', 'root', '--yes');
+    cli('workspace', 'update-flow', '-w', ws, '--start', '--fetch');
+    await page.goto(runtime.launchURL);
+    await selectAccount(page);
+    await connectCatalog(page);
+    await transfer(page, 'upload');
+    expect(cli('workspace', 'update-flow', '-w', ws).connectionChanged).toBe(true);
+    const writer = path.join(runtime.directory, 'writer');
+    fixture.git(runtime.directory, 'clone', fixture.catalog, writer);
+    fixture.git(writer, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'new remote revision');
+    fixture.git(writer, 'push', 'origin', 'main');
+    const head = fixture.git(writer, 'rev-parse', 'HEAD');
+    await openView(page, 'Overview');
+    const panel = page.locator('.workspace-update');
+    await expect(panel.locator('.resume-update')).toContainText('The catalog connection changed.');
+    await panel.getByRole('button', { name: 'Fetch original targets for review' }).click();
+    await expect(panel.locator('.resume-update a')).toBeVisible();
+    await expect(panel.locator('.resume-update')).toBeVisible();
+    const before = cli('workspace', 'update-flow', '-w', ws);
+    expect(before).toMatchObject({ state: 'blocked', checkedSHA: head, projects: [] });
+    await panel.locator('.resume-update a').click();
+    await openCatalogActions(page);
+    await page.getByRole('button', { name: 'Preview download', exact: true }).click();
+    await page.getByRole('button', { name: 'Download project catalog' }).click();
+    await expect.poll(() => cli('workspace', 'update-flow', '-w', ws).acceptedSHA).toBe(head);
+    await page.getByRole('link', { name: 'Return to workspace update' }).click();
+    await expect(panel.locator('.resume-update')).toContainText('Review original targets');
+    expect(cli('workspace', 'update-flow', '-w', ws)).toMatchObject({ intentId: before.intentId, projects: [] });
+    await panel.getByRole('button', { name: 'Fetch original targets for review' }).click();
+    await expect(panel.locator('article')).toHaveCount(1);
+    expect(cli('workspace', 'update-flow', '-w', ws)).toMatchObject({ intentId: before.intentId, checkedSHA: head, acceptedSHA: head });
+  } finally { await runtime.stop(); fixture.stop(); }
 });

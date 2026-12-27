@@ -44,6 +44,7 @@ type Store struct {
 	projectTree       projectTreeCache
 	projectFacts      projectGitFactsCache
 	historyIndex      historyIndex
+	updates           updateReadCache
 }
 type Pending struct {
 	Format  string  `json:"format"`

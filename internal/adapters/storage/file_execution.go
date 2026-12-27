@@ -270,12 +270,39 @@ func (s *Store) runOperation(ctx context.Context, root *os.Root, view View, op *
 				return stop(err)
 			}
 		}
+		if op.Plan.Command == "trash.purge" {
+			current, e := fileops.ReviewTree(ctx, workspace, step.From)
+			if e != nil {
+				return stop(e)
+			}
+			// Only an interrupted staged deletion may have fewer entries.
+			if !op.PurgeStarted && len(current) != len(op.Plan.File.Manifest) {
+				return stop(domain.Fail("PLAN_STALE", "The quarantine contents changed."))
+			}
+			for key, value := range current {
+				if op.Plan.File.Manifest[key] != value {
+					return stop(domain.Fail("PLAN_STALE", "The quarantine contents changed."))
+				}
+			}
+		}
 		if step.Kind == "purge" {
 			if index != 1 || !op.Steps[0].Done || op.Steps[0].Kind != "discard" ||
 				step.From != checkoutDeletionPath(op.Operation.ID, step.EntityID) {
 				return stop(domain.Fail("PRECONDITION_FAILED", "Only this operation's staged checkout can be deleted."))
 			}
-			err = fileops.Purge(ctx, workspace, step.From, parents[path.Dir(step.From)], step.Identity)
+			if op.Plan.Command == "trash.purge" && !op.PurgeStarted {
+				op.PurgeStarted = true
+				if err = s.saveOperation(root, *op); err != nil {
+					op.PurgeStarted = false
+					return stop(err)
+				}
+				if s.Fault != nil {
+					if err = s.Fault("purge-authorized"); err != nil {
+						return stop(err)
+					}
+				}
+			}
+			err = fileops.PurgeReviewed(ctx, workspace, step.From, parents[path.Dir(step.From)], step.Identity, op.Plan.File.Manifest)
 		} else {
 			err = fileops.Move(workspace, step.From, step.To, step.Identity, parents)
 		}

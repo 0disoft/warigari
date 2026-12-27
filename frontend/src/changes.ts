@@ -74,6 +74,7 @@ export function invalidatesWorkbench(name: string, mode: string) {
   if (mode !== 'execute') return false;
   return (
     [
+      'workspace.exclude',
       'plan.apply',
       'storage.restore',
       'auth.select',

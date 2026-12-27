@@ -29,13 +29,17 @@ type catalogDownloadStatus struct {
 	LastCheck   *storage.CheckRecord `json:"lastCheck,omitempty"`
 }
 
-func (s *Server) catalogAutomationStatus() CatalogAutomationStatus {
-	live := s.autoSyncStatus()
+func (s *Server) catalogAutomationStatus(ctx context.Context) CatalogAutomationStatus {
+	live := s.catalogView(ctx, s.autoSyncStatus(), true)
 	download := catalogDownloadStatus{
 		State: live.State, Checking: live.Checking, NextCheckAt: live.NextCheckAt, CatalogAutomationIssue: live.CatalogAutomationIssue,
 	}
-	if len(live.Checks) != 0 {
-		download.LastCheck = &live.Checks[0]
+	if live.LastAttempt != nil {
+		c := live.LastAttempt.Legacy()
+		download.LastCheck = &c
+	} else if live.State == "disabled" && len(live.Checks) > 0 {
+		c := live.Checks[0].Legacy()
+		download.LastCheck = &c
 	}
 	if live.Upload.State == "" {
 		live.Upload.State = "waiting"
@@ -83,7 +87,8 @@ func QueryCatalogAutomation(ctx context.Context, app *application.Service) (Cata
 	}
 	status.HistoryUnavailable = err != nil
 	if len(history.Catalog) != 0 {
-		status.Download.LastCheck = &history.Catalog[0]
+		c := history.Catalog[0].Legacy()
+		status.Download.LastCheck = &c
 	}
 	return status, nil
 }
