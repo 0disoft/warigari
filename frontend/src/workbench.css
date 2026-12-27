@@ -239,7 +239,7 @@
   #projects .category-row {
     background: var(--surface);
   }
-  #projects .project-entry td {
+  #projects .project-entry td, #projects .git-repository .row-name {
     padding-block: 0.55rem;
   }
   #projects .row-action button {
@@ -641,14 +641,15 @@ main .vault > .vault-actions > button:only-child {
 #projects .project-meta p { margin: 0; font-size: var(--text-small); }
 #projects .project-meta p:last-child { flex-basis: 100%; }
 #projects .project-git-settings { padding-block: 1rem; }
-#projects .project-entry .row-select, #projects .project-entry td { vertical-align: middle; }
+#projects .project-entry td { vertical-align: middle; }
+#projects .git-repository .row-select { vertical-align: top; }
 #projects .sort-header, #projects .folder-toggle { background: transparent; }
 #projects .project-entry .needs-review { color: var(--warning); font-weight: 650; }
 #projects .project-entry:has(.needs-review) .row-status { border-inline-end: 2px solid var(--accent); }
 @media (min-width: 68.0625rem) {
   #projects :is(.row-incoming,.row-outgoing), #projects th:has(.sort-header):nth-child(4),
   #projects th:has(.sort-header):nth-child(5) { text-align: center; }
-  #projects .project-entry .row-name { font-size: .925rem; }
+  #projects .project-entry .row-name, #projects .git-repository .row-select { font-size: .925rem; }
 }
 #overview .verification time { display: block; }
 #overview .project > strong { line-height: 1.45; }

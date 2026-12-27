@@ -671,7 +671,7 @@
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { padding: 0.5rem 0.5rem; text-align: start; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
   thead th { padding-block: 0.625rem; font-weight: 650; }
-  tbody .row-select, .git-repository .row-name { vertical-align: middle; }
+  tbody .row-select, .git-repository .row-name { vertical-align: top; }
   .row-leading { display: flex; flex: none; align-items: center; min-block-size: 1lh; }
   .project-title { display: block; }
   .select-column { width: 2.875rem; }
@@ -708,7 +708,7 @@
   .project-info { grid-column: 3; }
   .project-name :global(svg) { flex-shrink: 0; }
   .project-name strong { font-weight: 650; }
-  .git-repository .project-name { align-items: center; }
+  .git-repository .project-name { align-items: start; }
   .folder-toggle {
     width: 100%;
     min-height: 2.75rem;
