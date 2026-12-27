@@ -80,7 +80,7 @@ func TestArchiveUpgradePreservesObservationUntilReplacementSucceeds(t *testing.T
 	}
 	write(target, "old")
 	write(staged, "new")
-	identity, err := os.Stat(target)
+	identity, err := archiveTargetIdentity(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestArchiveUpgradePreservesObservationUntilReplacementSucceeds(t *testing.T
 	assertReleaseFile(t, target, []byte("concurrent replacement"))
 	assertReleaseFile(t, staged, []byte("new"))
 
-	identity, err = os.Stat(target)
+	identity, err = archiveTargetIdentity(target)
 	if err != nil {
 		t.Fatal(err)
 	}

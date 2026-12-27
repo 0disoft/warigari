@@ -135,6 +135,31 @@ func applyArchiveObservation(status updates.Status, expected *string, install fu
 	return status, nil
 }
 
+func archiveTargetIdentity(target string) (os.FileInfo, error) {
+	info, err := os.Lstat(target)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, domain.Fail("PLAN_STALE", "The installation path no longer refers to a regular executable.")
+	}
+	// Windows path-based Stat may defer loading the file ID until SameFile.
+	// Capture it now from the handle, before staging a replacement.
+	file, err := os.Open(target)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	identity, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !identity.Mode().IsRegular() || !os.SameFile(info, identity) {
+		return nil, domain.Fail("PLAN_STALE", "The installation path changed during inspection.")
+	}
+	return identity, nil
+}
+
 func (s *Service) applyArchiveCandidate(ctx context.Context, candidate *updates.ArchiveUpdate, current updates.Executable, expected *string) (string, *string, error) {
 	target, err := updates.CurrentExecutable()
 	if err != nil {
@@ -149,12 +174,9 @@ func (s *Service) applyArchiveCandidate(ctx context.Context, candidate *updates.
 		return "", nil, err
 	}
 	defer lock.Close()
-	identity, err := os.Lstat(target)
+	identity, err := archiveTargetIdentity(target)
 	if err != nil {
 		return "", nil, err
-	}
-	if !identity.Mode().IsRegular() {
-		return "", nil, domain.Fail("PLAN_STALE", "The installation path no longer refers to a regular executable.")
 	}
 	onDisk, err := updates.InspectExecutable(ctx, target)
 	if err != nil {

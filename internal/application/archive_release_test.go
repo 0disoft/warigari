@@ -171,7 +171,7 @@ func TestArchiveUpgradeWithReleaseZIPs(t *testing.T) {
 		if err != nil || candidate == nil || status.State != "available" {
 			t.Fatalf("release selection: %+v, %v", status, err)
 		}
-		identity, err := os.Stat(target)
+		identity, err := archiveTargetIdentity(target)
 		if err != nil {
 			t.Fatal(err)
 		}
