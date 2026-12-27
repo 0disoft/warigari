@@ -251,15 +251,26 @@ func (u *ArchiveUpdate) stage(ctx context.Context, client *http.Client, address,
 			_ = os.Remove(output.Name())
 		}
 	}()
-	count, err = io.Copy(output, io.LimitReader(input, int64(member.UncompressedSize64)+1))
-	if err != nil || uint64(count) != member.UncompressedSize64 {
-		return "", domain.Fail("SCHEMA_INVALID", "The release executable did not decompress completely.")
+	if err := extractExecutable(output, input, member.UncompressedSize64); err != nil {
+		return "", err
 	}
 	if err := errors.Join(output.Chmod(0700), output.Sync(), output.Close()); err != nil {
 		return "", domain.Fail("IO_FAILED", "The executable could not be prepared for installation.")
 	}
 	keep = true
 	return output.Name(), nil
+}
+
+func extractExecutable(output *os.File, input io.Reader, size uint64) error {
+	count, err := io.Copy(output, io.LimitReader(input, int64(size)+1))
+	var fileErr *os.PathError
+	if errors.As(err, &fileErr) {
+		return domain.Fail("IO_FAILED", "The release executable could not be read from temporary storage or written to the installation directory.")
+	}
+	if err != nil || uint64(count) != size {
+		return domain.Fail("SCHEMA_INVALID", "The release executable did not decompress completely.")
+	}
+	return nil
 }
 
 func (u *ArchiveUpdate) Version() string { return u.version }

@@ -245,3 +245,21 @@ func TestArchiveReplacementRestoresOriginalAfterFailedMove(t *testing.T) {
 		t.Fatalf("original launch path was not restored: %q, %v", data, err)
 	}
 }
+
+func TestExecutableExtractionDistinguishesStorageFailureFromTruncation(t *testing.T) {
+	output, err := os.CreateTemp(t.TempDir(), "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	var fault *domain.Fault
+	if err := extractExecutable(output, bytes.NewBufferString("abc"), 4); !errors.As(err, &fault) || fault.Code != "SCHEMA_INVALID" {
+		t.Fatalf("truncated executable: %v", err)
+	}
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractExecutable(output, bytes.NewBufferString("abcd"), 4); !errors.As(err, &fault) || fault.Code != "IO_FAILED" {
+		t.Fatalf("failed local write: %v", err)
+	}
+}
