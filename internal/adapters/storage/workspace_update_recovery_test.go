@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -278,27 +279,38 @@ func TestLatestUpdateEvidence(t *testing.T) {
 	for i := range ws {
 		check(i)
 	}
-	if s.updates.hints != nil {
-		restarted, err := New(s.Directory, s.Validator)
-		if err != nil {
-			t.Fatal(err)
+	restarted, err := New(s.Directory, s.Validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := restarted.LatestWorkspaceUpdate(ctx, ws[0])
+	if err != nil || r.ID != ids[990] {
+		t.Fatal("cross-process hint lookup", r.ID, err)
+	}
+	indexFile := filepath.Join(s.Directory, updateIndexFile)
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		if len(restarted.updates.hints) != 10 {
+			t.Fatalf("expected ten persisted hints, got %d", len(restarted.updates.hints))
 		}
-		r, err := restarted.LatestWorkspaceUpdate(ctx, ws[0])
-		if err != nil || r.ID != ids[990] || len(restarted.updates.hints) != 10 {
-			t.Fatal("cross-process hint lookup", r.ID, err)
+	} else {
+		// Without change evidence, every lookup must use the original journals.
+		if len(restarted.updates.hints) != 0 {
+			t.Fatal("cached unverified update hints")
 		}
-		indexFile := filepath.Join(s.Directory, updateIndexFile)
-		if err = os.WriteFile(indexFile, []byte("{"), 0600); err != nil {
-			t.Fatal(err)
+		if _, err := os.Stat(indexFile); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected update index without change evidence: %v", err)
 		}
-		restarted.updates.invalidate()
-		r, err = restarted.LatestWorkspaceUpdate(ctx, ws[0])
-		if err != nil || r.ID != ids[990] {
-			t.Fatal("damaged disk index", r.ID, err)
-		}
-		if content, e := os.ReadFile(indexFile); e != nil || string(content) != "{" {
-			t.Fatal("unreadable document overwritten")
-		}
+	}
+	if err = os.WriteFile(indexFile, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted.updates.invalidate()
+	r, err = restarted.LatestWorkspaceUpdate(ctx, ws[0])
+	if err != nil || r.ID != ids[990] {
+		t.Fatal("damaged disk index", r.ID, err)
+	}
+	if content, e := os.ReadFile(indexFile); e != nil || string(content) != "{" {
+		t.Fatal("unreadable document overwritten")
 	}
 	if s.updates.hints != nil {
 		s.updates.hints[ws[0]] = updateHint{ids[0], "damaged"}
