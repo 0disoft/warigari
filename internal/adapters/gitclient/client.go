@@ -298,8 +298,12 @@ func (c *Client) work(ctx context.Context, directory, verb string, before Status
 	fetch := []string{"fetch", "--no-recurse-submodules", "--no-tags", "--", before.Remote}
 	tips, pinned := ctx.Value(reviewedTipsKey{}).(map[string]string)
 	if pinned {
-		// A default fetch can retain a stale tracking ref after remote deletion.
 		fetch = append(fetch, before.MergeRef)
+	} else {
+		// A wildcard fetch can succeed even after the tracked branch is deleted.
+		// Require its exact source in addition to the configured fetch refspecs.
+		// This command-local entry has no destination and does not enable pruning.
+		fetch = append([]string{"-c", "remote." + before.Remote + ".fetch=" + before.MergeRef}, fetch...)
 	}
 	if _, err := c.Git(ctx, directory, fetch...); err != nil {
 		return before, err

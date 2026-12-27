@@ -216,3 +216,33 @@ func TestWorkUsesTheUpstreamShownForMultipleMergeRefs(t *testing.T) {
 		t.Fatal("push changed the wrong remote branch")
 	}
 }
+
+func TestFetchRequiresLiveUpstreamAndKeepsOtherTrackingRefs(t *testing.T) {
+	dir, remote := upstreamFixture(t)
+	fixtureGit(t, dir, "config", "fetch.prune", "false")
+	base := fixtureGit(t, dir, "rev-parse", "HEAD")
+	fixtureGit(t, remote, "update-ref", "refs/heads/other", base)
+	c := New()
+	before, err := c.Status(t.Context(), dir, "repo_fixture", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Work(t.Context(), dir, "fetch", before); err != nil {
+		t.Fatal(err)
+	}
+	if fixtureGit(t, dir, "rev-parse", "refs/remotes/origin/other") != base {
+		t.Fatal("configured remote fetch scope changed")
+	}
+	fixtureGit(t, remote, "update-ref", "-d", "refs/heads/main")
+	before, err = c.Status(t.Context(), dir, "repo_fixture", nil)
+	if err != nil || before.Upstream == nil || *before.Upstream != "origin/main" {
+		t.Fatal("expected a retained tracking ref", before, err)
+	}
+	got, err := c.Work(t.Context(), dir, "fetch", before)
+	if err == nil || got.State == "fresh" || got.FetchedAt != nil {
+		t.Fatalf("deleted upstream treated as verified: %+v, err=%v", got, err)
+	}
+	if fixtureGit(t, dir, "rev-parse", "refs/remotes/origin/main") != base {
+		t.Fatal("verification pruned the local tracking ref")
+	}
+}
