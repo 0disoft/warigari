@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"github.com/spf13/cobra"
 	"io"
 	"os"
@@ -42,9 +43,9 @@ func addRequestCommand(root *cobra.Command, app *application.Service, write func
 			}
 			input = opened
 		}
-		raw, e := io.ReadAll(io.LimitReader(input, (128<<10)+1))
-		if e != nil || len(raw) > 128<<10 {
-			write(application.Failure(application.ID("req"), "SCHEMA_INVALID", "The request is unreadable or exceeds 128 KiB."))
+		raw, e := io.ReadAll(io.LimitReader(input, warigari.LargeSelectionRequestBytes+1))
+		if e != nil || len(raw) > warigari.LargeSelectionRequestBytes {
+			write(application.Failure(application.ID("req"), "SCHEMA_INVALID", fmt.Sprintf("The request is unreadable or exceeds %d KiB.", warigari.LargeSelectionRequestBytes/1024)))
 			return
 		}
 		responseID := application.ID("req")
@@ -56,8 +57,8 @@ func addRequestCommand(root *cobra.Command, app *application.Service, write func
 			}
 		}
 		request, e := application.DecodeRequest(raw)
-		if len(raw) > 64<<10 && (e != nil || !application.LargeSelection(request.Command)) {
-			write(application.Failure(responseID, "SCHEMA_INVALID", "Only setup plans and handoff checks may exceed 64 KiB."))
+		if len(raw) > warigari.DefaultRequestBytes && (e != nil || !application.LargeSelection(request.Command)) {
+			write(application.Failure(responseID, "SCHEMA_INVALID", fmt.Sprintf("Only setup plans and handoff checks may exceed %d KiB.", warigari.DefaultRequestBytes/1024)))
 			return
 		}
 		if e != nil {
@@ -89,7 +90,7 @@ func addRequestCommand(root *cobra.Command, app *application.Service, write func
 		}
 		write(app.Dispatch(cmd.Context(), request))
 	}}
-	command.Flags().StringVar(&file, "file", "", "Request JSON file, or - to read one request from stdin (64 KiB maximum)")
+	command.Flags().StringVar(&file, "file", "", fmt.Sprintf("Request JSON file, or - to read one request from stdin (%d KiB maximum)", warigari.DefaultRequestBytes/1024))
 	_ = command.MarkFlagRequired("file")
 	root.AddCommand(command)
 }

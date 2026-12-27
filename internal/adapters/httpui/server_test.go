@@ -480,6 +480,23 @@ func TestProjectTreeReadAcceptsLargeScopedSelection(t *testing.T) {
 	if answer := request(s, "POST", "/api/v1/selection", string(selection), testOrigin, cookie, csrf); answer.Code != 404 || !strings.Contains(answer.Body.String(), "RESOURCE_NOT_FOUND") {
 		t.Fatalf("large setup request did not reach repository validation: %d %s", answer.Code, answer.Body)
 	}
+	// Pin the wire limits independently of the implementation constants.
+	version := fmt.Sprintf(`{"apiVersion":1,"requestId":%q,"command":"version","mode":"execute","arguments":{}}`, application.ID("req"))
+	for _, tc := range []struct {
+		endpoint, body string
+		limit, status  int
+	}{
+		{"/api/v1/commands", version, 65536, 200},
+		{"/api/v1/selection", string(selection), 131072, 404},
+	} {
+		exact := tc.body + strings.Repeat(" ", tc.limit-len(tc.body))
+		if got := request(s, "POST", tc.endpoint, exact, testOrigin, cookie, csrf); got.Code != tc.status {
+			t.Fatalf("%s at limit: %d %s", tc.endpoint, got.Code, got.Body)
+		}
+		if got := request(s, "POST", tc.endpoint, exact+" ", testOrigin, cookie, csrf); got.Code != 400 || !strings.Contains(got.Body.String(), "SCHEMA_INVALID") {
+			t.Fatalf("%s above limit: %d %s", tc.endpoint, got.Code, got.Body)
+		}
+	}
 	response := request(s, "POST", "/api/v1/project-tree", string(body), testOrigin, cookie, csrf)
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"selected":[]`) {
 		t.Fatalf("large tree read returned %d: %s", response.Code, response.Body.String())

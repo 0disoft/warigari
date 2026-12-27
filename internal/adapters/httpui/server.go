@@ -523,9 +523,9 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	var raw json.RawMessage
 	selectionOnly := r.URL.Path == "/api/v1/selection"
 	treeOnly := r.URL.Path == "/api/v1/project-tree"
-	limit := int64(64 << 10)
+	limit := int64(warigari.DefaultRequestBytes)
 	if selectionOnly {
-		limit = 128 << 10
+		limit = warigari.LargeSelectionRequestBytes
 	}
 	if treeOnly {
 		limit = 2 << 20
