@@ -95,9 +95,12 @@ func (s *Store) observeCatalog(ctx context.Context, cache string, c domain.Sync,
 	}
 	head := ""
 	for _, line := range strings.Split(string(refs), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[1] == "refs/heads/"+c.Branch {
-			head = fields[0]
+		// ls-remote separates the object ID and literal ref with a tab.
+		// Unicode whitespace is valid inside a ref, including at the end.
+		oid, ref, ok := strings.Cut(strings.TrimSuffix(line, "\r"), "\t")
+		if ok && ref == "refs/heads/"+c.Branch {
+			head = oid
+			break
 		}
 	}
 	if head == "" {

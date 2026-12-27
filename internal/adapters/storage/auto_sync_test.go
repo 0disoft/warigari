@@ -106,3 +106,41 @@ func TestAutomaticCatalogDownload(t *testing.T) {
 		t.Fatalf("the conflict was unavailable for manual review: %s, %v", preview.State, err)
 	}
 }
+
+func TestAutomaticCatalogDownloadMatchesLiteralBranch(t *testing.T) {
+	f := syncRemotes(t)
+	writer, root := syncDevice(t, f)
+	reader, _ := syncDevice(t, f)
+	ws, _, _ := sourceCatalog(t, writer, root, f)
+	connectSync(t, writer)
+	connectSync(t, reader)
+	syncChange(t, writer, "sync.upload", map[string]any{})
+	first, err := reader.AutoDownload(t.Context())
+	if err != nil || first.State != "applied" || first.Commit == "" {
+		t.Fatal(first, err)
+	}
+
+	addCategory(t, writer, ws, "Clients", nil)
+	syncChange(t, writer, "sync.upload", map[string]any{})
+	latest := gitFixture(t, f.Catalog, "rev-parse", "refs/heads/main")
+	if latest == first.Commit {
+		t.Fatal("fixture did not advance main")
+	}
+	// This distinct branch sorts after main and points to the accepted commit.
+	const sibling = "main\u00a0"
+	gitFixture(t, f.Catalog, "update-ref", "refs/heads/"+sibling, first.Commit)
+	got, err := reader.AutoDownload(t.Context())
+	if err != nil || got.State != "applied" || got.Commit != latest {
+		t.Errorf("main should advance to %s, got %+v, %v", latest, got, err)
+	}
+	for _, branch := range []string{sibling, "release\u3000candidate"} {
+		gitFixture(t, f.Catalog, "update-ref", "refs/heads/"+branch, first.Commit)
+		plan, err := reader.SyncPrepare(t.Context(), change("sync.connect", "", map[string]any{
+			"repository": map[string]any{"host": "github.com", "owner": "developer", "name": "catalog"},
+			"branch":     branch,
+		}), false)
+		if err != nil || plan.RemoteHead != first.Commit {
+			t.Errorf("literal branch %q: head=%s, err=%v", branch, plan.RemoteHead, err)
+		}
+	}
+}
