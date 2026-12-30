@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -18,20 +19,20 @@ func TestRestoreInventorySelectsBeforePathVerification(t *testing.T) {
 				workspace.Repositories = append(workspace.Repositories, domain.Repository{ID: id, DirectoryName: fmt.Sprintf("project-%04d", i)})
 				bindings[id] = &domain.Binding{ActualPath: fmt.Sprintf("checkouts/local-%04d", i)}
 			}
-			first := selectRestorePage(workspace, bindings, "", 1, false, nil)
+			first, _ := selectRestorePage(workspace, bindings, nil, "", 1, false, nil)
 			if first.Total != size || first.Page != 1 || len(first.Repositories) != restorePageSize || first.Repositories[0].ID != "repo-0000" {
 				t.Fatalf("first inventory page: %+v", first)
 			}
-			second := selectRestorePage(workspace, bindings, "", 2, false, nil)
+			second, _ := selectRestorePage(workspace, bindings, nil, "", 2, false, nil)
 			if len(second.Repositories) != restorePageSize || second.Repositories[0].ID != "repo-0008" {
 				t.Fatalf("second inventory page: %+v", second)
 			}
 			selected := []string{"repo-0001", "repo-0042"}
-			search := selectRestorePage(workspace, bindings, "LOCAL-0042", 99, true, selected)
+			search, _ := selectRestorePage(workspace, bindings, nil, "LOCAL-0042", 99, true, selected)
 			if search.Total != 1 || search.Page != 1 || len(search.Repositories) != 1 || search.Repositories[0].ID != selected[1] {
 				t.Fatalf("filtered inventory page: %+v", search)
 			}
-			empty := selectRestorePage(workspace, bindings, "", 1, true, nil)
+			empty, _ := selectRestorePage(workspace, bindings, nil, "", 1, true, nil)
 			if empty.Total != 0 || empty.PageCount != 1 || empty.Repositories == nil || len(empty.Repositories) != 0 {
 				t.Fatalf("empty selected inventory: %+v", empty)
 			}
@@ -94,5 +95,68 @@ func TestRestoreViewsRequireTheRecordedRepositoryRemote(t *testing.T) {
 			gitFixture(t, checkout, "remote", "set-url", "origin", url)
 			assertViews(true)
 		})
+	}
+}
+
+func BenchmarkRestoreInventoryPage(b *testing.B) {
+	const size = 2000
+	s, _, workspace := registeredFixture(b)
+	if err := s.locked(b.Context(), true, func(root *os.Root) error {
+		base, err := s.load(root, true)
+		if err != nil {
+			return err
+		}
+		target := domain.Clone(base.Snapshot)
+		w, _ := target.Find(workspace)
+		for i := range size {
+			w.Repositories = append(w.Repositories, domain.Repository{
+				ID: domain.ID("repo"), DirectoryName: fmt.Sprintf("project-%04d", i),
+			})
+		}
+		return s.commit(root, base, target)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, search string
+		total        int
+	}{
+		{"all", "", size},
+		{"filtered", "PROJECT-00", 100},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := s.RestoreInventory(b.Context(), workspace, tc.search, 10, false, nil)
+				if err != nil || page.Total != tc.total || page.Page != 10 || len(page.Repositories) != restorePageSize {
+					b.Fatalf("unexpected restore page: %+v, %v", page, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRestoreInventoryKeepsPageAlignedAfterExclusions(t *testing.T) {
+	parent := "group"
+	w := domain.Workspace{Categories: []domain.Category{{ID: parent, Name: "Group"}}}
+	var ids []string
+	for i := range 12 {
+		id := fmt.Sprintf("repo-%02d", i)
+		w.Repositories = append(w.Repositories, domain.Repository{ID: id, DirectoryName: id, CategoryID: &parent})
+		if i != 2 {
+			ids = append(ids, id)
+		}
+	}
+	omit := map[string]string{"repo-00": "device-excluded", "repo-10": "device-excluded"}
+	for _, search := range []string{"", "GROUP/"} {
+		page, repos := selectRestorePage(w, nil, omit, search, 99, true, ids)
+		if page.Total != 9 || page.PageCount != 2 || page.Page != 2 || len(page.Repositories) != 1 || len(repos) != 1 ||
+			page.Repositories[0].ID != "repo-11" || repos[0].ID != "repo-11" || page.Repositories[0].DesiredPath != "Group/repo-11" {
+			t.Fatalf("search %q: page %+v, repositories %+v", search, page, repos)
+		}
+	}
+	page, repos := selectRestorePage(w, nil, nil, "", 2, false, nil)
+	if page.Total != 12 || len(repos) != 4 || len(page.Repositories) != 4 || repos[0].ID != "repo-08" || page.Repositories[0].DesiredPath != "Group/repo-08" {
+		t.Fatalf("unfiltered page %+v, repositories %+v", page, repos)
 	}
 }

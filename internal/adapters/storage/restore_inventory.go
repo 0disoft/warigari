@@ -49,14 +49,7 @@ func (s *Store) RestoreInventory(ctx context.Context, workspaceID, search string
 		return RestoreInventory{}, err
 	}
 	omit := policy.omitted(workspace, local)
-	visible := *workspace
-	visible.Repositories = nil
-	for _, repo := range workspace.Repositories {
-		if omit[repo.ID] == "" {
-			visible.Repositories = append(visible.Repositories, repo)
-		}
-	}
-	result := selectRestorePage(visible, bindings, search, page, onlySelected, ids)
+	result, repos := selectRestorePage(*workspace, bindings, omit, search, page, onlySelected, ids)
 	result.WorkspaceID, result.Root = workspace.ID, local.Root
 	result.CatalogRevision, result.LocalRevision = view.Snapshot.CatalogRevision(), view.Snapshot.Local.Revision
 	root, _ := os.OpenRoot(local.Root)
@@ -73,7 +66,7 @@ func (s *Store) RestoreInventory(ctx context.Context, workspaceID, search string
 			return RestoreInventory{}, domain.Fail("CANCELLED", "The restore inventory request was cancelled.")
 		}
 		row := &result.Repositories[i]
-		repo := editRepo(workspace, row.ID)
+		repo := &repos[i]
 		var gitlab string
 		if row.CanSetGitLab {
 			gitlab, err = gitLabForRepository(data, *repo)
@@ -94,29 +87,59 @@ func (s *Store) RestoreInventory(ctx context.Context, workspaceID, search string
 }
 
 // Search and select pages using catalog metadata before inspecting any paths.
-func selectRestorePage(workspace domain.Workspace, bindings map[string]*domain.Binding, search string, page int, onlySelected bool, ids []string) RestoreInventory {
-	paths := domain.WorkspacePaths(workspace)
-	selected := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		selected[id] = true
-	}
+func selectRestorePage(workspace domain.Workspace, bindings map[string]*domain.Binding, omit map[string]string,
+	search string, page int, onlySelected bool, ids []string) (RestoreInventory, []domain.Repository) {
 	query := strings.ToLower(strings.TrimSpace(search))
-	matches := make([]RestoreInventoryRow, 0)
-	for _, repo := range workspace.Repositories {
-		if onlySelected && !selected[repo.ID] {
-			continue
-		}
-		row := RestoreInventoryRow{ID: repo.ID, DesiredPath: paths[repo.ID], Clonable: repo.GitHub != nil, CanSetGitLab: repo.GitHub == nil}
-		if b := bindings[repo.ID]; b != nil {
-			row.ActualPath = &b.ActualPath
-		}
-		if query == "" || strings.Contains(strings.ToLower(row.DesiredPath), query) ||
-			(row.ActualPath != nil && strings.Contains(strings.ToLower(*row.ActualPath), query)) {
-			matches = append(matches, row)
-		}
+	var paths map[string]string
+	if query != "" {
+		paths = domain.WorkspacePaths(workspace)
 	}
-	pageCount := max(1, (len(matches)+restorePageSize-1)/restorePageSize)
+	repos := workspace.Repositories
+	total := len(repos)
+	filtered := onlySelected || len(omit) != 0 || query != ""
+	var matches []int
+	if filtered {
+		var selected map[string]bool
+		if onlySelected {
+			selected = projectIDSet(ids)
+		}
+		for i := range repos {
+			id := repos[i].ID
+			if omit[id] != "" || (onlySelected && !selected[id]) {
+				continue
+			}
+			if query != "" && !strings.Contains(strings.ToLower(paths[id]), query) {
+				b := bindings[id]
+				if b == nil || !strings.Contains(strings.ToLower(b.ActualPath), query) {
+					continue
+				}
+			}
+			matches = append(matches, i)
+		}
+		total = len(matches)
+	}
+	pageCount := max(1, (total+restorePageSize-1)/restorePageSize)
 	page = min(page, pageCount)
 	start := (page - 1) * restorePageSize
-	return RestoreInventory{Page: page, PageCount: pageCount, Total: len(matches), Repositories: matches[start:min(start+restorePageSize, len(matches))]}
+	end := min(start+restorePageSize, total)
+	if filtered {
+		workspace.Repositories = make([]domain.Repository, 0, end-start)
+		for _, i := range matches[start:end] {
+			workspace.Repositories = append(workspace.Repositories, repos[i])
+		}
+	} else {
+		workspace.Repositories = repos[start:end]
+	}
+	// Without a path search, only the visible repositories need desired paths.
+	if paths == nil {
+		paths = domain.WorkspacePaths(workspace)
+	}
+	rows := make([]RestoreInventoryRow, len(workspace.Repositories))
+	for i, repo := range workspace.Repositories {
+		rows[i] = RestoreInventoryRow{ID: repo.ID, DesiredPath: paths[repo.ID], Clonable: repo.GitHub != nil, CanSetGitLab: repo.GitHub == nil}
+		if b := bindings[repo.ID]; b != nil {
+			rows[i].ActualPath = &b.ActualPath
+		}
+	}
+	return RestoreInventory{Page: page, PageCount: pageCount, Total: total, Repositories: rows}, workspace.Repositories
 }
