@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
+// Release builds use GitHub unless launched in package mode.
+export const offlineUpdates = {
+  WARIGARI_PACKAGE_LAUNCH: path.join(root, 'packages/launcher'),
+  WARIGARI_UPDATE_REGISTRY: 'http://127.0.0.1:1'
+};
+
 export const binary = path.join(
   root,
   `dist/platforms/${process.platform}-${process.arch}/warigari${process.platform === 'win32' ? '.exe' : ''}`

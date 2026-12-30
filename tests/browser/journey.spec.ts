@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { binary, startRuntime } from '../support/runtime.mjs';
+import { binary, offlineUpdates, startRuntime } from '../support/runtime.mjs';
 import { syncFixture } from '../support/sync-fixture.mjs';
 import { openView, openCatalogActions } from '../support/browser-navigation';
 
@@ -843,7 +843,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
 test('reviewing a catalog returns to the same workspace update without approving a fetch', async ({ page }) => {
   test.setTimeout(65_000);
   const fixture = syncFixture();
-  const runtime = await startRuntime({ ...fixture, environment: { ...fixture.environment, WARIGARI_UPDATE_REGISTRY: 'http://127.0.0.1:1' } });
+  const runtime = await startRuntime({ ...fixture, environment: { ...fixture.environment, ...offlineUpdates } });
   const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json', '--non-interactive'], {
     encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
   })).data;

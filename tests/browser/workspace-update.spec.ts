@@ -2,12 +2,12 @@ import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { binary, startRuntime } from '../support/runtime.mjs';
+import { binary, offlineUpdates, startRuntime } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
 
 test('workspace review pins fast-forwards across reload and CLI reports', async ({ page }) => {
   test.setTimeout(100_000);
-  const environment: Record<string, string> = { WARIGARI_UPDATE_REGISTRY: 'http://127.0.0.1:1' };
+  const environment: Record<string, string> = { ...offlineUpdates };
   const runtime = await startRuntime({
     environment, uiArgs: ['--no-auto-sync'],
     prepare({ directory }: { directory: string }) {
@@ -173,7 +173,7 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
 
 test('a runtime restart returns to the original selection without cloning added projects', async ({ page }) => {
   test.setTimeout(60_000);
-  const options = { environment: { WARIGARI_UPDATE_REGISTRY: 'http://127.0.0.1:1' }, uiArgs: ['--no-auto-sync'] };
+  const options = { environment: { ...offlineUpdates }, uiArgs: ['--no-auto-sync'] };
   let runtime = await startRuntime(options);
   const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json', '--non-interactive'], {
     encoding: 'utf8', env: { ...process.env, WARIGARI_DATA_DIR: runtime.dataDirectory }
