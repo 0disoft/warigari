@@ -143,20 +143,26 @@ func TestArchiveUpgradeWithReleaseZIPs(t *testing.T) {
 	name := platform.ArchiveName(next)
 	archive := readReleaseFixture(t, fixtures, next, name)
 	goodDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(archive))
+	oldDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(oldArchive))
 	badDigest := "sha256:" + strings.Repeat("0", 64)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, digest := archive, goodDigest
+		switch r.URL.Query().Get("fixture") {
+		case "invalid":
+			digest = badDigest
+		case "wrong-version":
+			// The download matches its published size and digest, but the
+			// executable inside still reports the previous release.
+			payload, digest = oldArchive, oldDigest
+		}
 		switch r.URL.Path {
 		case "/repos/0disoft/warigari/releases":
-			digest := goodDigest
-			if r.URL.Query().Get("fixture") == "invalid" {
-				digest = badDigest
-			}
 			_ = json.NewEncoder(w).Encode([]any{map[string]any{
 				"tag_name": "v" + next,
-				"assets":   []any{map[string]any{"name": name, "state": "uploaded", "size": len(archive), "digest": digest}},
+				"assets":   []any{map[string]any{"name": name, "state": "uploaded", "size": len(payload), "digest": digest}},
 			}})
 		case "/0disoft/warigari/releases/download/v" + next + "/" + name:
-			_, _ = w.Write(archive)
+			_, _ = w.Write(payload)
 		default:
 			http.NotFound(w, r)
 		}
@@ -165,8 +171,12 @@ func TestArchiveUpgradeWithReleaseZIPs(t *testing.T) {
 	app := New()
 	transport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = transport })
-	for _, invalid := range []bool{true, false} {
-		http.DefaultTransport = releaseFixtureTransport{local: server.URL, wrapped: transport, invalid: invalid}
+	for _, tc := range []struct{ fixture, wantCode string }{
+		{"invalid", "SCHEMA_INVALID"},
+		{"wrong-version", "SCHEMA_UNSUPPORTED"},
+		{"", ""},
+	} {
+		http.DefaultTransport = releaseFixtureTransport{local: server.URL, wrapped: transport, scenario: tc.fixture}
 		status, candidate, err := updates.CheckArchive(ctx, current.Version, current.OS, current.Arch)
 		if err != nil || candidate == nil || status.State != "available" {
 			t.Fatalf("release selection: %+v, %v", status, err)
@@ -180,15 +190,27 @@ func TestArchiveUpgradeWithReleaseZIPs(t *testing.T) {
 			backup, err := app.installArchiveUpdate(ctx, candidate, current, target, identity)
 			return candidate.Version(), backup, err
 		})
-		if invalid {
+		if tc.wantCode != "" {
 			var fault *domain.Fault
-			if !errors.As(err, &fault) || fault.Code != "SCHEMA_INVALID" {
-				t.Fatalf("archive with bad checksum was not rejected: %+v, %v", status, err)
+			if !errors.As(err, &fault) || fault.Code != tc.wantCode {
+				t.Fatalf("%s archive: expected %s, got %+v, %v", tc.fixture, tc.wantCode, status, err)
 			}
 			if !reflect.DeepEqual(status, observed) {
 				t.Fatalf("failed verification changed the observed release: before=%+v after=%+v", observed, status)
 			}
 			assertReleaseFile(t, target, oldExecutable)
+			if after, err := archiveTargetIdentity(target); err != nil || !os.SameFile(identity, after) {
+				t.Fatalf("%s replaced the installed file: %v", tc.fixture, err)
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if strings.HasPrefix(entry.Name(), ".warigari-update-") {
+					t.Fatalf("%s left a staged executable: %s", tc.fixture, entry.Name())
+				}
+			}
 		} else if err != nil || status.State != "upgraded" || status.Installed != next || status.BackupID == nil || !status.RestartRequired {
 			t.Fatalf("upgrade did not replace the previous binary and save a backup: %+v, %v", status, err)
 		}
@@ -344,9 +366,9 @@ func assertReleaseFile(t *testing.T, path string, want []byte) {
 }
 
 type releaseFixtureTransport struct {
-	local   string
-	wrapped http.RoundTripper
-	invalid bool
+	local    string
+	wrapped  http.RoundTripper
+	scenario string
 }
 
 func (fixture releaseFixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -360,9 +382,9 @@ func (fixture releaseFixtureTransport) RoundTrip(request *http.Request) (*http.R
 	proxy := request.Clone(request.Context())
 	proxy.URL.Scheme, proxy.URL.Host = base.Scheme, base.Host
 	proxy.Host = base.Host
-	if fixture.invalid && request.URL.Host == "api.github.com" {
+	if fixture.scenario != "" {
 		query := proxy.URL.Query()
-		query.Set("fixture", "invalid")
+		query.Set("fixture", fixture.scenario)
 		proxy.URL.RawQuery = query.Encode()
 	}
 	return fixture.wrapped.RoundTrip(proxy)
