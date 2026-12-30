@@ -197,11 +197,11 @@
   {/if}
   {#if timeline}
     {@const unobserved = expectedStages.filter((kind) => !timeline.stages?.some((stage) => stage.kind === kind))}
-    <details>
-      <summary>
+    <div class="login-timeline">
+      <h3>
         {$i18n.t('ui:runtime.loginTimeline')}
         {#if lastStage} · {stageLabel(lastStage.kind)}{/if}
-      </summary>
+      </h3>
       {#if timeline.taskStartedAt}
         <p>
           {$i18n.t('ui:runtime.taskLastRun')}
@@ -230,7 +230,7 @@
       {#if unobserved.length}
         <p>{$i18n.t('ui:runtime.launchUnobserved')} {unobserved.map(stageLabel).join(' · ')}</p>
       {/if}
-    </details>
+    </div>
   {/if}
   <details bind:open={showHistory}>
     <summary>{$i18n.t('ui:runtime.checkHistory')}</summary>

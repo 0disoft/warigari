@@ -78,7 +78,11 @@ func projectActivity(ctx context.Context, request Request, store *storage.Store)
 
 func checkHandoff(ctx context.Context, request Request, store *storage.Store) Result {
 	ids, transport := handoffArguments(request)
-	report, err := store.CheckHandoff(ctx, request.WorkspaceID, ids, transport)
+	check := store.CheckHandoff
+	if include, _ := request.Arguments["includeGroups"].(bool); include {
+		check = store.GroupedHandoff
+	}
+	report, err := check(ctx, request.WorkspaceID, ids, transport)
 	if err != nil {
 		return failResult(request.RequestID, err)
 	}

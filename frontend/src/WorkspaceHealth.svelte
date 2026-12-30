@@ -1,4 +1,5 @@
 <script lang="ts">
+  import UpdateScope from './UpdateScope.svelte';
   import WorkspaceUpdate from './WorkspaceUpdate.svelte';
   import WorkspaceLocations from './WorkspaceLocations.svelte';
   import { onMount } from 'svelte';
@@ -23,6 +24,7 @@
     counts: Record<State, number>; projects: Row[];
   };
   let { workspaceId, autoSync, returning }: { returning: boolean; workspaceId: string; autoSync: AutoSyncActivity | null } = $props();
+  let locations = $state<ReturnType<typeof WorkspaceLocations>>();
   let report = $state.raw<Report>();
   let busy = $state(false);
   let failed = $state(false);
@@ -79,7 +81,7 @@
 </script>
 
 <div class="workspace-health" aria-busy={busy}>
-  <div class="line">
+  <div class="line health-heading">
     <h3>{$i18n.t('ui:health.title')}</h3>
     {#if subset && report}<strong>{$i18n.t('ui:health.selection')} ({report.total})</strong>{/if}
     {#if report?.checkedAt}
@@ -93,7 +95,7 @@
   </div>
   {#if failed}<p role="alert">{$i18n.t('ui:health.failed')}</p>{/if}
   {#if report}
-    <div class="line">
+    <div class="line catalog-status">
       <a href="#/catalog-sync">{$i18n.t(`ui:health.${report.catalog}`)}</a>
       {#if report.acceptedCommit}<code title={report.acceptedCommit}>{report.acceptedCommit.replace(/^git:/, '').slice(0, 8)}</code>{/if}
       {#if latest}
@@ -101,21 +103,28 @@
         <time datetime={latest.finishedAt}>{format.format(new Date(latest.finishedAt))}</time>
       {/if}
     </div>
+    <div class="health-tools">
+    {#key workspaceId}<UpdateScope {workspaceId} compare={locations ? id => locations?.inspectMissing(id) : undefined} />{/key}
     {#if report.rootLinked}
       {#key workspaceId}<WorkspaceUpdate {returning} {workspaceId} />{/key}
     {/if}
+    </div>
     {#if report.total}
-      <div class="line health-totals">
-        {#each states as state}
-          <button aria-pressed={filter === state} disabled={!report.counts[state] || busy}
-            onclick={() => { filter = filter === state ? undefined : state; offset = 0; }}>
-            {$i18n.t(`ui:health.${state}`)} <strong>{report.counts[state]}</strong>
-          </button>
-        {/each}
-      </div>
       <div class="recommendations">
-        <h3>{$i18n.t('ui:health.details')} ({rows.length})</h3>
-        <div class="line">
+        <div class="recommendation-heading">
+          <h3>{$i18n.t('ui:health.details')} ({rows.length})</h3>
+          <div class="line health-totals">
+            {#each states as state}
+              {#if report.counts[state]}
+                <button aria-pressed={filter === state} disabled={busy} data-filter={state}
+                  onclick={() => { filter = filter === state ? undefined : state; offset = 0; }}>
+                  {$i18n.t(`ui:health.${state}`)} <strong>{report.counts[state]}</strong>
+                </button>
+              {/if}
+            {/each}
+          </div>
+        </div>
+        <div class="line inspection">
           <label>{$i18n.t('ui:health.names')} <input disabled={busy} bind:value={names} placeholder="API_KEY, TOKEN" /></label>
           <button disabled={busy} onclick={() => read(true, subset || (report?.total ?? 0) > 512 ? page.map(p => p.repositoryId) : undefined)}>
             {$i18n.t(subset || report.total > 512 ? 'ui:health.subset' : 'ui:health.inspect')}
@@ -131,7 +140,7 @@
               {/if}
               {#if row.recordedGit?.incoming}<small>{$i18n.t('ui:projects.incoming')} {row.recordedGit.incoming}</small>{/if}
               {#if row.recordedGit?.outgoing}<small>{$i18n.t('ui:projects.outgoing')} {row.recordedGit.outgoing}</small>{/if}
-              {#if row.check ? row.check.dirty : row.recordedGit?.dirty}<small>{$i18n.t('ui:rehearsal.dirty')}</small>{/if}
+              {#if row.check ? row.check.dirty : row.recordedGit?.dirty}<small class="local-edits">{$i18n.t('ui:rehearsal.dirty')}</small>{/if}
             </div>
             {#if row.next === 'verify'}
               <button disabled={busy} onclick={() => read(true, [row.repositoryId])}>{$i18n.t('ui:health.verify')}</button>
@@ -157,7 +166,7 @@
       </div>
       {#if report.rootLinked && (!locationIds || locationIds.length)}
         {#key JSON.stringify([workspaceId, locationIds])}
-          <WorkspaceLocations {workspaceId} repositoryIds={locationIds} />
+          <WorkspaceLocations bind:this={locations} {workspaceId} repositoryIds={locationIds} />
         {/key}
       {/if}
     {/if}

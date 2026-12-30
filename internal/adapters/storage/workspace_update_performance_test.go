@@ -337,3 +337,75 @@ func TestSavedReportPages(t *testing.T) {
 		})
 	}
 }
+
+func completedReport(t *testing.T, ws string, n int) updateJournal {
+	t.Helper()
+	id := domain.ID("plan")
+	i := &updateIntent{Version: 1, ID: domain.ID("plan"), Workspace: ws, PlanID: id, State: "complete", Targets: map[string]string{}, Fetch: true}
+	r := WorkspaceUpdate{ID: id, Workspace: ws, State: "complete", Catalog: "current", Operations: []string{}, Projects: []UpdateRow{}}
+	for k := range n {
+		key := domain.ID("repo")
+		i.Targets[key] = domain.Hash(key)
+		state := "current"
+		if k%4 == 3 {
+			state = "updated"
+		}
+		r.Projects = append(r.Projects, UpdateRow{ID: key, State: state, Path: fmt.Sprintf("development/project-%d", k), Head: fmt.Sprintf("%040x", k+1)})
+		i.Observations = append(i.Observations, UpdateObservation{ID: key, State: "current", Remote: "verified", RemoteAt: "2026-11-20T10:00:00Z"})
+	}
+	return updateJournal{Version: 1, Intent: i, Report: r}
+}
+
+func TestCompletedPageMeasurements(t *testing.T) {
+	if os.Getenv("WARIGARI_MEASURE_UPDATES") != "1" {
+		t.Skip("opt in to local I/O timing")
+	}
+	for _, n := range []int{100, 500, 2000} {
+		s, _, ws := registeredFixture(t)
+		s.Git = &gitclient.Client{Run: func(context.Context, string, string, ...string) ([]byte, error) {
+			t.Fatal("unexpected Git read")
+			return nil, nil
+		}}
+		j := completedReport(t, ws, n)
+		if err := s.saveUpdate(t.Context(), j); err != nil {
+			t.Fatal(err)
+		}
+		for k := range 999 {
+			id := domain.ID("plan")
+			data, err := json.Marshal(updateJournal{Version: 1, Report: WorkspaceUpdate{ID: id, Workspace: ws, State: "complete"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(s.Directory, updateDir, id+".json")
+			if err = os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			stamp := time.Unix(int64(k+1000000000), 0)
+			if err = os.Chtimes(path, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for run := range 35 {
+			s.updates.invalidate()
+			if err := os.Remove(filepath.Join(s.Directory, updateIndexFile)); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			q := UpdatePageQuery{IncludeFlow: true, IncludeCoverage: true}
+			for step := range 3 {
+				var a, b runtime.MemStats
+				runtime.ReadMemStats(&a)
+				start := time.Now()
+				page, err := s.WorkspaceUpdatePage(t.Context(), ws, q)
+				elapsed := time.Since(start)
+				runtime.ReadMemStats(&b)
+				if err != nil || page.ID != j.Report.ID || len(page.Projects) != 12 || page.Flow == nil || len(page.Flow.Projects) != 12 {
+					t.Fatal(page.ID, err)
+				}
+				if run >= 5 {
+					t.Logf("sample %d %t %d %d", n, step == 0, elapsed.Microseconds(), b.TotalAlloc-a.TotalAlloc)
+				}
+				q.ID, q.Revision, q.State = page.ID, page.Revision, []string{"updated", "current", ""}[step]
+			}
+		}
+	}
+}

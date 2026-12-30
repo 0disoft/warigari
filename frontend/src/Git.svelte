@@ -669,7 +669,25 @@
 {/if}
 
 <section id="git-work" aria-label={$i18n.t('ui:app.projects')}>
-  <div class="project-action-row">
+  <div class="project-meta">
+    <div>
+      {#if latestGitObservation}
+        <p class="directory-note">{$i18n.t('ui:git.statusObserved')}
+          <time datetime={latestGitObservation}>{observationTime.format(new Date(latestGitObservation))}</time>
+        </p>
+      {/if}
+      {#if totals?.repositoryCount}
+        <p>{$i18n.t('ui:git.statusSummary', {
+          length: totals.repositoryCount,
+          value: totals.incomingKnown,
+          value_3: totals.outgoingKnown,
+          length_4: totals.unknownCount
+        })}</p>
+      {/if}
+      <p>{$i18n.t('ui:projects.trackingHint')}</p>
+    </div>
+  </div>
+  <div class="project-action-row" class:selecting={selection.length > 0}>
     <form class="batch-actions" onsubmit={prepare}>
       <strong aria-live="polite">{$i18n.t('ui:projects.selected', { count: selection.length })}</strong>
       {#if selection.length}
@@ -703,24 +721,6 @@
   {/if}
   {#if !cloning && !paused}{@render outcome()}{/if}
   {#if statusError}<p class="error" role="alert">{renderFeedback($i18n, statusError)}</p>{/if}
-  <div class="project-meta">
-    <div>
-      {#if latestGitObservation}
-        <p class="directory-note">{$i18n.t('ui:git.statusObserved')}
-          <time datetime={latestGitObservation}>{observationTime.format(new Date(latestGitObservation))}</time>
-        </p>
-      {/if}
-      {#if totals?.repositoryCount}
-        <p>{$i18n.t('ui:git.statusSummary', {
-          length: totals.repositoryCount,
-          value: totals.incomingKnown,
-          value_3: totals.outgoingKnown,
-          length_4: totals.unknownCount
-        })}</p>
-      {/if}
-      <p>{$i18n.t('ui:projects.trackingHint')}</p>
-    </div>
-  </div>
   {@render children(selection, select, prepareRepositoryClone, id => void quickFetch([id]))}
   <div class="project-git-settings">
     <label class="operation-select">

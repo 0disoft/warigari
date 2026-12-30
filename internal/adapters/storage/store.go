@@ -125,6 +125,9 @@ func (s *Store) withStoreLockWait(ctx context.Context, write bool, lockName stri
 }
 
 func read(root *os.Root, name string) ([]byte, error) {
+	return readMetadata(root, name, false)
+}
+func readMetadata(root *os.Root, name string, presize bool) ([]byte, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -140,6 +143,15 @@ func read(root *os.Root, name string) ([]byte, error) {
 	actual, err := file.Stat()
 	if err != nil || !os.SameFile(info, actual) {
 		return nil, domain.Fail("IO_FAILED", "A metadata file changed while opening it.")
+	}
+	if presize && actual.Size() >= 0 && actual.Size() <= domain.MaxDocumentBytes {
+		// Read one byte beyond the stat size to detect concurrent growth.
+		buf := make([]byte, actual.Size()+1)
+		n, e := io.ReadFull(file, buf)
+		if int64(n) != actual.Size() || (e != io.ErrUnexpectedEOF && e != io.EOF) {
+			return nil, domain.Fail("IO_FAILED", "A metadata file changed or could not be read.")
+		}
+		return buf[:n], nil
 	}
 	data, err := io.ReadAll(io.LimitReader(file, domain.MaxDocumentBytes+1))
 	if err != nil || len(data) > domain.MaxDocumentBytes {

@@ -4,6 +4,41 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "reviewDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checkedAt", "reasons", "remaining"],
+      "properties": {
+        "checkedAt": { "type": "string" },
+        "remaining": { "$ref": "#/properties/selected" },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stage", "code", "repositoryIds"],
+            "properties": {
+              "stage": { "enum": ["selection", "checkout", "journal"] },
+              "code": { "enum": ["restart", "policy", "connection", "removed", "excluded", "placement", "added", "catalog", "dirty", "diverged", "checkout", "upstream", "unavailable", "fingerprint", "retired"] },
+              "repositoryIds": { "$ref": "#/properties/selected" }
+            }
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "verified", "failed", "unchecked", "legacy"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "verified": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "unchecked": { "type": "integer", "minimum": 0 },
+        "legacy": { "type": "boolean" },
+        "latestVerifiedAt": { "type": "string" }
+      }
+    },
     "names": { "type": "object", "additionalProperties": { "type": "string" } },
     "requiresReview": { "type": "boolean" },
     "workspaceId": {

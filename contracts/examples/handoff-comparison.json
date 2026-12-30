@@ -1,0 +1,47 @@
+{
+  "source": "profile",
+  "profileId": "prf_00000000-0000-4000-8000-000000000001",
+  "profileRevision": "sha256:74a46f3bea93e67b4e2a1f1a1cd954ea3dff89275622009a46969464f1472989",
+  "rows": [
+    {
+      "key": "repo_00000000-0000-4000-8000-000000000001",
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "state": "clone",
+      "handoffState": "unlinked",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "next": {
+        "kind": "preview-clone",
+        "repositoryId": "repo_00000000-0000-4000-8000-000000000001"
+      }
+    }
+  ],
+  "handoff": {
+    "snapshot": {
+      "profileId": "prf_00000000-0000-4000-8000-000000000001",
+      "pins": {
+        "revision": "sha256:74a46f3bea93e67b4e2a1f1a1cd954ea3dff89275622009a46969464f1472989",
+        "name": "Development",
+        "entries": [
+          {
+            "placementId": "repo_00000000-0000-4000-8000-000000000001",
+            "sourceId": "src_00000000-0000-4000-8000-000000000001",
+            "role": "origin",
+            "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "origins": {
+        "repo_00000000-0000-4000-8000-000000000001": "github.com/example/tools"
+      }
+    },
+    "counts": {
+      "matched": 0,
+      "mismatched": 0,
+      "unlinked": 1,
+      "excluded": 0,
+      "unverified": 0
+    },
+    "batchId": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "localProfile": false
+  }
+}

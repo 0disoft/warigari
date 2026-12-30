@@ -1,9 +1,10 @@
 <script lang="ts">
+  import SavedProjects from './SavedProjects.svelte';
+  import { createSavedProjects } from './saved-projects.svelte';
   import DeviceExclusions from './DeviceExclusions.svelte';
   import { SyncReview } from './sync-review.svelte';
   import CatalogPreview from './CatalogPreview.svelte';
   import type { CatalogWorkspace } from './catalog-preview';
-  import EnvironmentPanel from './EnvironmentPanel.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -23,15 +24,14 @@
   import RestoreProfiles from './RestoreProfiles.svelte';
   import PinnedRestore from './PinnedRestore.svelte';
   import { createRestoreFlow, offlineStages, restoreStages, restoreStageLabels } from './restore-flow.svelte';
-  import RestoreInventory, { type RestoreState } from './RestoreInventory.svelte';
-  import SavedRestoreReview from './SavedRestoreReview.svelte';
-  import RestoreProgressPanel from './RestoreProgress.svelte';
+  import type { RestoreState } from './RestoreInventory.svelte';
+
+
   import CommitReference from './CommitReference.svelte';
   import { localPath, type CloneResult } from './project-paths';
   import type { Category } from './ProjectTree.svelte';
-  import WorkspaceReadiness from './WorkspaceReadiness.svelte';
   import GitLabMapping from './GitLabMapping.svelte';
-  import { command, commandOutcome, readRestoreInventory, readRestoreSelection, readSyncTransferHistory, readRestoreNext, saveRestoreSelection, type SavedRestoreCheckout, type SavedRestoreReviewResult, type WorkspaceRestoreOverview, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreInventoryPage, type RestoreProject, type RestoreProgress, type RestoreSelection, type AutoSyncActivity, type PendingPlacement, type SyncPlacements, type SyncStatus, type WorkspaceListing } from './api';
+  import { command, commandOutcome, readSyncTransferHistory, readRestoreNext, type SavedRestoreCheckout, type SavedRestoreReviewResult, type RestoreNextAction, type SavedRestoreReviewRow, type RestoreProject, type AutoSyncActivity, type PendingPlacement, type SyncPlacements, type SyncStatus, type WorkspaceListing } from './api';
   import type { RestoreOutcome } from './api';
   import { watchChanges } from './changes';
   import Pagination from './Pagination.svelte';
@@ -143,7 +143,8 @@
   }
   const flow = createRestoreFlow({
     restoring: () => restoring, offlineRestore: () => offlineRestore,
-    status: () => status, connected: () => connected, targetWorkspaceId: () => targetWorkspaceId
+    status: () => status,
+    connected: () => connected, targetWorkspaceId: () => targetWorkspaceId
   });
   const restoreStage = $derived(flow.stage);
   const restoreStageIndex = $derived(flow.index);
@@ -162,15 +163,18 @@
   let branch = $state('main');
   let transport = $state('https');
   let creating = $state(false);
-  const reviews = new SyncReview<Review>(slot => JSON.stringify([
-    active, restoring, offlineRestore, targetWorkspaceId, targetTask,
-    status?.configuration, status?.catalogRevision, status?.localRevision,
-    slot === placementBatchSlot ? placements.ids : null,
-    slot === 'connection' ? [owner, repository, branch, transport, creating] : null,
-    slot === 'restore-project' ? [restoreWorkspace?.id, restoreProjectId] : null,
-    slot === restoreBatchSlot ? [restoreWorkspace?.id, selectedRestoreIDs, savedSelection?.revision] : null,
-    slot === 'pinned-restore' ? restoreWorkspace?.id : null
-  ]), () => {
+  function reviewScope(slot: string): string {
+    return JSON.stringify([
+      active, restoring, offlineRestore, targetWorkspaceId, targetTask,
+      status?.configuration, status?.catalogRevision, status?.localRevision,
+      slot === placementBatchSlot ? placements.ids : null,
+      slot === 'connection' ? [owner, repository, branch, transport, creating] : null,
+      slot === 'restore-project' ? [restoreWorkspace?.id, restoreProjectId] : null,
+      slot === restoreBatchSlot ? [restoreWorkspace?.id, restoreVisible, saved.selectedRestoreIDs, saved.savedSelection?.revision] : null,
+      slot === 'pinned-restore' ? restoreWorkspace?.id : null
+    ]);
+  }
+  const reviews = new SyncReview<Review>(reviewScope, () => {
     alternate = null;
     if (active && !abort) error = feedback('ui:sync.diagnosticStale');
   });
@@ -201,35 +205,24 @@
   let restoreOpen = $state(false);
   let restoreWorkspaceChoice = $state('');
   let restoreProjectId = $state('');
-  let restoreInventory = $state<RestoreInventoryPage | null>(null);
-  let restoreSearch = $state('');
-  let restorePage = $state(1);
-  let restoreInventoryError = $state<Feedback>('');
-  let savedSelection = $state<RestoreSelection | null>(null);
-  const restoreBatchSlot = 'restore-batch';
-  let savedReview = $state<WorkspaceRestoreOverview | null>(null);
-  let savedPreferredOnly = $state(false);
-  let savedReviewError = $state<Feedback>('');
-  let restoreProgress = $state<RestoreProgress | null>(null);
-  let restoreProgressError = $state<Feedback>('');
-  let selectedRestoreIDs = $state<string[]>([]);
-  let savedOnly = $state(false);
-  let restoreSelectionError = $state<Feedback>('');
-  let restoreSelectionSaved = $state(false);
-  let selectionReload = $state(0);
-  let progressReload = $state(0);
-  let selectionRequest = 0;
-  let pendingSelectionSave: { request: number; refresh: boolean } | undefined;
-  let lastSelectionWorkspace = '';
-  const selectionChanged = $derived(savedSelection !== null &&
-    (selectedRestoreIDs.length !== savedSelection.entries.length ||
-      savedSelection.entries.some(item => !selectedRestoreIDs.includes(item.id))));
-  const canSaveSelection = $derived(selectionChanged || savedSelection?.entries.some(
-    item => item.desiredPath !== undefined && item.desiredPath !== item.previousPath
-  ));
   const restoreWorkspaces = $derived((listing?.workspaces ?? []).filter(ws => ws.root && (!offlineRestore || ws.id === targetWorkspaceId)));
   const restoreWorkspace = $derived(restoreWorkspaces.find(ws => ws.id === restoreWorkspaceChoice) ??
     restoreWorkspaces.find(ws => ws.id === listing?.activeWorkspaceId) ?? restoreWorkspaces[0]);
+  const restoreBatchSlot = 'restore-batch';
+  const saved = createSavedProjects({
+    workspace: () => restoreWorkspace?.id,
+    visible: () => restoreVisible,
+    status: () => status,
+    scope: () => reviewScope(restoreBatchSlot),
+    busy: () => busy,
+    setBusy: value => { busy = value; },
+    clear: () => clearReview(restoreBatchSlot),
+    begin: () => {
+      const ticket = reviews.begin(restoreBatchSlot);
+      return () => reviews.pending(ticket);
+    }
+  });
+  const { restoreInventory, restoreInventoryError } = $derived(saved.view);
   const restoreProjects = $derived(restoreWorkspace && restoreInventory?.workspaceId === restoreWorkspace.id
     ? restoreInventory.repositories : []);
   const restoreProject = $derived(restoreProjects.find(item => item.id === restoreProjectId));
@@ -276,141 +269,6 @@
   });
 
   $effect(() => {
-    const workspaceId = restoreWorkspace?.id;
-    // A sync or placement refresh can change paths even when the query stays the same.
-    if (!status || !restoreVisible || !workspaceId) return;
-    const search = restoreSearch;
-    const page = restorePage;
-    const onlySelected = savedOnly;
-    const ids = onlySelected ? [...selectedRestoreIDs] : [];
-    const controller = new AbortController();
-    restoreInventoryError = '';
-    void readRestoreInventory(workspaceId, search, page, onlySelected, ids, controller.signal).then(next => {
-      if (!controller.signal.aborted) restoreInventory = next;
-    }).catch(cause => {
-      if (!controller.signal.aborted) restoreInventoryError = feedback('ui:sync.statusError', cause);
-    });
-    return () => controller.abort();
-  });
-
-  $effect(() => {
-    const workspaceId = restoreWorkspace?.id;
-    const reload = selectionReload;
-    if (!status || !restoreVisible || !workspaceId) return;
-    if (workspaceId === lastSelectionWorkspace && pendingSelectionSave?.request === selectionRequest) {
-      pendingSelectionSave.refresh = true;
-      return;
-    }
-    if (workspaceId !== lastSelectionWorkspace) {
-      savedSelection = null;
-      selectedRestoreIDs = [];
-      restoreSelectionSaved = false;
-      savedOnly = false;
-      restoreSearch = '';
-      restorePage = 1;
-      lastSelectionWorkspace = workspaceId;
-    }
-    const controller = new AbortController();
-    const request = ++selectionRequest;
-    restoreSelectionError = '';
-    void readRestoreSelection(workspaceId, controller.signal).then(next => {
-      if (controller.signal.aborted || request !== selectionRequest || reload !== selectionReload) return;
-      const keepDraft = selectionChanged && savedSelection?.workspaceId === workspaceId;
-      if (keepDraft && savedSelection?.revision !== next.revision) {
-        restoreSelectionError = feedback('ui:restoreSelection.stale');
-        return;
-      }
-      savedSelection = next;
-      if (!keepDraft) selectedRestoreIDs = next.entries.map(item => item.id);
-    }).catch(cause => {
-      if (!controller.signal.aborted && request === selectionRequest) {
-        restoreSelectionError = feedback('ui:restoreSelection.error', cause);
-      }
-    });
-    return () => controller.abort();
-  });
-
-  $effect(() => {
-    void progressReload;
-    const selection = savedSelection;
-    if (!status || !restoreVisible || !selection?.revision) return;
-    const controller = new AbortController();
-    restoreProgressError = '';
-    void command<RestoreProgress>('workspace.restore-progress', { selectionRevision: selection.revision },
-      selection.workspaceId, 'execute', controller.signal).then(progress => {
-        if (!controller.signal.aborted) restoreProgress = progress;
-      }).catch(cause => {
-        if (!controller.signal.aborted) restoreProgressError = feedback('ui:restoreProgress.error', cause);
-      });
-    return () => controller.abort();
-  });
-
-  function pickRestoreProject(id: string, selected: boolean) {
-    clearSavedReview();
-    restoreSelectionSaved = false;
-    if (!selected) selectedRestoreIDs = selectedRestoreIDs.filter(item => item !== id);
-    else if (savedSelection && selectedRestoreIDs.length < savedSelection.limit && !selectedRestoreIDs.includes(id)) {
-      selectedRestoreIDs = [...selectedRestoreIDs, id];
-    }
-  }
-
-  async function saveSelectedProjects() {
-    if (!savedSelection || busy || !canSaveSelection) return;
-    const current = savedSelection;
-    const request = ++selectionRequest;
-    pendingSelectionSave = { request, refresh: false };
-    busy = true;
-    restoreSelectionError = '';
-    try {
-      const next = await saveRestoreSelection(current.workspaceId, current.revision, selectedRestoreIDs);
-      if (request !== selectionRequest) return;
-      savedSelection = next;
-      selectedRestoreIDs = next.entries.map(item => item.id);
-      restoreSelectionSaved = true;
-      if (pendingSelectionSave.refresh) selectionReload++;
-    } catch (cause) {
-      if (request === selectionRequest) restoreSelectionError = feedback('ui:restoreSelection.error', cause);
-    } finally {
-      pendingSelectionSave = undefined;
-      busy = false;
-    }
-  }
-
-  function reloadSelection() {
-    clearSavedReview();
-    savedSelection = null;
-    selectedRestoreIDs = [];
-    restoreSelectionSaved = false;
-    selectionReload++;
-  }
-
-  function clearSavedReview() {
-    savedReview = null;
-    savedPreferredOnly = false;
-    savedReviewError = '';
-    clearReview(restoreBatchSlot);
-  }
-
-  async function previewSavedProjects(preferredOnly = false) {
-    if (busy || !savedSelection || selectionChanged || !savedSelection.entries.length) return;
-    const { workspaceId, revision } = savedSelection;
-    const controller = new AbortController();
-    clearSavedReview();
-    busy = true;
-    abort = controller;
-    try {
-      savedReview = await command<WorkspaceRestoreOverview>('workspace.restore-overview',
-        { selectionRevision: revision, ...(preferredOnly ? { preferredOnly } : {}) }, workspaceId, 'execute', controller.signal);
-      savedPreferredOnly = preferredOnly;
-    } catch (cause) {
-      if (!controller.signal.aborted) savedReviewError = feedback('ui:restoreBatch.error', cause);
-    } finally {
-      abort = null;
-      busy = false;
-    }
-  }
-
-  $effect(() => {
     if (review?.slot === 'pinned-restore' && review.workspaceId !== restoreWorkspace?.id) {
       clearReview('pinned-restore');
     }
@@ -424,15 +282,22 @@
     boundProject = null;
   }
 
+  const savedActions = $derived(new Map(saved.savedReview?.rows.map(row => [row.repositoryId, row.next.kind])));
+
   function restoreState(item: RestoreProject): RestoreState {
     if (item.identityVerified) return 'connected';
     const outcome = observedClone?.items.find(row => row.repositoryId === item.id);
-    if (item.state === 'conflict' || item.state === 'unconfirmed' || item.state === 'local-only') return item.state;
     if (review?.slot === 'restore-project' && restoreProjectId === item.id) {
       if (review.preview.plan?.state === 'blocked' || review.preview.targets?.some(target => target.error)) return 'conflict';
       if (review.preview.command === 'repo.clone') return 'clone';
     }
-    if (checkoutSearch?.action.repositoryId === item.id && checkoutSearch.action.kind === 'choose-checkout') return 'existing';
+    const next = checkoutSearch?.action.repositoryId === item.id ? checkoutSearch.action.kind : savedActions.get(item.id);
+    if (next === 'choose-checkout') return 'existing';
+    if (next === 'preview-clone') return 'clone';
+    if (next === 'connected') return 'connected';
+    if (next === 'review-placement') return 'conflict';
+    if (next === 'wait-for-restore' || next === 'review-recovery' || next === 'scan-incomplete') return 'review';
+    if (item.state === 'conflict' || item.state === 'unconfirmed' || item.state === 'local-only') return item.state;
     if (outcome?.state === 'failed' || outcome?.state === 'cancelled') return 'failed';
     if (outcome?.state === 'unconfirmed') return 'unconfirmed';
     return 'review';
@@ -448,11 +313,12 @@
     boundProject = null;
     checkoutSearch = null;
     clearReview('restore-project');
+    const ticket = reviews.begin('restore-project');
     const controller = new AbortController();
     abort = controller;
     try {
       const result = await readRestoreNext(workspaceId, { repositoryIds: [item.id], ...(preferredOnly ? { preferredOnly } : {}) }, controller.signal);
-      if (restoreProjectId !== item.id || restoreWorkspace?.id !== workspaceId) return;
+      if (controller.signal.aborted || !reviews.pending(ticket) || restoreProjectId !== item.id || restoreWorkspace?.id !== workspaceId) return;
       const row = result.review.projects[0];
       const action = result.actions[0];
       if (!row || !action) return;
@@ -465,7 +331,7 @@
         checkoutSearch = { action, row, matches, evidence: result.review, preferredOnly };
       }
     } catch (cause) {
-      if (!controller.signal.aborted) error = feedback('ui:sync.planError', cause);
+      if (!controller.signal.aborted && reviews.pending(ticket)) error = feedback('ui:sync.planError', cause);
     } finally {
       if (abort === controller) abort = null;
       busy = false;
@@ -576,17 +442,16 @@
     error = '';
     message = '';
     alternate = null;
-    const batchReview = slot === restoreBatchSlot ? savedReview : null;
+    const batchReview = slot === restoreBatchSlot ? saved.savedReview : null;
     const expected = batchReview ?? restoreEvidence;
     try {
       const preview = await command<Preview>(name, args, workspaceId, 'plan');
       if (!reviews.pending(ticket)) return;
-      if (slot === restoreBatchSlot && (!batchReview || batchReview !== savedReview)) return;
+      if (slot === restoreBatchSlot && (!batchReview || batchReview !== saved.savedReview)) return;
       if (expected && (preview.plan || batchReview) && (preview.plan?.catalogRevision !== expected.catalogRevision ||
           preview.plan?.localStateRevision !== expected.localStateRevision)) {
         if (slot === restoreBatchSlot) {
-          clearSavedReview();
-          savedReviewError = feedback('ui:restoreBatch.stale');
+          saved.clearSavedReview(true);
         } else {
           checkoutSearch = null;
           error = feedback('ui:restore.staleReview');
@@ -597,7 +462,7 @@
       const relatedPlacements = relatedIds.length && workspaceId
         ? (await command<SyncPlacements>('sync.placements', { summaryOnly: true, filterWorkspaceId: workspaceId, entityIds: relatedIds })).requested
         : undefined;
-      if (batchReview && batchReview !== savedReview) return;
+      if (batchReview && batchReview !== saved.savedReview) return;
       reviews.present(ticket, { slot, preview, workspaceId, clonePlacement, relatedPlacements,
         createArgs: name === 'sync.create' ? { owner, name: repository, branch, transport } : undefined,
         restoreRevision: batchReview?.selectionRevision });
@@ -702,6 +567,7 @@
 
   function canApprove(current: Review) {
     const { preview, slot } = current;
+    if (slot === restoreBatchSlot && (saved.verifying || !saved.savedReview || current.restoreRevision !== saved.savedSelection?.revision)) return false;
     if (!cloneCanApply(preview) || (!preview.plan?.id && !current.createArgs)) return false;
     const mappings = preview.gitLabMappings ?? [];
     return slot !== 'sync.upload' || (selectedGitLab.length === mappings.length &&
@@ -758,7 +624,7 @@
     } finally {
       abort = null;
       clearReview(current.slot);
-      if (current.slot === restoreBatchSlot) savedReview = null;
+      if (current.slot === restoreBatchSlot) saved.clearSavedReview();
       await refresh(true);
       if (clone) cloneAttempt = clone;
       busy = false;
@@ -862,10 +728,16 @@
     if (!scopes || scopes.includes('state') || scopes.includes('remotes')) {
       return refresh(true, active && (!scopes || scopes.includes('sync')));
     }
-    if (scopes.includes('selection')) selectionReload++;
-    if (scopes.includes('selection') || scopes.includes('git') || scopes.includes('files')) progressReload++;
+    if (scopes.includes('git') || scopes.includes('files')) saved.reloadProgress();
     if (active && scopes.includes('sync')) return refreshHistory();
-  }, () => busy, undefined, ['state', 'sync', 'remotes', 'selection', 'git', 'files']));
+  }, () => busy, scopes => {
+    if (scopes?.includes('selection')) saved.reload();
+    if (scopes?.every(scope => scope === 'selection' || scope === 'sync' || scope === 'gitStatus')) return;
+    saved.clearSavedReview();
+    checkoutSearch = null;
+    clearReview('restore-project');
+    clearReview('pinned-restore');
+  }, ['state', 'sync', 'remotes', 'selection', 'git', 'files']));
 </script>
 
 {#snippet reviewData(data: unknown, title: string)}
@@ -886,7 +758,7 @@
         <span>{$i18n.t('ui:restore.workspace')}</span>
         <select value={workspaceId} disabled={busy} onchange={event => {
           restoreWorkspaceChoice = event.currentTarget.value;
-          clearSavedReview();
+          saved.clearSavedReview();
           selectRestoreProject('');
         }}>
           {#each restoreWorkspaces as workspace (workspace.id)}
@@ -901,72 +773,17 @@
     {:else if restoreInventory?.workspaceId === workspaceId}
       <p class="root-path">{$i18n.t('ui:sync.localRoot', { root: restoreInventory.root })}</p>
       {#key workspaceId}
-        <PinnedRestore {workspaceId} onimport={() => refresh(true, false)} selected={selectedRestoreIDs} disabled={busy}
+        <PinnedRestore {workspaceId} onimport={() => refresh(true, false)} selected={saved.selectedRestoreIDs} disabled={busy}
           bundle={offlineRestore && bundleRestore?.workspaceId === workspaceId ? bundleRestore?.source : undefined}
           generation={pinnedReviewGeneration}
           onplan={(name, args, evidence) => plan(name, args, 'pinned-restore', workspaceId, undefined, evidence)}
           onclear={() => clearReview('pinned-restore')} />
         {@render reviewAt('pinned-restore')}
       {/key}
-      {#if restoreSelectionError}
-        <p class="error" role="alert">{renderFeedback($i18n, restoreSelectionError)}</p>
-        <button type="button" disabled={busy} onclick={reloadSelection}>{$i18n.t('ui:restoreSelection.reload')}</button>
-      {/if}
-      {#if savedSelection?.workspaceId === workspaceId}
-        {#if restoreSelectionSaved}<p role="status">{$i18n.t('ui:restoreSelection.saved')}</p>{/if}
-        <div class="sync-actions" role="group" aria-label={$i18n.t('ui:restoreSelection.title')}>
-          <button type="button" disabled={busy || !canSaveSelection} onclick={saveSelectedProjects}>{$i18n.t('ui:restoreSelection.save')}</button>
-          {#if savedSelection.entries.length}
-            <button type="button" disabled={busy || selectionChanged} onclick={() => previewSavedProjects(true)}>{$i18n.t('ui:restoreBatch.checkExpected')}</button>
-            <button type="button" disabled={busy || selectionChanged} onclick={() => previewSavedProjects()}>{$i18n.t('ui:restoreBatch.review')}</button>
-          {/if}
-          <label><input type="checkbox" bind:checked={savedOnly} onchange={() => { restorePage = 1; }} /> {$i18n.t('ui:restoreSelection.only')}</label>
-          <span>{$i18n.t('ui:restoreSelection.count', { count: selectedRestoreIDs.length })}</span>
-        </div>
-        {#key workspaceId}
-          {#key savedSelection.revision}
-            <EnvironmentPanel {workspaceId} disabled={busy || selectionChanged} />
-            <WorkspaceReadiness {workspaceId} disabled={busy || selectionChanged} onreview={() => previewSavedProjects()} />
-          {/key}
-        {/key}
-        {#if restoreProgress?.workspaceId === workspaceId && restoreProgress.selectionRevision === savedSelection.revision && restoreProgress.groups.length}
-          <RestoreProgressPanel progress={restoreProgress} disabled={busy || selectionChanged} onreview={() => previewSavedProjects()} />
-        {/if}
-        {#if restoreProgressError}<p class="error" role="alert">{renderFeedback($i18n, restoreProgressError)}</p>{/if}
-        {#each savedSelection.entries.filter(item => item.state === 'missing' && selectedRestoreIDs.includes(item.id)) as item (item.id)}
-          <p>
-            <label><input type="checkbox" checked disabled={busy} onchange={() => pickRestoreProject(item.id, false)} />
-              <code>{item.previousPath}</code>
-              {$i18n.t('ui:restoreSelection.missing')}
-            </label>
-          </p>
-        {/each}
-        {#if savedReviewError}<p class="error" role="alert">{renderFeedback($i18n, savedReviewError)}</p>{/if}
-        {#if savedReview?.workspaceId === workspaceId && savedReview.selectionRevision === savedSelection.revision && !selectionChanged}
-          <SavedRestoreReview result={savedReview} preferredOnly={savedPreferredOnly} disabled={busy}
-            onbind={(repositoryId, candidate) => plan('repo.bind', {
-              repositoryId, relativePath: candidate.relativePath, expectedDirectoryIdentity: candidate.directoryIdentity,
-            }, restoreBatchSlot, workspaceId)}
-            onclone={repositoryIds => plan('repo.clone', { repositoryIds }, restoreBatchSlot, workspaceId)} />
-          {@render reviewAt(restoreBatchSlot)}
-        {/if}
-      {/if}
-      {#key workspaceId}
-        {@const savedRows = new Map(savedSelection?.entries.map(item => [item.id, item]))}
-        <RestoreInventory rows={restoreProjects.map(item => {
-          const saved = savedRows.get(item.id);
-          return {
-            ...item,
-            state: restoreState(item),
-            movedFrom: saved?.moved ? (saved.previousPath !== saved.desiredPath ? saved.previousPath : saved.actualPath) : undefined,
-          };
-        })}
-          total={restoreInventory.total} search={restoreSearch} page={restoreInventory.page} pageCount={restoreInventory.pageCount}
-          onsearch={next => { restoreSearch = next; restorePage = 1; }} onpage={next => { restorePage = next; }}
-          selected={restoreProjectId} disabled={busy} onselect={selectRestoreProject}
-          picks={selectedRestoreIDs} allowMore={selectedRestoreIDs.length < (savedSelection?.limit ?? 0)}
-          onpick={savedSelection?.workspaceId === workspaceId ? pickRestoreProject : undefined} />
-      {/key}
+      <SavedProjects model={saved} {workspaceId} {busy} {restoreInventory} {restoreProjects} {restoreProjectId}
+        {restoreState} {selectRestoreProject} onplan={(name, args) => plan(name, args, restoreBatchSlot, workspaceId)}>
+        {@render reviewAt(restoreBatchSlot)}
+      </SavedProjects>
       {#if restoreProject}
         {@const item = restoreProject}
         <section class="restore-selection" aria-labelledby="restore-selected-title">
@@ -1028,7 +845,7 @@
           {#if item.canSetGitLab}
             {#key workspaceId + '/' + item.id}
               <GitLabMapping {workspaceId} repositoryId={item.id} disabled={busy} onchange={() => {
-                clearSavedReview();
+                saved.clearSavedReview();
                 clearReview('restore-project');
                 checkoutSearch = null;
                 void refresh(true);
@@ -1351,12 +1168,12 @@
       {#if status?.connected}
         {@const pending = status.workspaces.filter(ws => ws.pending > 0)}
         {#if pending.length}
-          <details>
-            <summary>{$i18n.t('ui:overview.pendingPlacement', { count: status.pending })}</summary>
+          <div class="pending-workspaces">
+            <strong>{$i18n.t('ui:overview.pendingPlacement', { count: status.pending })}</strong>
             {#each pending as ws (ws.id)}
-              <p><a href={'#/catalog-sync?' + new URLSearchParams({workspace:ws.id, task:'placement'})}>{ws.name} · {ws.pending}</a></p>
+              <a href={'#/catalog-sync?' + new URLSearchParams({workspace:ws.id, task:'placement'})}>{ws.name} · {ws.pending}</a>
             {/each}
-          </details>
+          </div>
         {/if}
         <a href="#/setup">{$i18n.t('ui:setup.title')}</a>
         <a href="#/overview">{$i18n.t('ui:health.title')}</a>
@@ -1510,7 +1327,7 @@
         <DeviceExclusions bind:this={exclusions} {active} disabled={busy} changed={() => {
           placements.clear();
           if (review) clearReview(review.slot);
-          selectionReload++;
+          saved.reload();
           void refresh(true, false);
         }} />
         {#if restoreOutcomeError}<p class="error" role="alert">{renderFeedback($i18n, restoreOutcomeError)}</p>{/if}
@@ -1754,7 +1571,7 @@
   .restore-step h3 { margin-block: 0 0.75rem; }
   .restore-step > p { margin-block: 0.5rem 1rem; }
   .sync-page { font-size: 1rem; }
-  .sync-page .sync-toolbar details, .sync-page .transfer-menu { border: 0; padding: 0; margin: 0; }
+  .sync-page .transfer-menu { border: 0; padding: 0; margin: 0; }
   .sync-page .sync-toolbar { margin-block-end: .75rem; align-items: center; }
   .sync-toolbar > button { margin-inline-end: auto; }
   .sync-page .transfer-menu { font-size: var(--text-secondary); }
@@ -1778,7 +1595,7 @@
   .sync-local.compact h2 { font-size: 1.125rem; }
   .sync-local h2 { font-size: clamp(1.25rem, 2vw, 1.75rem); letter-spacing: -.025em; }
   .sync-placements .sync-row { padding: .875rem .75rem; border-bottom: 1px solid var(--line); }
-  .sync-placements .sync-row:has(.placement-checkbox:checked) { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent-edge); }
+  .sync-placements .sync-row:has(.placement-checkbox:checked) { background: var(--accent-soft); }
   .sync-placements .sync-placement strong { font-size: 1rem; }
   .sync-placement button { background: transparent; }
   .placement-batch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }

@@ -588,3 +588,85 @@ raw Git errors, remote URLs and credentials. A missing observation is unknown.
 Version 1.37 journals without intent evidence remain readable through the
 original report commands. Starting a separate update replaces the pending
 selection for that workspace, but keeps prior plan journals.
+
+## Local update scope in v1.39
+
+`workspace.update-scope` is a read-only projection of the catalog, device
+policy and current checkout evidence. Each registered repository contributes
+to exactly one count. Only unbound placements can be excluded. An orphaned
+binding, inaccessible root or failed identity check requires review. An
+operation marker takes precedence over a special layout. The projection
+uses local Git configuration, never fetches, and is not a selection or an
+authorization token. Existing update journals and GIT_IN_PROGRESS remain
+unchanged. Inspect the current scope separately from historical reports.
+
+### Completed update projections (v1.40)
+
+The single read cache indexes completed, group-free reports by row state
+and observation ID. It computes coverage against the recorded target IDs
+before compaction. Duplicate, missing and undated success observations
+provide no positive evidence. Latest lookup still verifies directory
+evidence or scans journals. Direct page reads size the bounded buffer
+from the open file and recheck the digest every time. Only the read cache
+merges final outcomes into its private decoded intent before publication.
+A compact completed page skips selection diffs that would be discarded,
+but reloads live runtime, connection and policy information. Pending groups,
+approval, apply and retry do not use the completed projection.
+
+## Reviewing changed updates in v1.41
+
+The selection and checkout comparisons are shared by preview and apply.
+Review diagnostics are opt-in. The checked time describes the local review,
+independently of the remote fetch timestamp. Checkout inspection uses the
+saved group IDs and reviewed tips. Execution retains the update lock, fresh
+Git plan fingerprint comparison, Git admission checks and pinned-tip guard.
+
+Replanning acquires the same plan lock as apply and reads the full journal.
+Only a matching finalized Git batch can advance the checkpoint. Unknown
+outcomes stop recovery. The next selection intersects unstarted ready rows,
+original target IDs and current eligibility. A later group with an existing
+journal blocks replanning. The old journal records retirement before the
+replacement intent is written. A crash between writes leaves the old approval
+unusable. Inspect History and start a separate review if no replacement was
+saved. Only retired journals are written as version 2. Older strict readers
+reject them rather than replaying them. Active and completed journals retain
+the version 1 format.
+
+## Restore review ownership in v1.42
+
+The Sync view owns connection state, plan approval, focus restoration and
+post-operation refresh. SavedProjects and its per-view controller own the
+inventory, draft selection, save, overview and progress. A preview reuses
+the SyncReview ticket and its workspace, revision and selection scope.
+Changing workspaces or requesting a newer overview discards late replies,
+even if the user returns to the same workspace. A selection notification
+suspends approval until the saved revision has been read again. A repeated
+notification for the same save preserves the overview. The Go executor
+still verifies the selection revision, directory identity and plan.
+
+RestorePlacementRow renders the Go next action, path, available Git evidence,
+diagnostic and previous attempt for saved, pinned, profile and setup reviews.
+The setup projection uses the existing selection or profile inspection.
+It is excluded from persisted setup records and the approval digest. Reopening
+recorded progress does not probe connected checkouts again just to fill a
+display field. Previously recorded progress cannot prove a current HEAD.
+
+### Grouping and comparing handoffs
+
+GroupedHandoff orders verified pins by placement ID. Each batch ID identifies
+its exact pins and branch labels. Matching current work sessions supply the
+profile ID and revision on retries. Each save still needs an independent
+review. There is no cross-batch transaction or new catalog format.
+
+CompareSession uses local Git reads with lazy fetching and transports disabled.
+It reuses profile placement inspection, checks the device policy and catalog
+again, and scopes previous outcomes to the compared revision. An offline
+snapshot carries comparison evidence only. Its revision check detects
+inconsistent pins but does not authenticate its sender. It cannot supply
+paths, install profiles, approve a job or change a checkout.
+
+Setup stores profile revisions separately in a local `.json.revisions`
+file under `setups`. The evidence is usable only with the corresponding
+record digest, profile ID and revision. Missing or mismatched evidence
+cannot establish a setup result. The version 1 setup record, progress
+response and approval digest keep their original shapes.

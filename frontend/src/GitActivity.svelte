@@ -13,9 +13,13 @@
     state: 'dirty' | 'ready' | 'diverged' | 'unknown' | 'unpublished';
     problem?: { message: string };
   };
+  type Group = { retry?: boolean; batchId: string; repositoryIds: string[]; profileId?: string; revision?: string };
+  let groups = $state<Group[]>([]);
+  let migration = $state(false);
   type Preview = {
+    batchId?: string;
     review: string; branches: Record<string, string>;
-    profile: { revisions: { entries: { placementId: string; commit: string }[] }[] };
+    profile: { id: string; revisions: { revision: string; entries: { placementId: string; commit: string }[] }[] };
   };
   let { workspaceId }: { workspaceId: string } = $props();
   let rows = $state<Row[]>([]);
@@ -45,12 +49,15 @@
   }
   const visible = $derived(rows.filter(row => matches(row, filter)));
   const counts = $derived(filters.map(mode => ({ mode, count: rows.filter(row => matches(row, mode)).length })));
-  const canSave = $derived(checks.length > 0 && checks.length <= 128 && checks.every(item => item.state === 'ready' && item.verified));
+  const groupedIds = $derived(new Set(groups.flatMap(g => g.repositoryIds)));
+  const selectedIds = $derived(new Set(selected));
   const paths = $derived(new Map(rows.map(row => [row.repositoryId, row.path])));
 
   function resetReview() {
     preview = undefined;
     checks = [];
+    groups = [];
+    migration = false;
     saved = false;
   }
 
@@ -98,21 +105,43 @@
   function check() {
     resetReview();
     void run(async signal => {
-      const report = await command<{ projects: Check[] }>('workspace.handoff-check',
-        { repositoryIds: selected, transport }, workspaceId, 'execute', signal);
+      const report = await command<{ projects: Check[]; groups?: Group[]; migrationRequired?: boolean }>('workspace.handoff-check',
+        { repositoryIds: selected, transport, includeGroups: true }, workspaceId, 'execute', signal);
       checks = report.projects;
+      groups = report.groups ?? [];
+      migration = !!report.migrationRequired;
     });
   }
 
-  function save() {
-    const review = preview?.review;
+  function save(group: Group, index: number) {
+    if (group.retry) {
+      void run(async signal => {
+        const report = await command<{ projects: Check[]; groups?: Group[]; migrationRequired?: boolean }>('workspace.handoff-check',
+          { repositoryIds: group.repositoryIds, transport, includeGroups: true }, workspaceId, 'execute', signal);
+        migration = !!report.migrationRequired;
+        const checked = new Map(report.projects.map(item => [item.repositoryId, item]));
+        checks = checks.map(item => checked.get(item.repositoryId) ?? item);
+        const next = report.groups?.[0];
+        if (next && next.repositoryIds.length === group.repositoryIds.length) groups[index] = next;
+        else error = $i18n.t('ui:handoff.problem');
+      });
+      return;
+    }
+    const { batchId, repositoryIds } = group;
+    const review = preview?.batchId === batchId ? preview.review : undefined;
+    const suffix = groups.length > 1 ? ' (' + (index + 1) + '/' + groups.length + ')' : '';
+    preview = undefined;
+    saved = false;
     void run(async signal => {
+      group.retry = true;
       const result = await command<Preview>('session.save',
-        { name: name.trim(), repositoryIds: selected, transport, review }, workspaceId, review ? 'execute' : 'plan', signal);
+        { name: name.trim() + suffix, repositoryIds, transport, batchId, review }, workspaceId, review ? 'execute' : 'plan', signal);
+      group.retry = false;
       if (review) {
-        resetReview();
+        group.profileId = result.profile.id;
+        group.revision = result.profile.revisions.at(-1)?.revision;
         saved = true;
-      } else preview = result;
+      } else preview = { ...result, batchId };
     });
   }
 </script>
@@ -130,8 +159,8 @@
     <div class="list">
       {#each visible as row (row.repositoryId)}
         <div class="row">
-          <input type="checkbox" aria-label={row.path} disabled={!!active || (selected.length >= 512 && !selected.includes(row.repositoryId))}
-            checked={selected.includes(row.repositoryId)} onchange={event => {
+          <input type="checkbox" aria-label={row.path} disabled={!!active || (selected.length >= 2048 && !selectedIds.has(row.repositoryId))}
+            checked={selectedIds.has(row.repositoryId)} onchange={event => {
               resetReview();
               selected = event.currentTarget.checked ? [...selected, row.repositoryId] : selected.filter(id => id !== row.repositoryId);
             }} />
@@ -151,10 +180,10 @@
       {/each}
     </div>
     <div class="controls">
-      <button disabled={!!active || !visible.length || visible.length > 512}
+      <button disabled={!!active || !visible.length || visible.length > 2048}
         onclick={() => { resetReview(); selected = visible.map(row => row.repositoryId); }}>{$i18n.t('ui:handoff.select')}</button>
       <button disabled={!!active || !selected.length} onclick={() => { resetReview(); selected = []; }}>{$i18n.t('ui:handoff.clear')}</button>
-      <span>{$i18n.t('ui:restoreSelection.count', { count: selected.length })} / 512</span>
+      <span>{$i18n.t('ui:restoreSelection.count', { count: selected.length })} / 2048</span>
       <button disabled={!!active || !selected.length} onclick={refresh}>{$i18n.t('ui:git.refreshStatus')}</button>
       <select aria-label={$i18n.t('ui:readiness.remoteTransport')} disabled={!!active} bind:value={transport} onchange={resetReview}>
         <option value="https">HTTPS</option><option value="ssh">SSH</option>
@@ -162,7 +191,7 @@
       <button class="primary-button" disabled={!!active || !selected.length} onclick={check}>{$i18n.t('ui:handoff.check')}</button>
       {#if active}<button onclick={() => active?.abort()}>{$i18n.t('ui:sync.stopCurrent')}</button>{/if}
     </div>
-    {#if selected.length}
+    {#if selected.length && selected.length <= 512}
       {#await import('./EnvironmentPanel.svelte') then { default: EnvironmentPanel }}
         {#key selected}<EnvironmentPanel {workspaceId} repositoryIds={selected} disabled={!!active} />{/key}
       {:catch cause}
@@ -170,22 +199,37 @@
       {/await}
     {/if}
     {#if error}<p role="alert" class="error">{error}</p>{/if}
-    {#each checks as item}
+    {#each checks.filter(item => !groupedIds.has(item.repositoryId) || !item.verified || item.state !== 'ready') as item}
       <p><strong>{item.path}</strong> · {item.branch ?? '—'} · {$i18n.t(`ui:handoff.${item.state}`)}
         {#if item.problem} · {item.problem.message}{/if}</p>
     {/each}
-    {#if checks.length > 128}<p>{$i18n.t('ui:batch.limit')}</p>{/if}
-    {#if canSave}
-      <div class="controls">
-        <label>{$i18n.t('ui:handoff.name')} <input bind:value={name} maxlength="160" disabled={!!active} oninput={() => preview = undefined} /></label>
-        <button disabled={!!active || !name.trim()} onclick={save}>{$i18n.t(preview ? 'ui:handoff.save' : 'ui:handoff.preview')}</button>
-      </div>
-      {#if preview}
-        {#each preview.profile.revisions.at(-1)?.entries ?? [] as pin}
-          <p>{paths.get(pin.placementId)} · {preview.branches[pin.placementId]} · <code>{pin.commit}</code></p>
-        {/each}
-      {/if}
+    {#if migration}
+      <p>{$i18n.t('ui:restoreProfiles.requiresV2')} <code>wrgr catalog migrate --json</code></p>
     {/if}
+    {#if groups.length}
+      <p>{$i18n.t('ui:handoff.ready')} {groups.reduce((sum, g) => sum + g.repositoryIds.length, 0)} / {checks.length}</p>
+    {/if}
+    {#if groups.some(g => !g.profileId)}
+      <label>{$i18n.t('ui:handoff.name')} <input bind:value={name} maxlength={groups.length > 1 ? 152 : 160} disabled={!!active} oninput={() => preview = undefined} /></label>
+    {/if}
+    {#each groups as group, i (group.batchId)}
+      <div class="group">
+        <strong>{$i18n.t('ui:batch.group')} {i+1}/{groups.length} · {$i18n.t('ui:restoreSelection.count', { count: group.repositoryIds.length })}</strong>
+        <code title={group.batchId}>{group.batchId.slice(7, 19)}</code>
+        {#if group.profileId}
+          <p>✓ <code>{group.profileId} · {group.revision}</code></p>
+        {:else}
+          <button disabled={!!active || (!group.retry && !name.trim())} onclick={() => save(group, i)}>{$i18n.t(group.retry ? 'ui:handoff.check' : preview?.batchId === group.batchId ? 'ui:handoff.save' : 'ui:handoff.preview')}</button>
+        {/if}
+        {#if preview?.batchId === group.batchId}
+          {#each preview.profile.revisions.at(-1)?.entries ?? [] as pin}
+            <p>{paths.get(pin.placementId)} · {preview.branches[pin.placementId]} · <code>{pin.commit}</code></p>
+          {/each}
+        {:else}
+          <p>{group.repositoryIds.map(id => paths.get(id)).join(' · ')}</p>
+        {/if}
+      </div>
+    {/each}
     {#if saved}<p role="status">{$i18n.t('ui:handoff.saved')}</p>{/if}
   {/if}
 </details>
@@ -197,4 +241,5 @@
   .row { display: flex; gap: .75rem; align-items: center; padding-block: .5rem; border-bottom: 1px solid var(--line); }
   .row, p { overflow-wrap: anywhere; }
   small { display: block; margin-top: .25rem; }
+  .group { overflow-wrap: anywhere; padding-block: .8rem; border-top: 1px solid var(--line); }
 </style>

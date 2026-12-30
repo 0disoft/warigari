@@ -26,7 +26,7 @@
     error = '';
     try {
       overview = await command<WorkspaceRestoreOverview>('workspace.restore-overview',
-        { repositoryIds }, workspaceId, 'execute', controller.signal);
+        { repositoryIds, includeCheckoutHeads: true }, workspaceId, 'execute', controller.signal);
     } catch (cause) {
       if (!controller.signal.aborted) error = feedback('ui:restoreBatch.error', cause);
     } finally {

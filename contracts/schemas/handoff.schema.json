@@ -4,6 +4,41 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "migrationRequired": {
+      "type": "boolean"
+    },
+    "groups": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "batchId",
+          "repositoryIds"
+        ],
+        "properties": {
+          "batchId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          },
+          "repositoryIds": {
+            "type": "array",
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 128,
+            "items": {
+              "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+            }
+          },
+          "profileId": {
+            "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+          },
+          "revision": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+          }
+        }
+      }
+    },
     "workspaceId": {
       "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
     },

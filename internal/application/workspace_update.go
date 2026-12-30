@@ -20,8 +20,8 @@ func (s *Service) workspaceUpdate(ctx context.Context, r Request, store *storage
 	ctx = updateContext(ctx)
 	action, _ := r.Arguments["action"].(string)
 	id, _ := r.Arguments["planId"].(string)
-	if (action == "apply" || action == "report" || action == "retry-failed") != (id != "") {
-		return Failure(r.RequestID, "INVALID_ARGUMENT", "Supply a workspace update plan ID only for apply, report or retry-failed.")
+	if (action == "apply" || action == "report" || action == "retry-failed" || action == "replan-remaining") != (id != "") {
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Supply a workspace update plan ID only for apply, report, retry-failed or replan-remaining.")
 	}
 	if _, specified := r.Arguments["concurrency"]; specified && action != "check" && action != "plan" {
 		return Failure(r.RequestID, "INVALID_ARGUMENT", "Choose concurrency when checking or planning. Apply uses the saved plan.")
@@ -53,12 +53,14 @@ func (s *Service) workspaceUpdate(ctx context.Context, r Request, store *storage
 		}
 	case "latest":
 		out.WorkspaceUpdate, err = store.LatestWorkspaceUpdate(ctx, r.WorkspaceID)
+	case "replan-remaining":
+		out.WorkspaceUpdate, err = store.ReplanRemaining(ctx, r.WorkspaceID, id)
 	case "retry-failed":
 		out.WorkspaceUpdate, err = store.RetryFailedUpdate(ctx, r.WorkspaceID, id)
 	case "report", "apply":
 		out.WorkspaceUpdate, err = store.WorkspaceUpdateResult(ctx, r.WorkspaceID, id, action == "apply")
 	default:
-		return Failure(r.RequestID, "INVALID_ARGUMENT", "Select check, plan, apply, report, latest or retry-failed.")
+		return Failure(r.RequestID, "INVALID_ARGUMENT", "Select check, plan, apply, report, latest, retry-failed or replan-remaining.")
 	}
 	if err != nil {
 		return failResult(r.RequestID, err)
@@ -111,6 +113,7 @@ func (s *Service) workspaceUpdateFlow(ctx context.Context, r Request, store *sto
 	if (action == "report") != (plan != "") || (action == "resume") != (id != "") || (action == "resume") != (review != "") || (action != "start" && (hasLimit || hasFetch)) {
 		return Failure(r.RequestID, "INVALID_ARGUMENT", "Select a saved report or resume one explicitly reviewed update.")
 	}
+	includeReview, _ := a["includeReview"].(bool)
 	var flow storage.UpdateFlow
 	var err error
 	switch action {
@@ -126,10 +129,20 @@ func (s *Service) workspaceUpdateFlow(ctx context.Context, r Request, store *sto
 	case "resume":
 		flow, err = store.ResumeUpdate(ctx, r.WorkspaceID, id, review)
 	default:
-		flow, err = store.UpdateFlow(ctx, r.WorkspaceID, plan)
+		if includeReview {
+			flow, err = store.ReviewUpdate(ctx, r.WorkspaceID, plan)
+		} else {
+			flow, err = store.UpdateFlow(ctx, r.WorkspaceID, plan)
+		}
 	}
 	if err != nil {
 		return failResult(r.RequestID, err)
+	}
+	if !includeReview {
+		flow.Details = nil
+	}
+	if include, _ := a["includeCoverage"].(bool); !include {
+		flow.Coverage = nil
 	}
 	if compact, _ := a["compact"].(bool); compact {
 		var ids []string

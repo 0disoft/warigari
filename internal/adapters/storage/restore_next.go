@@ -45,6 +45,11 @@ func (s *Store) nextRestoreActions(ctx context.Context, workspaceID, revision st
 			return RestoreNext{}, err
 		}
 		groups = progress.Groups
+		// Reopening a recorded operation must not launch another Git process
+		// just to decorate already connected rows.
+		if len(groups) > 0 {
+			ctx = context.WithValue(ctx, placementEvidenceKey{}, false)
+		}
 	}
 	review, err := s.reviewRestore(ctx, workspaceID, revision, ids, preferredOnly)
 	if err != nil {

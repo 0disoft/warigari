@@ -29,6 +29,13 @@ func TestSetupReconnectAndResume(t *testing.T) {
 	if err != nil || r.Review != resumed.Review {
 		t.Fatalf("%+v %v", resumed, err)
 	}
+	detailed, err := store.ContinueSetup(WithSetupPlacements(ctx), r.ID, "resume", "", tools)
+	if err != nil || len(resumed.Placements) != 0 || detailed.Review != r.Review || len(detailed.Placements) != 1 || detailed.Placements[0].Next.Kind != "choose-checkout" || detailed.Placements[0].RepositoryID != id {
+		t.Fatal(err, detailed.Placements)
+	}
+	if err = store.Validator.CheckTyped("setup", detailed, nil); err != nil {
+		t.Fatal(err)
+	}
 	job := context.WithValue(ctx, approvedJobContextKey{}, domain.ID("req"))
 	result, err := store.ContinueSetup(job, r.ID, "apply", r.Review, tools)
 	if err != nil || !result.Ready || len(result.Plans) != 1 || len(result.Jobs) != 1 {
@@ -142,8 +149,25 @@ func TestSetupSessionAndRuntime(t *testing.T) {
 		return result
 	}
 	preview := step("resume", "")
+	record, err := s.SetupProgress(ctx, r.ID)
+	if err != nil || len(record.Batches) != 1 || record.Batches[0].Revision != "" {
+		t.Fatal("v1 record contains comparison metadata", record, err)
+	}
+	comparison, err := s.CompareSession(ctx, session.Profile.ID, session.Profile.Current().Revision, r.ID, nil)
+	if err != nil || comparison.Handoff == nil || comparison.Handoff.SetupState != "review" {
+		t.Fatal("missing setup revision evidence", comparison, err)
+	}
+	if err = os.Remove(filepath.Join(s.Directory, setupPath(r.ID)+".revisions")); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.CompareSession(ctx, session.Profile.ID, session.Profile.Current().Revision, r.ID, nil)
+	requireCode(t, err, "PLAN_STALE")
 	if preview.Approval != "profile" {
 		t.Fatalf("%+v", preview)
+	}
+	detailed, err := s.ContinueSetup(WithSetupPlacements(ctx), r.ID, "resume", "", tools)
+	if err != nil || detailed.Review != preview.Review || len(detailed.Placements) != 1 || detailed.Placements[0].Next.Kind != "preview-clone" || detailed.Placements[0].Revision != session.Profile.Current().Entries[0].Commit {
+		t.Fatal(err, detailed.Placements)
 	}
 	restored := step("apply", preview.Review)
 	if !restored.Ready || restored.Checks[0].Expected != session.Profile.Current().Entries[0].Commit {

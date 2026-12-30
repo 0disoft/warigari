@@ -512,7 +512,7 @@
     {#if connected}<Toasts />{/if}
     <main bind:this={main} class="workbench-content" tabindex="-1" aria-labelledby="view-title">
       {#if connected && $jobNotices.length}
-        <details class="job-monitor">
+        <details class="job-monitor" open>
           <summary aria-live="polite">{$i18n.t('ui:app.history')} · {$i18n.t('ui:label.running')} ({$jobNotices.filter(j => j.state === 'running').length})</summary>
           {#each $jobNotices as job (job.id)}
             <p><code>{job.command}</code> · {$i18n.t(`ui:label.${job.state}`)} · <small>{job.id}</small></p>

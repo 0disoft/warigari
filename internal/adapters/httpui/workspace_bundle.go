@@ -24,7 +24,8 @@ func (s *Server) workspaceBundle(w http.ResponseWriter, r *http.Request) {
 	id := application.ID("req")
 	phase := query.Get("phase")
 	review := r.Header.Get("X-Warigari-Import-Review")
-	if phase != "rehearse" && len(query) != 1 && !(len(query) == 2 && len(query["approve"]) > 0) {
+	heads := phase == "checkout-overview" && len(query) == 2 && len(query["includeCheckoutHeads"]) == 1 && query.Get("includeCheckoutHeads") == "true"
+	if !heads && phase != "rehearse" && len(query) != 1 && !(len(query) == 2 && len(query["approve"]) > 0) {
 		s.fail(w, 400, "INVALID_ARGUMENT", "Select one workspace bundle phase.")
 		return
 	}
@@ -58,7 +59,7 @@ func (s *Server) workspaceBundle(w http.ResponseWriter, r *http.Request) {
 		s.writeCommandResult(w, s.app.RehearseBundle(r.Context(), id, raw, options))
 		return
 	}
-	s.writeCommandResult(w, s.app.ImportWorkspaceBundle(r.Context(), id, raw, phase, review, query["approve"]))
+	s.writeCommandResult(w, s.app.ImportWorkspaceBundle(r.Context(), id, raw, phase, review, query["approve"], heads))
 }
 
 func bundleRehearsalOptions(query url.Values) (storage.RehearsalOptions, bool) {

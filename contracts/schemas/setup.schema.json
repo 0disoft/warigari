@@ -4,6 +4,7 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "placements": { "$ref": "urn:warigari:schema:restore-overview:1#/properties/rows" },
     "mode": {
       "enum": [
         "all",
@@ -233,6 +234,7 @@
               "pattern": "^repo_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
             }
           },
+          "profileRevision": {"$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"},
           "profileId": {
             "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
           },

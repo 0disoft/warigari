@@ -3,8 +3,10 @@ package storage
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"warigari/internal/domain"
@@ -15,6 +17,10 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 	f := syncRemotes(t)
 	source, root := syncDevice(t, f)
 	ws, _, id := sourceCatalog(t, source, root, f)
+	before, err := source.GroupedHandoff(ctx, ws, []string{id}, "https")
+	if err != nil || !before.MigrationRequired || len(before.Groups) != 0 {
+		t.Fatal(before, err)
+	}
 	migration, err := source.MigrateLocalCatalog(ctx, "")
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +56,69 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := result.Profile.ID
+	revision := result.Profile.Current().Revision
+	compare := func(t *testing.T, store *Store, state string, snap *SessionSnapshot) SessionComparison {
+		t.Helper()
+		run := store.Git.Run
+		pushes := f.Pushes
+		store.Git.Run = func(ctx context.Context, tool, dir string, args ...string) ([]byte, error) {
+			if tool != "git" {
+				t.Errorf("unexpected tool: %s", tool)
+			}
+			for _, verb := range []string{"clone", "fetch", "push", "checkout", "reset", "update-ref", "switch", "add", "commit", "ls-remote", "pull", "merge", "clean", "restore", "rebase"} {
+				if slices.Contains(args, verb) {
+					t.Errorf("unexpected comparison command: %v", args)
+				}
+			}
+			return run(ctx, tool, dir, args...)
+		}
+		defer func() { store.Git.Run = run }()
+		report, e := store.CompareSession(ctx, profile, revision, "", snap)
+		if pushes != f.Pushes {
+			t.Fatal("comparison uploaded changes")
+		}
+		if e != nil || report.Handoff == nil || report.Handoff.Counts[state] != 1 || len(report.Rows) != 1 || report.Rows[0].HandoffState != state || report.Review != "" {
+			t.Fatalf("expected %s: %+v %v", state, report, e)
+		}
+		if e = store.Validator.CheckTyped("restore-overview", report, nil); e != nil {
+			t.Fatal(e)
+		}
+		return *report.Handoff
+	}
+	original := compare(t, source, "matched", nil)
+	grouped, err := source.GroupedHandoff(ctx, ws, []string{id}, "https")
+	if err != nil || len(grouped.Groups) != 1 || grouped.Groups[0].Profile != profile || grouped.Groups[0].Revision != revision || grouped.Groups[0].ID != original.BatchID {
+		t.Fatal(grouped, err)
+	}
+	_, err = source.SaveSessionBatch(ctx, ws, "Changed", "", "", "https", []string{id}, domain.Hash("other"))
+	requireCode(t, err, "PLAN_STALE")
+	t.Run("offline", func(t *testing.T) {
+		target, _ := syncDevice(t, f)
+		doc, e := source.ExportWorkspace(ctx, ws, "")
+		if e != nil {
+			t.Fatal(e)
+		}
+		raw, e := domain.Encode(doc)
+		if e != nil {
+			t.Fatal(e)
+		}
+		plan, e := target.ImportWorkspace(ctx, raw, "")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = target.ImportWorkspace(ctx, raw, plan.Review); e != nil {
+			t.Fatal(e)
+		}
+		if compare(t, target, "unlinked", &original.Snapshot).LocalProfile {
+			t.Fatal("offline comparison registered a profile")
+		}
+		if _, e = target.SetExclusion(ctx, ws, id, "initial", true); e != nil {
+			t.Fatal(e)
+		}
+		compare(t, target, "excluded", &original.Snapshot)
+		_, e = target.CompareSession(ctx, profile, domain.Hash("old"), "", &original.Snapshot)
+		requireCode(t, e, "PLAN_STALE")
+	})
 	workspaceFile := filepath.Join(t.TempDir(), "work.code-workspace")
 	exported, err := source.EditorWorkspace(ctx, profile, workspaceFile)
 	if err != nil || len(exported.Folders) != 1 || filepath.Clean(exported.Folders[0].Path) != filepath.Clean(checkout) {
@@ -84,6 +153,12 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		compare(t, receiver, "unlinked", nil)
+		if existing {
+			gitFixture(t, project, "remote", "set-url", "origin", "https://github.com/developer/different.git")
+			compare(t, receiver, "unverified", nil)
+			gitFixture(t, project, "remote", "set-url", "origin", "https://github.com/developer/project.git")
+		}
 		review, err := receiver.ReviewProfileOverview(ctx, profile)
 		if err != nil {
 			t.Fatal(err)
@@ -107,6 +182,7 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 		if len(run.Items) != 1 || run.Items[0].State != "succeeded" {
 			t.Fatalf("restore: %+v", run)
 		}
+		compare(t, receiver, "matched", nil)
 		verified, err := receiver.Environment(ctx, ws, EnvironmentOptions{Profile: profile}, environmentFixtureTools())
 		if err != nil || verified.Ready != 1 || verified.Checks[0].Expected != result.Profile.Current().Entries[0].Commit || verified.Checks[0].Dirty == nil || *verified.Checks[0].Dirty != existing {
 			t.Fatalf("post-restore verification: %+v %v", verified, err)
@@ -118,6 +194,9 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 			gitFixture(t, project, "checkout", "-b", "device-work")
 			gitFixture(t, project, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "local only")
 			head := gitFixture(t, project, "rev-parse", "HEAD")
+			gitFixture(t, project, "branch", "-M", "main")
+			compare(t, receiver, "mismatched", nil)
+			gitFixture(t, project, "branch", "-m", "device-work")
 			compared, err := receiver.ReviewProfileOverview(ctx, profile)
 			if err != nil || len(compared.Rows) != 1 {
 				t.Fatalf("review: %+v %v", compared, err)
@@ -139,6 +218,20 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 			if b, err := os.ReadFile(filepath.Join(project, "draft")); err != nil || string(b) != "keep" {
 				t.Fatal("lost draft")
 			}
+		}
+		if !existing {
+			edit := func(review string) (RestoreProfileEdit, error) {
+				return receiver.EditRestoreProfile(ctx, profile, "Revised", "", review, original.Snapshot.Pins.Entries, false)
+			}
+			preview, e := edit("")
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = edit(preview.Review); e != nil {
+				t.Fatal(e)
+			}
+			_, e = receiver.CompareSession(ctx, profile, revision, "", &original.Snapshot)
+			requireCode(t, e, "PLAN_STALE")
 		}
 	}
 
@@ -191,4 +284,59 @@ func TestWorkSessionTransferAndReview(t *testing.T) {
 			t.Fatal("conflicting local session was lost", err)
 		}
 	})
+}
+
+func TestSessionGroups(t *testing.T) {
+	for _, n := range []int{129, 2048} {
+		h := Handoff{}
+		for i := 0; i < n; i++ {
+			id := fmt.Sprintf("repo%04d", i)
+			h.Projects = append(h.Projects, HandoffProject{RepositoryID: id, Branch: "main", Head: "commit", Verified: true, State: "ready"})
+			h.pins = append(h.pins, domain.RestoreProfileEntry{PlacementID: id, SourceID: "source", Commit: "commit", Role: "origin"})
+		}
+		h.Groups = sessionGroups(h)
+		if len(h.Groups) != (n+127)/128 {
+			t.Fatal(len(h.Groups))
+		}
+		i := 0
+		for _, g := range h.Groups {
+			if len(g.IDs) > 128 {
+				t.Fatal("oversized")
+			}
+			for _, id := range g.IDs {
+				if id != h.Projects[i].RepositoryID {
+					t.Fatal(id, i)
+				}
+				i++
+			}
+		}
+		if i != n {
+			t.Fatal(i)
+		}
+		labels := map[string]string{}
+		for _, id := range h.Groups[0].IDs {
+			labels[id] = "main"
+		}
+		rev := domain.NewRestoreProfileRevision("", "first", h.pins[:128])
+		slices.Reverse(h.pins)
+		slices.Reverse(h.Projects)
+		if domain.Hash(sessionGroups(h)) != domain.Hash(h.Groups) {
+			t.Fatal("ordering changed")
+		}
+		matchSavedGroups(&h, []WorkSession{{ProfileID: "first", Revision: rev.Revision, Branches: labels}}, map[string]domain.RestoreProfileRevision{"first": rev})
+		if h.Groups[0].Profile != "first" || h.Groups[0].Revision != rev.Revision || h.Groups[1].Profile != "" {
+			t.Fatal("retry lost progress")
+		}
+		h.Projects[0].Verified = false
+		h.Projects[1].State = "dirty"
+		h.Projects[2].State = "diverged"
+		h.Projects[3].Head = "changed"
+		total := 0
+		for _, g := range sessionGroups(h) {
+			total += len(g.IDs)
+		}
+		if total != n-4 {
+			t.Fatal(total)
+		}
+	}
 }

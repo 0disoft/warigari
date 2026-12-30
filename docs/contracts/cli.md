@@ -297,10 +297,12 @@ wrgr workspace update -w WS_ID --apply PLAN_ID --yes --json
 wrgr workspace update -w WS_ID --report PLAN_ID --json
 wrgr workspace update -w WS_ID --latest --json
 wrgr workspace update -w WS_ID --retry-failed PLAN_ID --json
+wrgr workspace update-flow -w WS_ID --report PLAN_ID --include-review --json
+wrgr workspace update -w WS_ID --replan-remaining PLAN_ID --json
 ```
 
 Overview and the CLI use `workspace.update` in execute mode with action
-`check`, `plan`, `latest`, `apply`, `report` or `retry-failed`. The last three
+`check`, `plan`, `latest`, `apply`, `report`, `retry-failed` or `replan-remaining`. The last four
 require `planId`.
 Check and plan accept `--concurrency` (JSON `concurrency`), from 1 to 16
 repositories at a time, default 4. The limit covers local Git inspection
@@ -426,6 +428,22 @@ append a new revision replacing that profile's current selection. Session
 review and resume use the profile overview and approved profile job. After
 catalog sync, run a fresh review on the destination and pass its review digest
 to resume. Inspect progress using `wrgr profile progress PROFILE_ID`.
+
+Use `wrgr workspace handoff-check --workspace WS_ID --groups --json` to
+request up to 16 groups in placement ID order. A v1 catalog returns
+`migrationRequired` before checking remotes. Review `wrgr catalog migrate`
+first. Skip groups with a saved profile ID and revision. For each remaining
+group, repeat its repository IDs on both the preview and confirmation:
+
+```sh
+wrgr session save --workspace WS_ID --name NAME --batch BATCH_ID --repo REPO_ID --json
+wrgr session save --workspace WS_ID --name NAME --batch BATCH_ID --repo REPO_ID --expect-review REVIEW --yes --json
+wrgr session compare PROFILE_ID --revision REVISION --setup SETUP_ID --json
+```
+
+Both comparison flags are optional. A supplied setup must record that profile
+and revision. Older records without a revision cannot attest the match.
+Comparison cannot supply a resume digest. Use `session review` before resume.
 
 ## Shared restore profiles
 
@@ -1002,3 +1020,53 @@ credential availability by name, dirty targets and follow-up verification
 commands. Unknown observations are not matches. --mismatches filters rows
 without changing totals. Omit --html for JSON alone. Reports do not attest
 to byte equality of uncommitted work.
+
+### Local checkout coverage
+
+`wrgr workspace update-scope -w WORKSPACE_ID --json` runs
+`workspace.update-scope` in execute mode with empty arguments. Its
+`update-scope` result partitions the registered repository total into
+`linked`, `unlinked`, `excluded` and `review`. Review reasons are
+`operation`, `layout`, `missing` (compare locations) and `unverified`.
+The command does not contact remotes, grant approval, or change the target
+list used by `workspace update`.
+
+### Remote verification totals (v1.40)
+
+Use `wrgr workspace update-page -w WORKSPACE_ID --include-coverage --include-flow --json`
+or `wrgr workspace update-flow -w WORKSPACE_ID --report PLAN_ID --include-coverage --json`.
+Both commands accept `includeCoverage: true` in the request arguments.
+Omit it to retain the original response shape. When a report or intent exists,
+`coverage` includes the original target count (`total`), `verified`, `failed`,
+`unchecked`, `legacy`, and the optional UTC `latestVerifiedAt`. A failed
+pull does not erase a successful remote check. The page's top-level
+`total` still counts filtered rows. Pass `--report PLAN_ID --revision REVISION`
+on subsequent pages and filters.
+
+### Review changes and replan remaining work (v1.41)
+
+On `workspace.update-flow`, request `includeReview: true` with `inspect`
+or `report`. For a saved plan, `reviewDetails.checkedAt` records the local
+inspection time. Each reason gives a stage, code and affected repository IDs.
+The selection stage compares local metadata. A changed selection stops the
+checkout inspection. Otherwise the checkout stage checks local tracking refs,
+working trees and Git plan evidence. The journal stage identifies retired
+approvals. This does not contact the upstream server. Apply still rechecks
+catalog and Git evidence. Omit the flag for the original response shape.
+
+On `workspace.update`, action `replan-remaining` takes the prior `planId`.
+This retires the prior approval and prepares a fresh review for eligible,
+unstarted projects only. The replacement carries the parent ID in `retryOf`
+and inherits concurrency. Explicitly approve the replacement ID to pull.
+Resuming an existing planned intent uses the same recovery path.
+Only use `retry-failed` on completed reports. Inspect unfinished or
+inconsistent Git outcomes in History before proceeding.
+
+### Checkout evidence and session comparisons
+
+Add `--include-checkout-heads` to `wrgr workspace restore-overview` to see
+observed commits by relative path when multiple checkouts match. The same
+flag applies to `workspace bundle-import FILE --phase checkout-overview`. Omit it for
+the original response shape. The human-readable `wrgr session compare`
+output includes the batch, five counts and each project's comparison state.
+Use `wrgr session review` for an actionable restore review.

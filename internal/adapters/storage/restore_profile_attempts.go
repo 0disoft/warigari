@@ -9,6 +9,9 @@ import (
 )
 
 func (s *Store) profileRestoreAttempts(ctx context.Context, profileID string) (map[string]*RestorePlacementAttempt, error) {
+	return s.profileAttemptsAt(ctx, profileID, "")
+}
+func (s *Store) profileAttemptsAt(ctx context.Context, profileID, revision string) (map[string]*RestorePlacementAttempt, error) {
 	jobID, err := s.latestRestoreProfileJob(ctx, profileID)
 	if err != nil {
 		var fault *domain.Fault
@@ -20,6 +23,9 @@ func (s *Store) profileRestoreAttempts(ctx context.Context, profileID string) (m
 	run, err := s.restoreProfileRunFor(ctx, profileID, jobID)
 	if err != nil {
 		return nil, err
+	}
+	if revision != "" && run.Revision != revision {
+		return nil, nil
 	}
 	attempts := make(map[string]*RestorePlacementAttempt, len(run.Items))
 	err = s.locked(ctx, false, func(root *os.Root) error {

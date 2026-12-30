@@ -164,3 +164,100 @@ Run focused meaningful checks per phase, then required integration checks at its
 exit. Use isolated roots and fake credentials. Expand testing when new behavior
 or a failure warrants it, not by repeating already-passing checks unchanged.
 Record actual evidence and limitations; do not treat a checklist as proof.
+
+### v1.39.0 — Local update scope
+
+- 1A partitions all repositories by verified link, missing binding, device
+  exclusion or review. The CLI and Overview share the same 194-repository
+  fixture shape with 11 linked and 183 unlinked. Lost and orphaned bindings
+  stay in review. This does not change automatic update selection.
+- 1B distinguishes an active Git operation from a special layout or
+  unverifiable checkout. Tests cover simultaneous lock and layout markers,
+  wrong origin and a moved folder. Both marker types still block writes.
+
+### v1.40.0 — Saved report verification and lookup
+
+Implemented opt-in whole-selection coverage and indexed completed pages.
+Run `WARIGARI_MEASURE_UPDATES=1 go test -v ./internal/adapters/storage -run '^TestCompletedPageMeasurements$'`.
+The Linux x64 comparison used the same fixture on v1.38.0 and v1.40.0
+(with the new coverage option only on v1.40), 1,000 journals, a registered
+workspace with no remaining checkouts, and no Git calls. The final comparison alternated
+builds and reversed order on successive rounds with two pinned CPUs.
+Four runs per build, five warm-ups per run, 360 first pages without
+hints and 720 filtered requests per size. Times measure the storage API
+with a warm OS file cache. A temporary harness sampled Linux process
+read bytes (rchar, excluding its own counter read) outside timed regions.
+
+| Rows | First p50 / p95 µs, old → new | Filter p50 / p95 µs, old → new | Mean allocated bytes, first / filter, old → new | Approx. bytes read per request, both |
+| --- | --- | --- | --- | --- |
+| 100 | 7989 / 9801 → 6673 / 9292 | 281 / 522 → 215 / 357 | 2068971 / 226988 → 1842588 / 105624 | 56,863 |
+| 500 | 9812 / 10999 → 8213 / 9564 | 646 / 1303 → 396 / 492 | 4090948 / 916848 → 3489269 / 318669 | 271,263 |
+| 2000 | 17701 / 20016 → 14567 / 17546 | 2570 / 4265 → 1169 / 1387 | 12058019 / 3662324 → 9877360 / 1129646 | 1,076,263 |
+
+2A passed the last-page, filtered, legacy and empty-selection cases.
+2B initially exceeded the 5% first-page regression limit at 100 rows
+(+6.7%). Opening the history directory once per scan while retaining
+per-entry checks brought all sizes within budget. Repeated filter p95
+improved by 32–67%. These results exclude browser rendering, network
+time and native Windows latest lookup. Native cross-platform timings
+remain unmeasured.
+
+### v1.41.0 — Review changed plans
+
+- 3A shares selection and checkout comparisons between review and execution.
+  Tests isolate catalog additions, placement changes, exclusion and policy
+  revision changes, restart, upstream movement, dirty trees and divergence.
+- 3B retires the old approval under the update lock and restricts the new
+  plan to unstarted eligible targets. The 129-row checkpoint fixture models
+  128 completed projects and one real checkout. A separate two-checkout
+  test exercises finalized Git work before the outer checkpoint. Browser
+  fixtures cover both sides of Git journal finalization. Native verification
+  outside Linux remains pending.
+
+### v1.42.0 — Sync and restore review
+
+- 4A separates saved project state and controls from connection and approval.
+  Tests delay an overview, request another scan, switch workspaces and edit
+  the saved selection from another tab. On a Linux fixture with one attached
+  workspace, three paired browser runs on v1.41 and v1.42 each recorded
+  six requests entering Catalog sync and three more opening Project to
+  restore (inventory, selection and outcome), excluding the background
+  change feed. Waiting for the sync view to settle before opening the picker
+  avoids counting late history responses against the picker.
+- 4B shares placement evidence and recommendations across saved projects,
+  exact commits, profiles and setup. The browser matrix uses two real local
+  copies, a dirty worktree, alternate paths and a simulated previous attempt
+  at 390 and 1365 pixels in all six locales. Native tests outside Linux
+  remain pending.
+
+### v1.43.0 — Session handoff verification
+
+- 5A groups up to 2,048 checked placements into at most 16 independently
+  reviewed sessions. TestSessionGroups exercises 129 and 2,048 placements,
+  filtering, deterministic ordering and reuse. Browser coverage includes
+  a save whose response is lost after persistence.
+- 5B compares one revision at a time against verified local checkouts.
+  TestWorkSessionTransferAndReview covers connected and offline devices,
+  changed revisions, exclusions, wrong origins and local commits.
+  The workspace transfer browser suite uses separate data directories.
+  Comparison never transfers local files or unpublished commits.
+
+
+### v1.43.0 release review
+
+The final Linux x64 storage comparison used the v1.38.0 baseline and the
+same 1,000-journal workload described in 2B. Each size alternated 90 initial
+requests and 180 filters per build after warm-up, with no Git calls.
+Times are p50 / p95 in microseconds. Allocations are mean bytes per request.
+
+| Rows | Initial, old → new | Filtered, old → new | Allocated, initial, old → new | Allocated, filtered, old → new | Approx. read bytes |
+| --- | --- | --- | --- | --- | --- |
+| 100 | 7602 / 10318 → 6351 / 8778 | 263 / 512 → 200 / 387 | 2067640 → 1843539 | 227130 → 105607 | 56863 |
+| 500 | 10393 / 11894 → 8480 / 10150 | 625 / 1467 → 386 / 443 | 4091574 → 3489529 | 916672 → 318668 | 271263 |
+| 2000 | 23034 / 26988 → 19359 / 23336 | 3698 / 6613 → 1446 / 1752 | 12055634 → 9878104 | 3663645 → 1129617 | 1076263 |
+
+The first-page and repeat-filter budgets passed on this machine. Browser
+timing is a separate measurement. Use a v1.38.0 build as
+`WARIGARI_UPDATE_BASELINE` for the browser comparison. A Linux test of the
+no-proof journal scan exercises the Windows fallback logic. Native execution
+on the other five targets still requires the platform matrix.

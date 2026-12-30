@@ -51,8 +51,20 @@
   const link = (row: Project) => '#/projects?' + new URLSearchParams({ workspace: workspaceId, repository: row.repositoryId });
   const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-  async function compare() {
+  let panel: HTMLDetailsElement;
+  let inspected = $state<string[]>();
+
+  export function inspectMissing(id: string) {
+    panel.open = true;
+    panel.scrollIntoView({ block: 'start' });
+    panel.querySelector('summary')?.focus({ preventScroll: true });
+    if (!pending && !applying && !plan) void compare([id]);
+  }
+
+  async function compare(ids = repositoryIds) {
     if (pending || applying) return;
+    inspected = ids;
+    saved = false;
     const request = new AbortController();
     pending = request;
     plan = undefined;
@@ -63,7 +75,7 @@
     page = 1;
     search = '';
     try {
-      const data = await command<{locations: Locations}>('workspace.health', {locations: true, repositoryIds}, workspaceId, 'execute', request.signal);
+      const data = await command<{locations: Locations}>('workspace.health', {locations: true, repositoryIds: ids}, workspaceId, 'execute', request.signal);
       if (!request.signal.aborted) report = data.locations;
     } catch (cause) {
       if (!request.signal.aborted) error = describe(cause);
@@ -111,12 +123,12 @@
   });
 </script>
 
-<details class="locations">
+<details class="locations" bind:this={panel}>
   <summary>{$i18n.t('ui:locations.title')}</summary>
   <p>{$i18n.t('ui:locations.hint')}</p>
   <div class="actions">
-    <button disabled={!!pending || applying} onclick={() => { saved = false; void compare(); }}>{$i18n.t('ui:locations.scan')}</button>
-    {#if repositoryIds}<small>{$i18n.t('ui:health.selection')} ({repositoryIds.length})</small>{/if}
+    <button disabled={!!pending || applying} onclick={() => void compare()}>{$i18n.t('ui:locations.scan')}</button>
+    {#if inspected ?? repositoryIds}<small>{$i18n.t('ui:health.selection')} ({(inspected ?? repositoryIds)?.length})</small>{/if}
     {#if pending}
       <progress></progress>
       <button onclick={() => pending?.abort()}>{$i18n.t('ui:sync.stopCurrent')}</button>

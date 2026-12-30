@@ -4,7 +4,7 @@ Warigari keeps developer project layouts portable across machines. It scans loca
 
 [한국어](docs/ko.md) · [简体中文](docs/zh-Hans.md) · [हिन्दी](docs/hi.md) · [Español](docs/es.md) · [Français](docs/fr.md) · [Install](docs/install.md) · [UI guide](docs/ui-guide.md) · [CLI contract](docs/contracts/cli.md) · [Device migration](docs/device-migration.md) · [Automation](docs/automation-guide.md) · [Contributing](CONTRIBUTING.md)
 
-Current version: `v1.38.0` (MIT). Targets Linux, macOS, and Windows on x64 and ARM64.
+Current version: `v1.43.0` (MIT). Targets Linux, macOS, and Windows on x64 and ARM64.
 
 ## Features
 
@@ -78,6 +78,15 @@ bun run cli operation resume op_<uuid> --json
 ```
 
 Repeat `--candidate` to register multiple projects; parent categories are included automatically. Blocked placements offer explicit alternatives and never overwrite existing folders. Catalog removal can keep files or move selected items into recoverable quarantine; local checkout removal keeps the catalog entry and supports quarantine or separately confirmed permanent deletion.
+
+### Check local update scope
+
+In **Overview**, compare locally linked repositories with those not yet linked,
+excluded on this device, or in need of review. Run
+`wrgr workspace update-scope -w WORKSPACE_ID --json` for the same breakdown.
+This read-only inspection does not fetch, change bindings or approve a pull.
+Use **Recheck folders** after finishing a Git operation. See the
+[UI guide](docs/ui-guide.md) for recovery actions.
 
 ### Continue a workspace update
 

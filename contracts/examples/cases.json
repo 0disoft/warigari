@@ -31,6 +31,7 @@
       "file": "project-tree.json",
       "valid": true
     },
+    { "name": "handoff-comparison", "file": "handoff-comparison.json", "schema": "restore-overview", "valid": true },
     { "name": "restore-overview", "file": "restore-overview.json", "schema": "restore-overview", "valid": true },
     {
       "name": "sync-automatic-status",
@@ -733,15 +734,33 @@
       "valid": true
     },
     {
+      "name": "workspace-update-review",
+      "schema": "workspace-update-flow",
+      "file": "workspace-update-review.json",
+      "valid": true
+    },
+    {
       "name": "workspace-update-flow",
       "schema": "workspace-update-flow",
       "file": "workspace-update-flow.json",
       "valid": true
     },
     {
+      "name": "workspace-update-coverage",
+      "schema": "workspace-update-page",
+      "file": "workspace-update-coverage.json",
+      "valid": true
+    },
+    {
       "name": "workspace-update-page",
       "schema": "workspace-update-page",
       "file": "workspace-update-page.json",
+      "valid": true
+    },
+    {
+      "name": "update-scope",
+      "schema": "update-scope",
+      "file": "update-scope.json",
       "valid": true
     },
     {

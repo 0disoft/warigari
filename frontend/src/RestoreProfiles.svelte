@@ -1,11 +1,10 @@
 <script lang="ts">
-  import PinComparison from './PinComparison.svelte';
   import NetworkLimit from './NetworkLimit.svelte';
   import EnvironmentPanel from './EnvironmentPanel.svelte';
   import { onDestroy } from 'svelte';
   import { applyRestoreProfile, command, type ProfileRestoreOverview, type RestorePlacement } from './api';
   import RestoreReviewSummary from './RestoreReviewSummary.svelte';
-  import RestorePreviousAttempt from './RestorePreviousAttempt.svelte';
+  import RestorePlacementRow from './RestorePlacementRow.svelte';
   import { i18n } from './i18n';
 
   type Pin = { placementId: string; role: 'origin' | 'upstream'; commit: string };
@@ -66,13 +65,6 @@
   const names = $derived(new Map(workspaces.map(ws => [ws.id, ws.name])));
   const ready = $derived(review?.rows.some(row => row.state === 'bind' || row.state === 'clone') &&
     !review.rows.some(row => row.next.kind === 'wait-for-restore' || row.next.kind === 'review-recovery'));
-  const stateLabels = {
-    connected: 'ui:restoreProfiles.action.reuse',
-    bind: 'ui:restoreProfiles.action.bind',
-    clone: 'ui:restoreProfiles.action.clone',
-    attention: 'ui:restoreProfiles.action.conflict',
-  } as const;
-
   async function perform(action: () => Promise<void>) {
     if (busy) return;
     busy = true;
@@ -285,14 +277,7 @@
         <ul class="preview-list">
           {#each (differencesOnly ? differences : review.rows).filter(row => !remainingOnly || row.state !== 'connected') as row (row.key)}
             <li>
-              <strong>{$i18n.t(row.next.kind === 'wait-for-restore' ? 'ui:restoreBatch.waitInProgress'
-                : row.next.kind === 'review-recovery' ? 'ui:restoreBatch.reviewRecovery' : stateLabels[row.state])}</strong>
-              {names.get(row.workspaceId ?? '') ?? ''} <code>{row.path ?? row.key}</code>
-              · {row.remote ?? row.role}
-              {#if row.origin && row.origin !== row.remote}<code>{row.origin}</code>{/if}
-              <PinComparison {row} />
-              {#if row.problem}<p>{row.problem.message}</p>{/if}
-              <RestorePreviousAttempt {row} />
+              <RestorePlacementRow {row} profile workspace={names.get(row.workspaceId ?? '')} />
             </li>
           {/each}
         </ul>

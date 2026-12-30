@@ -33,7 +33,7 @@ export function latestRead<T>(load: () => Promise<T>, publish: (data: T) => void
 export function watchChanges(
   refresh: (scopes?: readonly WorkbenchScope[]) => void | Promise<void>,
   busy: () => boolean = () => false,
-  invalidate: (() => void) | undefined = undefined,
+  invalidate: ((affected?: readonly WorkbenchScope[]) => void) | undefined = undefined,
   scopes?: readonly WorkbenchScope[]
 ) {
   let timer: ReturnType<typeof setTimeout>;
@@ -59,7 +59,7 @@ export function watchChanges(
     } else {
       refreshAll = true;
     }
-    invalidate?.();
+    invalidate?.(affected);
     clearTimeout(timer);
     timer = setTimeout(run, 120);
   };

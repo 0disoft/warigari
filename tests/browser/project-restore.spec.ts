@@ -759,7 +759,12 @@ test('device setup restores a selected project only after approval and verifies 
     const setup = page.locator('#setup');
     await setup.getByLabel('Setup mode').selectOption('selected');
     await setup.getByRole('checkbox', { name: projectPath, exact: true }).check();
+    const setupRequest = commandResponse(page, 'setup.plan', 'execute');
     await setup.getByRole('button', { name: 'Review setup' }).click();
+    const setupReport = (await (await setupRequest).json()).data;
+    expect(validateContract('setup', setupReport)).toEqual([]);
+    expect(setupReport.placements[0].next.kind).toBe('preview-clone');
+    await expect(setup.locator('[data-next="preview-clone"]')).toContainText(projectPath);
     const apply = setup.getByRole('button', { name: 'Apply reviewed step' });
     await expect(apply).toBeDisabled();
     const checkout = path.join(runtime.workspaceRoot, projectPath, '.git');
@@ -773,6 +778,150 @@ test('device setup restores a selected project only after approval and verifies 
     await expect(setup.getByRole('status')).toContainText('Ready');
     await expect(apply).toHaveCount(0);
   } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('a late saved review cannot replace a newer scan or authorize a changed selection', async ({ page }) => {
+  test.setTimeout(60000);
+  const { fixture, runtime } = await restoreFixture(true, true);
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const drained = Promise.withResolvers<void>();
+  try {
+    const batch = await reviewSavedProjects(page, runtime.launchURL, [projectPath, 'company/blog-copy']);
+    let approvals = 0;
+    await page.route('**/api/v1/commands', async route => {
+      const body = route.request().postDataJSON();
+      if (body.command === 'workspace.restore-apply') approvals++;
+      if (body.command !== 'workspace.restore-overview' || !body.arguments.preferredOnly) return route.continue();
+      const response = await route.fetch();
+      held.resolve();
+      await release.promise;
+      try { await route.fulfill({ response }); } finally { drained.resolve(); }
+    });
+    await page.getByRole('button', { name: 'Check saved projects’ expected folders' }).click();
+    await held.promise;
+    await page.getByRole('button', { name: 'Review saved projects', exact: true }).click();
+    await expect(batch.locator('[data-next="preview-clone"]')).toHaveCount(2);
+    release.resolve();
+    await drained.promise;
+    await batch.getByRole('button', { name: 'Preview 2 new clones' }).click();
+    const apply = page.getByRole('button', { name: 'Clone 2 repositories', exact: true });
+    await expect(apply).toBeEnabled();
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.locator('summary').filter({hasText: 'Project to restore'}).click();
+    const pick = other.getByRole('checkbox', { name: 'Select company/blog-copy for this device' });
+    await expect(pick).toBeChecked();
+    await pick.uncheck();
+    await other.getByRole('button', {name: 'Save projects on this device'}).click();
+    await expect(other.getByText('Restore selection saved on this device.')).toBeVisible();
+    await expect(apply).toHaveCount(0, {timeout: 15000});
+    await expect(batch).toHaveCount(0);
+    expect(approvals).toBe(0);
+    expect(existsSync(path.join(runtime.workspaceRoot, 'company'))).toBe(false);
+    await other.close();
+  } finally {
+    release.resolve();
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('checkout evidence remains readable across six languages at phone and desktop widths', async ({page}) => {
+  test.setTimeout(60000);
+  const {fixture, runtime} = await restoreFixture();
+  try {
+    for (const name of ['alternative-worktree', 'copy']) {
+      fixture.git(runtime.workspaceRoot, 'clone', fixture.project, name);
+      fixture.git(path.join(runtime.workspaceRoot, name), 'remote', 'set-url', 'origin', 'git@github.com:Developer/Project.git');
+    }
+    const work = path.join(runtime.workspaceRoot, 'alternative-worktree');
+    writeFileSync(path.join(work, 'draft.txt'), 'keep');
+    const commit = fixture.git(work, 'rev-parse', 'HEAD');
+    await page.route('**/api/v1/commands', async route => {
+      if (route.request().postDataJSON().command !== 'workspace.restore-overview') return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      const request = route.request().postDataJSON();
+      expect(request.arguments.includeCheckoutHeads).toBe(true);
+      expect(json.data.rows[0].checkoutHeads).toMatchObject({'alternative-worktree': commit, copy: commit});
+      delete request.arguments.includeCheckoutHeads;
+      const legacy = await route.fetch({ postData: request });
+      const original = await legacy.json();
+      expect(original.ok).toBe(true);
+      expect(original.data.rows[0]).not.toHaveProperty('checkoutHeads');
+      json.data.rows[0].previous = {state: 'remaining', path: 'previous-failed-location'};
+      expect(validateContract('restore-overview', json.data)).toEqual([]);
+      await route.fulfill({response, json});
+    });
+    await reviewSavedProjects(page, runtime.launchURL, [projectPath]);
+    const row = page.locator('.batch-review [data-next="choose-checkout"]');
+    const picker = page.locator('header select:has(option[lang="ko"])');
+    for (const locale of ['en','ko','fr','es','hi','zh-Hans']) {
+      await picker.selectOption(locale);
+      await expect(page.locator('html')).toHaveAttribute('lang', locale);
+      const text = JSON.parse(readFileSync(path.join(root,'frontend/locales',locale,'ui.json'),'utf8'));
+      for (const width of [390,1365]) {
+        await page.setViewportSize({width,height:900});
+        await expect(row).toBeVisible();
+        await expect(row).toContainText(text['restore.existingState']);
+        await expect(row).toContainText(text['git.localChanges']);
+        await expect(row).toContainText(text['restoreProgress.lastAttempt']);
+        await expect(row).toContainText('previous-failed-location');
+        await expect(row).toContainText('alternative-worktree');
+        await expect(row.locator('.checkout-list li')).toHaveCount(2);
+        await expect(row.getByText(commit, {exact:true})).toHaveCount(2);
+        expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
+      }
+    }
+    expect(readFileSync(path.join(work,'draft.txt'),'utf8')).toBe('keep');
+  } finally {
+    await runtime.stop();
+    fixture.stop();
+  }
+});
+
+test('leaving and returning to a workspace invalidates its in-flight saved review', async ({page}) => {
+  const {fixture, runtime, workspaceId} = await restoreFixture();
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const drained = Promise.withResolvers<void>();
+  try {
+    const otherRoot = path.join(runtime.directory, 'other');
+    mkdirSync(otherRoot);
+    const other = JSON.parse(execFileSync(fixture.executable, ['workspace', 'create', '--root', otherRoot, '--yes', '--json'], {
+      encoding: 'utf8', env: { ...process.env, ...fixture.environment, WARIGARI_DATA_DIR: runtime.dataDirectory }
+    })).data.receipt.workspaceId;
+    await page.goto(runtime.launchURL);
+    await page.getByRole('link', {name:'Catalog sync', exact:true}).first().click();
+    await page.locator('summary').filter({hasText:'Project to restore'}).click();
+    const picker = page.getByRole('combobox', {name:'Workspace to restore'});
+    await picker.selectOption(workspaceId);
+    const pick = page.getByRole('checkbox', {name:'Select ' + projectPath + ' for this device'});
+    await pick.check();
+    await page.getByRole('button', {name:'Save projects on this device'}).click();
+    await page.route('**/api/v1/commands', async route => {
+      if (route.request().postDataJSON().command !== 'workspace.restore-overview') return route.continue();
+      const response = await route.fetch();
+      held.resolve();
+      await release.promise;
+      try { await route.fulfill({response}); } finally { drained.resolve(); }
+    });
+    await page.getByRole('button', {name:'Review saved projects', exact:true}).click();
+    await held.promise;
+    await picker.selectOption(other);
+    await expect(pick).toHaveCount(0);
+    await picker.selectOption(workspaceId);
+    await expect(pick).toBeChecked();
+    release.resolve();
+    await drained.promise;
+    await expect(page.locator('.batch-review')).toHaveCount(0);
+    await expect(page.getByRole('region', {name:'Review planned changes'})).toHaveCount(0);
+  } finally {
+    release.resolve();
     await runtime.stop();
     fixture.stop();
   }

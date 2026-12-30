@@ -408,7 +408,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeCommandResult(w, s.app.AccessRepositoryFolder(r.Context(), body.WorkspaceID, body.RepositoryID, open))
-	case "/api/v1/commands", "/api/v1/project-tree", "/api/v1/selection":
+	case "/api/v1/commands", "/api/v1/handoff-comparison", "/api/v1/project-tree", "/api/v1/selection":
 		if r.Method != http.MethodPost {
 			s.fail(w, 405, "INVALID_ARGUMENT", "Use POST for command requests.")
 			return
@@ -523,12 +523,13 @@ func (s *Server) openSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	var raw json.RawMessage
 	selectionOnly := r.URL.Path == "/api/v1/selection"
+	comparisonOnly := r.URL.Path == "/api/v1/handoff-comparison"
 	treeOnly := r.URL.Path == "/api/v1/project-tree"
 	limit := int64(warigari.DefaultRequestBytes)
 	if selectionOnly {
 		limit = warigari.LargeSelectionRequestBytes
 	}
-	if treeOnly {
+	if treeOnly || comparisonOnly {
 		limit = 2 << 20
 	}
 	if !s.decodeLimited(w, r, &raw, limit) {
@@ -546,6 +547,10 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	}
 	if selectionOnly && !application.LargeSelection(body.Command) {
 		s.fail(w, 400, "INVALID_ARGUMENT", "This endpoint accepts setup plans and handoff checks only.")
+		return
+	}
+	if comparisonOnly && (body.Command != "profile.restore-overview" || body.Arguments["compare"] != true || body.Arguments["snapshot"] == nil) {
+		s.fail(w, 400, "INVALID_ARGUMENT", "Use this resource to compare a session snapshot.")
 		return
 	}
 	if treeOnly && body.Command != "workspace.project-tree" {

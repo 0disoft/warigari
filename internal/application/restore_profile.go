@@ -27,7 +27,7 @@ func dispatchRestoreProfile(ctx context.Context, request Request, store *storage
 			return Failure(id, "USER_SELECTION_REQUIRED", "Preview the session and confirm the exact review.")
 		}
 		ids, transport := handoffArguments(request)
-		edit, err := store.SaveSession(ctx, request.WorkspaceID, arg("name"), profile, expected, transport, ids)
+		edit, err := store.SaveSessionBatch(ctx, request.WorkspaceID, arg("name"), profile, expected, transport, ids, arg("batchId"))
 		if err != nil {
 			return failResult(id, err)
 		}
@@ -61,7 +61,23 @@ func dispatchRestoreProfile(ctx context.Context, request Request, store *storage
 		}
 		return Success(id, review)
 	case "profile.restore-overview":
-		review, err := store.ReviewProfileOverview(ctx, profile)
+		var review storage.RestoreOverview
+		var err error
+		if compare, _ := request.Arguments["compare"].(bool); compare {
+			var snapshot *storage.SessionSnapshot
+			if input, ok := request.Arguments["snapshot"]; ok {
+				raw, e := json.Marshal(input)
+				if e != nil || json.Unmarshal(raw, &snapshot) != nil {
+					return Failure(id, "INVALID_ARGUMENT", "Select a valid session comparison file.")
+				}
+			}
+			review, err = store.CompareSession(ctx, profile, arg("profileRevision"), arg("setupId"), snapshot)
+		} else {
+			if arg("profileRevision") != "" || arg("setupId") != "" || request.Arguments["snapshot"] != nil {
+				return Failure(id, "INVALID_ARGUMENT", "Use compare for handoff evidence.")
+			}
+			review, err = store.ReviewProfileOverview(ctx, profile)
+		}
 		if err != nil {
 			return failResult(id, err)
 		}

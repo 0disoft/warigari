@@ -35,6 +35,8 @@ type RestoreManifest struct {
 }
 
 type PinnedRestoreRow struct {
+	boundCheckout *SavedRestoreCheckout
+	problem       *domain.Diagnostic
 	RestorePin
 	// CurrentHead may describe an alternative checkout offered for review.
 	targetHead  string
@@ -122,6 +124,8 @@ func (s *Store) ReviewPinnedRestore(ctx context.Context, workspaceID string, man
 	for _, project := range review.Projects {
 		row := &rows[pins[project.ID]]
 		row.ActualPath = project.ActualPath
+		row.boundCheckout = project.boundCheckout
+		row.problem = project.Problem
 		if row.Revision == "" {
 			switch {
 			case project.Action == "connected":

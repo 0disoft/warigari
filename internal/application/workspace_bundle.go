@@ -31,8 +31,8 @@ func (s *Service) ExportWorkspaceBundle(ctx context.Context, id string, options 
 	return Success(id, bundle)
 }
 
-func (s *Service) ImportWorkspaceBundle(ctx context.Context, id string, raw []byte, phase, expected string, approved []string) Result {
-	if !slices.Contains([]string{"structure", "mappings", "checkouts", "checkout-overview"}, phase) ||
+func (s *Service) ImportWorkspaceBundle(ctx context.Context, id string, raw []byte, phase, expected string, approved []string, includeHeads bool) Result {
+	if (includeHeads && phase != "checkout-overview") || !slices.Contains([]string{"structure", "mappings", "checkouts", "checkout-overview"}, phase) ||
 		(expected != "" && (!sha256Revision.MatchString(expected) || phase == "checkouts" || phase == "checkout-overview")) ||
 		(len(approved) != 0 && (phase != "mappings" || expected == "" || len(approved) > 128)) ||
 		(phase == "mappings" && expected != "" && len(approved) == 0) {
@@ -48,6 +48,8 @@ func (s *Service) ImportWorkspaceBundle(ctx context.Context, id string, raw []by
 	}
 	reply := Success(id, result)
 	switch result := result.(type) {
+	case storage.RestoreOverview:
+		projectCheckoutHeads(result, includeHeads)
 	case storage.WorkspaceBundleReview:
 		if !result.Applied {
 			reply.Status = "planned"

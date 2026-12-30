@@ -80,6 +80,8 @@ func (s *Service) dispatchRestoreReview(ctx context.Context, request Request) Re
 		if err != nil {
 			return failResult(request.RequestID, err)
 		}
+		include, _ := request.Arguments["includeCheckoutHeads"].(bool)
+		projectCheckoutHeads(view, include)
 		return Success(request.RequestID, view)
 	}
 	if request.Command == "workspace.restore-next" {
@@ -117,4 +119,13 @@ func (s *Service) reviewRestore(ctx context.Context, id, workspace, revision str
 		return failResult(id, err)
 	}
 	return Success(id, result)
+}
+
+func projectCheckoutHeads(view storage.RestoreOverview, include bool) {
+	if include {
+		return
+	}
+	for i := range view.Rows {
+		view.Rows[i].CheckoutHeads = nil
+	}
 }

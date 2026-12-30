@@ -395,3 +395,48 @@ For project-tree requests with large selections, the workbench may send the
 same `workspace.project-tree` execute envelope to `POST /api/v1/project-tree`.
 This read-only route accepts up to 2 MiB and uses the same session, Origin,
 CSRF, and typed command validation as `/api/v1/commands`.
+
+### Restore evidence in v1.42
+
+The workbench requests `includePlacements: true` with `setup.plan`,
+`setup.resume` and `setup.verify`. The optional `placements` array follows
+the order of setup items and uses the placement definition in the
+[restore overview schema](../../contracts/schemas/restore-overview.schema.json).
+Session batches also include the exact `profileRevision` with this option.
+Omit it for the original setup response. History and progress retain the
+original batch fields.
+Review decisions and execution still use the original setup review token.
+
+For multiple matching checkouts, pass `includeCheckoutHeads: true` to
+`workspace.restore-overview` to request `checkoutHeads` on each placement,
+keyed by relative path. The bundle endpoint accepts the same opt-in as
+`?phase=checkout-overview&includeCheckoutHeads=true`. Only observed commit IDs appear. A missing entry
+does not imply a match to the requested revision. The single current commit,
+when available, is in `currentHead`. Treat `previous` as historical evidence.
+Only the current `next` action describes how to proceed.
+
+### Handoff comparison
+
+Use `workspace.handoff-check` with `includeGroups: true` to receive
+`migrationRequired` or groups of verified pins. An empty set omits `groups`.
+Pass the group's `batchId` and `repositoryIds` to both phases of `session.save`.
+A changed commit or branch requires a new check.
+
+`profile.restore-overview` with `compare: true` accepts `profileId`, optional
+`profileRevision`, `setupId` and a portable `snapshot` from an earlier
+`handoff.snapshot`. The result contains no approval digest. Each placement has
+one `handoffState` counted in `handoff.counts`. A revision mismatch returns
+`PLAN_STALE`. POST larger snapshot requests to `/api/v1/handoff-comparison`
+with the same authenticated command envelope and CSRF header (2 MiB maximum).
+This endpoint accepts only comparisons with snapshots.
+
+### Workspace update evidence
+
+Use `workspace.update-scope` for local classification. It neither fetches
+nor changes approval targets. On `workspace.update-page` and
+`workspace.update-flow`, `includeCoverage: true` requests counts for the
+original selection across pages. Missing evidence stays unchecked.
+For a local review use `includeReview: true` with the flow's inspect or
+report action. Send `workspace.update` with `action: "replan-remaining"` and
+the original `planId` to replace its approval. The result references the
+original plan via `retryOf` and needs explicit approval before Pull.

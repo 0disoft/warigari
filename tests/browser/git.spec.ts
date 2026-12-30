@@ -336,7 +336,7 @@ test('project status filters distinguish outgoing, incoming, and uncommitted wor
   }
 });
 
-function savedReport(directory: string, workspaceId: string, size: number) {
+function savedReport(directory: string, workspaceId: string, size: number, verified?: number) {
   const planId = 'plan_00000000-0000-4000-8000-000000000001';
   const folder = path.join(directory, 'workspace-updates');
   mkdirSync(folder, { recursive: true });
@@ -344,12 +344,54 @@ function savedReport(directory: string, workspaceId: string, size: number) {
     planId, workspaceId, state: 'complete', catalog: 'disconnected', operations: [], concurrency: 4,
     projects: Array.from({ length: size }, (_, i) => ({
       repositoryId: 'repo_00000000-0000-4000-8000-' + String(i).padStart(12, '0'),
-      path: 'development/project-' + i, state: i % 2 ? 'current' : 'updated',
+      path: 'development/project-' + i, state: verified !== undefined || i % 2 ? 'current' : 'updated',
       branch: 'main', upstream: 'origin/main', head: i.toString(16).padStart(40, '0'), outgoing: 0, incoming: 0
     }))
   };
-  writeFileSync(path.join(folder, planId + '.json'), JSON.stringify({ Version: 1, Report: report, Groups: [] }));
+  const intent = verified === undefined ? undefined : {
+    Version: 1, ID: planId, Workspace: workspaceId, Fetch: true, Concurrency: 4,
+    Targets: Object.fromEntries(report.projects.map(row => [row.repositoryId, 'original'])),
+    Observations: report.projects.map(({repositoryId}, i) => ({
+      repositoryId, state: 'current', remote: i < verified ? 'verified' : 'unchecked',
+      remoteCheckedAt: i < verified ? '2026-11-20T10:00:00Z' : undefined
+    }))
+  };
+  writeFileSync(path.join(folder, planId + '.json'), JSON.stringify({ Version: 1, Report: report, Groups: [], intent }));
 }
+
+test('remote coverage includes the last page and survives filtering', async ({ page }) => {
+  const runtime = await startRuntime();
+  try {
+    const f = fixture(runtime);
+    savedReport(runtime.dataDirectory, f.workspace, 13, 12);
+    const base = ['workspace', 'update-page', '-w', f.workspace];
+    const report = f.cli(base).data;
+    expect(report).not.toHaveProperty('coverage');
+    const totals = { total: 13, verified: 12, failed: 0, unchecked: 1, legacy: false, latestVerifiedAt: '2026-11-20T10:00:00Z' };
+    expect(f.cli([...base, '--include-coverage']).data.coverage).toEqual(totals);
+    expect(f.cli(['workspace', 'update-flow', '-w', f.workspace, '--report', report.planId, '--include-coverage']).data.coverage).toEqual(totals);
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Overview');
+    const panel = page.locator('.workspace-update');
+    const last = panel.getByRole('button', { name: 'Last update report' });
+    await last.click();
+    const summary = panel.locator('.coverage');
+    await expect(summary).toContainText('Remote verified 12/13');
+    await expect(summary.locator('time')).toHaveAttribute('datetime', totals.latestVerifiedAt);
+    await expect(panel).not.toContainText('No repositories to pull.');
+    await panel.getByRole('button', { name: 'Matches tracking branch (13)' }).click();
+    await panel.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(panel.locator('article')).toHaveCount(1);
+    await expect(summary).toContainText('Remote not verified 1');
+    savedReport(runtime.dataDirectory, f.workspace, 13, 13);
+    await last.click();
+    await expect(panel).toContainText('No repositories to pull.');
+    savedReport(runtime.dataDirectory, f.workspace, 0, 0);
+    await last.click();
+    await expect(summary).toHaveText('No repositories were selected.');
+    await expect(panel).not.toContainText('No repositories to pull.');
+  } finally { await runtime.stop(); }
+});
 
 test('saved update pages use full counts, keep source order and reset on revision change', async ({ page }) => {
   const runtime = await startRuntime();
@@ -368,6 +410,7 @@ test('saved update pages use full counts, keep source order and reset on revisio
     await expect(panel.getByRole('button', { name: 'Fetch and review' })).toBeVisible();
     await panel.getByRole('button', { name: 'Last update report' }).click();
     await expect(panel.locator('article')).toHaveCount(12);
+    await expect(panel.locator('.coverage')).toContainText('older report');
     await expect(panel.locator('article').nth(1)).toContainText('project-1');
     await panel.getByRole('button', { name: 'Updated (250)' }).click();
     await expect(panel.locator('article').nth(1)).toContainText('project-2');
@@ -382,7 +425,7 @@ test('saved update pages use full counts, keep source order and reset on revisio
 });
 
 test('measure click to first saved update row against a baseline executable', async ({ browser }) => {
-  test.skip(!process.env.WARIGARI_UPDATE_BASELINE, 'Set WARIGARI_UPDATE_BASELINE to a local v1.36 executable.');
+  test.skip(!process.env.WARIGARI_UPDATE_BASELINE, 'Set WARIGARI_UPDATE_BASELINE to a local baseline executable.');
   test.setTimeout(120_000);
   const runs = [];
   try {
@@ -393,7 +436,10 @@ test('measure click to first saved update row against a baseline executable', as
       await page.goto(runtime.launchURL);
       await openView(page, 'Overview');
       const panel = page.locator('.workspace-update');
-      if (executable) await panel.locator('summary').click();
+      await expect(panel).toBeVisible();
+      if (await panel.evaluate(node => node instanceof HTMLDetailsElement && !node.open)) {
+        await panel.locator('summary').click();
+      }
       await expect(panel.getByRole('button', { name: 'Fetch and review' })).toBeVisible();
       const button = panel.getByRole('button', { name: 'Last update report' });
       await expect(button).toBeEnabled();

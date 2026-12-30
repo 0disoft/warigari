@@ -1,9 +1,15 @@
 <script lang="ts">
+  import Circle from '@lucide/svelte/icons/circle';
+  import CircleCheck from '@lucide/svelte/icons/circle-check';
+  import CircleDot from '@lucide/svelte/icons/circle-dot';
+  import SessionComparison from './SessionComparison.svelte';
+  import RestorePlacementRow from './RestorePlacementRow.svelte';
   import DeviceExclusions from './DeviceExclusions.svelte';
   import OfflinePackage from './OfflinePackage.svelte';
   import NetworkLimit from './NetworkLimit.svelte';
   import { onMount } from 'svelte';
-  import { command, applySetup, type WorkspaceListing } from './api';
+  import { command, applySetup, type RestorePlacement, type WorkspaceListing } from './api';
+  import { setupLabels } from './ui-text';
   import { i18n } from './i18n';
 
   let { listing }: { listing: WorkspaceListing | null } = $props();
@@ -11,11 +17,12 @@
   const stages = ['workspace', 'root', 'discovery', 'checkout', 'runtime', 'credentials', 'verification'] as const;
   type Mode = typeof modes[number];
   type Stage = typeof stages[number] | 'complete' | 'cancelled' | 'catalog' | 'git';
-  type Saved = { packBytes?: number; networkLimit?: number; batches?: {operationId?: string; profileId?: string; state: string; done: number; failed: number; waiting: number}[]; setupId: string; workspaceId: string; mode: Mode; stage: Stage; cancelled?: boolean; jobIds?: string[] };
+  type Saved = { packBytes?: number; networkLimit?: number; batches?: {operationId?: string; profileId?: string; profileRevision?: string; state: keyof typeof setupLabels; done: number; failed: number; waiting: number}[]; setupId: string; workspaceId: string; mode: Mode; stage: Stage; cancelled?: boolean; jobIds?: string[] };
   type Inspection = { git: boolean; github: boolean; catalog: boolean; setups: Saved[] };
   type Report = Saved & {
     ready: boolean; completed: string[]; pending: string[]; review?: string;
     approval?: 'bind' | 'clone' | 'profile' | 'runtime';
+    placements?: RestorePlacement[];
     items?: { repositoryId: string; action: string; path: string; remote?: string; commit?: string }[];
     tools?: { tool: string; version?: string; state: string }[];
     checks?: { repositoryId: string; issues: string[] }[];
@@ -24,7 +31,7 @@
   type Project = { repositoryId: string; path: string };
   let inspection = $state<Inspection>();
   let report = $state.raw<Report>();
-  let sessions = $state<{ profileId: string; name: string }[]>([]);
+  let sessions = $state<{ profileId: string; revision: string; name: string }[]>([]);
   let projects = $state<Project[]>([]);
   let chosen = $state('');
   const workspace = $derived(chosen || listing?.activeWorkspaceId || listing?.workspaces[0]?.id || '');
@@ -69,8 +76,8 @@
         .then(data => { if (!controller.signal.aborted) projects = data.projects; })
         .catch(() => { if (!controller.signal.aborted) error = $i18n.t('ui:health.failed'); });
     } else if (mode === 'session') {
-      command<{ profiles: { id: string; revisions: { name: string }[] }[] }>('profile.list', {}, undefined, 'execute', controller.signal)
-        .then(data => { if (!controller.signal.aborted) sessions = data.profiles.map(p => ({ profileId: p.id, name: p.revisions.at(-1)?.name ?? p.id })); })
+      command<{ profiles: { id: string; revisions: { revision: string; name: string }[] }[] }>('profile.list', {}, undefined, 'execute', controller.signal)
+        .then(data => { if (!controller.signal.aborted) sessions = data.profiles.map(p => ({ profileId: p.id, revision: p.revisions.at(-1)?.revision ?? '', name: p.revisions.at(-1)?.name ?? p.id })); })
         .catch(() => { if (!controller.signal.aborted) error = $i18n.t('ui:health.failed'); });
     }
     return () => controller.abort();
@@ -95,7 +102,7 @@
     void run(async () => {
       const keys = names.trim().split(/[\s,]+/).filter(Boolean);
       report = await command<Report>('setup.plan', {
-        mode, repositoryIds: mode === 'selected' ? selected : undefined,
+        includePlacements: true, mode, repositoryIds: mode === 'selected' ? selected : undefined,
         profileIds: mode === 'session' ? profiles : undefined,
         continueIndependent: independent && (mode === 'selected' || mode === 'all') || undefined,
         networkLimit: mode !== 'catalog' ? networkLimit : undefined,
@@ -124,7 +131,7 @@
           throw cause;
         }
       }
-      report = await command<Report>('setup.' + (action === 'apply' ? 'verify' : action), { setupId: id });
+      report = await command<Report>('setup.' + (action === 'apply' ? 'verify' : action), { setupId: id, includePlacements: action === 'cancel' ? undefined : true });
       chosen = report.workspaceId;
       await inspect();
     });
@@ -132,18 +139,29 @@
   function reset() { report = undefined; approved = false; accepted = ''; }
 </script>
 
+{#snippet stepMark(done: boolean, current = false)}
+  {#if done}<CircleCheck size={16} color="var(--success)" aria-label={$i18n.t('ui:batch.done')} />
+  {:else if current}<CircleDot size={16} color="var(--accent-edge)" aria-hidden="true" />
+  {:else}<Circle size={13} color="var(--control-line)" aria-label={$i18n.t('ui:label.pending')} />{/if}
+{/snippet}
+
 <section id="setup" aria-busy={busy}>
   <p>{$i18n.t('ui:setup.intro')}</p>
   <DeviceExclusions {workspace} disabled={busy} changed={() => { policyVersion++; reset(); }} />
   <ol>
-    <li>{inspection?.git && inspection.github ? '✓' : '○'} <a href="#/github">{$i18n.t('ui:setup.auth')}</a>
-      {#if inspection} · Git {inspection.git ? '✓' : '○'} · GitHub {inspection.github ? '✓' : '○'}{/if}
+    <li>{@render stepMark(!!inspection?.git && inspection.github)}
+      <div><a href="#/github">{$i18n.t('ui:setup.auth')}</a>
+        {#if inspection}
+          <small>Git · {$i18n.t(inspection.git ? 'ui:health.ready' : 'ui:scope.review')}</small>
+          <small>GitHub · {$i18n.t(inspection.github ? 'ui:health.ready' : 'ui:scope.review')}</small>
+        {/if}
+      </div>
     </li>
-    <li>{inspection?.catalog ? '✓' : '○'} <a href="#/catalog-sync">{$i18n.t('ui:app.catalogSync')}</a></li>
+    <li>{@render stepMark(!!inspection?.catalog)} <a href="#/catalog-sync">{$i18n.t('ui:app.catalogSync')}</a></li>
     {#each stages as stage}
       {#if stage === 'workspace' || (report?.mode ?? mode) !== 'catalog'}
-        <li class:active={report?.stage === stage}>
-          {report?.completed.includes(stage) ? '✓' : report?.stage === stage ? '●' : '○'}
+        <li class:active={report?.stage === stage} aria-current={report?.stage === stage ? 'step' : undefined}>
+          {@render stepMark(!!report?.completed.includes(stage), report?.stage === stage)}
           {#if stage === 'root' && workspace}<a href={rootLink}>{$i18n.t('ui:setup.root')}</a>
           {:else if stage === 'credentials'}<a href="#/vault">{$i18n.t('ui:setup.credentials')}</a>
           {:else if stage === 'workspace'}<a href="#/workspaces">{$i18n.t('ui:setup.workspace')}</a>
@@ -199,36 +217,58 @@
       <button onclick={() => run(inspect)}>{$i18n.t('ui:app.refresh')}</button>
     </div>
   </fieldset>
+  {#if mode === 'session' || report?.mode === 'session'}
+    {#key JSON.stringify([workspace, profiles, report, policyVersion, sessions])}
+      <SessionComparison {busy} {sessions} {profiles} setup={report}
+        onreview={mode === 'session' && current ? (id) => { reset(); profiles = [id]; plan(); } : undefined} />
+    {/key}
+  {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if accepted}<code>{accepted}</code>{/if}
   {#if report}
     {@const result = report}
+    {@const recovery = result.placements?.some(row => row.next.kind === 'wait-for-restore' || row.next.kind === 'review-recovery')}
     <h2>{$i18n.t(`ui:setup.${result.stage}`)} · {$i18n.t(`ui:setup.${result.mode}`)}</h2>
     <p>{$i18n.t('ui:setup.saved')} · <code>{result.setupId}</code></p>
     {#if result.networkLimit}<p>{$i18n.t('ui:batch.network')} {result.networkLimit} · {$i18n.t('ui:batch.bytes')} {result.packBytes ?? 0}</p>{/if}
     {#each result.batches ?? [] as batch, i}
-      <p><strong>{$i18n.t('ui:batch.group')} {i + 1}</strong> · {batch.profileId ?? ''} {batch.state}
-        · {$i18n.t('ui:batch.done')} {batch.done} · {$i18n.t('ui:batch.failed')} {batch.failed} · {$i18n.t('ui:batch.waiting')} {batch.waiting}
+      <div class="setup-batch" data-state={batch.state}>
+        <strong>{$i18n.t('ui:batch.group')} {i + 1} · {$i18n.t(setupLabels[batch.state])}</strong>
+        <span>{$i18n.t('ui:batch.done')} {batch.done}</span>
+        <span class:failure={batch.failed > 0}>{$i18n.t('ui:batch.failed')} {batch.failed}</span>
+        <span>{$i18n.t('ui:batch.waiting')} {batch.waiting}</span>
+        {#if batch.profileId}<code>{batch.profileId}</code>{/if}
         {#if batch.operationId && batch.failed}
           <a href={'#/history?' + new URLSearchParams({operation: batch.operationId})}>{$i18n.t('ui:app.history')} · {batch.operationId}</a>
         {/if}
-      </p>
+      </div>
     {/each}
     <button onclick={() => downloadReport(result)}>{$i18n.t('ui:environment.download')}</button>
     {#if result.checks?.length}
       <p>{$i18n.t('ui:setup.verification')} · ✓ {result.checks.filter(c => !c.issues.length).length} / {result.checks.length}</p>
     {/if}
     {#if result.ready}<p role="status">✓ {$i18n.t('ui:health.ready')}</p>{/if}
-    <div class="scroll">
-      {#each result.items ?? [] as p}
-        <p><strong>{p.action}</strong> · <a href={'#/projects?' + new URLSearchParams({ workspace: result.workspaceId, repository: p.repositoryId })}>{p.path}</a>
-          <code>{p.remote ?? ''} {p.commit ?? ''}</code> {issues.get(p.repositoryId)?.join(', ') ?? ''}</p>
+    <div class="review-items">
+      {#each result.items ?? [] as p, index}
+        {@const row = result.placements?.[index]}
+        {#if row && row.repositoryId === p.repositoryId}
+          <RestorePlacementRow {row} profile={result.mode === 'session'}
+            href={'#/projects?' + new URLSearchParams({ workspace: result.workspaceId, repository: p.repositoryId })}>
+            {#if p.action === 'bind'}<p>{$i18n.t('ui:setup.bind')} · <code>{p.path}</code></p>{/if}
+            {#if p.action === 'missing'}<p>{$i18n.t('ui:setup.reconnect')} · {$i18n.t('ui:restore.noLocalMatch')}</p>{/if}
+            {#if p.remote && result.mode !== 'session'}<code>{p.remote}</code>{/if}
+            {#if issues.get(p.repositoryId)?.length}<p>{issues.get(p.repositoryId)?.join(', ')}</p>{/if}
+          </RestorePlacementRow>
+        {:else}
+          <p><strong>{p.action}</strong> · <a href={'#/projects?' + new URLSearchParams({ workspace: result.workspaceId, repository: p.repositoryId })}>{p.path}</a>
+            <code>{p.remote ?? ''} {p.commit ?? ''}</code> {issues.get(p.repositoryId)?.join(', ') ?? ''}</p>
+        {/if}
       {/each}
       {#each result.tools ?? [] as t}<p>{t.tool} {t.version ?? ''} · {t.state}</p>{/each}
       {#each result.credentials ?? [] as c}<p>{c.name} · {c.state}</p>{/each}
     </div>
     {#if !result.cancelled}
-      {#if result.approval && result.review}
+      {#if result.approval && result.review && !recovery}
         <label><input type="checkbox" bind:checked={approved} disabled={busy} />{$i18n.t('ui:setup.confirm')} · {$i18n.t(`ui:setup.${result.approval}`)}</label>
         <button disabled={busy || !approved} onclick={() => advance(result.setupId, 'apply')}>{$i18n.t('ui:setup.apply')}</button>
       {/if}
@@ -240,7 +280,7 @@
   {/if}
   {#if inspection?.setups.length}
     <h2>{$i18n.t('ui:setup.history')}</h2>
-    <div class="scroll">
+    <div class="scroll saved-setups">
       {#each inspection.setups as saved}
         <p>{listing?.workspaces.find(w => w.id === saved.workspaceId)?.name} · {$i18n.t(`ui:setup.${saved.mode}`)} · {$i18n.t(`ui:setup.${saved.stage}`)}
           <code>{saved.setupId}</code>
@@ -263,6 +303,16 @@
   .active { font-weight: 700; }
   fieldset { display: grid; gap: .9rem; border: none; min-width: 0; padding: 1rem 0; }
   label, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; margin-block: .5rem; }
+  .setup-batch, .saved-setups p {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.25rem;
+    border-top: 1px solid var(--line); margin: 0; padding-block: .85rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .saved-setups button { margin-inline-start: auto; }
+  .saved-setups code, .setup-batch code { font-size: var(--text-small); color: var(--text-muted); background: none; padding: 0; }
+  .failure { color: var(--danger); font-weight: 650; }
+  .review-items { margin-block: 1rem; }
+  h2 { margin-block: 1.75rem 1rem; }
   .scroll { max-height: 20rem; overflow: auto; }
   input, select { max-width: 100%; }
 </style>

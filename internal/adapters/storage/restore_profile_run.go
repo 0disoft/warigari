@@ -100,15 +100,7 @@ func (s *Store) reviewRestoreProfile(ctx context.Context, id string, inspectWork
 			return result, excludedError()
 		}
 		row, location := s.inspectProfilePlacement(ctx, view, paths, placements[pin.PlacementID], pin, inspectWorktree)
-		if location != "" {
-			if prior, exists := locations[location]; exists {
-				problem := gitProblem(domain.Fail("PATH_CONFLICT", "Multiple placements resolve to the same local directory."))
-				result.Rows[prior].Action, result.Rows[prior].Problem = "conflict", problem
-				row.Action, row.Problem = "conflict", problem
-			} else {
-				locations[location] = len(result.Rows)
-			}
-		}
+		result.checkLocation(locations, location, &row)
 		result.Rows = append(result.Rows, row)
 	}
 	current, err := s.Load(ctx)
@@ -509,4 +501,18 @@ func (s *Store) restoreProfileItem(ctx context.Context, run RestoreProfileRun, i
 	}
 	item.State = "succeeded"
 	return nil
+}
+
+func (r *RestoreProfileReview) checkLocation(locations map[string]int, location string, row *RestoreProfileRow) int {
+	if location != "" {
+		if prior, exists := locations[location]; exists {
+			problem := gitProblem(domain.Fail("PATH_CONFLICT", "Multiple placements resolve to the same local directory."))
+			r.Rows[prior].Action, r.Rows[prior].Problem = "conflict", problem
+			row.Action, row.Problem = "conflict", problem
+			return prior
+		} else {
+			locations[location] = len(r.Rows)
+		}
+	}
+	return -1
 }

@@ -28,6 +28,7 @@ type SavedRestoreReviewRow struct {
 	Problem        *domain.Diagnostic `json:"problem,omitempty"`
 	remote         string
 	boundCandidate *discovery.Candidate
+	boundCheckout  *SavedRestoreCheckout
 }
 
 type SavedRestoreReview struct {
@@ -215,6 +216,10 @@ func (s *Store) inspectRestoreLayout(ctx context.Context, result SavedRestoreRev
 			case verified:
 				row.Action, row.Reason = "connected", ""
 				row.boundCandidate = &candidate
+				if include, _ := ctx.Value(placementEvidenceKey{}).(bool); include {
+					checkout := s.inspectRestoreCheckout(ctx, root, candidate, GitTarget{Repository: repo, GitLab: gitlab})
+					row.boundCheckout = &checkout
+				}
 			case key != "":
 				row.CheckoutGroup = key
 				wanted[key] = GitTarget{Repository: repo, GitLab: gitlab}

@@ -59,6 +59,12 @@ func (s *Service) Dispatch(ctx context.Context, request Request) Result {
 		return s.workspaceUpdatePage(ctx, request, store)
 	case "workspace.update":
 		return s.workspaceUpdate(ctx, request, store)
+	case "workspace.update-scope":
+		result, e := store.WorkspaceUpdateScope(ctx, request.WorkspaceID)
+		if e != nil {
+			return failResult(request.RequestID, e)
+		}
+		return Success(request.RequestID, result)
 	case "workspace.exclusions":
 		result, e := store.Exclusions(ctx)
 		if e != nil {

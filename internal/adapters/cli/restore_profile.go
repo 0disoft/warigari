@@ -116,6 +116,20 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 	sessions.AddCommand(&cobra.Command{Use: "list", Short: "Show saved sessions and branch labels", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
 		dispatch.run(cmd, "session.list", "execute", map[string]any{})
 	}})
+	var revision, setupID string
+	compare := &cobra.Command{Use: "compare PROFILE_ID", Short: "Compare saved pins with local checkouts without fetching", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, ids []string) {
+		args := map[string]any{"profileId": ids[0], "compare": true}
+		if revision != "" {
+			args["profileRevision"] = revision
+		}
+		if setupID != "" {
+			args["setupId"] = setupID
+		}
+		dispatch.run(cmd, "profile.restore-overview", "execute", args)
+	}}
+	compare.Flags().StringVar(&revision, "revision", "", "Require this exact profile revision")
+	compare.Flags().StringVar(&setupID, "setup", "", "Match a recorded setup batch")
+	sessions.AddCommand(compare)
 	sessions.AddCommand(&cobra.Command{Use: "review PROFILE_ID", Short: "Review session checkouts before resuming", Args: cobra.ExactArgs(1), Run: func(cmd *cobra.Command, args []string) {
 		dispatch.run(cmd, "profile.restore-overview", "execute", map[string]any{"profileId": args[0]})
 	}})
@@ -125,6 +139,7 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 	resume.Flags().BoolVar(&wait, "wait", false, "Run the approved job and wait")
 	_ = resume.MarkFlagRequired("review")
 	sessions.AddCommand(resume)
+	var batchID string
 	var selected []string
 	var transport string
 	capture := &cobra.Command{Use: "save", Short: "Preview or confirm a session for linked projects", Args: cobra.NoArgs, Run: func(cmd *cobra.Command, _ []string) {
@@ -133,6 +148,9 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 			return
 		}
 		args := map[string]any{"name": name, "transport": transport}
+		if batchID != "" {
+			args["batchId"] = batchID
+		}
 		if id != "" {
 			args["profileId"] = id
 		}
@@ -146,6 +164,7 @@ func addRestoreProfileCommands(root *cobra.Command, dispatch commandDispatcher, 
 		}
 		dispatch.run(cmd, "session.save", mode, args)
 	}}
+	capture.Flags().StringVar(&batchID, "batch", "", "Batch ID from workspace handoff-check --groups")
 	capture.Flags().StringVar(&name, "name", "", "Session name")
 	_ = capture.MarkFlagRequired("name")
 	capture.Flags().StringVar(&id, "profile", "", "Append a revision to this profile")

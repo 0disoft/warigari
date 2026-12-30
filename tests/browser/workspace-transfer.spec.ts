@@ -1,6 +1,10 @@
+import { sessionFixture } from '../support/session-fixture';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { openView } from '../support/browser-navigation';
-import { startRuntime } from '../support/runtime.mjs';
+import { binary, startRuntime } from '../support/runtime.mjs';
 
 test('an offline workspace can be imported, attached, and reopened with its saved projects', async ({ page }) => {
   const runtime = await startRuntime();
@@ -113,5 +117,49 @@ test('a restore bundle carries its pinned checkout into the offline root flow', 
     await expect(page.getByRole('button', { name: 'Preview revision clone' })).toBeVisible();
   } finally {
     await runtime.stop();
+  }
+});
+
+test('offline handoff compares a second device without installing a profile or authorizing restore', async ({page}) => {
+  test.setTimeout(90_000);
+  const {runtime: source, cli, workspaceId} = await sessionFixture();
+  const target = await startRuntime({uiArgs: ['--no-auto-sync']});
+  try {
+    const args = ['session', 'save', '--workspace', workspaceId, '--name', 'Offline handoff'];
+    cli(...args, '--expect-review', cli(...args).review, '--yes');
+    const file = path.join(source.directory, 'workspace.json');
+    cli('workspace', 'export', '--workspace', workspaceId, '--output', file);
+    const receive = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json', '--non-interactive'], {
+      encoding: 'utf8', env: {...process.env, WARIGARI_DATA_DIR: target.dataDirectory}
+    })).data;
+    const transfer = receive('workspace', 'import', file);
+    receive('workspace', 'import', file, '--expect-review', transfer.review, '--yes');
+    const setup = page.locator('#setup');
+    const table = setup.locator('.session-comparison');
+    async function open(url: string) {
+      await page.goto(url);
+      await openView(page, 'Set up this computer');
+      await setup.getByLabel('Setup mode').selectOption('session');
+    }
+    await open(source.launchURL);
+    await setup.getByRole('checkbox', {name: 'Offline handoff'}).check();
+    await table.getByRole('button', {name: /Compare handoff/}).click();
+    await expect(table).toContainText('Matches 1');
+    const download = page.waitForEvent('download');
+    await table.getByRole('button', {name: 'Download comparison file'}).click();
+    const buffer = readFileSync(await (await download).path());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(target.launchURL);
+    await table.getByLabel('Open comparison file').setInputFiles({name:'session.json', mimeType:'application/json', buffer});
+    await expect(table).toContainText('Not linked 1');
+    await expect(table).not.toContainText('Conflict');
+    await expect(table.getByRole('link', {name: 'Connect local folders'})).toHaveAttribute('href',
+      '#/catalog-sync?workspace=' + workspaceId + '&task=root');
+    await expect(table).toContainText('Matches 0');
+    expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(receive('profile','list').profiles).toEqual([]);
+    expect(receive('setup','inspect').setups).toEqual([]);
+  } finally {
+    await Promise.all([target.stop(), source.stop()]);
   }
 });

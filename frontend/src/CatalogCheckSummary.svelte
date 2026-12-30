@@ -41,9 +41,21 @@
 </div>
 
 <style>
-  .check-summary { font-size: var(--text-small); margin-block: .5rem; }
-  .check-summary > div { display: flex; flex-wrap: wrap; gap: .125rem .65rem; margin-top: .25rem; }
+  .check-summary { font-size: var(--text-secondary); margin-block: .8rem; container-type: inline-size; }
+  .check-summary > div {
+    display: grid;
+    align-items: baseline;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: .3rem .85rem;
+    padding-block: .55rem;
+    border-block-start: 1px solid var(--line);
+  }
   span:first-child { font-weight: 600; }
+  .check-summary > div > :nth-child(n+3) { grid-column: 2; justify-self: start; }
+  @container (min-width: 37rem) {
+    .check-summary > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr); }
+    .check-summary > div > :nth-child(n+3) { grid-column: 3; }
+  }
   time { font-variant-numeric: tabular-nums; }
   .retry { color: var(--warning); }
 </style>

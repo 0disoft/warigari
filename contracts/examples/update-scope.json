@@ -1,0 +1,16 @@
+{
+  "workspaceId": "ws_00000000-0000-4000-8000-000000000001",
+  "total": 1,
+  "linked": 0,
+  "unlinked": 0,
+  "excluded": 0,
+  "review": 1,
+  "projects": [
+    {
+      "repositoryId": "repo_00000000-0000-4000-8000-000000000001",
+      "path": "app",
+      "state": "review",
+      "reason": "operation"
+    }
+  ]
+}

@@ -9,9 +9,11 @@ import (
 )
 
 type Handoff struct {
-	WorkspaceID string           `json:"workspaceId"`
-	Projects    []HandoffProject `json:"projects"`
-	pins        []domain.RestoreProfileEntry
+	Groups            []HandoffGroup   `json:"groups,omitempty"`
+	MigrationRequired bool             `json:"migrationRequired,omitempty"`
+	WorkspaceID       string           `json:"workspaceId"`
+	Projects          []HandoffProject `json:"projects"`
+	pins              []domain.RestoreProfileEntry
 }
 type HandoffProject struct {
 	RepositoryID string             `json:"repositoryId"`

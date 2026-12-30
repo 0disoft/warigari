@@ -67,3 +67,8 @@ export function feedback(key: PlainKey, cause?: unknown): Feedback {
 export function renderFeedback(snapshot: Snapshot, value: Feedback): string {
   return value ? value(snapshot) : '';
 }
+
+export const setupLabels = {
+  running: 'ui:label.running', complete: 'ui:batch.done', review: 'ui:rehearsal.action.review',
+  failed: 'ui:batch.failed', waiting: 'ui:batch.waiting'
+} as const;

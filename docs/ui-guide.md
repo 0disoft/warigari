@@ -548,13 +548,17 @@ for tested guarantees and platform/integration checks still pending.
    filter uses inspection time. Incoming and outgoing counts use the local
    tracking ref, which may predate the inspection. Open a project link for
    its Fetch, Pull and Push controls.
-2. Select up to 512 linked projects and choose **Refresh Git status** for
+2. Select up to 2,048 linked projects and choose **Refresh Git status** for
    a local check. **Select visible** replaces the selection with the filtered
    list. Choose HTTPS or SSH and **Check handoff** to verify remote publication.
 3. Resolve local edits, divergent histories and missing upstream or access
    problems, or select a smaller set and check again. With a v2 catalog,
    enter a unique session name and review the branches and exact commits.
-   **Save session** repeats verification and records the approved pins.
+   Only verified, ready projects enter the numbered batches of up to 128.
+   Use **Preview session** and **Save session** for each batch. Saving repeats
+   verification and records the approved pins. If a save fails, choose
+   **Check handoff** within that batch. A completed batch shows its existing
+   profile ID and revision. Environment checks still accept up to 512 projects.
 4. Sync the catalog on both devices. On the destination, assign the local
    workspace root and open **Catalog sync → Shared restore profiles → Work sessions**.
    Select a session and inspect the proposed checkout actions and any local
@@ -742,6 +746,21 @@ all listed clone destinations before applying. The saved setup records
 completed, failed and waiting counts per group. Resume after resolving a
 failure to review only outstanding changes. Existing directories are preserved.
 
+In session mode, select a session and choose **Compare handoff**. Compare
+each saved commit with HEAD on this device. A match requires a linked checkout
+with the expected directory identity and origin. Branch names and local edits
+are shown separately. A match does not imply a clean working tree. Review a
+different commit before proceeding, link missing projects, and check device
+exclusions or remote conflicts. **Review profile restore** starts a separate
+review for a local profile. No checkout is changed by comparison.
+
+For an offline comparison, download the comparison file on the source computer
+and keep it private. It contains project identifiers, remote names, branches
+and commits. Import the exported workspace on the destination, then choose
+**Open comparison file** in session mode. This does not install a profile,
+transfer Git objects or authorize restoration. A stale local profile requires
+a fresh comparison. Use catalog sync to obtain the shared profile for restore.
+
 To share several saved sessions, select them together and choose **Save
 profile bundle**. Transfer the JSON file separately and use setup plan with
 --bundle on a device with the same catalog. Each referenced profile retains
@@ -755,3 +774,57 @@ Git packs on disk, so it can differ from actual network traffic.
 ## Moving Git objects offline
 
 Use the [offline transfer CLI](contracts/cli.md#offline-transfer) for .warigari files. The workspace JSON importer accepts metadata bundles only. After restoring, open Projects to review retained checkouts and environment requirements.
+
+### Local checkout coverage
+
+In **Overview**, the four counts cover every repository in the selected catalog
+workspace, including exclusions. The health filters below may cover a smaller
+selection. Linked means the recorded directory identity and checkout metadata
+match. It does not assert a clean branch or a current upstream. Fetch and review
+before pulling. A saved update report describes an earlier observation.
+
+- **Not linked** means there is no local binding. Choose the repository in setup.
+- **Excluded on this device** keeps the catalog entry for other devices.
+- **Needs review** includes missing or changed folders and Git holds. Finish
+  active Git work before rechecking. Inspect special layouts manually. Do not
+  remove lock files or Git administration to clear a warning.
+- For a missing linked folder with a known remote, compare locations for that
+  repository. Review the matching copy and its commit before approving a new
+  binding. The comparison itself does not change files or start a clone.
+
+### Reading a saved update
+
+In Overview, open **Last update report**. Remote verification totals apply
+to the original selection on every page, including when filtering by result.
+The time is the last successful remote check in the report, not a new fetch.
+A missing or ambiguous observation counts as unchecked. An older report
+without evidence and an empty selection each have their own message.
+Only a completed, entirely verified selection matching its tracking branches
+can show **No repositories to pull**.
+
+### When a plan changes
+
+Open **Last update report** to see when Warigari inspected the plan and
+which projects changed. **Review remaining projects** retires the previous
+approval and fetches only eligible projects that have not started. Check
+the new branches and target commits before approving Pull. Added projects
+need a separate update. Local edits and diverged branches require manual
+attention. If an operation has no reliable final result, check **History**
+and the checkout before starting another update. For a completed report
+with failures, use **Review failed projects**.
+
+### Comparing project restore choices
+
+Open **Project to restore** in Catalog sync. Save the projects for this
+device, then check expected folders or review the full workspace. If
+several local folders match, compare their paths, branches, commits and
+local changes before choosing a folder. **Choose a local checkout** makes
+the review buttons available. Connecting a folder still takes a separate
+approval. A previous attempt and its History link remain visible when
+available. An unavailable Git status is not proof that the checkout is clean.
+
+Saved projects, exact commits, shared profiles and device setup use the
+same restore guidance. Check the requested and actual paths and the
+saved and local commits. Missing evidence, occupied destinations and
+interrupted operations can require manual review. Switching workspaces
+or changing the selection invalidates an earlier approval preview.

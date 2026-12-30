@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:warigari:schema:update-scope:1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceId": {
+      "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "linked": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unlinked": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "excluded": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "review": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repositoryId": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "path": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/relativePath"
+          },
+          "state": {
+            "enum": [
+              "linked",
+              "unlinked",
+              "excluded",
+              "review"
+            ]
+          },
+          "reason": {
+            "enum": [
+              "operation",
+              "layout",
+              "missing",
+              "unverified"
+            ]
+          }
+        },
+        "required": [
+          "repositoryId",
+          "path",
+          "state"
+        ],
+        "if": {
+          "properties": {
+            "state": {
+              "const": "review"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "reason"
+          ],
+          "properties": {
+            "reason": {}
+          }
+        },
+        "else": {
+          "properties": {
+            "reason": false
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "workspaceId",
+    "total",
+    "linked",
+    "unlinked",
+    "excluded",
+    "review",
+    "projects"
+  ]
+}

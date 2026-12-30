@@ -42,6 +42,9 @@ func (s *Service) dispatchSetup(ctx context.Context, r Request, store *storage.S
 		}
 		return Success(id, map[string]any{"git": tools["git"] == "available", "github": authenticated, "catalog": cfg != nil && cfg.AcceptedRevision != nil, "setups": records})
 	}
+	if include, _ := r.Arguments["includePlacements"].(bool); include {
+		ctx = storage.WithSetupPlacements(ctx)
+	}
 	var report storage.SetupReport
 	var err error
 	if r.Command == "setup.plan" {
@@ -62,6 +65,11 @@ func (s *Service) dispatchSetup(ctx context.Context, r Request, store *storage.S
 	}
 	if err != nil {
 		return failResult(id, err)
+	}
+	if include, _ := r.Arguments["includePlacements"].(bool); !include {
+		for i := range report.Batches {
+			report.Batches[i].Revision = ""
+		}
 	}
 	return Success(id, report)
 }

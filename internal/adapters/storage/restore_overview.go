@@ -7,9 +7,12 @@ import (
 	"warigari/internal/domain"
 )
 
+type placementEvidenceKey struct{}
+
 // RestoreOverview is a read-only view. Its row states do not replace the
 // source-specific approvals or the executor's identity and revision checks.
 type RestoreOverview struct {
+	Handoff           *SessionComparison `json:"handoff,omitempty"`
 	SessionProblem    *domain.Diagnostic `json:"sessionProblem,omitempty"`
 	Source            string             `json:"source"`
 	WorkspaceID       string             `json:"workspaceId,omitempty"`
@@ -25,27 +28,29 @@ type RestoreOverview struct {
 }
 
 type RestorePlacement struct {
-	SavedBranch  string                    `json:"savedBranch,omitempty"`
-	Comparison   *gitclient.CommitDistance `json:"comparison,omitempty"`
-	Key          string                    `json:"key"`
-	RepositoryID string                    `json:"repositoryId,omitempty"`
-	WorkspaceID  string                    `json:"workspaceId,omitempty"`
-	Path         string                    `json:"path,omitempty"`
-	ActualPath   string                    `json:"actualPath,omitempty"`
-	Origin       string                    `json:"origin,omitempty"`
-	Remote       string                    `json:"remote,omitempty"`
-	SourceID     string                    `json:"sourceId,omitempty"`
-	Role         string                    `json:"role,omitempty"`
-	Revision     string                    `json:"revision,omitempty"`
-	CurrentHead  string                    `json:"currentHead,omitempty"`
-	Transport    string                    `json:"transport,omitempty"`
-	State        string                    `json:"state"`
-	Reason       string                    `json:"reason,omitempty"`
-	Problem      *domain.Diagnostic        `json:"problem,omitempty"`
-	Checkouts    []SavedRestoreCheckout    `json:"checkouts,omitempty"`
-	CanClone     bool                      `json:"canClone,omitempty"`
-	Next         RestoreNextAction         `json:"next"`
-	Previous     *RestorePlacementAttempt  `json:"previous,omitempty"`
+	HandoffState  string                    `json:"handoffState,omitempty"`
+	CheckoutHeads map[string]string         `json:"checkoutHeads,omitempty"`
+	SavedBranch   string                    `json:"savedBranch,omitempty"`
+	Comparison    *gitclient.CommitDistance `json:"comparison,omitempty"`
+	Key           string                    `json:"key"`
+	RepositoryID  string                    `json:"repositoryId,omitempty"`
+	WorkspaceID   string                    `json:"workspaceId,omitempty"`
+	Path          string                    `json:"path,omitempty"`
+	ActualPath    string                    `json:"actualPath,omitempty"`
+	Origin        string                    `json:"origin,omitempty"`
+	Remote        string                    `json:"remote,omitempty"`
+	SourceID      string                    `json:"sourceId,omitempty"`
+	Role          string                    `json:"role,omitempty"`
+	Revision      string                    `json:"revision,omitempty"`
+	CurrentHead   string                    `json:"currentHead,omitempty"`
+	Transport     string                    `json:"transport,omitempty"`
+	State         string                    `json:"state"`
+	Reason        string                    `json:"reason,omitempty"`
+	Problem       *domain.Diagnostic        `json:"problem,omitempty"`
+	Checkouts     []SavedRestoreCheckout    `json:"checkouts,omitempty"`
+	CanClone      bool                      `json:"canClone,omitempty"`
+	Next          RestoreNextAction         `json:"next"`
+	Previous      *RestorePlacementAttempt  `json:"previous,omitempty"`
 }
 
 // RestorePlacementAttempt describes the last recorded attempt independently
@@ -81,6 +86,20 @@ func placementAttempt(group RestoreProgressGroup, item RestoreProgressItem) Rest
 
 func (row *RestorePlacement) setNext(next RestoreNextAction) {
 	row.Next = next
+	for _, c := range row.Checkouts {
+		if !objectID.MatchString(c.head) {
+			continue
+		}
+		if row.CurrentHead == "" && (c.Path == row.ActualPath || (row.ActualPath == "" && len(row.Checkouts) == 1)) {
+			row.CurrentHead = c.head
+		}
+		if len(row.Checkouts) > 1 {
+			if row.CheckoutHeads == nil {
+				row.CheckoutHeads = map[string]string{}
+			}
+			row.CheckoutHeads[c.Path] = c.head
+		}
+	}
 	switch next.Kind {
 	case "connected":
 		row.State = "connected"
@@ -94,10 +113,14 @@ func (row *RestorePlacement) setNext(next RestoreNextAction) {
 }
 
 func (s *Store) ReviewRestoreOverview(ctx context.Context, workspaceID, revision string, ids []string, preferredOnly bool) (RestoreOverview, error) {
-	next, err := s.nextRestoreActions(ctx, workspaceID, revision, ids, preferredOnly)
+	next, err := s.nextRestoreActions(context.WithValue(ctx, placementEvidenceKey{}, true), workspaceID, revision, ids, preferredOnly)
 	if err != nil {
 		return RestoreOverview{}, err
 	}
+	return selectionOverview(workspaceID, revision, next), nil
+}
+
+func selectionOverview(workspaceID, revision string, next RestoreNext) RestoreOverview {
 	review := next.Review
 	result := RestoreOverview{Source: "selection", WorkspaceID: workspaceID, SelectionRevision: revision,
 		CatalogRevision: review.CatalogRevision, LocalRevision: review.LocalRevision,
@@ -120,14 +143,17 @@ func (s *Store) ReviewRestoreOverview(ctx context.Context, workspaceID, revision
 		row := RestorePlacement{Key: project.ID, RepositoryID: project.ID, WorkspaceID: workspaceID,
 			Path: path, ActualPath: project.ActualPath, Remote: project.remote,
 			Reason: project.Reason, Problem: project.Problem, Checkouts: review.Checkouts[project.CheckoutGroup], Previous: previous[project.ID]}
+		if project.boundCheckout != nil {
+			row.Checkouts = []SavedRestoreCheckout{*project.boundCheckout}
+		}
 		row.setNext(next.Actions[i])
 		result.Rows = append(result.Rows, row)
 	}
-	return result, nil
+	return result
 }
 
 func (s *Store) ReviewPinnedRestoreOverview(ctx context.Context, workspaceID string, manifest RestoreManifest) (RestoreOverview, error) {
-	next, err := s.NextPinnedRestoreActions(ctx, workspaceID, manifest)
+	next, err := s.NextPinnedRestoreActions(context.WithValue(ctx, placementEvidenceKey{}, true), workspaceID, manifest)
 	if err != nil {
 		return RestoreOverview{}, err
 	}
@@ -141,7 +167,10 @@ func (s *Store) ReviewPinnedRestoreOverview(ctx context.Context, workspaceID str
 		row := RestorePlacement{Key: pin.Path, RepositoryID: action.RepositoryID, WorkspaceID: workspaceID,
 			Path: pin.Path, ActualPath: pin.ActualPath, Remote: pin.Remote, SourceID: pin.SourceID,
 			Revision: pin.Revision, CurrentHead: pin.CurrentHead, Transport: pin.Transport,
-			Reason: pin.Action, Checkouts: pin.Checkouts, CanClone: pin.CanClone, Previous: next.progress[pin.Path]}
+			Reason: pin.Action, Problem: pin.problem, Checkouts: pin.Checkouts, CanClone: pin.CanClone, Previous: next.progress[pin.Path]}
+		if pin.boundCheckout != nil {
+			row.Checkouts = []SavedRestoreCheckout{*pin.boundCheckout}
+		}
 		if row.Previous != nil {
 			if action.Kind != "connected" {
 				if recovery := row.Previous.recoveryAction(row.RepositoryID); recovery.Kind != "" {
@@ -166,6 +195,10 @@ func (s *Store) ReviewProfileOverview(ctx context.Context, id string) (RestoreOv
 	if err != nil {
 		return RestoreOverview{}, err
 	}
+	return profileOverview(id, review, attempts), nil
+}
+
+func profileOverview(id string, review RestoreProfileReview, attempts map[string]*RestorePlacementAttempt) RestoreOverview {
 	result := RestoreOverview{Source: "profile", SessionProblem: review.sessionProblem, ProfileID: id, ProfileRevision: review.Revision, Review: review.Review,
 		Rows: make([]RestorePlacement, 0, len(review.Rows))}
 	for _, placement := range review.Rows {
@@ -201,5 +234,5 @@ func (s *Store) ReviewProfileOverview(ctx context.Context, id string) (RestoreOv
 		row.setNext(next)
 		result.Rows = append(result.Rows, row)
 	}
-	return result, nil
+	return result
 }

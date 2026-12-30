@@ -12,6 +12,7 @@ const setupProjectLimit = 2048
 type setupPackKey struct{}
 
 type SetupBatch struct {
+	Revision  string   `json:"profileRevision,omitempty"`
 	Operation string   `json:"operationId,omitempty"`
 	Profile   string   `json:"profileId,omitempty"`
 	IDs       []string `json:"repositoryIds"`

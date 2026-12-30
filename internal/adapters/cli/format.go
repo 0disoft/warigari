@@ -11,6 +11,13 @@ import (
 	"warigari/internal/adapters/storage"
 )
 
+var scopeAdvice = map[string]string{
+	"operation":  "Finish the Git operation and check again.",
+	"layout":     "Special Git layout. Inspect manually.",
+	"missing":    "Compare checkout locations before reconnecting.",
+	"unverified": "Check the folder, access and repository identity manually.",
+}
+
 func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -183,6 +190,18 @@ func formatHumanOutput(w io.Writer, command string, data any) (bool, error) {
 		}
 		if r.State == "planned" {
 			fmt.Fprintf(w, "wrgr workspace update -w %s --apply %s --yes\n", r.Workspace, r.ID)
+		}
+		return true, nil
+	case "workspace.update-scope":
+		var report storage.UpdateScope
+		if json.Unmarshal(raw, &report) != nil {
+			return false, nil
+		}
+		fmt.Fprintf(w, "Registered: %d · Linked: %d · Not linked: %d · Excluded: %d · Review: %d\n", report.Total, report.Linked, report.Unlinked, report.Excluded, report.Review)
+		for _, p := range report.Projects {
+			if p.State == "review" {
+				fmt.Fprintf(w, "%s  %s  %s\n", p.Path, p.Reason, scopeAdvice[p.Reason])
+			}
 		}
 		return true, nil
 	case "workspace.health":
@@ -400,11 +419,21 @@ func sanitizeFlagError(cmd *cobra.Command, err error) string {
 func formatProfileOverview(w io.Writer, overview storage.RestoreOverview) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Profile %s · revision %s\n", overview.ProfileID, overview.ProfileRevision)
+	if h := overview.Handoff; h != nil {
+		fmt.Fprintf(&out, "Batch %s · matched %d · mismatched %d · unlinked %d · excluded %d · unverified %d\n", h.BatchID, h.Counts["matched"], h.Counts["mismatched"], h.Counts["unlinked"], h.Counts["excluded"], h.Counts["unverified"])
+		if h.SetupID != "" {
+			fmt.Fprintf(&out, "Setup %s · %s\n", h.SetupID, h.SetupState)
+		}
+	}
 	if overview.SessionProblem != nil {
 		fmt.Fprintf(&out, "Session metadata unavailable: %s\n", overview.SessionProblem.Message)
 	}
 	for _, row := range overview.Rows {
-		fmt.Fprintf(&out, "[%s] %s · %s · %s\n", row.State, row.WorkspaceID, row.Path, row.Key)
+		state := row.State
+		if row.HandoffState != "" {
+			state = row.HandoffState
+		}
+		fmt.Fprintf(&out, "[%s] %s · %s · %s\n", state, row.WorkspaceID, row.Path, row.Key)
 		fmt.Fprintf(&out, "  Saved: %s %s\n", row.Revision, row.SavedBranch)
 		if row.CurrentHead != "" {
 			branch, changes := "unknown", "unknown"
@@ -436,7 +465,11 @@ func formatProfileOverview(w io.Writer, overview storage.RestoreOverview) error 
 		}
 		fmt.Fprintf(&out, "  Next: %s\n", row.Next.Kind)
 	}
-	fmt.Fprintf(&out, "Review: %s\n", overview.Review)
+	if overview.Handoff != nil {
+		fmt.Fprintf(&out, "Read-only comparison. Review before restoring: wrgr session review %s\n", overview.ProfileID)
+	} else if overview.Review != "" {
+		fmt.Fprintf(&out, "Review: %s\n", overview.Review)
+	}
 	_, err := io.WriteString(w, out.String())
 	return err
 }

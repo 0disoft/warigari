@@ -10,12 +10,14 @@
     ahead: 'ui:handoff.outgoing', held: 'ui:workspaceUpdate.held',
     behind: 'ui:handoff.incoming', current: 'ui:workspaceUpdate.current'
   } as const;
-  const reasons: Record<string, 'ui:projects.detached' | 'ui:git.noUpstream' | 'ui:locations.local' | 'ui:locations.mismatch'> = {
+  const reasons: Record<string, 'ui:projects.detached' | 'ui:git.noUpstream' | 'ui:locations.local' | 'ui:locations.mismatch' | 'ui:scope.hold'> = {
     GIT_DETACHED_HEAD: 'ui:projects.detached', GIT_UPSTREAM_MISSING: 'ui:git.noUpstream',
-    LOCAL_ONLY: 'ui:locations.local', BINDING_AMBIGUOUS: 'ui:locations.mismatch'
+    GIT_IN_PROGRESS: 'ui:scope.hold', LOCAL_ONLY: 'ui:locations.local', BINDING_AMBIGUOUS: 'ui:locations.mismatch'
   };
   type State = keyof typeof labels;
+  type Coverage = { total: number; verified: number; failed: number; unchecked: number; legacy: boolean; latestVerifiedAt?: string };
   type Report = {
+    coverage?: Coverage;
     flow?: Flow;
     counts?: Partial<Record<State, number>>; revision?: string; page?: number; pageCount?: number;
     planId?: string; retryOf?: string; concurrency?: number; state: string; catalog: string; appState: string;
@@ -24,7 +26,16 @@
       upstream?: string; incoming?: number; outgoing?: number; reason?: string; head?: string; target?: string}[];
   };
   type Observation = { repositoryId: string; beforeHead?: string; afterHead?: string; remote: string; remoteCheckedAt?: string; state: State };
+  const reviewLabels = {
+    restart: 'ui:replan.restart', catalog: 'ui:replan.catalog', checkout: 'ui:replan.checkout',
+    upstream: 'ui:replan.upstream', unavailable: 'ui:replan.unavailable', fingerprint: 'ui:replan.fingerprint',
+    retired: 'ui:replan.retired', policy: 'ui:flow.policy', connection: 'ui:flow.connection',
+    added: 'ui:flow.added', removed: 'ui:flow.removed', excluded: 'ui:flow.excluded',
+    placement: 'ui:flow.changed', dirty: labels.dirty, diverged: labels.diverged
+  } as const;
   type Flow = {
+    reviewDetails?: {checkedAt: string; remaining: string[]; reasons: {code: keyof typeof reviewLabels; repositoryIds: string[]}[]};
+    coverage?: Coverage;
     names?: Record<string,string>; intentId?: string; planId?: string; state: string; review?: string; fetch: boolean; concurrency: number;
     runningVersion: string; installedVersion: string; startedVersion: string; restartRequired: boolean;
     checkedSHA?: string; acceptedSHA?: string; catalogCheckedAt?: string;
@@ -50,13 +61,13 @@
       flow = undefined;
       return;
     }
-    const next = data?.flow ?? await command<Flow>('workspace.update-flow', {
-      action: planId ? 'report' : 'inspect', planId, compact: true, repositoryIds
+    const next = (data?.state === 'planned' ? undefined : data?.flow) ?? await command<Flow>('workspace.update-flow', {
+      action: planId ? 'report' : 'inspect', planId, compact: true, includeCoverage: true, includeReview: !data || data.state === 'planned', repositoryIds
     }, workspaceId);
     if (request !== generation) return;
     flow = next;
-    if (!planId) pending = next.requiresReview ? next : undefined;
-    if (next.requiresReview && !next.review) {
+    if (!planId) pending = next.requiresReview && next.state !== 'planned' ? next : undefined;
+    if (next.state !== 'planned' && next.requiresReview && !next.review) {
       const latest = await command<Flow>('workspace.update-flow', {action: 'inspect', compact: true}, workspaceId);
       if (request === generation && latest.intentId === next.intentId) pending = latest;
     }
@@ -85,7 +96,7 @@
       page = 1;
       filter = undefined;
       if (next.planId) {
-        result = await command<Report>('workspace.update-page', {planId: next.planId, includeFlow: true}, workspaceId);
+        result = await command<Report>('workspace.update-page', {planId: next.planId, includeFlow: true, includeCoverage: true}, workspaceId);
         await inspect(result);
       }
     } catch (e) {
@@ -107,10 +118,18 @@
     for (const row of result?.projects ?? []) totals[row.state] = (totals[row.state] ?? 0) + 1;
     return totals;
   });
+  const coverage = $derived(result?.revision ? result.coverage :
+    result?.planId && result.planId === flow?.planId ? flow.coverage : undefined);
   const groups = $derived((Object.keys(labels) as State[]).filter(state => counts[state]));
   const rows = $derived(!filter || result?.revision ? result?.projects ?? [] : result?.projects.filter(row => row.state === filter) ?? []);
   const count = $derived(counts.ready ?? 0);
   const failed = $derived(counts.failed ?? 0);
+
+  function withAppStatus(data: Report): Report {
+    if (data.appState !== 'unchecked' || !result?.planId || result.planId !== data.planId ||
+        result.runningVersion !== data.runningVersion) return data;
+    return { ...data, appState: result.appState, latestVersion: result.latestVersion };
+  }
 
   async function selectPage(next: number, state?: State) {
     if (busy || !result) return;
@@ -126,13 +145,13 @@
     const current = result;
     try {
       const data = await command<Report>('workspace.update-page', {
-        includeFlow: true, planId: current.planId, page: next, state, revision: current.revision
+        includeFlow: true, includeCoverage: true, planId: current.planId, page: next, state, revision: current.revision
       }, workspaceId);
       if (current !== result) return;
       filter = current.revision === data.revision ? state : undefined;
       page = data.page ?? 1;
-      result = data;
-      await inspect(data);
+      result = withAppStatus(data);
+      await inspect(result);
     } catch (e) {
       error = e instanceof Error ? e.message : $i18n.t('ui:health.failed');
     } finally {
@@ -141,7 +160,7 @@
   }
   const restart = $derived(archive?.state === 'restart-required');
 
-  async function run(action: 'check' | 'plan' | 'apply' | 'report' | 'latest' | 'retry-failed') {
+  async function run(action: 'check' | 'plan' | 'apply' | 'report' | 'latest' | 'retry-failed' | 'replan-remaining') {
     const planning = action === 'plan' || action === 'check';
     if (busy || (planning && !validLimit)) return;
     busy = true;
@@ -161,29 +180,47 @@
           return;
         }
       }
-      const planId = action === 'apply' || action === 'retry-failed' ? result?.planId
+      const planId = action === 'replan-remaining' ? flow?.planId : action === 'apply' || action === 'retry-failed' ? result?.planId
         : action === 'report' ? result?.retryOf : undefined;
       const data = saved
-        ? await command<Report>('workspace.update-page', { planId, includeFlow: true }, workspaceId)
+        ? await command<Report>('workspace.update-page', { planId, includeFlow: true, includeCoverage: true }, workspaceId)
         : await command<Report>('workspace.update', {action, planId, concurrency: planning ? concurrency : undefined}, workspaceId);
       if (saved) archive = await activity;
-      result = data.appState === 'unchecked' && result?.planId === data.planId && result
-        ? {...data, appState: result.appState, latestVersion: result.latestVersion} : data;
+      result = withAppStatus(data);
       filter = undefined;
       page = 1;
       if (!saved) pending = undefined;
       await inspect(data);
     } catch (e) {
       error = e instanceof Error ? e.message : $i18n.t('ui:health.failed');
-      if (action !== "report" && action !== "latest") await inspect().catch(() => {});
+      if (action === 'apply' && result?.planId) {
+        // Earlier groups may already be final even when a later checkout changed.
+        const planId = result.planId;
+        flow = undefined;
+        try {
+          result = withAppStatus(await command<Report>('workspace.update-page', {planId, includeFlow: true, includeCoverage: true}, workspaceId));
+          filter = undefined;
+          page = 1;
+          await inspect(result);
+        } catch (refreshError) {
+          if (refreshError instanceof Error && refreshError.message !== error) error += ' ' + refreshError.message;
+        }
+      } else if (action !== 'report' && action !== 'latest') await inspect().catch(() => {});
     } finally {
       busy = false;
     }
   }
 </script>
 
-<section class="workspace-update" bind:this={panel} aria-labelledby="update-title">
+<section class="workspace-update" class:expanded={!!(result || pending || flow?.requiresReview || error)} bind:this={panel} aria-labelledby="update-title">
+  <div class="update-heading">
   <h3 id="update-title" tabindex="-1">{$i18n.t('ui:workspaceUpdate.title')}</h3>
+    {#if !pending}
+      <label>{$i18n.t('ui:git.parallel')}
+        <input type="number" min="1" max="16" required bind:value={concurrency} disabled={busy} />
+      </label>
+    {/if}
+  </div>
   <p>{$i18n.t('ui:workspaceUpdate.hint')}</p>
   {#if pending}
     <div class="resume-update" aria-live="polite">
@@ -208,13 +245,24 @@
   {/if}
   {#if !pending}
   <div class="actions">
-    <label>{$i18n.t('ui:git.parallel')}
-      <input type="number" min="1" max="16" required bind:value={concurrency} disabled={busy} />
-    </label>
     <button class="primary-button" disabled={busy || !validLimit} onclick={() => run('plan')}>{$i18n.t('ui:workspaceUpdate.plan')}</button>
     <button disabled={busy || !validLimit} onclick={() => run('check')}>{$i18n.t('ui:workspaceUpdate.check')}</button>
     <button disabled={busy} onclick={() => run('latest')}>{$i18n.t('ui:workspaceUpdate.report')}</button>
   </div>
+  {/if}
+  {#if flow?.state === 'planned' && flow.reviewDetails && flow.requiresReview && (!result || result.planId === flow.planId)}
+    <div class="resume-update" aria-live="polite">
+      <strong>{$i18n.t('ui:replan.checked')} · <time datetime={flow.reviewDetails.checkedAt}>{clock.format(new Date(flow.reviewDetails.checkedAt))}</time></strong>
+      {#each flow.reviewDetails.reasons as reason}
+        <p>{$i18n.t(reviewLabels[reason.code])} ({reason.repositoryIds.length})
+          {#each reason.repositoryIds as id}<span title={id}>{flow.names?.[id] ?? id} </span>{/each}
+        </p>
+      {/each}
+      {#if flow.reviewDetails.remaining.length && !flow.restartRequired && !restart}
+        <p>{$i18n.t('ui:replan.hint')}</p>
+        <button disabled={busy} onclick={() => run('replan-remaining')}>{$i18n.t('ui:replan.remaining')} ({flow.reviewDetails.remaining.length})</button>
+      {/if}
+    </div>
   {/if}
   {#if flow?.intentId && (pending || result || flow.state === 'checked')}
     <div class="update-evidence">
@@ -255,7 +303,23 @@
       <button disabled={busy} onclick={() => run('retry-failed')}>{$i18n.t('ui:workspaceUpdate.retry')} ({failed})</button>
     {/if}
     {#if result.state === 'checked'}<p>{$i18n.t('ui:git.trackingHint')}</p>{/if}
-    {#if result.state === 'complete' && groups.length === 1 && groups[0] === 'current' && flow?.intentId && flow.projects.length > 0 && flow.projects.every(row => row.remote === 'verified')}
+    {#if coverage}
+      <p class="coverage">
+        {#if coverage.legacy}
+          {$i18n.t('ui:flow.legacy')}
+        {:else if coverage.total === 0}
+          {$i18n.t('ui:flow.noTargets')}
+        {:else}
+          {$i18n.t('ui:flow.verified')} {coverage.verified}/{coverage.total} ·
+          {$i18n.t('ui:flow.remoteFailed')} {coverage.failed} ·
+          {$i18n.t('ui:flow.unchecked')} {coverage.unchecked}
+          {#if coverage.latestVerifiedAt}
+            · {$i18n.t('ui:flow.lastVerified')} <time datetime={coverage.latestVerifiedAt}>{clock.format(new Date(coverage.latestVerifiedAt))}</time>
+          {/if}
+        {/if}
+      </p>
+    {/if}
+    {#if result.state === 'complete' && groups.length === 1 && coverage && !coverage.legacy && coverage.total > 0 && counts.current === coverage.total && coverage.verified === coverage.total}
       <p role="status">{$i18n.t('ui:workspaceUpdate.empty')}</p>
     {/if}
     <div class="actions">
@@ -268,7 +332,7 @@
     {#each (result.revision ? rows : rows.slice((page-1)*12, page*12)) as row (row.repositoryId)}
       {@const observation = observations.get(row.repositoryId)}
       <article data-state={row.state}>
-        <small class="verification">{observation?.remote === 'verified' ? $i18n.t('ui:flow.verified') : observation?.remote === 'failed' ? $i18n.t('ui:batch.failed') : $i18n.t('ui:flow.unchecked')} {#if observation?.remoteCheckedAt}<time datetime={observation.remoteCheckedAt}>{clock.format(new Date(observation.remoteCheckedAt))}</time>{/if}</small>
+        <small class="verification">{observation?.remote === 'verified' && observation.remoteCheckedAt && Number.isFinite(Date.parse(observation.remoteCheckedAt)) ? $i18n.t('ui:flow.verified') : observation?.remote === 'failed' ? $i18n.t('ui:batch.failed') : $i18n.t('ui:flow.unchecked')} {#if observation?.remoteCheckedAt && Number.isFinite(Date.parse(observation.remoteCheckedAt))}<time datetime={observation.remoteCheckedAt}>{clock.format(new Date(observation.remoteCheckedAt))}</time>{/if}</small>
         {#if observation?.afterHead}<code title={observation.beforeHead}>{observation.beforeHead?.slice(0,10)} → {observation.afterHead.slice(0,10)}</code>{/if}
         <a href={'#/projects?' + new URLSearchParams({workspace: workspaceId, repository: row.repositoryId})}>{row.path}</a>
         <span class="report-state">{$i18n.t(labels[row.state])} {row.reason && reasons[row.reason] ? $i18n.t(reasons[row.reason]) : row.reason ?? ''}</span>
@@ -277,7 +341,7 @@
       </article>
     {/each}
     <Pagination {page} disabled={busy} pageCount={result.pageCount ?? Math.ceil(rows.length/12)} label={$i18n.t('ui:workspaceUpdate.title')} onpage={value => selectPage(value, filter)} />
-    {#if result.state === 'planned' && count && !restart && !error && !pending && !flow?.requiresReview}
+    {#if result.state === 'planned' && count && !restart && !error && !pending && !flow?.requiresReview && (!flow || (flow.planId === result.planId && flow.state === 'planned'))}
       <button class="primary-button" disabled={busy} onclick={() => run('apply')}>{$i18n.t('ui:git.pull')} ({count})</button>
     {/if}
   {/if}
@@ -286,7 +350,9 @@
 <style>
   .resume-update, .update-evidence { border-top: 1px solid var(--line); padding-block: .65rem; }
   .update-evidence p, .resume-update p { margin-block: .35rem; }
-  .workspace-update { margin-block: .8rem; overflow-wrap: anywhere; }
+  .workspace-update { overflow-wrap: anywhere; min-width: 0; }
+  .update-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; }
+  .update-heading label { color: var(--text-muted); font-size: var(--text-small); }
   input { inline-size: 5rem; margin-inline-start: .35rem; }
 
   .actions, article { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding-block: .45rem; }

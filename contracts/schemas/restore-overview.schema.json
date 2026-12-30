@@ -6,6 +6,72 @@
   "additionalProperties": false,
   "required": ["source", "rows"],
   "properties": {
+    "handoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "snapshot",
+        "counts",
+        "batchId",
+        "localProfile"
+      ],
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/snapshot"
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "matched",
+            "mismatched",
+            "unlinked",
+            "excluded",
+            "unverified"
+          ],
+          "properties": {
+            "matched": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 128
+            },
+            "mismatched": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 128
+            },
+            "unlinked": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 128
+            },
+            "excluded": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 128
+            },
+            "unverified": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 128
+            }
+          }
+        },
+        "batchId": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+        },
+        "localProfile": {
+          "type": "boolean"
+        },
+        "setupId": {
+          "type": "string",
+          "pattern": "^setup_[a-f0-9-]{36}$"
+        },
+        "setupState": {
+          "type": "string"
+        }
+      }
+    },
     "sessionProblem": { "$ref": "urn:warigari:schema:common:1#/$defs/error" },
     "source": { "enum": ["selection", "manifest", "profile"] },
     "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
@@ -20,11 +86,53 @@
     "rows": { "type": "array", "items": { "$ref": "#/$defs/placement" } }
   },
   "$defs": {
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profileId",
+        "pins",
+        "origins"
+      ],
+      "properties": {
+        "profileId": {
+          "$ref": "urn:warigari:schema:restore-profile:1#/$defs/id"
+        },
+        "previous": {
+          "$ref": "urn:warigari:schema:common:1#/$defs/contentRevision"
+        },
+        "pins": {
+          "$ref": "urn:warigari:schema:restore-profile:1#/$defs/revision"
+        },
+        "branches": {
+          "$ref": "urn:warigari:schema:work-session:1#/properties/branches"
+        },
+        "origins": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "placement": {
       "type": "object",
       "additionalProperties": false,
       "required": ["key", "state", "next"],
       "properties": {
+        "handoffState": {
+          "enum": [
+            "matched",
+            "mismatched",
+            "unlinked",
+            "excluded",
+            "unverified"
+          ]
+        },
         "key": { "type": "string", "minLength": 1 },
         "repositoryId": { "$ref": "urn:warigari:schema:common:1#/$defs/repositoryId" },
         "workspaceId": { "$ref": "urn:warigari:schema:common:1#/$defs/workspaceId" },
@@ -46,6 +154,7 @@
             "savedOnly": { "type": "integer", "minimum": 0 }
           }
         },
+        "checkoutHeads": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" } },
         "currentHead": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
         "transport": { "enum": ["https", "ssh"] },
         "state": { "enum": ["connected", "bind", "clone", "attention"] },

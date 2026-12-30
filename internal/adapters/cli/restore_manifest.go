@@ -14,14 +14,19 @@ import (
 func addRestoreManifestCommands(group *cobra.Command, dispatch commandDispatcher) {
 	var projects []string
 	var protocol string
+	var groups bool
 	check := &cobra.Command{Use: "handoff-check", Short: "Check local work and verify published commits for selected or linked projects", Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
 			args := map[string]any{"transport": protocol}
+			if groups {
+				args["includeGroups"] = true
+			}
 			if len(projects) > 0 {
 				args["repositoryIds"] = projects
 			}
 			dispatch.run(cmd, "workspace.handoff-check", "execute", args)
 		}}
+	check.Flags().BoolVar(&groups, "groups", false, "Group verified commits into reviewable sessions")
 	check.Flags().StringArrayVar(&projects, "repo", nil, "Repository ID, repeat to limit checks to a subset")
 	check.Flags().StringVar(&protocol, "transport", "https", "Git transport (https or ssh)")
 	group.AddCommand(check)

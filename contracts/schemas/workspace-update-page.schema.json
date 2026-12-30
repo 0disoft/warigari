@@ -4,6 +4,7 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "coverage": {"$ref": "urn:warigari:schema:workspace-update-flow:1#/properties/coverage"},
     "flow": {
       "$ref": "urn:warigari:schema:workspace-update-flow:1"
     },

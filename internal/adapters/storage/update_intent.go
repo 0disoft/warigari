@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"warigari/internal/domain"
 )
@@ -55,6 +56,8 @@ type UpdateObservation struct {
 }
 
 type UpdateFlow struct {
+	Details           *UpdateReview       `json:"reviewDetails,omitempty"`
+	Coverage          *UpdateCoverage     `json:"coverage,omitempty"`
 	Names             map[string]string   `json:"names,omitempty"`
 	RequiresReview    bool                `json:"requiresReview"`
 	Workspace         string              `json:"workspaceId"`
@@ -156,7 +159,7 @@ func writeIntent(root *os.Root, i updateIntent) error {
 	return atomic(root, intentPath(i.Workspace), data)
 }
 
-func flowReview(ctx context.Context, i updateIntent, v View, p placementPolicy) (UpdateFlow, error) {
+func flowReview(ctx context.Context, i updateIntent, v View, p placementPolicy, index *updatePageIndex, page *UpdatePage) (UpdateFlow, error) {
 	rt := currentRuntime(ctx)
 	f := UpdateFlow{
 		ID: i.ID, Workspace: i.Workspace, PlanID: i.PlanID, RetryOf: i.RetryOf, State: i.State,
@@ -173,9 +176,14 @@ func flowReview(ctx context.Context, i updateIntent, v View, p placementPolicy) 
 	if w == nil || local == nil {
 		return f, domain.Fail("RESOURCE_NOT_FOUND", "Reconnect the original workspace before continuing.")
 	}
-	targets, omitted := updateTargets(w, local, p)
+
 	f.PolicyChanged = i.Policy != p.Revision
 	f.ConnectionChanged = i.Connection != updateConnection(v.Snapshot)
+	if index != nil && page != nil {
+		index.projectFlow(&f, i, page.Projects)
+		return f, nil
+	}
+	targets, omitted := updateTargets(w, local, p)
 	for id, was := range i.Targets {
 		switch {
 		case omitted[id] != "":
@@ -197,16 +205,11 @@ func flowReview(ctx context.Context, i updateIntent, v View, p placementPolicy) 
 	for _, ids := range [][]string{f.Selected, f.Removed, f.Added, f.Changed, f.Excluded} {
 		slices.Sort(ids)
 	}
-	// Additions already reviewed and deliberately left out of a new plan
-	// must not force another review of the same catalog.
-	changes := len(f.Removed) + len(f.Changed) + len(f.Excluded)
-	if i.CatalogRevision == "" {
-		changes += len(f.Added)
-	} else if i.CatalogRevision != v.Snapshot.CatalogRevision() {
-		changes++
+	if i.State == "pending" || i.State == "blocked" || i.State == "planned" {
+		reasons := selectionReasons(i, f, rt, v.Snapshot.CatalogRevision(), acceptedSHA(v.Snapshot))
+		f.Details = &UpdateReview{CheckedAt: time.Now().UTC().Format(time.RFC3339Nano), Reasons: append([]ReviewReason{}, reasons...), Remaining: []string{}}
+		f.RequiresReview = i.State != "planned" || len(reasons) > 0
 	}
-	stale := i.restarted(rt) || f.PolicyChanged || f.ConnectionChanged || changes > 0 || acceptedSHA(v.Snapshot) != i.AcceptedSHA
-	f.RequiresReview = i.State == "pending" || i.State == "blocked" || (i.State == "planned" && stale)
 	if f.RequiresReview {
 		f.Names = map[string]string{}
 		for _, r := range w.Repositories {
@@ -242,10 +245,10 @@ func (s *Store) UpdateFlow(ctx context.Context, ws, plan string) (UpdateFlow, er
 			return f, err
 		}
 	}
-	return s.describeUpdate(ctx, ws, plan, saved)
+	return s.describeUpdate(ctx, ws, plan, saved, nil)
 }
 
-func (s *Store) describeUpdate(ctx context.Context, ws, plan string, saved updateJournal) (UpdateFlow, error) {
+func (s *Store) describeUpdate(ctx context.Context, ws, plan string, saved updateJournal, page *UpdatePage) (UpdateFlow, error) {
 	var f UpdateFlow
 	err := s.locked(ctx, false, func(root *os.Root) error {
 		v, err := s.loadBase(root, false)
@@ -264,13 +267,24 @@ func (s *Store) describeUpdate(ctx context.Context, ws, plan string, saved updat
 			}
 		} else if saved.Intent != nil {
 			i = *saved.Intent
-			i.Observations = slices.Clone(i.Observations)
 			i.State = saved.Report.State
 			i.PlanID = plan
-			mergeObservations(&i, saved.Report)
+			if saved.index == nil {
+				i.Observations = slices.Clone(i.Observations)
+				mergeObservations(&i, saved.Report)
+			}
 		}
 		i.Workspace = ws
-		f, err = flowReview(ctx, i, v, p)
+		f, err = flowReview(ctx, i, v, p, saved.index, page)
+		if page == nil && (plan != "" || i.ID != "") {
+			var c UpdateCoverage
+			if saved.index != nil {
+				c = saved.index.coverage
+			} else {
+				c = updateCoverage(&i, saved.Report)
+			}
+			f.Coverage = &c
+		}
 		if plan != "" {
 			f.Review = ""
 			f.Accepted = i.AcceptedSHA
@@ -295,7 +309,7 @@ func mergeObservations(i *updateIntent, r WorkspaceUpdate) {
 
 // Start or consume a review while holding the same lock as policy and catalog
 // changes. Only the intersection can survive a resume, even on a second pause.
-func (s *Store) beginUpdate(ctx context.Context, ws string, fetch bool, limit int, id, review, retry string, selection map[string]bool) (updateIntent, string, error) {
+func (s *Store) beginUpdate(ctx context.Context, ws string, fetch bool, limit int, id, review, retry string, selection map[string]bool, prior *updateJournal) (updateIntent, string, error) {
 	var i updateIntent
 	var evidence string
 	err := s.locked(ctx, true, func(root *os.Root) error {
@@ -318,11 +332,11 @@ func (s *Store) beginUpdate(ctx context.Context, ws string, fetch bool, limit in
 		rt := currentRuntime(ctx)
 		targets, _ := updateTargets(w, local, p)
 		if id != "" {
-			f, err := flowReview(ctx, old, v, p)
+			f, err := flowReview(ctx, old, v, p, nil, nil)
 			if err != nil {
 				return err
 			}
-			if old.ID != id || review == "" || review != f.Review || f.Restart {
+			if (old.State == "planned" && (prior == nil || old.PlanID != prior.Report.ID)) || old.ID != id || review == "" || review != f.Review || f.Restart {
 				return domain.Fail("PLAN_STALE", "Review the updated selection before continuing.")
 			}
 			if len(f.Selected) == 0 {
@@ -339,7 +353,7 @@ func (s *Store) beginUpdate(ctx context.Context, ws string, fetch bool, limit in
 				return domain.Fail("INVALID_ARGUMENT", "Choose 1 to 16 parallel repositories.")
 			}
 			i = updateIntent{Version: 1, ID: domain.ID("plan"), Device: v.Snapshot.Local.DeviceID, Workspace: ws, StartedVersion: rt.Running, Concurrency: limit, Fetch: fetch, RetryOf: retry}
-			if selection != nil {
+			if selection != nil && prior == nil {
 				for key := range targets {
 					if !selection[key] {
 						delete(targets, key)
@@ -348,6 +362,39 @@ func (s *Store) beginUpdate(ctx context.Context, ws string, fetch bool, limit in
 				if len(targets) != len(selection) {
 					return policyChanged()
 				}
+			}
+		}
+		if prior != nil {
+			if prior.Intent.Device != v.Snapshot.Local.DeviceID {
+				return domain.Fail("PLAN_DEVICE_MISMATCH", "Review the update on its original device.")
+			}
+			if rt.Running != rt.Installed {
+				return domain.Fail("PLAN_BLOCKED", "Restart before replanning this update.")
+			}
+			if old.ID == prior.Intent.ID && old.Nonce != prior.Intent.Nonce {
+				return domain.Fail("PLAN_STALE", "A newer selection replaced this plan.")
+			}
+			for key := range targets {
+				if !selection[key] {
+					delete(targets, key)
+				}
+			}
+			if len(targets) == 0 {
+				return domain.Fail("PLAN_BLOCKED", "No remaining projects are eligible on this device.")
+			}
+			// No later group may have a journal after an unstarted group.
+			for _, g := range prior.Groups {
+				if _, err := s.readGitBatchFile(root, gitOperationID(g.PlanID)); !errors.Is(err, os.ErrNotExist) {
+					if err != nil {
+						return err
+					}
+					return domain.Fail("STATE_LOCKED", "Inspect the recorded Git operation in History before continuing.")
+				}
+			}
+			i.RetryOf = prior.Report.ID
+			prior.Retired = true
+			if err := s.writeUpdate(root, *prior); err != nil {
+				return err
 			}
 		}
 		i.Process = rt.Process
@@ -404,14 +451,24 @@ func (s *Store) finishIntent(ctx context.Context, i updateIntent) error {
 }
 
 func (s *Store) StartUpdate(ctx context.Context, ws string, fetch bool, limit int) (UpdateFlow, error) {
-	_, _, err := s.beginUpdate(ctx, ws, fetch, limit, "", "", "", nil)
+	_, _, err := s.beginUpdate(ctx, ws, fetch, limit, "", "", "", nil, nil)
 	if err != nil {
 		return UpdateFlow{}, err
 	}
 	return s.UpdateFlow(ctx, ws, "")
 }
 func (s *Store) ResumeUpdate(ctx context.Context, ws, id, review string) (UpdateFlow, error) {
-	i, proof, err := s.beginUpdate(ctx, ws, false, 0, id, review, "", nil)
+	current, err := s.UpdateFlow(ctx, ws, "")
+	if err != nil {
+		return UpdateFlow{}, err
+	}
+	if current.State == "planned" {
+		if _, err = s.replanRemaining(ctx, ws, current.PlanID, id, review); err != nil {
+			return UpdateFlow{}, err
+		}
+		return s.UpdateFlow(ctx, ws, "")
+	}
+	i, proof, err := s.beginUpdate(ctx, ws, false, 0, id, review, "", nil, nil)
 	if err != nil {
 		return UpdateFlow{}, err
 	}

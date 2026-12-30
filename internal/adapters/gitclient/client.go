@@ -44,6 +44,12 @@ func (b *buffer) Write(p []byte) (int, error) {
 }
 
 type localStatusContextKey struct{}
+
+// LocalRead disables network protocols and lazy object downloads for inspection.
+func LocalRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, localStatusContextKey{}, true)
+}
+
 type offlineContextKey struct{}
 
 // Offline permits local bundle transport without lazy fetches or global filters.

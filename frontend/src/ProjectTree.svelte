@@ -18,8 +18,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
-  import ChevronDown from '@lucide/svelte/icons/chevron-down';
-  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Download from '@lucide/svelte/icons/download';
   import Folder from '@lucide/svelte/icons/folder';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
@@ -341,11 +339,15 @@
   {/await}
 {/if}
 
-{#snippet projectLabel(row: Row)}
-  <span class="project-icon" class:row-leading={row.kind === 'repo'}>
-    {#if row.kind === 'category'}<Folder size={20} strokeWidth={1.7} aria-hidden="true" />
-    {:else}<GitBranch size={18} strokeWidth={1.7} aria-hidden="true" />{/if}
-  </span>
+{#snippet projectLabel(row: Row, expanded = false)}
+  {#if row.kind === 'category'}
+    <span class="project-icon">
+      {#if expanded}<FolderOpen size={19} strokeWidth={1.7} aria-hidden="true" />
+      {:else}<Folder size={19} strokeWidth={1.7} aria-hidden="true" />{/if}
+    </span>
+  {:else}
+    <span class="project-icon row-leading"><GitBranch size={16} strokeWidth={1.7} aria-hidden="true" /></span>
+  {/if}
   <span class="project-info">
     <strong class="project-title">{row.kind === 'category' ? row.item.name : row.item.directoryName}</strong>
     {#if row.item.actualPath && row.item.actualPath !== row.item.desiredPath}
@@ -516,11 +518,7 @@
             <button type="button" class="project-name folder-toggle" style:--depth={Math.min(row.depth, 5)}
               aria-expanded={expanded} aria-label={$i18n.t(expanded ? 'ui:projectTree.collapse' : 'ui:projectTree.expand', { name: row.item.name })}
               onclick={() => toggleFolder(item.id)} disabled={busy}>
-              <span class="project-disclosure">
-                {#if expanded}<ChevronDown size={16} aria-hidden="true" />
-                {:else}<ChevronRight size={16} aria-hidden="true" />{/if}
-              </span>
-              {@render projectLabel(row)}
+              {@render projectLabel(row, expanded)}
             </button>
           {:else}
             <span class="project-name" style:--depth={Math.min(row.depth, 5)}>
@@ -643,7 +641,6 @@
     align-items: center;
     gap: 0.75rem 1.875rem;
     padding-block: 1rem 1.25rem;
-    border-block-start: 1px solid var(--line);
   }
   .project-search {
     position: relative;
@@ -671,7 +668,7 @@
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { padding: 0.5rem 0.5rem; text-align: start; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
   thead th { padding-block: 0.625rem; font-weight: 650; }
-  tbody .row-select, .git-repository .row-name { vertical-align: top; }
+  .git-repository .row-select, .git-repository .row-name { vertical-align: top; }
   .row-leading { display: flex; flex: none; align-items: center; min-block-size: 1lh; }
   .project-title { display: block; }
   .select-column { width: 2.875rem; }
@@ -697,15 +694,14 @@
   th[aria-sort='descending'] .sort-header :global(svg) { opacity: 1; color: var(--accent-edge); }
   .project-name {
     display: grid;
-    grid-template-columns: 1rem 1.25rem minmax(0, 1fr);
+    grid-template-columns: 1.25rem minmax(0, 1fr);
     align-items: center;
     gap: 0.5rem;
     padding-inline-start: calc(var(--depth) * 1.5rem);
   }
-  .project-disclosure, .project-icon, .project-info { grid-row: 1; }
-  .project-disclosure { grid-column: 1; display: flex; color: var(--text-muted); }
-  .project-icon { grid-column: 2; display: flex; justify-content: center; }
-  .project-info { grid-column: 3; }
+  .project-icon { display: flex; justify-content: center; }
+  .project-info { min-width: 0; }
+  .git-repository .project-icon { color: var(--text-muted); }
   .project-name :global(svg) { flex-shrink: 0; }
   .project-name strong { font-weight: 650; }
   .git-repository .project-name { align-items: start; }
@@ -769,8 +765,9 @@
     thead tr { display: contents; }
     thead th:nth-child(n + 3) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     th, td, thead th, .category-row th { border: 0; padding: 0; }
-    .row-select { grid-column: 1; grid-row: 1; }
-    .row-name { grid-column: 2 / 4; grid-row: 1; }
+    .row-select { grid-column: 1; grid-row: 1; align-self: center; }
+    .row-name { grid-column: 2 / 4; grid-row: 1; align-self: center; }
+    .git-repository .row-select, .git-repository .row-name { align-self: start; }
     .row-action { grid-column: 4; grid-row: 1; }
     .row-branch { grid-column: 2; grid-row: 2; }
     .row-incoming { grid-column: 3; grid-row: 2; }

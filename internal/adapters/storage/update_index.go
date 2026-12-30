@@ -150,6 +150,12 @@ func scanUpdates(ctx context.Context, root *os.Root, ws string, entries []os.Dir
 		id       string
 		modified time.Time
 	}
+	// Resolve the directory once, while retaining no-follow checks for each entry.
+	dir, err := root.OpenRoot(updateDir)
+	if err != nil {
+		return updateJournal{}, err
+	}
+	defer dir.Close()
 	candidates := make([]candidate, 0, len(entries))
 	for _, entry := range entries {
 		if ctx.Err() != nil {
@@ -159,7 +165,7 @@ func scanUpdates(ctx context.Context, root *os.Root, ws string, entries []os.Dir
 		if !ok || !updateID.MatchString(id) {
 			continue
 		}
-		info, err := root.Lstat(updateDir + "/" + entry.Name())
+		info, err := dir.Lstat(entry.Name())
 		if err != nil {
 			return updateJournal{}, err
 		}

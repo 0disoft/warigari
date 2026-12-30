@@ -1,8 +1,6 @@
 <script lang="ts">
   import GitLabMapping from './GitLabMapping.svelte';
   import { onMount, tick, type Snippet } from 'svelte';
-  import Folder from '@lucide/svelte/icons/folder';
-  import GitBranch from '@lucide/svelte/icons/git-branch';
   import Plus from '@lucide/svelte/icons/plus';
   import { command, type Workspace } from './api';
   import { watchChanges } from './changes';
@@ -329,15 +327,12 @@
     {@render workspacePicker(busy)}
     <div class="project-tools">
       <button onclick={event => open('scan', event.currentTarget)} disabled={busy}>
-        <Folder size={18} strokeWidth={1.7} aria-hidden="true" />
         {$i18n.t('ui:discovery.scanFolders')}
       </button>
       <button onclick={event => open('clone', event.currentTarget)} disabled={busy || !treePage}>
-        <GitBranch size={18} strokeWidth={1.7} aria-hidden="true" />
         {$i18n.t('ui:git.cloneGitHub')}
       </button>
       <button onclick={event => open('gitlab', event.currentTarget)} disabled={busy || !treePage}>
-        <GitBranch size={18} strokeWidth={1.7} aria-hidden="true" />
         {$i18n.t('ui:gitlab.clone')}
       </button>
     </div>

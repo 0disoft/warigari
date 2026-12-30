@@ -42,8 +42,10 @@ type updateGroup struct {
 	PlanID, Fingerprint string
 }
 type updateJournal struct {
-	Intent *updateIntent `json:"intent,omitempty"`
+	Retired bool          `json:"retired,omitempty"`
+	Intent  *updateIntent `json:"intent,omitempty"`
 
+	index          *updatePageIndex
 	sourceDigest   string
 	PolicyRevision string `json:"policyRevision,omitempty"`
 	Version        int
@@ -55,20 +57,27 @@ var updateID = regexp.MustCompile("^plan_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[8
 
 func (s *Store) saveUpdate(ctx context.Context, j updateJournal) error {
 	return s.locked(context.WithoutCancel(ctx), true, func(root *os.Root) error {
-		if err := directory(root, "workspace-updates"); err != nil {
-			return err
-		}
-		data, err := domain.Encode(j)
-		if err != nil {
-			return err
-		}
-		if err := atomic(root, "workspace-updates/"+j.Report.ID+".json", data); err != nil {
-			return err
-		}
-		// Publish only after the durable checkpoint. Rebuild on the next read.
-		s.updates.invalidate()
-		return nil
+		return s.writeUpdate(root, j)
 	})
+}
+func (s *Store) writeUpdate(root *os.Root, j updateJournal) error {
+	if err := directory(root, "workspace-updates"); err != nil {
+		return err
+	}
+	// A v1 reader must never interpret a retired approval as executable.
+	if j.Retired {
+		j.Version = 2
+	}
+	data, err := domain.Encode(j)
+	if err != nil {
+		return err
+	}
+	if err := atomic(root, "workspace-updates/"+j.Report.ID+".json", data); err != nil {
+		return err
+	}
+	// Publish only after the durable checkpoint. Rebuild on the next read.
+	s.updates.invalidate()
+	return nil
 }
 func (s *Store) loadUpdate(ctx context.Context, ws, id string) (updateJournal, error) {
 	var j updateJournal
@@ -87,7 +96,7 @@ func readUpdate(root *os.Root, ws, id string, memo *updateReadCache) (updateJour
 	if root == nil || !updateID.MatchString(id) {
 		return j, missing
 	}
-	data, e := read(root, "workspace-updates/"+id+".json")
+	data, e := readMetadata(root, "workspace-updates/"+id+".json", memo != nil)
 	if errors.Is(e, os.ErrNotExist) {
 		return j, missing
 	}
@@ -102,7 +111,7 @@ func readUpdate(root *os.Root, ws, id string, memo *updateReadCache) (updateJour
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if !json.Valid(data) || dec.Decode(&j) != nil || j.Version != 1 || j.Report.ID != id ||
+	if dec.Decode(&j) != nil || len(bytes.Trim(data[dec.InputOffset():], " \t\r\n")) != 0 || (j.Version != 1 && !(j.Version == 2 && j.Retired)) || j.Report.ID != id ||
 		(j.Intent != nil && (j.Intent.Version != 1 || j.Intent.Workspace != j.Report.Workspace || !updateID.MatchString(j.Intent.ID))) {
 		return j, domain.Fail("SCHEMA_INVALID", "Unreadable workspace update.")
 	}
@@ -110,6 +119,9 @@ func readUpdate(root *os.Root, ws, id string, memo *updateReadCache) (updateJour
 		return j, missing
 	}
 	if memo != nil && len(j.Groups) == 0 {
+		if j.Report.State == "complete" {
+			j.index = indexCompleted(&j)
+		}
 		memo.digest = j.sourceDigest
 		memo.journal = j
 	}
@@ -220,7 +232,7 @@ func (s *Store) PrepareWorkspaceUpdate(ctx context.Context, ws string, fetch boo
 }
 
 func (s *Store) PrepareWorkspaceUpdateWithConcurrency(ctx context.Context, ws string, fetch bool, concurrency int) (WorkspaceUpdate, error) {
-	i, proof, err := s.beginUpdate(ctx, ws, fetch, concurrency, "", "", "", nil)
+	i, proof, err := s.beginUpdate(ctx, ws, fetch, concurrency, "", "", "", nil, nil)
 	if err != nil {
 		return WorkspaceUpdate{}, err
 	}
@@ -391,6 +403,9 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 	if e != nil {
 		return WorkspaceUpdate{}, e
 	}
+	if j.Retired {
+		return j.Report, domain.Fail("PLAN_STALE", "This plan was retired. Review the replacement before applying.")
+	}
 	r := &j.Report
 	before := len(j.Groups)
 	if e = s.recoverUpdateGroups(ctx, &j); e != nil {
@@ -409,7 +424,7 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 		return *r, e
 	}
 	rt := currentRuntime(ctx)
-	if rt.Running != rt.Installed || (j.Intent != nil && j.Intent.restarted(rt)) {
+	if (j.Intent == nil || len(j.Intent.Targets) == 0) && rt.Running != rt.Installed {
 		return *r, domain.Fail("PLAN_STALE", "Review the update again after restart.")
 	}
 	if j.Intent != nil {
@@ -426,12 +441,20 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 			return *r, err
 		}
 	}
-	if j.Intent != nil && j.Intent.Connection != updateConnection(v.Snapshot) {
-		return *r, domain.Fail("PLAN_STALE", "The catalog connection changed.")
-	}
 	policy, e := s.policy(v)
 	if e != nil {
 		return *r, e
+	}
+	if j.Intent != nil {
+		i := *j.Intent
+		i.State = "planned"
+		f, err := flowReview(ctx, i, v, policy, nil, nil)
+		if err != nil {
+			return *r, err
+		}
+		if len(f.Details.Reasons) > 0 {
+			return *r, staleReview(f.Details.Reasons[0])
+		}
 	}
 	if policy.Revision != j.PolicyRevision {
 		return *r, policyChanged()
@@ -446,20 +469,16 @@ func (s *Store) WorkspaceUpdateResult(ctx context.Context, ws, id string, apply 
 	rows := r.indexRows()
 	for len(j.Groups) > 0 {
 		g := j.Groups[0]
-		tips := map[string]string{}
-		for _, key := range g.IDs {
-			row := rows[key]
-			if row == nil || row.State != "ready" || row.Target == "" {
-				return *r, domain.Fail("PLAN_BLOCKED", "Missing reviewed update target.")
-			}
-			tips[key] = row.Target
-		}
-		p, e := s.updatePlan(ctx, ws, "repo.pull", g.IDs, g.PlanID, r.Concurrency)
+		p, reasons, e := s.reviewGroup(ctx, *r, rows, g)
 		if e != nil {
 			return *r, e
 		}
-		if gitFingerprint(p) != g.Fingerprint {
-			return *r, domain.Fail("PLAN_STALE", "Checkout changed. Fetch and review again.")
+		if len(reasons) > 0 {
+			return *r, staleReview(reasons[0])
+		}
+		tips := map[string]string{}
+		for _, key := range g.IDs {
+			tips[key] = rows[key].Target
 		}
 		if e = s.runUpdateGroup(gitclient.WithReviewedTips(ctx, tips), p, rows, r, nil); e != nil {
 			return *r, e

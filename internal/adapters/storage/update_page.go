@@ -9,14 +9,16 @@ import (
 const updatePageSize = 12
 
 type UpdatePageQuery struct {
-	IncludeFlow bool   `json:"includeFlow"`
-	ID          string `json:"planId"`
-	State       string `json:"state"`
-	Page        int    `json:"page"`
-	Revision    string `json:"revision"`
+	IncludeCoverage bool   `json:"includeCoverage"`
+	IncludeFlow     bool   `json:"includeFlow"`
+	ID              string `json:"planId"`
+	State           string `json:"state"`
+	Page            int    `json:"page"`
+	Revision        string `json:"revision"`
 }
 type UpdatePage struct {
-	Flow *UpdateFlow `json:"flow,omitempty"`
+	Coverage *UpdateCoverage `json:"coverage,omitempty"`
+	Flow     *UpdateFlow     `json:"flow,omitempty"`
 	WorkspaceUpdate
 	Revision  string         `json:"revision"`
 	Counts    map[string]int `json:"counts"`
@@ -44,9 +46,18 @@ func (s *Store) WorkspaceUpdatePage(ctx context.Context, ws string, q UpdatePage
 		q.Page = 1
 		q.State = ""
 	}
-	page := projectUpdate(j.Report, revision, q)
+	page := projectUpdate(j.Report, revision, q, j.index)
+	if q.IncludeCoverage {
+		var c UpdateCoverage
+		if j.index != nil {
+			c = j.index.coverage
+		} else {
+			c = updateCoverage(j.Intent, j.Report)
+		}
+		page.Coverage = &c
+	}
 	if q.IncludeFlow && j.Intent != nil {
-		flow, err := s.describeUpdate(ctx, ws, j.Report.ID, j)
+		flow, err := s.describeUpdate(ctx, ws, j.Report.ID, j, &page)
 		if err != nil {
 			return UpdatePage{}, err
 		}
@@ -55,42 +66,49 @@ func (s *Store) WorkspaceUpdatePage(ctx context.Context, ws string, q UpdatePage
 			ids = append(ids, row.ID)
 		}
 		flow.Compact(ids)
+		flow.Details = nil
 		page.Flow = &flow
 	}
 	return page, nil
 }
 
-func projectUpdate(r WorkspaceUpdate, revision string, q UpdatePageQuery) UpdatePage {
+func projectUpdate(r WorkspaceUpdate, revision string, q UpdatePageQuery, index *updatePageIndex) UpdatePage {
 	out := UpdatePage{WorkspaceUpdate: r, Revision: revision, Counts: map[string]int{}, PageSize: updatePageSize}
-	for i := range r.Projects {
-		state := r.Projects[i].State
-		out.Counts[state]++
-		if q.State == "" || state == q.State {
-			out.Total++
+	var offsets []int
+	out.Total = len(r.Projects)
+	if index != nil {
+		for state, indices := range index.rows {
+			out.Counts[state] = len(indices)
 		}
+		offsets = index.rows[q.State]
+	} else {
+		for i, row := range r.Projects {
+			out.Counts[row.State]++
+			if q.State != "" && row.State == q.State {
+				offsets = append(offsets, i)
+			}
+		}
+	}
+	if q.State != "" {
+		out.Total = len(offsets)
 	}
 	out.PageCount = max(1, (out.Total+updatePageSize-1)/updatePageSize)
 	out.Page = min(max(q.Page, 1), out.PageCount)
 	skip := (out.Page - 1) * updatePageSize
 	out.Projects = make([]UpdateRow, 0, updatePageSize)
 	out.Operations = slices.Clone(r.Operations)
-	for _, row := range r.Projects {
-		if q.State != "" && row.State != q.State {
-			continue
+	for k := skip; k < min(skip+updatePageSize, out.Total); k++ {
+		pos := k
+		if q.State != "" {
+			pos = offsets[k]
 		}
-		if skip > 0 {
-			skip--
-			continue
-		}
+		row := r.Projects[pos]
 		// Detach optional pointers from the immutable cached journal.
 		row.Branch = copyUpdateValue(row.Branch)
 		row.Upstream = copyUpdateValue(row.Upstream)
 		row.Incoming = copyUpdateValue(row.Incoming)
 		row.Outgoing = copyUpdateValue(row.Outgoing)
 		out.Projects = append(out.Projects, row)
-		if len(out.Projects) == updatePageSize {
-			break
-		}
 	}
 	return out
 }

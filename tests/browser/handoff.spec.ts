@@ -1,42 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { sessionFixture } from '../support/session-fixture';
 import path from 'node:path';
-import { binary, startRuntime } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
 
 test('inspect recorded activity, review and save a session, then reopen its pins', async ({ page }) => {
   test.setTimeout(100_000);
-  const environment: Record<string, string> = {};
-  const runtime = await startRuntime({
-    environment, uiArgs: ['--no-auto-sync'],
-    prepare({ directory }: { directory: string }) {
-      environment.XDG_CONFIG_HOME = directory;
-      mkdirSync(path.join(directory, 'git'));
-      const target = path.join(directory, 'remote.git').replaceAll('\\', '/');
-      writeFileSync(path.join(directory, 'git/config'),
-        '[protocol]\n allow = never\n[protocol "file"]\n allow = always\n[url "' + target + '"]\n insteadOf = https://github.com/example/project.git\n');
-    }
-  });
-  const env = { ...process.env, ...environment, WARIGARI_DATA_DIR: runtime.dataDirectory };
-  const cli = (...args: string[]) => JSON.parse(execFileSync(binary, [...args, '--json', '--non-interactive'], {
-    encoding: 'utf8', env
-  })).data;
+  const { runtime, cli, git, checkout, workspaceId } = await sessionFixture();
   try {
-    const checkout = path.join(runtime.workspaceRoot, 'project');
-    mkdirSync(checkout);
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8', env }).trim();
-    git('init', '--bare', '--initial-branch=main', path.join(runtime.directory, 'remote.git'));
-    git('init', '--initial-branch=main');
-    git('remote', 'add', 'origin', 'https://github.com/example/project.git');
-    git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'initial');
-    git('push', '-u', path.join(runtime.directory, 'remote.git'), 'main');
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    git('branch', '--set-upstream-to=origin/main');
-    const { workspaceId } = cli('workspace', 'create', '--root', runtime.workspaceRoot, '--yes').receipt;
-    cli('repo', 'add', '--workspace', workspaceId, '--path', 'project', '--category', 'root', '--yes');
-    const { review: migrationReview } = cli('catalog', 'migrate');
-    cli('catalog', 'migrate', '--expect-review', migrationReview, '--yes');
     const calls: string[] = [];
     page.on('request', req => {
       if (req.url().endsWith('/api/v1/commands')) calls.push(req.postDataJSON().command);
@@ -95,6 +66,11 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await panel.getByRole('button', { name: 'Save session' }).click();
     await expect(panel.getByRole('status')).toContainText('Saved locally', { timeout: 15000 });
     const [session] = cli('session', 'list').sessions;
+    const rechecked = cli('workspace', 'handoff-check', '--workspace', workspaceId, '--groups');
+    expect(rechecked.groups[0]).toMatchObject({ profileId: session.profileId, revision: session.revision });
+    const pins = cli('session', 'compare', session.profileId, '--revision', session.revision);
+    expect(pins.handoff.counts.matched).toBe(1);
+    expect(pins.review).toBeUndefined();
     const overview = cli('session', 'review', session.profileId);
     expect(overview.rows[0]).toMatchObject({
       state: 'connected', savedBranch: 'main', comparison: { relation: 'same', localOnly: 0, savedOnly: 0 }
@@ -133,6 +109,12 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await setup.getByRole('button', { name: 'Review setup' }).click();
     await expect(setup.getByRole('status')).toContainText('Ready');
     await expect(setup).toContainText('Batch 1');
+    const table = setup.locator('.session-comparison');
+    await table.getByRole('button', {name: /Compare handoff/}).click();
+    await expect(table).toContainText('Matches 1');
+    await expect(table).toContainText(session.revision);
+    await expect(table).toContainText('setup_');
+    await expect(table).toContainText(git('rev-parse', 'HEAD'));
     expect(cli('setup', 'inspect').setups.some((r: {networkLimit?: number}) => r.networkLimit === 5)).toBe(true);
     await setup.getByLabel('Concurrent downloads').selectOption('4');
     await expect(setup.getByRole('status')).toHaveCount(0);
@@ -171,6 +153,44 @@ test('inspect recorded activity, review and save a session, then reopen its pins
     await expect(review).toContainText('Local only 1');
     await expect(review.getByRole('button', { name: 'Restore reviewed placements' })).toBeDisabled();
     expect(git('rev-parse', 'HEAD')).toBe(local);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('a lost session save response rechecks just that batch and recovers its saved revision', async ({page}) => {
+  test.setTimeout(60_000);
+  const {runtime, cli} = await sessionFixture();
+  try {
+    let writes = 0;
+    await page.route('**/api/v1/commands', async route => {
+      const body = route.request().postDataJSON();
+      if (body.command === 'session.save' && body.mode === 'execute') {
+        writes++;
+        const saved = await route.fetch();
+        expect((await saved.json()).ok).toBe(true);
+        return route.abort();
+      }
+      await route.continue();
+    });
+    await page.goto(runtime.launchURL);
+    await openView(page, 'Overview');
+    const panel = page.locator('.git-activity');
+    await panel.locator('summary').click();
+    await panel.getByRole('checkbox', {name:'project'}).check();
+    await panel.getByRole('button', { name: 'Check handoff' }).click();
+    await panel.getByLabel('Session name').fill('Retry');
+    const group = panel.locator('.group');
+    await group.getByRole('button', {name:'Preview session'}).click();
+    await group.getByRole('button', {name:'Save session'}).click();
+    await expect(panel.getByRole('alert')).toBeVisible();
+    const {sessions} = cli('session','list');
+    expect(sessions).toHaveLength(1);
+    await group.getByRole('button', {name:'Check handoff'}).click();
+    await expect(group).toContainText(sessions[0].profileId);
+    await expect(group).toContainText(sessions[0].revision);
+    await expect(group.getByRole('button')).toHaveCount(0);
+    expect(writes).toBe(1);
   } finally {
     await runtime.stop();
   }

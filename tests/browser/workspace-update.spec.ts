@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { binary, startRuntime } from '../support/runtime.mjs';
 import { openView } from '../support/browser-navigation';
@@ -59,6 +59,11 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     await limit.fill('2');
     await panel.getByRole('button', { name: 'Fetch and review' }).click();
     await expect(panel.locator('article')).toContainText('Ready to pull', { timeout: 25000 });
+    await expect(panel).toContainText('Update availability could not be checked.');
+    await panel.getByRole('button', { name: 'Last update report' }).click();
+    await panel.getByRole('button', { name: 'Ready to pull (1)' }).click();
+    await expect(panel.getByRole('button', { name: 'Ready to pull (1)' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(panel).toContainText('Update availability could not be checked.');
     const id = await panel.locator(':scope > code').innerText();
     const report = update('--report', id);
     expect(report.projects[0].target).toBe(next);
@@ -115,6 +120,51 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     await expect(panel.locator('article')).toContainText('Updated', { timeout: 25000 });
     expect(git('rev-parse', 'HEAD')).toBe(tip);
     expect(update('--report', failed.planId).projects[0].state).toBe('failed');
+
+    const advance = (parent: string) => git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+      'commit-tree', 'HEAD^{tree}', '-p', parent, '-m', 'another change');
+    const previous = advance(tip);
+    git('push', bare, previous + ':refs/heads/main');
+    const stale = update('--plan');
+    const moved = advance(previous);
+    git('push', bare, moved + ':refs/heads/main');
+    git('fetch', 'origin');
+    const inspect = (...args: string[]) => cli('workspace', 'update-flow', '-w', workspaceId, '--report', stale.planId, ...args);
+    expect(inspect()).not.toHaveProperty('reviewDetails');
+    expect(inspect('--include-review').reviewDetails.reasons).toEqual([
+      { stage: 'checkout', code: 'upstream', repositoryIds: [stale.projects[0].repositoryId] }
+    ]);
+    await panel.getByRole('button', { name: 'Last update report' }).click();
+    await expect(panel).toContainText('The upstream branch or tip changed.');
+    await expect(panel.getByRole('button', { name: /Pull .*only/ })).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Review remaining projects (1)' }).click();
+    const pull = panel.getByRole('button', { name: /Pull .*only/ });
+    await expect(pull).toBeVisible();
+    const replacement = update('--latest');
+    expect(replacement.retryOf).toBe(stale.planId);
+    expect(replacement.projects[0].target).toBe(moved);
+    expect(git('rev-parse', 'HEAD')).toBe(tip);
+    expect(() => update('--apply', stale.planId, '--yes')).toThrow();
+    const journal = path.join(runtime.dataDirectory, 'workspace-updates', replacement.planId + '.json');
+    const snapshot = readFileSync(journal);
+    await pull.click();
+    await expect(panel.locator('article')).toContainText('Updated');
+    const applied = update('--latest');
+    const operation = path.join(runtime.dataDirectory, 'git-operations', applied.operations.at(-1) + '.json');
+    const finished = readFileSync(operation);
+    // Simulate stopping immediately before and after the Git journal was finalized.
+    writeFileSync(journal, snapshot);
+    writeFileSync(operation, JSON.stringify({ ...JSON.parse(finished.toString()), state: 'running', finishedAt: null }));
+    await panel.getByRole('button', { name: 'Last update report' }).click();
+    await expect(panel.getByRole('alert')).toContainText('History');
+    expect(() => update('--replan-remaining', replacement.planId)).toThrow();
+    writeFileSync(operation, finished);
+    await panel.getByRole('button', { name: 'Last update report' }).click();
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+    await expect(panel.locator('article')).toContainText('Updated');
+    expect(update('--latest').operations).toEqual(applied.operations);
+    expect(() => update('--replan-remaining', replacement.planId)).toThrow();
+    expect(git('rev-parse', 'HEAD')).toBe(moved);
   } finally {
     await runtime.stop();
   }

@@ -57,7 +57,7 @@ func addRestoreObservation(group *cobra.Command, dispatch commandDispatcher, nam
 	var revision string
 	var repositories []string
 	var manifest string
-	var preferredOnly bool
+	var preferredOnly, heads bool
 	cmd := &cobra.Command{Use: name, Short: description, Args: cobra.NoArgs}
 	cmd.Flags().StringVar(&revision, "selection-revision", "", "Revision from workspace restore-selection")
 	cmd.Flags().StringArrayVar(&repositories, "repository", nil, "Explicit repository ID; repeat to review multiple projects")
@@ -67,6 +67,9 @@ func addRestoreObservation(group *cobra.Command, dispatch commandDispatcher, nam
 		cmd.Flags().BoolVar(&preferredOnly, "preferred-only", false, "Check desired and previously bound paths without searching the workspace")
 		cmd.MarkFlagsMutuallyExclusive("manifest", "preferred-only")
 		flags = append(flags, "manifest")
+	}
+	if name == "restore-overview" {
+		cmd.Flags().BoolVar(&heads, "include-checkout-heads", false, "Include observed commits for multiple matching checkouts")
 	}
 	cmd.MarkFlagsMutuallyExclusive(flags...)
 	cmd.MarkFlagsOneRequired(flags...)
@@ -88,6 +91,9 @@ func addRestoreObservation(group *cobra.Command, dispatch commandDispatcher, nam
 			args["manifest"] = document
 		} else {
 			args["repositoryIds"] = repositories
+		}
+		if heads {
+			args["includeCheckoutHeads"] = true
 		}
 		if preferredOnly {
 			args["preferredOnly"] = true

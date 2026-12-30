@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { WorkspaceRestoreOverview, SavedRestoreCheckout } from './api';
   import RestoreReviewSummary from './RestoreReviewSummary.svelte';
-  import RestorePreviousAttempt from './RestorePreviousAttempt.svelte';
+  import RestorePlacementRow from './RestorePlacementRow.svelte';
   import { i18n } from './i18n';
 
   let { result, preferredOnly, disabled, onbind, onclone }: {
@@ -16,25 +16,6 @@
   let remainingOnly = $state(false);
   const byID = $derived(new Map(result.rows.map(row => [row.repositoryId, row])));
   const cloneGroups = $derived(result.cloneGroups ?? []);
-  const labels = {
-    connected: 'ui:restore.connectedState',
-    'choose-checkout': 'ui:restore.existingState',
-    'preview-clone': 'ui:restore.cloneState',
-    'review-placement': 'ui:restore.conflictState',
-    'scan-incomplete': 'ui:restore.reviewState',
-    'wait-for-restore': 'ui:restoreBatch.waitInProgress',
-    'review-recovery': 'ui:restoreBatch.reviewRecovery',
-    attention: 'ui:restore.conflictState',
-  } as const;
-  const reasons = {
-    missing: 'ui:restoreSelection.missing',
-    'local-only': 'ui:restore.localOnlyHint',
-    incomplete: 'ui:restoreBatch.incomplete',
-    ambiguous: 'ui:restoreBatch.ambiguous',
-    conflict: 'ui:restoreBatch.checkPath',
-    unconfirmed: 'ui:restore.unconfirmedState',
-    pending: 'ui:restore.reviewState',
-  } as const;
 </script>
 
 <section class="batch-review" aria-label={$i18n.t('ui:restoreBatch.title')}>
@@ -45,39 +26,20 @@
   {/if}
   <ul class="batch-list">
     {#each result.rows.filter(row => !remainingOnly || row.state !== 'connected') as row (row.key)}
-      {@const next = row.next}
       <li>
-        <strong class="path">{row.path ?? row.key}</strong>
-        <span>{$i18n.t(labels[next.kind])}</span>
-        {#if next.kind === 'connected' && row.actualPath && row.actualPath !== row.path}
-          <span class="path">{$i18n.t('ui:restore.connectedAt', { path: row.actualPath })}</span>
-        {/if}
-        {#if row.problem}
-          <p>{row.problem.message}</p>
-        {:else if row.reason && row.reason !== 'incomplete' && Object.hasOwn(reasons, row.reason)}
-          <p>{$i18n.t(reasons[row.reason as keyof typeof reasons])}</p>
-        {/if}
-        <RestorePreviousAttempt {row} />
-        {#if next.kind === 'choose-checkout' && row.repositoryId}
-          {@const repositoryId = row.repositoryId}
-          <button type="button" {disabled} aria-expanded={expanded === row.key}
-            onclick={() => { expanded = expanded === row.key ? '' : row.key; }}>
-            {$i18n.t('ui:restoreBatch.chooseCheckout')}
-          </button>
-          {#if expanded === row.key}
-            <ul class="checkout-list">
-              {#each row.checkouts ?? [] as candidate (candidate.relativePath)}
-                <li>
-                  <strong class="path">{candidate.relativePath}</strong>
-                  <p>{candidate.dirty == null ? $i18n.t('ui:restore.unknown') :
-                    (candidate.branch ?? $i18n.t('ui:projects.detached')) + ' · ' +
-                    $i18n.t(candidate.dirty ? 'ui:git.localChanges' : 'ui:restore.clean')}</p>
-                  <button type="button" {disabled} onclick={() => onbind(repositoryId, candidate)}>{$i18n.t('ui:restore.reviewBind')}</button>
-                </li>
-              {/each}
-            </ul>
+        <RestorePlacementRow {row}>
+          {#snippet candidateAction(candidate)}
+            {#if expanded === row.key && row.repositoryId}
+              {@const repositoryId = row.repositoryId}
+              <button type="button" {disabled} onclick={() => onbind(repositoryId, candidate)}>{$i18n.t('ui:restore.reviewBind')}</button>
+            {/if}
+          {/snippet}
+          {#if row.next.kind === 'choose-checkout' && row.repositoryId && expanded !== row.key}
+            <button type="button" {disabled} onclick={() => { expanded = row.key; }}>
+              {$i18n.t('ui:restoreBatch.chooseCheckout')}
+            </button>
           {/if}
-        {/if}
+        </RestorePlacementRow>
       </li>
     {/each}
   </ul>
@@ -95,13 +57,10 @@
 </section>
 
 <style>
-  .batch-review { margin-block: 1rem; padding: .9rem; background: var(--subtle); border: 1px solid var(--line); border-radius: .375rem; }
+  .batch-review { margin-block: 1rem; padding-block: .75rem; border-top: 1px solid var(--line); }
   .batch-review h4 { margin-top: 0; }
-  .batch-list, .checkout-list { list-style: none; padding-inline-start: 0; }
+  .batch-list { list-style: none; padding-inline-start: 0; }
   .batch-list > li { padding-block: .5rem; border-block-end: 1px solid var(--line); }
-  .batch-list > li > .path { margin-inline-end: .5rem; }
-  .checkout-list { margin-block-start: .5rem; padding-inline-start: .6rem; }
-  .checkout-list li + li { margin-top: .65rem; }
   .clone-group + .clone-group { margin-top: .7rem; }
   p { margin-block: .35rem; }
   .path { overflow-wrap: anywhere; }

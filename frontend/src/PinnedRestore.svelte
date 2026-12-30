@@ -1,7 +1,7 @@
 <script lang="ts">
   import { command, importWorkspaceBundle, type RestorePlacement, type WorkspaceRestoreOverview } from './api';
   import RestoreReviewSummary from './RestoreReviewSummary.svelte';
-  import RestorePreviousAttempt from './RestorePreviousAttempt.svelte';
+  import RestorePlacementRow from './RestorePlacementRow.svelte';
   import { i18n } from './i18n';
   import { refreshWorkbench } from './changes';
   import { feedback, renderFeedback, type Feedback } from './ui-text';
@@ -63,13 +63,6 @@
   let previousBundle: File | undefined;
   let previousGeneration = -1;
   let error = $state<Feedback>('');
-  const labels = {
-    reuse: 'ui:pin.reuse', bind: 'ui:pin.bind', clone: 'ui:pin.clone',
-    'revision-conflict': 'ui:pin.conflict', 'identity-conflict': 'ui:pin.identity',
-    'missing-entry': 'ui:pin.missing', 'placement-review': 'ui:pin.pathConflict',
-    'unverified-revision': 'ui:pin.unverified'
-  } as const;
-
   $effect(() => {
     const source = bundle;
     const current = generation;
@@ -125,7 +118,7 @@
   }
 
   async function reviewManifest(manifest: unknown) {
-    const body = { manifest };
+    const body = { manifest, includeCheckoutHeads: true };
     if (new TextEncoder().encode(JSON.stringify(body)).length > 60 * 1024) {
       error = feedback('ui:transfer.tooLarge');
       return;
@@ -260,24 +253,16 @@
     <ul class="pin-rows">
       {#each evidence.rows.filter(row => !remainingOnly || row.state !== 'connected') as row (row.key)}
         {@const next = row.next}
-        {@const label = row.reason && Object.hasOwn(labels, row.reason) ? labels[row.reason as keyof typeof labels] : 'ui:restore.reviewState'}
         <li>
-          <strong>{row.path ?? row.key}</strong>
-          <code class="root-path">{row.revision || $i18n.t('ui:pin.defaultRevision')}</code>
-          <p>{$i18n.t(next?.kind === 'wait-for-restore' ? 'ui:restoreBatch.waitInProgress'
-            : next?.kind === 'review-recovery' ? 'ui:restoreBatch.reviewRecovery'
-            : next?.kind === 'connected' ? (row.revision ? 'ui:pin.reuse' : 'ui:pin.reuseDefault') : label)}</p>
-          {#if row.actualPath}<code class="root-path">{row.actualPath} {row.currentHead}</code>{/if}
-          <RestorePreviousAttempt {row} />
-          {#if next?.kind === 'choose-checkout'}
-            {#each row.checkouts ?? [] as checkout (checkout.relativePath)}
+          <RestorePlacementRow {row} pinned>
+            {#snippet candidateAction(checkout)}
               <button disabled={disabled || waiting} onclick={() => onplan('repo.bind', {
                 repositoryId: row.repositoryId, relativePath: checkout.relativePath,
                 expectedDirectoryIdentity: checkout.directoryIdentity, expectedRemote: row.remote,
                 ...(row.revision ? { expectedCommit: row.revision } : {})
               }, evidence)}>{$i18n.t('ui:pin.previewBind', { path: checkout.relativePath })}</button>
-            {/each}
-          {/if}
+            {/snippet}
+          </RestorePlacementRow>
           {#if next?.kind === 'preview-clone' || (next?.kind === 'review-placement' && row.canClone)}
             <button disabled={disabled || waiting} onclick={() => clone(row)}>{$i18n.t('ui:pin.previewClone')}</button>
           {/if}
@@ -301,5 +286,5 @@
   .form-field { margin-block: .7rem; }
   .pin-rows { padding-inline-start: 1.25rem; }
   .pin-rows li { padding-block: .7rem; border-bottom: 1px solid var(--line); }
-  .root-path { display: block; margin-block: .25rem; overflow-wrap: anywhere; }
+
 </style>

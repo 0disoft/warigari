@@ -2,21 +2,23 @@
   import type { RestorePlacement } from './api';
   import { i18n } from './i18n';
 
-  let { row }: { row: RestorePlacement } = $props();
-  const checkout = $derived(row.checkouts?.[0]);
+  let { row, profile = false }: { row: RestorePlacement; profile?: boolean } = $props();
+  const checkout = $derived(profile ? row.checkouts?.[0] : undefined);
   const distance = $derived(row.comparison);
 </script>
 
-{#if row.revision}
+{#if row.revision || row.currentHead || checkout}
   <dl>
-    <dt>{$i18n.t('ui:pinComparison.saved')}</dt>
-    <dd><code>{row.savedBranch ?? ''}</code> <code title={row.revision}>{row.revision.slice(0, 12)}</code></dd>
-    {#if checkout}
+    {#if row.revision}
+      <dt>{$i18n.t('ui:pinComparison.saved')}</dt>
+      <dd>{#if row.savedBranch}<code>{row.savedBranch}</code>{/if}<code>{row.revision}</code></dd>
+    {/if}
+    {#if row.currentHead || checkout}
       <dt>{$i18n.t('ui:pinComparison.local')}</dt>
       <dd>
-        <code>{checkout.branch ?? (checkout.dirty == null ? $i18n.t('ui:restore.unknown') : $i18n.t('ui:projects.detached'))}</code>
-        {#if row.currentHead}<code title={row.currentHead}>{row.currentHead.slice(0, 12)}</code>{/if}
-        {#if checkout.dirty}<strong>{$i18n.t('ui:rehearsal.dirty')}</strong>{/if}
+        {#if checkout}<code>{checkout.branch ?? (checkout.dirty == null ? $i18n.t('ui:restore.unknown') : $i18n.t('ui:projects.detached'))}</code>{/if}
+        {#if row.currentHead}<code>{row.currentHead}</code>{/if}
+        {#if checkout?.dirty}<strong>{$i18n.t('ui:rehearsal.dirty')}</strong>{/if}
       </dd>
     {/if}
   </dl>
@@ -35,8 +37,11 @@
 {/if}
 
 <style>
-  dl { display: grid; grid-template-columns: fit-content(40%) 1fr; gap: .25rem .75rem; margin-block: .5rem; }
+  dl { display: grid; grid-template-columns: fit-content(40%) minmax(0,1fr); gap: .25rem .75rem; margin-block: .5rem; }
   dt { color: var(--text-muted); }
   dd, .pin-comparison { display: flex; flex-wrap: wrap; gap: .25rem .65rem; margin: 0; overflow-wrap: anywhere; }
-  code { min-inline-size: 0; }
+  code { white-space: normal; min-inline-size: 0; font-size: .8125rem; text-wrap: balance; }
+  @media (max-width: 32rem) {
+    dl { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>

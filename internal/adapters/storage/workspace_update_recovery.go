@@ -87,7 +87,76 @@ func (s *Store) RetryFailedUpdate(ctx context.Context, ws, id string) (Workspace
 	if limit == 0 {
 		limit = 4
 	}
-	i, proof, err := s.beginUpdate(ctx, ws, true, limit, "", "", id, failed)
+	i, proof, err := s.beginUpdate(ctx, ws, true, limit, "", "", id, failed, nil)
+	if err != nil {
+		return WorkspaceUpdate{}, err
+	}
+	return s.prepareIntent(ctx, i, proof)
+}
+
+// A failed or completed batch is final. Only unstarted groups are candidates.
+func remainingTargets(j updateJournal) (map[string]bool, error) {
+	if j.Retired {
+		return nil, domain.Fail("PLAN_STALE", "This plan has been retired. Open the latest update.")
+	}
+	if j.Intent == nil || j.Report.State != "planned" || len(j.Groups) == 0 {
+		return nil, domain.Fail("PLAN_BLOCKED", "Choose an unfinished update with a recorded selection.")
+	}
+	rows := j.Report.indexRows()
+	invalid := domain.Fail("SCHEMA_INVALID", "The remaining groups do not match the recorded selection.")
+	if len(rows) != len(j.Report.Projects) {
+		return nil, invalid
+	}
+	selected := map[string]bool{}
+	for _, g := range j.Groups {
+		if !updateID.MatchString(g.PlanID) || len(g.IDs) == 0 || g.Fingerprint == "" {
+			return nil, invalid
+		}
+		for _, id := range g.IDs {
+			row := rows[id]
+			if selected[id] || j.Intent.Targets[id] == "" || row == nil || row.State != "ready" || row.Target == "" {
+				return nil, invalid
+			}
+			selected[id] = true
+		}
+	}
+	for _, row := range j.Report.Projects {
+		if row.State == "ready" && !selected[row.ID] {
+			return nil, invalid
+		}
+		if row.Reason == "VERIFY_REQUIRED" {
+			return nil, domain.Fail("PLAN_BLOCKED", "Verify the uncertain pull in History before starting a new update.")
+		}
+	}
+	return selected, nil
+}
+
+func (s *Store) ReplanRemaining(ctx context.Context, ws, plan string) (WorkspaceUpdate, error) {
+	return s.replanRemaining(ctx, ws, plan, "", "")
+}
+
+func (s *Store) replanRemaining(ctx context.Context, ws, plan, id, review string) (WorkspaceUpdate, error) {
+	if !updateID.MatchString(plan) {
+		return WorkspaceUpdate{}, domain.Fail("INVALID_ARGUMENT", "Select a saved update.")
+	}
+	lock := s.batchLock(plan)
+	ok, err := lock.TryLock()
+	if err != nil || !ok {
+		return WorkspaceUpdate{}, domain.Fail("STATE_LOCKED", "This workspace update is running.")
+	}
+	defer lock.Close()
+	j, err := s.loadUpdate(ctx, ws, plan)
+	if err != nil {
+		return WorkspaceUpdate{}, err
+	}
+	if err = s.recoverUpdateGroups(ctx, &j); err != nil {
+		return WorkspaceUpdate{}, err
+	}
+	selection, err := remainingTargets(j)
+	if err != nil {
+		return WorkspaceUpdate{}, err
+	}
+	i, proof, err := s.beginUpdate(ctx, ws, true, j.Report.Concurrency, id, review, plan, selection, &j)
 	if err != nil {
 		return WorkspaceUpdate{}, err
 	}

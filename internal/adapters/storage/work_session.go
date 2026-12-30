@@ -26,6 +26,10 @@ type SessionEdit struct {
 }
 
 func (s *Store) SaveSession(ctx context.Context, workspace, name, id, expected, transport string, ids []string) (SessionEdit, error) {
+	return s.SaveSessionBatch(ctx, workspace, name, id, expected, transport, ids, "")
+}
+
+func (s *Store) SaveSessionBatch(ctx context.Context, workspace, name, id, expected, transport string, ids []string, batchID string) (SessionEdit, error) {
 	var result SessionEdit
 	handoff, err := s.CheckHandoff(ctx, workspace, ids, transport)
 	if err != nil {
@@ -39,13 +43,22 @@ func (s *Store) SaveSession(ctx context.Context, workspace, name, id, expected, 
 	}
 	session := WorkSession{Name: strings.TrimSpace(name), Branches: map[string]string{}}
 	for _, row := range handoff.Projects {
-		if row.State != "ready" || !row.Verified || row.Branch == "" {
+		if !eligibleSession(row) {
 			return result, domain.Fail("PLAN_BLOCKED", "Review local changes, upstream and remote access with workspace handoff-check before saving.")
 		}
 		session.Branches[row.RepositoryID] = row.Branch
 	}
+	if len(handoff.pins) != len(handoff.Projects) {
+		return result, domain.Fail("PLAN_BLOCKED", "Some selected projects have no verified commit. Check handoff again.")
+	}
 	if handoff.pins[0].SourceID == "" {
 		return result, domain.Fail("SCHEMA_UNSUPPORTED", "Migrate to catalog v2 before sharing a session.")
+	}
+	if batchID != "" {
+		groups := sessionGroups(handoff)
+		if len(groups) != 1 || groups[0].ID != batchID || len(groups[0].IDs) != len(handoff.Projects) {
+			return result, domain.Fail("PLAN_STALE", "The checked commits or branches changed. Check this group again.")
+		}
 	}
 	result.Branches = session.Branches
 	result.RestoreProfileEdit, err = s.editRestoreProfile(ctx, id, session.Name, "", expected, handoff.pins, false, &session)

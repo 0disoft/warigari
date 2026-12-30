@@ -247,6 +247,7 @@ export async function exportWorkspaceBundle(options: {
 export async function importWorkspaceBundle<T>(file: File, phase: 'structure' | 'mappings' | 'checkouts' | 'checkout-overview',
   review?: string, approved: string[] = [], signal?: AbortSignal): Promise<T> {
   const query = new URLSearchParams({ phase });
+  if (phase === 'checkout-overview') query.set('includeCheckoutHeads', 'true');
   for (const id of approved) query.append('approve', id);
   return read(await fetch('/api/v1/workspace-bundle?' + query, {
     method: 'POST', credentials: 'same-origin', signal, body: file,
@@ -421,6 +422,8 @@ export interface RestorePlacementAttempt {
 }
 
 export interface RestorePlacement {
+  handoffState?: 'matched' | 'mismatched' | 'unlinked' | 'excluded' | 'unverified';
+  checkoutHeads?: Record<string, string>;
   savedBranch?: string;
   comparison?: { relation: 'same' | 'ahead' | 'behind' | 'diverged' | 'unknown'; localOnly?: number; savedOnly?: number };
   key: string;
@@ -829,7 +832,8 @@ export async function commandOutcome<T>(
       ...(workspaceId ? { workspaceId } : {})
     });
     const large = new TextEncoder().encode(body).length > 65536;
-    const path = large && name === 'workspace.project-tree' ? '/api/v1/project-tree'
+    const path = large && name === 'profile.restore-overview' ? '/api/v1/handoff-comparison'
+      : large && name === 'workspace.project-tree' ? '/api/v1/project-tree'
       : large && (name === 'setup.plan' || name === 'workspace.handoff-check') ? '/api/v1/selection'
       : '/api/v1/commands';
     const response = await fetch(path, {

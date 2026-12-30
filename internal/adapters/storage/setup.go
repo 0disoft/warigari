@@ -41,7 +41,14 @@ type SetupItem struct {
 	Remote string `json:"remote,omitempty"`
 	Commit string `json:"commit,omitempty"`
 }
+
+// WithSetupPlacements adds presentation evidence without changing SetupRecord or the approval digest.
+func WithSetupPlacements(ctx context.Context) context.Context {
+	return context.WithValue(ctx, placementEvidenceKey{}, true)
+}
+
 type SetupReport struct {
+	Placements      []RestorePlacement `json:"placements,omitempty"`
 	clones          []setupClone
 	selectedProfile string
 	SetupRecord
@@ -119,10 +126,73 @@ func (s *Store) SetupHistory(ctx context.Context) ([]SetupRecord, error) {
 	})
 	return out, err
 }
+
+// Setup v1 records also serve older readers. Keep comparison-only evidence
+// separate and bind it to the exact setup record it describes.
+type setupRevisions struct {
+	Digest   string            `json:"digest"`
+	Profiles map[string]string `json:"profiles"`
+}
+
+func (r SetupRecord) withoutRevisions() SetupRecord {
+	r.Batches = slices.Clone(r.Batches)
+	for i := range r.Batches {
+		r.Batches[i].Revision = ""
+	}
+	return r
+}
+
+func (s *Store) comparedSetup(ctx context.Context, id, profile, revision string) (SetupRecord, error) {
+	var r SetupRecord
+	err := s.locked(ctx, false, func(root *os.Root) error {
+		var err error
+		r, err = readSetup(root, id)
+		if err != nil {
+			return err
+		}
+		raw, err := read(root, setupPath(id)+".revisions")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var proof setupRevisions
+		if _, err = domain.Parse(raw); err != nil || json.Unmarshal(raw, &proof) != nil {
+			return domain.Fail("SCHEMA_INVALID", "The setup revision evidence is unreadable. Review setup again.")
+		}
+		if proof.Digest == domain.Hash(r.withoutRevisions()) && proof.Profiles[profile] == revision {
+			for i, b := range r.Batches {
+				if b.Profile == profile {
+					r.Batches[i].Revision = revision
+				}
+			}
+		}
+		return nil
+	})
+	return r, err
+}
+
 func (s *Store) saveSetup(ctx context.Context, r SetupRecord) error {
 	return s.locked(context.WithoutCancel(ctx), true, func(root *os.Root) error {
 		if err := directory(root, "setups"); err != nil {
 			return err
+		}
+		pins := map[string]string{}
+		for _, b := range r.Batches {
+			if b.Profile != "" && b.Revision != "" {
+				pins[b.Profile] = b.Revision
+			}
+		}
+		if len(pins) > 0 {
+			r = r.withoutRevisions()
+			proof, err := domain.Encode(setupRevisions{Digest: domain.Hash(r), Profiles: pins})
+			if err != nil {
+				return err
+			}
+			if err = atomic(root, setupPath(r.ID)+".revisions", proof); err != nil {
+				return err
+			}
 		}
 		data, err := domain.Encode(r)
 		if err != nil {
@@ -147,6 +217,7 @@ func (s *Store) PlanSetup(ctx context.Context, in SetupInput, tools EnvironmentT
 }
 
 func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools EnvironmentTools) (SetupReport, error) {
+	includePlacements, _ := ctx.Value(placementEvidenceKey{}).(bool)
 	out := SetupReport{SetupRecord: r, Completed: []string{}, Pending: []string{}, Manual: []string{}}
 	if r.Cancelled {
 		out.Stage = "cancelled"
@@ -226,11 +297,18 @@ func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools Environmen
 		conflict := false
 		out.Batches = nil
 		for _, profile := range profiles {
-			review, err := s.ReviewRestoreProfile(ctx, profile)
+			review, err := s.reviewRestoreProfile(ctx, profile, includePlacements)
 			if err != nil {
 				return out, err
 			}
-			b := SetupBatch{State: "complete", Profile: profile}
+			if includePlacements {
+				attempts, e := s.profileRestoreAttempts(ctx, profile)
+				if e != nil {
+					return out, e
+				}
+				out.Placements = append(out.Placements, profileOverview(profile, review, attempts).Rows...)
+			}
+			b := SetupBatch{State: "complete", Profile: profile, Revision: review.Revision}
 			for _, row := range review.Rows {
 				if row.WorkspaceID != r.Workspace || seen[row.PlacementID] {
 					return out, domain.Fail("INVALID_ARGUMENT", "Choose profiles with distinct placements within one workspace.")
@@ -284,6 +362,9 @@ func (s *Store) assessSetup(ctx context.Context, r SetupRecord, tools Environmen
 			return out, domain.Fail("PLAN_STALE", "Workspace changed during setup.")
 		}
 		advance()
+		if includePlacements {
+			out.Placements = selectionOverview(r.Workspace, "", next).Rows
+		}
 		pending := false
 		var bind map[string]any
 		for i, a := range next.Actions {

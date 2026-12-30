@@ -45,6 +45,7 @@ func loadCommandMeta() {
 			commandMetaByWords["transfer "+action] = commandMeta{Scope: "global", Effect: "write"}
 		}
 		// Session shortcuts dispatch the same reviewed profile operations.
+		commandMetaByWords["session compare"] = commandMetaByID["profile.restore-overview"]
 		commandMetaByWords["session review"] = commandMetaByID["profile.restore-overview"]
 		commandMetaByWords["session resume"] = commandMetaByID["profile.apply"]
 	})
