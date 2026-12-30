@@ -266,7 +266,8 @@ func PolicyFor(root *os.Root, configured domain.Scan, options Options) (Policy, 
 			return policy, domain.Fail("PATH_INVALID", "The root ignore file must be bounded UTF-8 text.")
 		}
 		policy.IgnoreDigest = domain.Digest(data)
-		policy.Patterns = strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		patterns := strings.TrimPrefix(string(data), "\ufeff")
+		policy.Patterns = strings.Split(strings.ReplaceAll(patterns, "\r\n", "\n"), "\n")
 		lines := []string{}
 		for _, line := range policy.Patterns {
 			if line != "" && !strings.HasPrefix(line, "#") {

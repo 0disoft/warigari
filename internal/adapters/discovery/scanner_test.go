@@ -297,3 +297,25 @@ func TestScanUsesLastCoreBareSetting(t *testing.T) {
 		t.Errorf("effective core.bare=false must allow an ordinary checkout: %+v", c)
 	}
 }
+
+func TestScanIgnoresLeadingUTF8BOMButHashesOriginalFile(t *testing.T) {
+	root := t.TempDir()
+	directory(t, root, "ignored/child")
+	directory(t, root, "visible")
+	raw := "\ufeffignored/\r\n# comment\r\n"
+	text(t, root, ".warigariignore", raw)
+	report := scan(t, root, Options{})
+	if report.Policy.IgnoreDigest != domain.Digest([]byte(raw)) {
+		t.Fatal("ignore evidence must cover the original bytes")
+	}
+	found := candidates(report)
+	if len(found) != 1 || found["visible"].Path != "visible" {
+		t.Fatalf("expected only visible after the first exclusion, got %d candidates", len(found))
+	}
+	for _, d := range report.Diagnostics {
+		if d.Path == "ignored" && d.Code == "SCAN_EXCLUDED" {
+			return
+		}
+	}
+	t.Fatal("missing exclusion diagnostic for the first pattern")
+}
