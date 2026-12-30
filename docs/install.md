@@ -160,6 +160,6 @@ unavailable, use the verified ZIP installation steps above.
 The new binary can open a version 1 catalog. Shared restore profiles require a
 version 2 catalog, and catalog migration requires a separate reviewed action.
 Upgrade the other devices that share a catalog before publishing a migrated
-layout. See [catalog migration and source identity](contracts/cli.md#catalog-version-2).
+layout. See [catalog migration and source identity](https://github.com/0disoft/warigari/blob/main/docs/contracts/cli.md#catalog-version-2).
 To return to a v0.x binary after migrating data, restore the pre-upgrade data
 copy as well.
