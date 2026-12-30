@@ -38,9 +38,17 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     const { review } = cli('catalog', 'migrate');
     cli('catalog', 'migrate', '--expect-review', review, '--yes');
     const before = git('rev-parse', 'HEAD');
-    const next = git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
-      'commit-tree', 'HEAD^{tree}', '-p', before, '-m', 'remote change');
-    git('push', path.join(runtime.directory, 'remote.git'), next + ':refs/heads/main');
+    // Change the remote independently so a push cannot refresh local tracking refs.
+    const bare = path.join(runtime.directory, 'remote.git');
+    const advanceRemote = (parent: string, message: string) => {
+      const commit = git('--git-dir', bare, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+        'commit-tree', parent + '^{tree}', '-p', parent, '-m', message);
+      git('--git-dir', bare, 'update-ref', 'refs/heads/main', commit);
+      return commit;
+    };
+    const next = advanceRemote(before, 'remote change');
+    expect(git('rev-parse', 'refs/remotes/origin/main')).toBe(before);
+    expect(git('--git-dir', bare, 'rev-parse', 'refs/heads/main')).toBe(next);
     const update = (...args: string[]) => cli('workspace', 'update', '-w', workspaceId, ...args);
     const checked = update('--check', '--concurrency', '1');
     expect(checked.projects[0].state).toBe('current');
@@ -95,7 +103,6 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
 
     // A CLI fetch fails while the upstream is missing. A fresh browser
     // review must use the restored branch and still require explicit approval.
-    const bare = path.join(runtime.directory, 'remote.git');
     git('--git-dir', bare, 'update-ref', '-d', 'refs/heads/main');
     const failed = update('--plan', '--concurrency', '1');
     expect(failed.projects[0].state).toBe('failed');
@@ -103,9 +110,7 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     await panel.getByRole('button', { name: 'Last update report' }).click();
     const retry = panel.getByRole('button', { name: 'Review failed projects (1)' });
     await expect(retry).toBeVisible();
-    const tip = git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
-      'commit-tree', 'HEAD^{tree}', '-p', next, '-m', 'restored remote');
-    git('push', bare, tip + ':refs/heads/main');
+    const tip = advanceRemote(next, 'restored remote');
     await retry.click();
     await expect(panel.locator('article')).toContainText('Ready to pull', { timeout: 25000 });
     const fresh = update('--latest');
@@ -121,13 +126,9 @@ test('workspace review pins fast-forwards across reload and CLI reports', async 
     expect(git('rev-parse', 'HEAD')).toBe(tip);
     expect(update('--report', failed.planId).projects[0].state).toBe('failed');
 
-    const advance = (parent: string) => git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
-      'commit-tree', 'HEAD^{tree}', '-p', parent, '-m', 'another change');
-    const previous = advance(tip);
-    git('push', bare, previous + ':refs/heads/main');
+    const previous = advanceRemote(tip, 'another change');
     const stale = update('--plan');
-    const moved = advance(previous);
-    git('push', bare, moved + ':refs/heads/main');
+    const moved = advanceRemote(previous, 'another change');
     git('fetch', 'origin');
     const inspect = (...args: string[]) => cli('workspace', 'update-flow', '-w', workspaceId, '--report', stale.planId, ...args);
     expect(inspect()).not.toHaveProperty('reviewDetails');

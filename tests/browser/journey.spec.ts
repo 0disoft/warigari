@@ -532,8 +532,10 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     await cloneOpener.click();
     await expect(rowReview).toBeFocused();
     await rowReview.getByRole('button', { name: 'Close preview' }).click();
+    await expect(rowReview).toHaveCount(0);
     await expect(cloneOpener).toBeFocused();
     await cloneOpener.click();
+    await expect(rowReview).toBeFocused({ timeout: 15000 });
     await expect(pendingClone.getByRole('button', { name: 'Clone 1 repository' })).toBeDisabled();
     await expect(pendingClone.getByText(path.join(occupiedParent, 'project'), { exact: true })).toBeVisible();
     expect(readFileSync(existingContent, 'utf8')).toBe('current local files');
@@ -552,7 +554,11 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     const existingTargetContent = path.join(occupiedTarget, 'keep.txt');
     mkdirSync(occupiedTarget);
     writeFileSync(existingTargetContent, 'existing target contents');
-    await pendingClone.getByRole('button', { name: 'Preview clone' }).click();
+    await rowReview.getByRole('button', { name: 'Close preview' }).click();
+    await expect(rowReview).toHaveCount(0);
+    await expect(cloneOpener).toBeEnabled();
+    await cloneOpener.click();
+    await expect(rowReview).toBeFocused();
     await expect(pendingClone.getByRole('button', { name: 'Clone 1 repository' })).toBeDisabled();
     await pendingClone.getByRole('button', { name: 'Choose a different clone location' }).click();
     await pendingClone.getByLabel('New directory name').fill('project-alternate');

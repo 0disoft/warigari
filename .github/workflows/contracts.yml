@@ -24,7 +24,7 @@ jobs:
   native:
     timeout-minutes: ${{ startsWith(matrix.os, 'windows-') && 50 || 35 }}
     env:
-      GOFLAGS: ${{ startsWith(matrix.os, 'windows-') && '-timeout=30m' || '' }}
+      GOFLAGS: ${{ startsWith(matrix.os, 'windows-') && '-timeout=30m' || matrix.os == 'macos-15-intel' && '-timeout=20m' || '' }}
     strategy:
       fail-fast: false
       matrix:
