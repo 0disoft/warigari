@@ -68,7 +68,7 @@ func classifyGitConfig(ctx context.Context, executable string, data []byte) (git
 		return gitConfiguration{}, err
 	}
 	for key, values := range values {
-		if strings.HasPrefix(key, "include") || key == "core.worktree" || strings.HasPrefix(key, "extensions.") || (key == "core.bare" && len(values) > 0 && values[0] != "false") {
+		if strings.HasPrefix(key, "include") || key == "core.worktree" || strings.HasPrefix(key, "extensions.") || (key == "core.bare" && len(values) > 0 && values[len(values)-1] != "false") {
 			return gitConfiguration{structure: "special-config", code: "GIT_STRUCTURE_UNSUPPORTED",
 				message: "Configuration includes, extensions, or custom working trees require explicit inspection.", blocked: true}, nil
 		}

@@ -278,3 +278,22 @@ func TestReincludedParentDoesNotOverrideChildExclusions(t *testing.T) {
 		})
 	}
 }
+
+func TestScanUsesLastCoreBareSetting(t *testing.T) {
+	root := t.TempDir()
+	for name, values := range map[string]string{
+		"bare-last":     "bare = false\n bare = true",
+		"worktree-last": "bare = true\n bare = false",
+	} {
+		dir := directory(t, root, name)
+		git(t, "init", "--template=", "--initial-branch=main", dir)
+		text(t, dir, ".git/config", "[core]\n "+values+"\n")
+	}
+	found := candidates(scan(t, root, Options{}))
+	if c := found["bare-last"]; c.Registerable || c.Structure != "special-config" {
+		t.Errorf("effective core.bare=true must block registration: %+v", c)
+	}
+	if c := found["worktree-last"]; !c.Registerable || c.Structure != "local-only" {
+		t.Errorf("effective core.bare=false must allow an ordinary checkout: %+v", c)
+	}
+}
