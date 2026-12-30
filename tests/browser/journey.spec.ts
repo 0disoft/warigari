@@ -697,14 +697,7 @@ test('first setup, scan, upload, second-device restore, moves, and CLI refresh s
     ).toBeVisible();
     writeFileSync(path.join(b.workspaceRoot, 'Personal/project', 'b-local.txt'), 'B local work');
     // Change A's category from the UI, then carry accepted placement to B.
-    await openView(page, 'Projects');
-    await page
-      .locator(`.project-entry[data-entity="${category.id}"]`)
-      .getByRole('button', { name: 'Edit category', exact: true })
-      .click();
-    await page.getByLabel('Directory name', { exact: true }).fill('Clients');
-    await page.getByRole('button', { name: 'Preview file change', exact: true }).click();
-    await page.getByRole('button', { name: 'Apply file change', exact: true }).click();
+    await renameCategory(page, 'Clients');
     await transfer(page, 'upload');
     await transfer(second, 'download');
     await openView(second, 'Projects');

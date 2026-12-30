@@ -184,6 +184,11 @@ test('a lost session save response rechecks just that batch and recovers its sav
     await group.getByRole('button', {name:'Preview session'}).click();
     await group.getByRole('button', {name:'Save session'}).click();
     await expect(panel.getByRole('alert')).toBeVisible();
+    const refreshed = page.waitForResponse(response =>
+      response.url().endsWith('/api/v1/commands') && response.request().postDataJSON().command === 'workspace.activity');
+    await page.getByRole('button', { name: 'Refresh workbench' }).click();
+    await refreshed;
+    await expect(panel.getByRole('alert')).toBeVisible();
     const {sessions} = cli('session','list');
     expect(sessions).toHaveLength(1);
     await group.getByRole('button', {name:'Check handoff'}).click();

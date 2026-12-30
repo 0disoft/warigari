@@ -65,7 +65,8 @@
     if (active) return;
     const controller = new AbortController();
     active = controller;
-    error = '';
+    // Activity refreshes cannot resolve an unconfirmed session save.
+    if (action !== read || !groups.some(group => group.retry)) error = '';
     try { await action(controller.signal); }
     catch (cause) {
       if (!controller.signal.aborted) error = cause instanceof Error ? cause.message : String(cause);
