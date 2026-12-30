@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 	"warigari/internal/domain"
@@ -261,5 +262,60 @@ func TestExecutableExtractionDistinguishesStorageFailureFromTruncation(t *testin
 	}
 	if err := extractExecutable(output, bytes.NewBufferString("abcd"), 4); !errors.As(err, &fault) || fault.Code != "IO_FAILED" {
 		t.Fatalf("failed local write: %v", err)
+	}
+}
+
+func TestArchiveRejectsNullWithoutReplacingCachedReleases(t *testing.T) {
+	var recovered atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("If-None-Match") {
+		case "":
+			w.Header().Set("ETag", `"valid"`)
+			_, _ = io.WriteString(w, `[{"tag_name":"v1.0.0"}]`)
+		case `"valid"`:
+			if recovered.Load() {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"invalid"`)
+			_, _ = io.WriteString(w, "null")
+		default:
+			t.Errorf("invalid cached ETag: %s", r.Header.Get("If-None-Match"))
+			w.WriteHeader(http.StatusNotModified)
+		}
+	}))
+	defer server.Close()
+	defer func() {
+		releaseCacheMu.Lock()
+		delete(releaseCache, server.URL)
+		releaseCacheMu.Unlock()
+	}()
+	check := func() (Status, *ArchiveUpdate, error) {
+		return checkArchive(t.Context(), server.URL, "1.0.0", "linux", "amd64")
+	}
+	if status, _, err := check(); err != nil || status.State != "current" {
+		t.Fatalf("initial check: %+v, %v", status, err)
+	}
+	for range 2 {
+		status, update, err := check()
+		var fault *domain.Fault
+		if !errors.As(err, &fault) || fault.Code != "SCHEMA_INVALID" || update != nil {
+			t.Fatalf("null release list: %+v, %v", status, err)
+		}
+	}
+	recovered.Store(true)
+	if status, _, err := check(); err != nil || status.State != "current" {
+		t.Fatalf("reusing last valid release list: %+v, %v", status, err)
+	}
+}
+
+func TestArchiveAllowsEmptyReleaseList(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "[]")
+	}))
+	defer server.Close()
+	status, update, err := checkArchive(t.Context(), server.URL, "1.0.0", "linux", "amd64")
+	if err != nil || status.State != "unpublished" || update != nil {
+		t.Fatalf("empty release list: %+v, %v", status, err)
 	}
 }

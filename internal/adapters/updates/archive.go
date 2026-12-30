@@ -66,6 +66,9 @@ func fetchReleases(ctx context.Context, client *http.Client, endpoint string) ([
 	if err := decodeReleaseMetadata(response.Body, &releases); err != nil {
 		return nil, err
 	}
+	if releases == nil {
+		return nil, domain.Fail("SCHEMA_INVALID", "GitHub returned null instead of a release list.")
+	}
 	if etag := strings.TrimSpace(response.Header.Get("ETag")); etag != "" {
 		releaseCacheMu.Lock()
 		releaseCache[endpoint] = releaseCacheEntry{etag: etag, releases: releases}
