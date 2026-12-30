@@ -33,20 +33,16 @@ func GitHubIdentity(remote string) *domain.GitHub {
 	return &domain.GitHub{Host: "github.com", Owner: parts[0], Name: parts[1]}
 }
 
-var gitLabSegment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$`)
+const maxGitLabProjectBytes = 1024
 
-// GitLabProject accepts a GitLab.com namespace and project, including subgroups.
+// GitLabProject accepts mixed-case input before normalization.
 func GitLabProject(project string) bool {
-	parts := strings.Split(project, "/")
-	if len(project) > 1024 || len(parts) < 2 || len(parts) > 21 {
-		return false
-	}
-	for _, part := range parts {
-		if !gitLabSegment.MatchString(part) || strings.HasSuffix(part, ".") || strings.Contains(part, "..") {
-			return false
-		}
-	}
-	return !strings.HasSuffix(strings.ToLower(parts[len(parts)-1]), ".git")
+	return len(project) <= maxGitLabProjectBytes && domain.ValidGitLabPath(project)
+}
+
+// CanonicalGitLabProject checks persisted mappings without normalizing them.
+func CanonicalGitLabProject(project string) bool {
+	return len(project) <= maxGitLabProjectBytes && domain.CanonicalGitLabPath(project)
 }
 
 // GitLabIdentity extracts only a credential-free, canonical project identity.

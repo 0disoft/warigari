@@ -1,6 +1,9 @@
 package gitremote
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestGitLabRemote(t *testing.T) {
 	for _, remote := range []string{
@@ -27,5 +30,19 @@ func TestGitLabRemote(t *testing.T) {
 	}
 	if got := CloneURL(nil, "org/tools/project", "https"); got != "https://gitlab.com/org/tools/project.git" {
 		t.Fatal(got)
+	}
+}
+
+func TestGitLabInputPathBoundaries(t *testing.T) {
+	maxPath := strings.Repeat(strings.Repeat("a", 204)+"/", 4) + strings.Repeat("b", 204)
+	for _, path := range []string{"Org/Sub_Group/Tool-1.0", strings.Repeat("a/", 20) + "tool", maxPath} {
+		if !GitLabProject(path) {
+			t.Errorf("rejected input %q", path)
+		}
+	}
+	for _, path := range []string{"org/Tool.GIT", "org/Kit", "org/a..b/tool", "org/sub./tool", "org//tool", strings.Repeat("a/", 21) + "tool", maxPath + "b"} {
+		if GitLabProject(path) {
+			t.Errorf("accepted input %q", path)
+		}
 	}
 }

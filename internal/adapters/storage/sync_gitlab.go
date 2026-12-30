@@ -70,7 +70,7 @@ func selectedCatalogGitLab(root *os.Root, p SyncPlan) ([]CatalogGitLabEntry, err
 func validCatalogGitLabEntries(entries []CatalogGitLabEntry) bool {
 	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
-		if seen[entry.RepositoryID] || !gitremote.GitLabProject(entry.Project) || entry.Project != strings.ToLower(entry.Project) {
+		if seen[entry.RepositoryID] || !gitremote.CanonicalGitLabProject(entry.Project) {
 			return false
 		}
 		seen[entry.RepositoryID] = true

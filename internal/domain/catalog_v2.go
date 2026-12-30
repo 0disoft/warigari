@@ -87,23 +87,34 @@ func UpgradeCatalog(c Catalog, sharedGitLab map[string]string) Catalog {
 type legacyCatalog Catalog
 
 var gitHubProjectV2 = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}$`)
-var gitLabSegmentV2 = regexp.MustCompile(`^[a-z0-9_][a-z0-9_.-]{0,254}$`)
+var gitLabSegment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$`)
 
-func validProjectRemote(remote ProjectRemote) bool {
-	parts := strings.Split(remote.Project, "/")
-	switch remote.Provider {
-	case "github":
-		return gitHubProjectV2.MatchString(remote.Project) && parts[1] != "." && parts[1] != ".."
-	case "gitlab":
-		if len(parts) < 2 || len(parts) > 21 || strings.HasSuffix(remote.Project, ".git") {
+// ValidGitLabPath accepts a GitLab.com namespace and project, including subgroups.
+func ValidGitLabPath(project string) bool {
+	parts := strings.Split(project, "/")
+	if len(parts) < 2 || len(parts) > 21 {
+		return false
+	}
+	for _, part := range parts {
+		if !gitLabSegment.MatchString(part) || strings.HasSuffix(part, ".") || strings.Contains(part, "..") {
 			return false
 		}
-		for _, part := range parts {
-			if !gitLabSegmentV2.MatchString(part) || strings.HasSuffix(part, ".") || strings.Contains(part, "..") {
-				return false
-			}
-		}
-		return true
+	}
+	return !strings.HasSuffix(strings.ToLower(parts[len(parts)-1]), ".git")
+}
+
+// CanonicalGitLabPath requires the lowercase identity used in stored sources.
+func CanonicalGitLabPath(project string) bool {
+	return ValidGitLabPath(project) && project == strings.ToLower(project)
+}
+
+func validProjectRemote(remote ProjectRemote) bool {
+	switch remote.Provider {
+	case "github":
+		parts := strings.Split(remote.Project, "/")
+		return gitHubProjectV2.MatchString(remote.Project) && parts[1] != "." && parts[1] != ".."
+	case "gitlab":
+		return CanonicalGitLabPath(remote.Project)
 	default:
 		return false
 	}

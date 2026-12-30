@@ -88,7 +88,7 @@ func (s *Store) importGitLabTransfer(ctx context.Context, workspaceID string, ra
 	}
 	seen := map[string]bool{}
 	for _, entry := range document.Entries {
-		if seen[entry.RepositoryID] || !gitremote.GitLabProject(entry.Project) || entry.Project != strings.ToLower(entry.Project) {
+		if seen[entry.RepositoryID] || !gitremote.CanonicalGitLabProject(entry.Project) {
 			return review, domain.Fail("SCHEMA_INVALID", "Use unique repository IDs and canonical GitLab.com project paths.")
 		}
 		seen[entry.RepositoryID] = true

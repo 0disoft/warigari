@@ -47,8 +47,7 @@ func readGitLabMapping(root *os.Root, id string) (GitLabMapping, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if _, err := domain.Parse(raw); err != nil || decoder.Decode(&recorded) != nil ||
-		recorded.Version != 1 || recorded.RepositoryID != id || (recorded.Project != "" &&
-		(!gitremote.GitLabProject(recorded.Project) || recorded.Project != strings.ToLower(recorded.Project))) {
+		recorded.Version != 1 || recorded.RepositoryID != id || (recorded.Project != "" && !gitremote.CanonicalGitLabProject(recorded.Project)) {
 		return mapping, domain.Fail("SCHEMA_INVALID", "The device's GitLab project mapping is unreadable or unsupported.")
 	}
 	return recorded, nil

@@ -149,7 +149,7 @@ func (s *Store) validateGitPlan(p GitPlan) error {
 		if r == nil || domain.Hash(r) != domain.Hash(t.Repository) || t.Status.RepositoryID != t.Repository.ID || seen[t.Repository.ID] || p.Plan.Actions[i]["entityId"] != t.Repository.ID {
 			return domain.Fail("SCHEMA_INVALID", "Git plan target identities differ from their catalog selection.")
 		}
-		if t.GitLab != "" && (t.Repository.GitHub != nil || !gitremote.GitLabProject(t.GitLab) || strings.ToLower(t.GitLab) != t.GitLab) {
+		if t.GitLab != "" && (t.Repository.GitHub != nil || !gitremote.CanonicalGitLabProject(t.GitLab)) {
 			return domain.Fail("SCHEMA_INVALID", "The GitLab clone mapping is invalid.")
 		}
 		if shared := gitLabProject(domain.RepositorySourceFor(*r).Origin); shared != "" && shared != t.GitLab {

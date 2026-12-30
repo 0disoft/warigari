@@ -44,3 +44,26 @@ func TestCatalogV2SharesSourceAndMergesIndependentPlacementChange(t *testing.T) 
 		t.Fatal("a dangling source reference passed validation")
 	}
 }
+
+func TestCatalogGitLabPathBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		path  string
+		valid bool
+	}{
+		{"org/sub_group/tool-1.0", true},
+		{"Org/sub_group/tool", false},
+		{"org/tool.git", false},
+		{"org/sub./tool", false},
+		{"org/a..b/tool", false},
+		{"org//tool", false},
+		{"tool", false},
+		{strings.Repeat("a/", 20) + "tool", true},
+		{strings.Repeat("a/", 21) + "tool", false},
+		{"org/" + strings.Repeat("a", 255), true},
+		{"org/" + strings.Repeat("a", 256), false},
+	} {
+		if got := validProjectRemote(ProjectRemote{Provider: "gitlab", Project: tc.path}); got != tc.valid {
+			t.Errorf("catalog path %q: got %v, want %v", tc.path, got, tc.valid)
+		}
+	}
+}
