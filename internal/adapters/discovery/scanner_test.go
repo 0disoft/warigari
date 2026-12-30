@@ -319,3 +319,26 @@ func TestScanIgnoresLeadingUTF8BOMButHashesOriginalFile(t *testing.T) {
 	}
 	t.Fatal("missing exclusion diagnostic for the first pattern")
 }
+
+func TestScanCoreBareBooleanForms(t *testing.T) {
+	root := t.TempDir()
+	for name, value := range map[string]string{
+		"mixed-case": "FaLsE", "disabled": "off", "negative": "NO", "zero": "0", "empty": "",
+		"enabled": "yes", "invalid-first": "bad\n bare = false",
+	} {
+		dir := directory(t, root, name)
+		git(t, "init", "--template=", "--initial-branch=main", dir)
+		text(t, dir, ".git/config", "[core]\n bare = "+value+"\n")
+	}
+	found := candidates(scan(t, root, Options{}))
+	for _, name := range []string{"mixed-case", "disabled", "negative", "zero", "empty"} {
+		if c := found[name]; !c.Registerable || c.Structure != "local-only" {
+			t.Errorf("%s should be a normal checkout, got %q", name, c.Structure)
+		}
+	}
+	for _, name := range []string{"enabled", "invalid-first"} {
+		if c := found[name]; c.Kind != "repository" || c.Registerable || len(c.Diagnostics) == 0 {
+			t.Errorf("%s must be visible and blocked, got %q", name, c.Structure)
+		}
+	}
+}

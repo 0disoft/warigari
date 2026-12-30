@@ -41,7 +41,32 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 func configValues(ctx context.Context, executable string, data []byte) (map[string][]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, "config", "--null", "--no-includes", "--file", "-", "--get-regexp", `^(remote\..*\.url|include.*\.path|core\.(bare|worktree)|extensions\..*)$`)
+	values, err := readConfigValues(ctx, executable, data, "--get-regexp", `^(remote\..*\.url|include.*\.path|core\.(bare|worktree)|extensions\..*)$`)
+	if err != nil {
+		return nil, err
+	}
+	// Git validates every boolean before the last value takes effect. Keep
+	// the common literal case to one read and never coerce remote URLs.
+	for _, value := range values["core.bare"] {
+		if value == "false" || value == "true" {
+			continue
+		}
+		typed, err := readConfigValues(ctx, executable, data, "--type=bool", "--get-regexp", `^core\.bare$`)
+		if err != nil {
+			return nil, err
+		}
+		if len(typed["core.bare"]) != len(values["core.bare"]) {
+			return nil, domain.Fail("GIT_FAILED", "Git could not verify all core.bare settings.")
+		}
+		values["core.bare"] = typed["core.bare"]
+		break
+	}
+	return values, nil
+}
+
+func readConfigValues(ctx context.Context, executable string, data []byte, query ...string) (map[string][]string, error) {
+	args := append([]string{"config", "--null", "--no-includes", "--file", "-"}, query...)
+	cmd := exec.CommandContext(ctx, executable, args...)
 	for _, entry := range os.Environ() {
 		key := strings.ToUpper(strings.SplitN(entry, "=", 2)[0])
 		if !strings.HasPrefix(key, "GIT_") && key != "LC_ALL" {
