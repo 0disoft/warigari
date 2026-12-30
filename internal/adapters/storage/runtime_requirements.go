@@ -84,17 +84,24 @@ func RuntimeGroups(rows []ProjectReadiness) []RuntimeGroup {
 		for _, next := range projectGroups([]ProjectReadiness{row}) {
 			merged := false
 			if next.State == "compatible" {
+				pin := slices.IndexFunc(next.Requirements, exactVersion)
 				for i, g := range groups {
 					if g.Tool != next.Tool || g.State != "compatible" {
 						continue
 					}
-					specs := slices.Clone(g.Requirements)
+					// Compatible groups with different exact pins cannot intersect.
+					if pin >= 0 {
+						if existing := slices.IndexFunc(g.Requirements, exactVersion); existing >= 0 && g.Requirements[existing] != next.Requirements[pin] {
+							continue
+						}
+					}
+					specs := g.Requirements
 					for _, spec := range next.Requirements {
 						if !slices.Contains(specs, spec) {
 							specs = append(specs, spec)
 						}
 					}
-					if !compatibleRanges(specs) {
+					if len(specs) != len(g.Requirements) && !compatibleRanges(specs) {
 						continue
 					}
 					groups[i].Requirements = specs
