@@ -136,24 +136,46 @@ func decodeReleaseMetadata(body io.Reader, data any) error {
 	return nil
 }
 
-func get(ctx context.Context, client *http.Client, address string, data any) error {
+const metadataTimeout = 8 * time.Second
+
+func newMetadataClient() *http.Client {
+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// A 304 is usable only when the caller supplied a validator for cached data.
+func getMetadata(ctx context.Context, client *http.Client, address, etag string, data any) (newETag string, notModified bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return domain.Fail("NETWORK_FAILED", "Update metadata could not be requested.")
+		return "", false, domain.Fail("NETWORK_FAILED", "Update metadata could not be requested.")
 	}
 	req.Header.Set("Accept", "application/json")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 	response, err := client.Do(req)
 	if err != nil {
-		return releaseTransferError(err, "The update registry could not be reached.")
+		return "", false, releaseTransferError(err, "The update registry could not be reached.")
 	}
 	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		return missing
+	switch response.StatusCode {
+	case http.StatusNotModified:
+		if etag != "" {
+			return etag, true, nil
+		}
+	case http.StatusNotFound:
+		return "", false, missing
+	case http.StatusOK:
+		if err := decodeReleaseMetadata(response.Body, data); err != nil {
+			return "", false, err
+		}
+		return strings.TrimSpace(response.Header.Get("ETag")), false, nil
 	}
-	if response.StatusCode != http.StatusOK {
-		return domain.Fail("NETWORK_FAILED", "The registry did not return update metadata.")
-	}
-	return decodeReleaseMetadata(response.Body, data)
+	return "", false, domain.Fail("NETWORK_FAILED", "The registry did not return update metadata.")
+}
+
+func get(ctx context.Context, client *http.Client, address string, data any) error {
+	_, _, err := getMetadata(ctx, client, address, "", data)
+	return err
 }
 
 func matchReleaseTarget(targets []warigari.ReleaseTarget, osName, arch string) (warigari.ReleaseTarget, bool) {
@@ -180,9 +202,9 @@ func Check(ctx context.Context, installed, osName, arch, override string) (Statu
 	if !supported {
 		return result, domain.Fail("PLATFORM_UNSUPPORTED", "This OS and CPU have no Warigari release package.")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := newMetadataClient()
 	var tags struct {
 		Latest string `json:"latest"`
 	}

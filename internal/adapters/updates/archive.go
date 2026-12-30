@@ -37,39 +37,21 @@ var (
 )
 
 func fetchReleases(ctx context.Context, client *http.Client, endpoint string) ([]githubRelease, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, domain.Fail("NETWORK_FAILED", "Update metadata could not be requested.")
-	}
-	req.Header.Set("Accept", "application/json")
 	releaseCacheMu.Lock()
-	cached, hasCached := releaseCache[endpoint]
+	cached := releaseCache[endpoint]
 	releaseCacheMu.Unlock()
-	if hasCached && cached.etag != "" {
-		req.Header.Set("If-None-Match", cached.etag)
-	}
-	response, err := client.Do(req)
-	if err != nil {
-		return nil, releaseTransferError(err, "The update registry could not be reached.")
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotModified && hasCached {
-		return cached.releases, nil
-	}
-	if response.StatusCode == http.StatusNotFound {
-		return nil, missing
-	}
-	if response.StatusCode != http.StatusOK {
-		return nil, domain.Fail("NETWORK_FAILED", "The registry did not return update metadata.")
-	}
 	var releases []githubRelease
-	if err := decodeReleaseMetadata(response.Body, &releases); err != nil {
+	etag, notModified, err := getMetadata(ctx, client, endpoint, cached.etag, &releases)
+	if err != nil {
 		return nil, err
+	}
+	if notModified {
+		return cached.releases, nil
 	}
 	if releases == nil {
 		return nil, domain.Fail("SCHEMA_INVALID", "GitHub returned null instead of a release list.")
 	}
-	if etag := strings.TrimSpace(response.Header.Get("ETag")); etag != "" {
+	if etag != "" {
 		releaseCacheMu.Lock()
 		releaseCache[endpoint] = releaseCacheEntry{etag: etag, releases: releases}
 		releaseCacheMu.Unlock()
@@ -112,9 +94,9 @@ func checkArchive(ctx context.Context, endpoint, installed, osName, arch string)
 	if !supported {
 		return status, nil, domain.Fail("PLATFORM_UNSUPPORTED", "This OS and CPU have no Warigari release archive.")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := newMetadataClient()
 	releases, err := fetchReleases(ctx, client, endpoint)
 	if err != nil {
 		if errors.Is(err, missing) {

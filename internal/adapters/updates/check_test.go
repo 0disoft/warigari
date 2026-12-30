@@ -110,3 +110,45 @@ func TestInterruptedReleaseTransfersKeepTheirFailureCode(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseMetadataHTTPOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		registryCode string
+	}{
+		{"not-found", http.StatusNotFound, ""},
+		{"unconditional-not-modified", http.StatusNotModified, "NETWORK_FAILED"},
+		{"redirect", http.StatusFound, "NETWORK_FAILED"},
+		{"unavailable", http.StatusServiceUnavailable, "NETWORK_FAILED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/redirected" {
+					t.Error("metadata request followed a redirect")
+				}
+				if r.Method != http.MethodGet || r.Header.Get("Accept") != "application/json" || r.Header.Get("If-None-Match") != "" {
+					t.Errorf("unexpected metadata request: %s %v", r.Method, r.Header)
+				}
+				if tc.status == http.StatusFound {
+					w.Header().Set("Location", "/redirected")
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			status, err := Check(t.Context(), "1.0.0", "linux", "amd64", server.URL)
+			var fault *domain.Fault
+			if tc.registryCode == "" {
+				if err != nil || status.State != "unpublished" {
+					t.Fatalf("missing registry entry: %+v, %v", status, err)
+				}
+			} else if !errors.As(err, &fault) || fault.Code != tc.registryCode {
+				t.Fatalf("registry: expected %s, got %v", tc.registryCode, err)
+			}
+			_, candidate, err := checkArchive(t.Context(), server.URL+"/releases", "1.0.0", "linux", "amd64")
+			if candidate != nil || !errors.As(err, &fault) || fault.Code != "NETWORK_FAILED" {
+				t.Fatalf("unexpected archive result: %+v, %v", candidate, err)
+			}
+		})
+	}
+}
