@@ -188,3 +188,41 @@ func TestEnvironmentInstallFailureReasons(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", report)
 	}
 }
+
+func TestEnvironmentRangeDistinguishesMissingAndUnreadableInventory(t *testing.T) {
+	s, root, ws, id := gitWorkspace(t)
+	if err := os.WriteFile(filepath.Join(root, "project", ".node-version"), []byte("22"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tools := environmentFixtureTools()
+	tools.Managed = func(_ context.Context, _, dest, tool, version string) string {
+		return filepath.Join(dest, "installs", tool, version, "bin", tool)
+	}
+	opts := EnvironmentOptions{IDs: []string{id}}
+	initial, err := s.Environment(t.Context(), ws, opts, tools)
+	if err != nil || len(initial.Actions) != 1 || initial.Actions[0].State != "manual" || initial.Review == "" {
+		t.Fatalf("first use should allow version selection: %+v, %v", initial.Actions, err)
+	}
+	inventory := filepath.Join(s.Directory, "runtimes", "installs", "node")
+	if err := os.MkdirAll(filepath.Dir(inventory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inventory, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	broken, err := s.Environment(t.Context(), ws, opts, tools)
+	requireCode(t, err, "IO_FAILED")
+	if broken.Review != "" || !strings.Contains(err.Error(), "node") {
+		t.Fatalf("unexpected approval or missing tool name: %q, %v", broken.Review, err)
+	}
+	if err := os.Remove(inventory); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(inventory, "22.14.0"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := s.Environment(t.Context(), ws, opts, tools)
+	if err != nil || len(recovered.Actions) != 1 || recovered.Actions[0].State != "managed" || recovered.Actions[0].Version != "22.14.0" {
+		t.Fatalf("retry after repair: %+v, %v", recovered.Actions, err)
+	}
+}
