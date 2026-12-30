@@ -131,12 +131,10 @@ func (s *Store) GitHub(ctx context.Context, command string, args map[string]any,
 		if !gitclient.LoginName.MatchString(account) {
 			return nil, domain.Fail("INVALID_ARGUMENT", "Select a valid GitHub login.")
 		}
-		if !execute {
-			_, activeErr := client.Active(ctx, account)
-			return map[string]any{"account": account, "willSwitchGitHubCLIAccount": activeErr != nil}, nil
-		}
-		if e = s.locked(ctx, false, func(root *os.Root) error { return s.guardOperations(root) }); e != nil {
-			return nil, e
+		if execute {
+			if e = s.locked(ctx, false, func(root *os.Root) error { return s.guardOperations(root) }); e != nil {
+				return nil, e
+			}
 		}
 		accounts, e := client.Accounts(ctx)
 		if e != nil {
@@ -147,6 +145,9 @@ func (s *Store) GitHub(ctx context.Context, command string, args map[string]any,
 		})
 		if index == -1 {
 			return nil, domain.Fail("AUTH_REQUIRED", "Authenticate this account through gh before selecting it.")
+		}
+		if !execute {
+			return map[string]any{"account": account, "willSwitchGitHubCLIAccount": !accounts[index].Active}, nil
 		}
 		if !accounts[index].Active {
 			if _, e = client.Run(ctx, "gh", "", "auth", "switch", "--hostname", "github.com", "--user", account); e != nil {

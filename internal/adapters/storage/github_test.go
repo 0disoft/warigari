@@ -115,3 +115,41 @@ func TestGitHubCreateDoesNotRepeatAnUnconfirmedRemoteWriteAfterReopen(t *testing
 		t.Fatalf("expected one external creation attempt across restart, got %d", posts)
 	}
 }
+
+func TestGitHubSelectionPreviewRequiresVerifiedAccount(t *testing.T) {
+	const accounts = `{"hosts":{"github.com":[{"login":"developer","active":true,"state":"success"},{"login":"other","active":false,"state":"success"}]}}`
+	for _, tc := range []struct {
+		account, response, failure, wantCode string
+		switchAccount                        bool
+	}{
+		{"developer", "", "CANCELLED", "CANCELLED", false},
+		{"developer", "", "DEPENDENCY_MISSING", "DEPENDENCY_MISSING", false},
+		{"developer", "{", "", "GIT_FAILED", false},
+		{"absent", accounts, "", "AUTH_REQUIRED", false},
+		{"developer", accounts, "", "", false},
+		{"other", accounts, "", "", true},
+	} {
+		s, _ := fixtureStore(t)
+		s.Git = &gitclient.Client{Run: func(_ context.Context, tool, dir string, args ...string) ([]byte, error) {
+			if tool != "gh" || !strings.HasPrefix(strings.Join(args, " "), "auth status ") {
+				t.Fatalf("unexpected command in preview: %s %v", tool, args)
+			}
+			if tc.failure != "" {
+				return nil, domain.Fail(tc.failure, "account lookup interrupted")
+			}
+			return []byte(tc.response), nil
+		}}
+		data, err := s.GitHub(t.Context(), "auth.select", map[string]any{"account": tc.account}, false)
+		if tc.wantCode != "" {
+			requireCode(t, err, tc.wantCode)
+			if data != nil {
+				t.Fatalf("failed lookup returned a plan: %v", data)
+			}
+		} else if plan, ok := data.(map[string]any); err != nil || !ok || plan["account"] != tc.account || plan["willSwitchGitHubCLIAccount"] != tc.switchAccount {
+			t.Fatalf("unexpected preview for %s: %v, %v", tc.account, data, err)
+		}
+		if selected, err := s.selectedGitHub(t.Context()); err != nil || selected != "" {
+			t.Fatalf("preview changed selected account: %q, %v", selected, err)
+		}
+	}
+}
