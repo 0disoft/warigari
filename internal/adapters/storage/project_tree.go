@@ -298,9 +298,13 @@ func (index *projectTreeIndex) page(ctx context.Context, query ProjectTreeQuery,
 			folded[parent] = query.Collapsed
 		}
 	}
+	unfiltered := search == "" && query.Tag == "" && query.GitFilter == "" && !query.Attention && len(archived) == 0
 	matches := func(item *indexedProject) bool {
 		if ctx.Err() != nil {
 			return false
+		}
+		if unfiltered {
+			return true
 		}
 		id := item.placement().ID
 		fact := facts[id]
@@ -318,26 +322,38 @@ func (index *projectTreeIndex) page(ctx context.Context, query ProjectTreeQuery,
 		return !query.Attention || item.placement().Unapplied || observe(item).Unapplied
 	}
 	var nodes []projectTreeNode
+	if unfiltered {
+		// Folding happens after collection. Every indexed item is visited once.
+		nodes = make([]projectTreeNode, 0, len(index.items))
+	}
 	var collect func(string, int)
 	collect = func(parent string, depth int) {
 		if ctx.Err() != nil {
 			return
 		}
 		children := index.children[parent]
-		var repositories []*indexedProject
-		for _, item := range children {
-			if item.repository != nil && matches(item) {
+		appendRepositories := func() {
+			var repositories []*indexedProject
+			for _, item := range children {
+				if item.repository == nil || !matches(item) {
+					continue
+				}
+				if query.Sort == "" {
+					nodes = append(nodes, projectTreeNode{item: item, depth: depth})
+					continue
+				}
+				if unfiltered && repositories == nil {
+					repositories = make([]*indexedProject, 0, len(children))
+				}
 				repositories = append(repositories, item)
 			}
-		}
-		if query.Sort == "name" || query.Sort == "branch" {
-			sortProjectText(repositories, query, facts)
-		} else if query.Sort != "" {
-			slices.SortStableFunc(repositories, func(a, b *indexedProject) int {
-				return compareProjectRepositories(a, b, query, facts, observe)
-			})
-		}
-		appendRepositories := func() {
+			if query.Sort == "name" || query.Sort == "branch" {
+				sortProjectText(repositories, query, facts)
+			} else if query.Sort != "" {
+				slices.SortStableFunc(repositories, func(a, b *indexedProject) int {
+					return compareProjectRepositories(a, b, query, facts, observe)
+				})
+			}
 			for _, item := range repositories {
 				nodes = append(nodes, projectTreeNode{item: item, depth: depth})
 			}

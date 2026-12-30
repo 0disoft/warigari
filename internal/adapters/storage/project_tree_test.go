@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -364,5 +365,46 @@ func TestProjectGitFactsRefreshByContent(t *testing.T) {
 	}
 	if len(read()) != 0 {
 		t.Fatal("deleted observation retained")
+	}
+}
+
+func TestProjectTreeOrderAcrossFilteredAndUnfilteredPages(t *testing.T) {
+	parent := "group"
+	workspace := domain.Workspace{
+		Categories: []domain.Category{{ID: parent, Name: "Group"}, {ID: "child", ParentID: &parent, Name: "Child"}},
+		Repositories: []domain.Repository{
+			{ID: "root", DirectoryName: "Alpha"},
+			{ID: "z", DirectoryName: "Zulu", CategoryID: &parent},
+			{ID: "a", DirectoryName: "Alpha", CategoryID: &parent, Tags: []string{"web"}},
+		},
+	}
+	index := indexProjectTree(&workspace, &domain.LocalWorkspace{Root: t.TempDir()})
+	for _, tc := range []struct {
+		query ProjectTreeQuery
+		want  string
+	}{
+		{ProjectTreeQuery{}, "group z a child root"},
+		{ProjectTreeQuery{Sort: "name"}, "group a z child root"},
+		{ProjectTreeQuery{Archived: []string{"z"}}, "group a child root"},
+		{ProjectTreeQuery{Tag: "web"}, "group a"},
+		{ProjectTreeQuery{Search: "alpha"}, "group a root"},
+		{ProjectTreeQuery{Collapsed: true}, "group root"},
+		{ProjectTreeQuery{}, "group z a child root"},
+	} {
+		page, err := index.page(t.Context(), tc.query, nil, placementIdentityVerified)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range page.Rows {
+			if row.Category != nil {
+				ids = append(ids, row.Category.ID)
+			} else {
+				ids = append(ids, row.Repository.ID)
+			}
+		}
+		if got := strings.Join(ids, " "); got != tc.want {
+			t.Fatalf("query %+v: got %q, want %q", tc.query, got, tc.want)
+		}
 	}
 }
