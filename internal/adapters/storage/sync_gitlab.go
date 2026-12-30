@@ -111,19 +111,9 @@ func validateCatalogGitLabPlan(p SyncPlan) error {
 
 func (s *Store) readCatalogGitLab(ctx context.Context, cache, head string) (catalogGitLabDocument, error) {
 	document := catalogGitLabDocument{Format: "warigari." + catalogGitLabSchema, Version: 1, Entries: []CatalogGitLabEntry{}}
-	if head == "" {
-		return document, nil
-	}
-	entry, err := s.gitClient().CatalogGit(ctx, cache, "ls-tree", head, "--", catalogGitLabFile)
-	if err != nil || len(entry) == 0 {
-		return document, err
-	}
-	fields := strings.Fields(string(entry))
-	if len(fields) != 4 || fields[0] != "100644" || fields[1] != "blob" || fields[3] != catalogGitLabFile || !objectID.MatchString(fields[2]) {
-		return document, domain.Fail("SCHEMA_INVALID", "The GitLab mappings file must be an ordinary non-executable blob.")
-	}
-	raw, err := s.gitClient().CatalogGit(ctx, cache, "cat-file", "blob", fields[2])
-	if err != nil {
+	raw, present, err := s.readCatalogBlob(ctx, cache, head, catalogGitLabFile,
+		"The GitLab mappings file must be an ordinary non-executable blob.")
+	if err != nil || !present {
 		return document, err
 	}
 	if err := s.checkDocument(catalogGitLabSchema, raw); err != nil {

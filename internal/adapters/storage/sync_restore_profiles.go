@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"warigari/internal/domain"
 )
@@ -17,19 +16,9 @@ type catalogProfilesDocument struct {
 }
 
 func (s *Store) readCatalogProfiles(ctx context.Context, cache, head string) ([]domain.RestoreProfile, error) {
-	if head == "" {
-		return nil, nil
-	}
-	entry, err := s.gitClient().CatalogGit(ctx, cache, "ls-tree", head, "--", catalogProfilesFile)
-	if err != nil || len(entry) == 0 {
-		return nil, err
-	}
-	fields := strings.Fields(string(entry))
-	if len(fields) != 4 || fields[0] != "100644" || fields[1] != "blob" || fields[3] != catalogProfilesFile || !objectID.MatchString(fields[2]) {
-		return nil, domain.Fail("SCHEMA_INVALID", "restore-profiles.json must be an ordinary non-executable Git blob.")
-	}
-	raw, err := s.gitClient().CatalogGit(ctx, cache, "cat-file", "blob", fields[2])
-	if err != nil {
+	raw, present, err := s.readCatalogBlob(ctx, cache, head, catalogProfilesFile,
+		"restore-profiles.json must be an ordinary non-executable Git blob.")
+	if err != nil || !present {
 		return nil, err
 	}
 	if err := s.checkDocument("restore-profiles", raw); err != nil {

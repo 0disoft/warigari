@@ -66,6 +66,25 @@ func (s *Store) syncAccess(ctx context.Context, c domain.Sync, write bool) error
 	}
 	return nil
 }
+
+// Report presence separately so an empty blob still reaches schema validation.
+func (s *Store) readCatalogBlob(ctx context.Context, cache, head, name, invalidEntry string) ([]byte, bool, error) {
+	if head == "" {
+		return nil, false, nil
+	}
+	client := s.gitClient()
+	entry, err := client.CatalogGit(ctx, cache, "ls-tree", head, "--", name)
+	if err != nil || len(entry) == 0 {
+		return nil, false, err
+	}
+	fields := strings.Fields(string(entry))
+	if len(fields) != 4 || fields[0] != "100644" || fields[1] != "blob" || fields[3] != name || !objectID.MatchString(fields[2]) {
+		return nil, false, domain.Fail("SCHEMA_INVALID", invalidEntry)
+	}
+	raw, err := client.CatalogGit(ctx, cache, "cat-file", "blob", fields[2])
+	return raw, true, err
+}
+
 func (s *Store) observeCatalog(ctx context.Context, cache string, c domain.Sync, acceptedHead string) (string, domain.Catalog, bool, error) {
 	empty := domain.EmptyCatalog()
 	client := s.gitClient()
@@ -126,20 +145,13 @@ func (s *Store) observeCatalog(ctx context.Context, cache string, c domain.Sync,
 	if !objectID.MatchString(head) {
 		return "", empty, false, domain.Fail("GIT_FAILED", "The fetched commit observation is malformed.")
 	}
-	entry, e := client.CatalogGit(ctx, cache, "ls-tree", head, "--", "catalog.json")
+	raw, present, e := s.readCatalogBlob(ctx, cache, head, "catalog.json",
+		"catalog.json must be one ordinary non-executable blob; existing remote content was preserved.")
 	if e != nil {
 		return "", empty, false, e
 	}
-	if len(entry) == 0 {
+	if !present {
 		return head, empty, false, nil
-	}
-	fields := strings.Fields(string(entry))
-	if len(fields) != 4 || fields[0] != "100644" || fields[1] != "blob" || fields[3] != "catalog.json" || !objectID.MatchString(fields[2]) {
-		return "", empty, false, domain.Fail("SCHEMA_INVALID", "catalog.json must be one ordinary non-executable blob; existing remote content was preserved.")
-	}
-	raw, e := client.CatalogGit(ctx, cache, "cat-file", "blob", fields[2])
-	if e != nil {
-		return "", empty, false, e
 	}
 	if e = s.checkDocument("catalog", raw); e != nil {
 		return "", empty, false, e
