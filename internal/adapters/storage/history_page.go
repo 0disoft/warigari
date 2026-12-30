@@ -257,7 +257,11 @@ func (s *Store) HistoryPage(ctx context.Context, q HistoryQuery) (HistoryPage, e
 		}
 	}
 	end := min(start+historyPageSize, len(rows))
-	page.Page, page.PageCount = start/historyPageSize+1, max(1, (len(rows)+historyPageSize-1)/historyPageSize)
+	// New operations can move a saved cursor off a page boundary. Count
+	// the previous and next steps from the actual window, keeping the
+	// cursor anchored to the last operation the caller already saw.
+	page.Page = 1 + (start+historyPageSize-1)/historyPageSize
+	page.PageCount = page.Page + (len(rows)-end+historyPageSize-1)/historyPageSize
 	if start > 0 {
 		previous := max(0, start-historyPageSize)
 		if previous > 0 {

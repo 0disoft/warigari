@@ -300,3 +300,38 @@ func TestOfflineCloneHistoryDoesNotOfferNetworkRetry(t *testing.T) {
 		t.Fatal("lost online retry")
 	}
 }
+
+func TestHistoryNavigationAfterNewerOperationArrives(t *testing.T) {
+	s, rows := historyFileFixture(t, 41)
+	ctx := t.Context()
+	newest := filepath.Join(s.Directory, "operations", rows[0].ID+".json")
+	raw, err := os.ReadFile(newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(newest); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.OperationHistory(ctx, HistoryQuery{})
+	if err != nil || first.Count != 40 || first.Next != historyRowCursor(rows[20]) {
+		t.Fatalf("initial page: %+v, %v", first, err)
+	}
+	if err := os.WriteFile(newest, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	last, err := s.HistoryPage(ctx, HistoryQuery{Cursor: first.Next})
+	if err != nil || len(last.Finished) != 20 || last.Finished[0].ID != rows[21].ID || last.Finished[19].ID != rows[40].ID {
+		t.Fatalf("continuation lost its position: %+v, %v", last, err)
+	}
+	if last.Next != "" || last.Page != last.PageCount || last.Previous == "" {
+		t.Fatalf("last page has inconsistent navigation: %d/%d, next=%q, previous=%q", last.Page, last.PageCount, last.Next, last.Previous)
+	}
+	back, err := s.OperationHistory(ctx, HistoryQuery{Cursor: last.Previous})
+	if err != nil || back.Page <= 1 || back.Page != last.Page-1 || back.Next != first.Next || len(back.Entries) != 20 || back.Entries[0].ID != rows[1].ID {
+		t.Fatalf("previous page cannot navigate to newest operation: %+v, %v", back, err)
+	}
+	top, err := s.HistoryPage(ctx, HistoryQuery{Cursor: back.Previous})
+	if err != nil || top.Page != 1 || len(top.Finished) != 20 || top.Finished[0].ID != rows[0].ID {
+		t.Fatalf("newest operation unreachable: %+v, %v", top, err)
+	}
+}
