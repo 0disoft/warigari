@@ -296,8 +296,14 @@ func (r *EnvironmentReport) planTools(ctx context.Context, root string, versions
 			}
 			if version == "" && tools.Managed != nil && !r.matchesInstalled(group, "") {
 				// Find a previously approved runtime for range-only requirements.
-				entries, err := os.ReadDir(filepath.Join(r.Destination, "installs", group.Tool))
-				if err != nil && !errors.Is(err, os.ErrNotExist) {
+				inventory := filepath.Join(r.Destination, "installs", group.Tool)
+				// Windows can report a regular file as an empty directory listing.
+				info, err := os.Stat(inventory)
+				var entries []os.DirEntry
+				if err == nil && info.IsDir() {
+					entries, err = os.ReadDir(inventory)
+				}
+				if (info != nil && !info.IsDir()) || (err != nil && !errors.Is(err, os.ErrNotExist)) {
 					return domain.Fail("IO_FAILED", "Could not list managed "+group.Tool+" versions. Check the runtime installation directory and its permissions, then retry.")
 				}
 				var best [3]int
