@@ -29,7 +29,29 @@ func TestUpgradeBacksUpSnapshotWithoutConsumingPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Publishing state already creates this snapshot. Force the upgrade
+	// itself to validate the existing bytes and then recreate a missing copy.
+	backupPath := filepath.Join(s.Directory, snapshotName(domain.Digest(before)))
+	damaged := []byte("damaged immutable snapshot")
+	if err := os.WriteFile(backupPath, damaged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = s.WithUpgrade(ctx, func(*string) error {
+		t.Fatal("installation started despite a damaged snapshot")
+		return nil
+	})
+	requireCode(t, err, "IO_FAILED")
+	for path, want := range map[string][]byte{statePath: before, backupPath: damaged} {
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("failed upgrade changed %s: %v", path, err)
+		}
+	}
+	if err := os.Remove(backupPath); err != nil {
+		t.Fatal(err)
+	}
+	installCalls := 0
 	if err := s.WithUpgrade(ctx, func(backup *string) error {
+		installCalls++
 		if backup == nil || *backup != filepath.Base(snapshotName(domain.Digest(before))) {
 			t.Fatalf("backup does not identify the pre-upgrade state: %v", backup)
 		}
@@ -40,6 +62,9 @@ func TestUpgradeBacksUpSnapshotWithoutConsumingPlans(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if installCalls != 1 {
+		t.Fatalf("expected one installation after backup recovery, got %d", installCalls)
 	}
 	s.Fault = func(point string) error {
 		if point == "before-file-move" {
